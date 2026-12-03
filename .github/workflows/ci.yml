@@ -31,6 +31,9 @@ concurrency:
 env:
   # Pinned so a new clippy release cannot turn a green tree red overnight.
   RUST_VERSION: "1.100.1"
+  # Windows x86_64: aws-lc-sys assembles with NASM, which the runners lack;
+  # use the assembled objects the crate ships instead. Other targets ignore it.
+  AWS_LC_SYS_PREBUILT_NASM: "1"
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
 

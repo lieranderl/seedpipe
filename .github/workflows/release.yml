@@ -39,6 +39,9 @@ concurrency:
 env:
   # Pinned like ci.yml and android.yml.
   RUST_VERSION: "1.100.1"
+  # Windows x86_64: aws-lc-sys assembles with NASM, which the runners lack;
+  # use the assembled objects the crate ships instead. Other targets ignore it.
+  AWS_LC_SYS_PREBUILT_NASM: "1"
   NDK_VERSION: "30.0.16248370"
   BUILD_TOOLS_VERSION: "37.0.0"
   PLATFORM_VERSION: "android-36"
