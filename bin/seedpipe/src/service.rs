@@ -529,6 +529,8 @@ mod tests {
         list.iter().map(|s| (*s).to_owned()).collect()
     }
 
+    // Unix paths: service install is systemd and launchd only (Windows uses NSSM).
+    #[cfg(unix)]
     #[test]
     fn units_go_to_the_user_service_directories() {
         let home = env(&[("HOME", "/home/u")]);
@@ -633,6 +635,8 @@ mod tests {
         );
     }
 
+    // Unix paths: service install is systemd and launchd only (Windows uses NSSM).
+    #[cfg(unix)]
     #[test]
     fn relative_paths_are_made_absolute_for_the_service() {
         let given = args(&[
