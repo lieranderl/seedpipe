@@ -2183,15 +2183,19 @@ impl Remote {
         let deadline = std::time::Instant::now() + STOP_PATIENCE;
         loop {
             tokio::time::sleep(Duration::from_millis(100)).await;
-            // While it stops, the socket stays bound but nothing answers. A
-            // reverse proxy in front answers for it with a gateway error.
+            // While it stops, the socket stays bound but nothing answers (a
+            // timeout). Once it has exited, the connect is refused: on Windows
+            // only after about 2 s for loopback (the SYN is retried after the
+            // reset), so wait longer than that for the refusal to arrive as a
+            // connect error rather than a timeout. A reverse proxy in front
+            // answers for it with a gateway error.
             match client
                 .get(health.clone())
-                .timeout(Duration::from_secs(1))
+                .timeout(Duration::from_secs(3))
                 .send()
                 .await
             {
-                Err(error) if !error.is_timeout() => break,
+                Err(error) if error.is_connect() || !error.is_timeout() => break,
                 Ok(response) if !response.status().is_success() => break,
                 _ if std::time::Instant::now() >= deadline => {
                     return Err(Failure::temporary(format!(
@@ -2615,8 +2619,9 @@ impl From<&str> for Failure {
 /// only a daemon that does neither.
 const ADD_PATIENCE: Duration = Duration::from_secs(90);
 /// How long `seedpipe stop` waits for the daemon to exit: its 5 s shutdown
-/// limit, plus the time to finish answering and to flush the store.
-const STOP_PATIENCE: Duration = Duration::from_secs(10);
+/// limit, plus the time to finish answering and to flush the store, plus a
+/// probe of up to 3 s (a refused loopback connect is slow on Windows).
+const STOP_PATIENCE: Duration = Duration::from_secs(15);
 /// The longest `Retry-After` wait honoured between retries.
 const RETRY_AFTER_CAP: Duration = Duration::from_secs(5);
 
