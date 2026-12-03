@@ -150,8 +150,11 @@ if [[ -z "${SEEDPIPE_TV_KEYSTORE:-}" && ! -f "$keystore" && -f "$output/debug.ke
   mv "$output/debug.keystore" "$keystore"
 fi
 if [[ ! -f "$keystore" && -z "${SEEDPIPE_TV_KEYSTORE:-}" ]]; then
+  # A fresh machine (a CI runner) may have no ~/.android yet. keytool reports
+  # errors on stdout, which callers capture, so send its output to stderr.
+  mkdir -p "$(dirname "$keystore")"
   "${java_bin}keytool" -genkeypair -keystore "$keystore" -storepass android -keypass android \
-    -keyalg RSA -keysize 2048 -validity 10000 -alias androiddebugkey -dname "CN=Android Debug"
+    -keyalg RSA -keysize 2048 -validity 10000 -alias androiddebugkey -dname "CN=Android Debug" >&2
 fi
 if [[ -n "${SEEDPIPE_TV_KEYSTORE:-}" ]]; then
   # Passwords go through the environment, never the command line.
