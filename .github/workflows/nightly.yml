@@ -99,7 +99,8 @@ jobs:
           rustup default "$RUST_VERSION"
       # A different block of 300 seeds every night (about 30 CPU seconds a seed
       # in release mode, so roughly 40 minutes on four cores); CI runs seeds
-      # 0..50 on every push. A failure prints the seed to reproduce.
+      # 0..50 on Linux (0..10 on macOS and Windows) on every push. A failure
+      # prints the seed to reproduce.
       - name: Randomized simulation
         env:
           SEEDPIPE_SIM_SEEDS: "300"
