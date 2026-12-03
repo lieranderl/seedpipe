@@ -1,0 +1,27 @@
+package io.seedpipe.tv;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.util.Log;
+
+/**
+ * Starts {@link SeedpipeService} when the TV finishes booting, or after the app is updated, if
+ * Settings > Start with the TV is on (off by default), so phones reach the console without
+ * opening the app first. Android lets a boot receiver start a specialUse foreground service.
+ */
+public final class BootReceiver extends BroadcastReceiver {
+    @Override public void onReceive(Context context, Intent intent) {
+        String action = intent == null ? null : intent.getAction();
+        if (!Intent.ACTION_BOOT_COMPLETED.equals(action) && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) return;
+        if (!context.getSharedPreferences("engine", Context.MODE_PRIVATE).getBoolean(SeedpipeService.START_ON_BOOT, false)) {
+            return;
+        }
+        try {
+            context.startForegroundService(new Intent(context, SeedpipeService.class));
+        } catch (IllegalStateException | SecurityException refused) {
+            // The system may still refuse (a restricted or stopped app): the app starts it when opened.
+            Log.w("Seedpipe", "Start at boot refused", refused);
+        }
+    }
+}

@@ -1,0 +1,47 @@
+//! Run one preset scenario and print its report:
+//! `cargo run --release -p seedpipe-testkit --example sim_run -- seek_storm [seed] [check_every] [--json]`
+//!
+//! Presets: seek_storm, dup_mixed, large_pieces_small_cap, fifo_ignore_cancel,
+//! zero_holders, dead_holder, random_mix.
+
+use std::time::Instant;
+
+use seedpipe_testkit::{run, scenarios};
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let name = args.first().map_or("seek_storm", String::as_str);
+    let seed = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(1);
+    let make = match name {
+        "seek_storm" => scenarios::seek_storm,
+        "dup_mixed" => scenarios::dup_mixed,
+        "large_pieces_small_cap" => scenarios::large_pieces_small_cap,
+        "fifo_ignore_cancel" => scenarios::fifo_ignore_cancel,
+        "zero_holders" => scenarios::zero_holders,
+        "dead_holder" => scenarios::dead_holder,
+        "random_mix" => scenarios::random_mix,
+        "seq_download" => scenarios::seq_download_small_pieces,
+        other => {
+            eprintln!("unknown scenario {other}");
+            std::process::exit(2);
+        }
+    };
+    let mut scn = make(seed);
+    if let Some(n) = args.get(2).and_then(|s| s.parse().ok()) {
+        scn.limits.check_every = n;
+    }
+    scn.limits.strict = false;
+    let t = Instant::now();
+    let rep = run(&scn);
+    let wall = t.elapsed();
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", rep.to_json());
+    } else {
+        print!("{}", rep.summary());
+        println!(
+            "   wall {:.2}s, {:.2} µs/event",
+            wall.as_secs_f64(),
+            wall.as_secs_f64() * 1e6 / rep.events.max(1) as f64
+        );
+    }
+}

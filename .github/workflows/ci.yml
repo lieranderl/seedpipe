@@ -1,0 +1,222 @@
+name: CI
+
+# The desktop release gate: every published desktop OS builds, lints and runs
+# the whole test suite natively. Android has its own workflow.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+  # release.yml runs the whole of CI on the tagged commit before publishing.
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit, tag or branch to check out (default the event's)
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# A literal prefix, because under workflow_call github.workflow names the
+# caller; the workflow name then keeps a release's call apart from CI's own
+# runs on the same ref. Only pull requests cancel a superseded run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}-${{ github.workflow }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Pinned so a new clippy release cannot turn a green tree red overnight.
+  RUST_VERSION: "1.100.1"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-14, windows-2022]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Install Rust
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy
+          rustup default "$RUST_VERSION"
+      # Keyed on the job, OS, rustc and Cargo.lock; prunes stale workspace
+      # output. Only main writes it, so branches cannot fill the repo's cache.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Clippy (warnings are errors)
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - name: Build without default features
+        run: cargo build --locked -p seedpipe --no-default-features
+      - name: Test
+        run: cargo test --locked --workspace --all-features
+
+  # The shipped Linux x86_64 binary (static musl, as the release builds it)
+  # against .github/size-baseline: more than 3% growth fails the change, and so
+  # does a missing line (the error prints the line to commit).
+  size:
+    name: size gate (linux x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Install Rust, zig and cargo-zigbuild
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target x86_64-unknown-linux-musl
+          rustup default "$RUST_VERSION"
+          bash .github/scripts/install-zigbuild.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build and check the size
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash .github/scripts/build-musl.sh x86_64-unknown-linux-musl
+          bash .github/scripts/size-gate.sh --require seedpipe/x86_64-unknown-linux-musl \
+            target/x86_64-unknown-linux-musl/release/seedpipe
+
+  # Targets with no native runner: build the release binary with zig, so a
+  # change that breaks one fails here rather than at release time.
+  cross:
+    name: cross build (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-unknown-freebsd, riscv64gc-unknown-linux-musl, i686-unknown-linux-musl]
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Install Rust, zig and cargo-zigbuild
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target "$TARGET"
+          rustup default "$RUST_VERSION"
+          bash .github/scripts/install-zigbuild.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: cross-${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build
+        shell: bash
+        run: bash .github/scripts/build-musl.sh "$TARGET"
+
+  # The Lampa plugin runs in Lampa's (ES5) web view: it must parse, and no
+  # torrent or server text may reach Lampa's markup unescaped.
+  lampa:
+    name: lampa plugin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Parse and test the plugin
+        run: |
+          node --check integrations/lampa/seedpipe.js
+          node integrations/lampa/test.js
+
+  # deny.toml: licenses, bans and sources must pass. A new advisory shows here
+  # without blocking the change; the nightly workflow fails on it.
+  deny:
+    name: cargo-deny (${{ matrix.checks }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        checks: [advisories, bans licenses sources]
+    continue-on-error: ${{ matrix.checks == 'advisories' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check ${{ matrix.checks }}
+
+  # THIRD-PARTY-LICENSES.txt, as the release generates it (about.toml): a new
+  # dependency whose license is not accepted fails here, not at release time.
+  # No artifact: release.yml calls this workflow and uploads its own.
+  about:
+    name: cargo-about
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Pinned like .github/scripts/third-party-licenses.sh and release.yml.
+      CARGO_ABOUT_VERSION: "0.9.3"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Install Rust and cargo-about
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          cargo install --locked --features cli cargo-about@"$CARGO_ABOUT_VERSION"
+      - name: Generate the third-party notices
+        run: bash .github/scripts/third-party-licenses.sh THIRD-PARTY-LICENSES.txt
+
+  # rust-version in Cargo.toml: the oldest toolchain the workspace builds with.
+  msrv:
+    name: msrv (1.95)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      # cargo check only, uncached: no codegen, and no cache entry to evict
+      # the test jobs' ones.
+      - name: Install Rust 1.95
+        run: rustup toolchain install 1.95 --profile minimal
+      - name: Check with Rust 1.95
+        run: cargo +1.95 check --locked --workspace --all-features
+
+  # The API docs build. Not with -D warnings yet: about 17 intra-doc links
+  # point at private items or are unresolved; fix those, then make it strict.
+  docs:
+    name: rustdoc
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+      - name: Build the docs
+        run: cargo doc --locked --workspace --no-deps --all-features

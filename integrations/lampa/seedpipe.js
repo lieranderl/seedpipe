@@ -1,0 +1,1188 @@
+/*!
+ * Seedpipe for Lampa: play torrents from Lampa's search results through a
+ * seedpipe server (the Android TV app, or `seedpipe serve`).
+ *
+ * Install: Lampa > Settings > Extensions > Add plugin, then the address
+ * seedpipe serves this file at, e.g. http://127.0.0.1:7373/seedpipe.js on the TV
+ * itself. Then enter the management token under Settings > Seedpipe.
+ *
+ * Written as ES5 with jQuery (which Lampa provides), for the old browser
+ * engines in TVs. Talks only to seedpipe's own /api/v1.
+ */
+(function () {
+    'use strict';
+
+    if (window.seedpipe_plugin_ready) return;
+    window.seedpipe_plugin_ready = true;
+
+    /** seedpipe's version: its build writes it here when it embeds this file
+     *  (crates/httpd/build.rs); a copy taken from the source says "dev". */
+    var VERSION = '@SEEDPIPE_VERSION@';
+    if (VERSION.charAt(0) === '@') VERSION = 'dev';
+    /** Containers Lampa's players are asked to open. */
+    var VIDEO = ['mkv', 'mp4', 'm4v', 'avi', 'mov', 'webm', 'ts', 'm2ts', 'mts', 'trp', 'tp', 'wmv', 'asf',
+        'mpg', 'mpeg', 'vob', '3gp', '3g2', 'divx', 'flv', 'rm', 'rmvb', 'dat'];
+    /** Playback links live this long (the server's maximum), so a long film never outlives its URL. */
+    var LINK_TTL = 43200;
+    /** How long a magnet may take to resolve before the plugin gives up. */
+    var RESOLVE_LIMIT_MS = 180000;
+    /** Resume positions are sent at most this often while a file plays. */
+    var RESUME_EVERY_MS = 15000;
+
+    /**
+     * Where this script was served from: the default server address. Lampa
+     * runs its offline copy of a plugin inline, with no script URL, so the
+     * address last seen is kept.
+     */
+    /** This script's URL without its query: how its entry in Lampa's plugin list is found. */
+    var SCRIPT_URL = '';
+    var SCRIPT_ORIGIN = (function () {
+        var origin = '';
+        try {
+            var src = document.currentScript && document.currentScript.src;
+            if (src) {
+                SCRIPT_URL = src.split('?')[0].split('#')[0];
+                var a = document.createElement('a');
+                a.href = src;
+                if (/^https?:$/.test(a.protocol)) origin = a.protocol + '//' + a.host;
+            }
+            if (origin) window.localStorage.setItem('seedpipe_script_origin', origin);
+            else origin = window.localStorage.getItem('seedpipe_script_origin') || '';
+        } catch (e) { /* storage blocked: no default */ }
+        return origin;
+    })();
+
+    var ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M15 14.5v6l5-3z" fill="currentColor"/></svg>';
+
+    // ------------------------------------------------------------------ text
+
+    var TEXT = {
+        seedpipe_name: { en: 'Seedpipe', ru: 'Seedpipe', uk: 'Seedpipe' },
+        seedpipe_instruction: {
+            en: 'Plays torrents from search results through a Seedpipe server and lists its torrents under Torrents. Set the server address and token under Settings > Seedpipe.',
+            ru: 'Воспроизводит торренты из результатов поиска через сервер Seedpipe и показывает его торренты в разделе «Торренты». Адрес сервера и токен задаются в Настройки > Seedpipe.',
+            uk: 'Відтворює торенти з результатів пошуку через сервер Seedpipe і показує його торенти в розділі «Торенти». Адресу сервера й токен задайте в Налаштування > Seedpipe.'
+        },
+        seedpipe_url: { en: 'Server address', ru: 'Адрес сервера', uk: 'Адреса сервера' },
+        seedpipe_url_descr: {
+            en: 'For example http://127.0.0.1:7373 for the app on this TV. Empty: where this plugin was loaded from.',
+            ru: 'Например http://127.0.0.1:7373 для приложения на этом ТВ. Пусто: откуда загружен плагин.',
+            uk: 'Наприклад http://127.0.0.1:7373 для застосунку на цьому ТВ. Порожньо: звідки завантажено плагін.'
+        },
+        seedpipe_token: { en: 'Management token', ru: 'Токен управления', uk: 'Токен керування' },
+        seedpipe_token_descr: {
+            en: 'Shown on the Seedpipe TV app\'s Phone screen with Web apps on (or the serve --token).',
+            ru: 'Показан на экране «Phone» приложения Seedpipe при включённых Web apps (или serve --token).',
+            uk: 'Показано на екрані «Phone» застосунку Seedpipe з увімкненими Web apps (або serve --token).'
+        },
+        seedpipe_intercept: { en: 'Open search results in Seedpipe', ru: 'Открывать результаты поиска в Seedpipe', uk: 'Відкривати результати пошуку в Seedpipe' },
+        seedpipe_intercept_descr: {
+            en: 'A torrent picked from a movie\'s search results is added to Seedpipe and played from it. Off: Lampa opens it as it would without this plugin; Seedpipe stays in the long-press menu.',
+            ru: 'Торрент, выбранный в результатах поиска фильма, добавляется в Seedpipe и воспроизводится из него. Выкл.: Lampa открывает его как без плагина; Seedpipe остаётся в меню долгого нажатия.',
+            uk: 'Торент, вибраний у результатах пошуку фільму, додається до Seedpipe і відтворюється з нього. Вимк.: Lampa відкриває його як без плагіна; Seedpipe лишається в меню довгого натискання.'
+        },
+        seedpipe_prebuffer: { en: 'Buffer before playing', ru: 'Буфер перед воспроизведением', uk: 'Буфер перед відтворенням' },
+        seedpipe_prebuffer_off: { en: 'Off', ru: 'Выкл.', uk: 'Вимк.' },
+        seedpipe_seconds: { en: 's', ru: 'с', uk: 'с' },
+        seedpipe_test: { en: 'Check connection', ru: 'Проверить соединение', uk: 'Перевірити з\'єднання' },
+        seedpipe_connected: { en: 'Connected to Seedpipe', ru: 'Подключено к Seedpipe', uk: 'Підключено до Seedpipe' },
+        seedpipe_empty: { en: 'Your Seedpipe torrents', ru: 'Ваши торренты Seedpipe', uk: 'Ваші торенти Seedpipe' },
+        seedpipe_empty_descr: {
+            en: 'Torrents played through Seedpipe show here, what you are watching first.',
+            ru: 'Здесь появятся торренты, просмотренные через Seedpipe, начатые первыми.',
+            uk: 'Тут з\'являться торенти, переглянуті через Seedpipe, розпочаті першими.'
+        },
+        seedpipe_mytorrents: { en: 'Show in My torrents', ru: 'Показывать в «Мои торренты»', uk: 'Показувати в «Мої торенти»' },
+        seedpipe_mytorrents_descr: {
+            en: 'Lampa\'s Torrents page lists Seedpipe\'s torrents. Off: Seedpipe gets its own menu entry.',
+            ru: 'Страница «Торренты» Lampa показывает торренты Seedpipe. Выкл.: у Seedpipe свой пункт меню.',
+            uk: 'Сторінка «Торенти» Lampa показує торенти Seedpipe. Вимк.: у Seedpipe свій пункт меню.'
+        },
+        seedpipe_delete_descr: {
+            en: 'Also forgets where you stopped',
+            ru: 'Также забывает, где вы остановились',
+            uk: 'Також забуває, де ви зупинилися'
+        },
+        seedpipe_play: { en: 'Play with Seedpipe', ru: 'Смотреть через Seedpipe', uk: 'Дивитися через Seedpipe' },
+        seedpipe_delete: { en: 'Remove from Seedpipe', ru: 'Удалить из Seedpipe', uk: 'Видалити з Seedpipe' },
+        seedpipe_deleted: { en: 'Removed', ru: 'Удалено', uk: 'Видалено' },
+        seedpipe_added: { en: 'Added to Seedpipe', ru: 'Добавлено в Seedpipe', uk: 'Додано до Seedpipe' },
+        seedpipe_resolving: { en: 'Getting the torrent\'s details from peers…', ru: 'Получение данных торрента от пиров…', uk: 'Отримання даних торента від пірів…' },
+        seedpipe_no_video: { en: 'This torrent has no video files', ru: 'В этом торренте нет видеофайлов', uk: 'У цьому торенті немає відеофайлів' },
+        seedpipe_no_link: { en: 'This result has no magnet or .torrent link', ru: 'У этого результата нет magnet или ссылки на .torrent', uk: 'У цього результату немає magnet чи посилання на .torrent' },
+        seedpipe_too_slow: {
+            en: 'The download is slower than the video needs: expect pauses',
+            ru: 'Загрузка медленнее, чем нужно видео: возможны паузы',
+            uk: 'Завантаження повільніше, ніж потрібно відео: можливі паузи'
+        },
+        seedpipe_mark_watched: { en: 'Mark as watched', ru: 'Отметить просмотренным', uk: 'Позначити переглянутим' },
+        seedpipe_mark_unwatched: { en: 'Clear progress', ru: 'Сбросить прогресс', uk: 'Скинути прогрес' },
+        seedpipe_err_unreachable: {
+            en: 'Seedpipe cannot be reached. Check the address, that Web apps is on in the TV app (or serve --cors-origin), and that Lampa is opened over http.',
+            ru: 'Seedpipe недоступен. Проверьте адрес, что в приложении на ТВ включены Web apps (или serve --cors-origin) и что Lampa открыта по http.',
+            uk: 'Seedpipe недоступний. Перевірте адресу, що в застосунку на ТВ увімкнено Web apps (або serve --cors-origin) і що Lampa відкрита через http.'
+        },
+        seedpipe_err_token: {
+            en: 'Seedpipe refused the token. Enter it under Settings > Seedpipe.',
+            ru: 'Seedpipe не принял токен. Введите его в Настройки > Seedpipe.',
+            uk: 'Seedpipe не прийняв токен. Введіть його в Налаштування > Seedpipe.'
+        },
+        seedpipe_err_local: {
+            en: 'Seedpipe answers only this device. Turn on Control from network in the TV app (or serve --lan-control).',
+            ru: 'Seedpipe отвечает только своему устройству. Включите Control from network в приложении на ТВ (или serve --lan-control).',
+            uk: 'Seedpipe відповідає лише своєму пристрою. Увімкніть Control from network у застосунку на ТВ (або serve --lan-control).'
+        },
+        seedpipe_err_metadata: {
+            en: 'No peer sent the torrent\'s details. Try another release.',
+            ru: 'Ни один пир не прислал данные торрента. Попробуйте другую раздачу.',
+            uk: 'Жоден пір не надіслав дані торента. Спробуйте іншу роздачу.'
+        },
+        seedpipe_err_fetch: {
+            en: 'Seedpipe could not download the .torrent file from this result.',
+            ru: 'Seedpipe не смог скачать .torrent-файл этого результата.',
+            uk: 'Seedpipe не зміг завантажити .torrent-файл цього результату.'
+        }
+    };
+
+    function t(key) {
+        return Lampa.Lang.translate(key);
+    }
+
+    var ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;', '$': '&#36;', '{': '&#123;' };
+
+    /**
+     * `text` as HTML, for Lampa's templates and notices, which take markup.
+     * Template.get substitutes with String.replace, so `$` (`$&` repeats the
+     * placeholder) and `{` (a later placeholder) are escaped too.
+     */
+    function escapeHtml(text) {
+        return String(text === undefined || text === null ? '' : text).replace(/[&<>"'${]/g, function (c) {
+            return ENTITIES[c];
+        });
+    }
+
+    /**
+     * `text` without tags, as Lampa clears torrent file names: for titles
+     * Lampa shows as text in one place and puts in markup in another (the
+     * player's title and playlist, subtitle names), where an entity would
+     * show as written.
+     */
+    function plainText(text) {
+        return String(text === undefined || text === null ? '' : text).replace(/<[^>]*>?/g, '');
+    }
+
+    // ------------------------------------------------------------- settings
+
+    function server() {
+        var url = String(Lampa.Storage.get('seedpipe_url', '') || '').trim() || SCRIPT_ORIGIN;
+        return url.replace(/\/+$/, '');
+    }
+
+    function token() {
+        return String(Lampa.Storage.get('seedpipe_token', '') || '').trim();
+    }
+
+    function intercepting() {
+        return Lampa.Storage.field('seedpipe_intercept') !== false;
+    }
+
+    function prebufferSeconds() {
+        var seconds = parseInt(Lampa.Storage.field('seedpipe_prebuffer'), 10);
+        return isNaN(seconds) || seconds < 0 ? 10 : seconds;
+    }
+
+    // ------------------------------------------------------------------ API
+
+    /**
+     * One API call. `ok(json, xhr)` gets the parsed body (null when empty);
+     * `fail(problem)` gets {status, code, detail, retryAfter}.
+     */
+    function api(method, path, body, ok, fail, timeout) {
+        var headers = {};
+        var secret = token();
+        if (secret) headers.Authorization = 'Bearer ' + secret;
+        var options = {
+            url: server() + path,
+            type: method,
+            headers: headers,
+            dataType: 'text',
+            timeout: timeout || 30000,
+            success: function (text, status, xhr) {
+                var json = null;
+                if (text) {
+                    try {
+                        json = JSON.parse(text);
+                    } catch (e) {
+                        json = null;
+                    }
+                }
+                if (ok) ok(json, xhr);
+            },
+            error: function (xhr) {
+                if (fail) fail(problemOf(xhr));
+            }
+        };
+        if (body !== undefined) {
+            options.contentType = 'application/json';
+            options.data = JSON.stringify(body);
+            options.processData = false;
+        }
+        return $.ajax(options);
+    }
+
+    function problemOf(xhr) {
+        var problem = { status: xhr.status || 0, code: '', detail: '', retryAfter: 0 };
+        try {
+            var json = JSON.parse(xhr.responseText);
+            problem.code = String(json.type || '').replace('urn:seedpipe:problem:', '');
+            problem.detail = json.detail || '';
+        } catch (e) { /* not a problem document */ }
+        problem.location = (xhr.getResponseHeader && xhr.getResponseHeader('Location')) || '';
+        var after = parseInt(xhr.getResponseHeader && xhr.getResponseHeader('Retry-After'), 10);
+        if (!isNaN(after)) problem.retryAfter = after;
+        return problem;
+    }
+
+    /** What to tell the user about a failed call. */
+    function explain(problem) {
+        if (!problem.status) return t('seedpipe_err_unreachable');
+        if (problem.status === 401 || problem.code === 'too-many-attempts') return t('seedpipe_err_token');
+        if (problem.code === 'local-control-only') return t('seedpipe_err_local');
+        if (problem.code === 'metadata-timeout' || problem.code === 'metadata-unavailable') return t('seedpipe_err_metadata');
+        if (problem.code === 'torrent-fetch-failed') return t('seedpipe_err_fetch') + (problem.detail ? ' (' + problem.detail + ')' : '');
+        return problem.detail || ('HTTP ' + problem.status);
+    }
+
+    function notify(problem) {
+        // Lampa shows a notice as HTML.
+        Lampa.Noty.show(escapeHtml(explain(problem)), { style: 'error', time: 6000 });
+    }
+
+    // ---------------------------------------------------------------- files
+
+    function extension(name) {
+        var dot = name.lastIndexOf('.');
+        return dot < 0 ? '' : name.slice(dot + 1).toLowerCase();
+    }
+
+    function baseName(file) {
+        return file.path[file.path.length - 1] || '';
+    }
+
+    /** Natural order: E2 before E10. */
+    function naturalKey(text) {
+        return text.toLowerCase().replace(/\d+/g, function (digits) {
+            return ('0000000000' + digits).slice(-10);
+        });
+    }
+
+    /** Season and episode from a file's path, as far as its names say. */
+    function episodeOf(file, serial) {
+        var name = baseName(file);
+        var folder = file.path.length > 1 ? file.path[file.path.length - 2] : '';
+        var m = name.match(/[Ss](\d{1,2})[ ._-]*[Ee](\d{1,4})/) || name.match(/(?:^|[^\d])(\d{1,2})[xX](\d{1,3})(?:[^\d]|$)/);
+        if (m) return { season: parseInt(m[1], 10), episode: parseInt(m[2], 10) };
+        if (!serial) return null;
+        var e = name.match(/(?:[Ee][Pp]?|[Ee]pisode|[Сс]ерия)[ ._-]*(\d{1,4})/) || name.match(/^(\d{1,3})[ ._-]/);
+        if (!e) return null;
+        var s = folder.match(/(?:[Ss]eason|[Сс]езон|[Ss])[ ._-]*(\d{1,2})/);
+        return { season: s ? parseInt(s[1], 10) : 1, episode: parseInt(e[1], 10) };
+    }
+
+    function prettyName(file) {
+        var name = baseName(file);
+        var dot = name.lastIndexOf('.');
+        if (dot > 0) name = name.slice(0, dot);
+        return name.replace(/[._]+/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+
+    // ------------------------------------------------------------- timeline
+
+    /** Files whose Lampa timeline hash maps to a seedpipe file, for resume sync. */
+    var tracked = {};
+
+    function cardTitle(movie) {
+        return movie.original_title || movie.original_name || movie.title || movie.name || '';
+    }
+
+    /**
+     * The Lampa timeline entry for a file: keyed like Lampa's online sources,
+     * and linked to the card so progress shows on it whichever source plays.
+     */
+    function viewFor(ctx, file, ep) {
+        var movie = ctx.movie;
+        var hash;
+        if (movie && movie.id && cardTitle(movie)) {
+            hash = ep
+                ? Lampa.Utils.hash([ep.season, ep.season > 10 ? ':' : '', ep.episode, cardTitle(movie)].join(''))
+                : (ctx.single ? Lampa.Utils.hash(cardTitle(movie)) : Lampa.Utils.hash(cardTitle(movie) + ':' + baseName(file)));
+        } else {
+            hash = Lampa.Utils.hash('seedpipe:' + ctx.hash + ':' + file.index);
+        }
+        // Linked to the card only when the file is the card's (an episode, or
+        // the one video): extras of a film must not share the film's progress.
+        var link = movie && movie.id && Lampa.Timeline.link && (ep || ctx.single)
+            ? Lampa.Timeline.link(movie, ep ? ep.season : undefined, ep ? ep.episode : undefined)
+            : null;
+        var view = Lampa.Timeline.view(hash, link);
+        tracked[view.hash] = { hash: ctx.hash, file: file.index };
+        return view;
+    }
+
+    /** Set while the plugin itself updates Lampa's timeline: not a position to send. */
+    var echoing = false;
+
+    function localUpdate(view) {
+        echoing = true;
+        try {
+            Lampa.Timeline.update(view);
+        } finally {
+            echoing = false;
+        }
+    }
+
+    /**
+     * Bring the server's resume mark or watched flag into Lampa when it is
+     * ahead. An in-progress mark wins over watched: a file stays watched while
+     * it is watched again, and that rewatch is where to resume.
+     */
+    function seedTimeline(view, file) {
+        if (file.resume_position_ms && file.resume_in_progress) {
+            var time = Math.round(file.resume_position_ms / 1000);
+            var duration = Math.round((file.duration_ms || file.resume_duration_ms || 0) / 1000);
+            if (time > (view.time || 0) + 5) {
+                view.time = time;
+                if (duration) view.duration = duration;
+                if (view.duration) view.percent = Math.min(100, Math.round(time / view.duration * 100));
+                localUpdate(view);
+            }
+            return;
+        }
+        if (file.watched && !(view.percent > 0)) {
+            view.percent = 100;
+            if (file.duration_ms) view.duration = Math.round(file.duration_ms / 1000);
+            view.time = view.duration || 0;
+            localUpdate(view);
+        }
+    }
+
+    var pending = {};
+    var lastSent = {};
+
+    function sendResume(timelineHash) {
+        var entry = pending[timelineHash];
+        var target = tracked[timelineHash];
+        if (!entry || !target) return;
+        delete pending[timelineHash];
+        lastSent[timelineHash] = Date.now();
+        var body = { position_ms: Math.max(0, Math.round(entry.time * 1000)) };
+        if (entry.duration > 0) body.duration_ms = Math.round(entry.duration * 1000);
+        // 409 without persistence: nothing to keep, nothing to tell.
+        api('PUT', '/api/v1/torrents/' + target.hash + '/files/' + target.file + '/resume', body);
+    }
+
+    function followTimeline() {
+        Lampa.Timeline.listener.follow('update', function (e) {
+            var hash = e.data && e.data.hash;
+            if (echoing || !tracked[hash] || !e.data.road) return;
+            pending[hash] = { time: e.data.road.time || 0, duration: e.data.road.duration || 0 };
+            if (Date.now() - (lastSent[hash] || 0) >= RESUME_EVERY_MS) sendResume(hash);
+        });
+        var flush = function () {
+            for (var hash in pending) if (pending.hasOwnProperty(hash)) sendResume(hash);
+        };
+        Lampa.Player.listener.follow('destroy', flush);
+        Lampa.Player.listener.follow('external', function () { setTimeout(flush, 1000); });
+    }
+
+    // ------------------------------------------------------------- playback
+
+    /** The torrent list's "mark as watched" callback for the start it precedes. */
+    var openedCallback = null;
+    var session = null;
+    /** The session an intercepted start just opened, for Lampa.Torrent.back that follows. */
+    var justStarted = null;
+
+    function closeSession() {
+        if (session) session.cancelled = true;
+        session = null;
+    }
+
+    /** Register `link` with seedpipe, waiting while a magnet resolves. */
+    /** An add request for `link`, with what the Lampa card says about it. */
+    function addBody(link, movie) {
+        movie = movie || {};
+        var body = { link: link };
+        var title = movie.title || movie.name;
+        if (title) body.title = String(title).slice(0, 500);
+        var original = movie.original_title || movie.original_name;
+        if (original) body.original_title = String(original).slice(0, 500);
+        if (movie.img && /^https?:\/\//.test(movie.img) && movie.img.length < 2000) body.poster_url = movie.img;
+        if (movie.id) body.category = isTv(movie) ? 'series' : 'movie';
+        var page = cardPage(movie);
+        if (page) body.description_url = page;
+        return body;
+    }
+
+    function register(ctx, link, done) {
+        var body = addBody(link, ctx.movie);
+        var started = Date.now();
+        var attempt = function () {
+            if (ctx.cancelled) return;
+            api('POST', '/api/v1/torrents', body, function (json) {
+                if (!ctx.cancelled) done(json.info_hash);
+            }, function (problem) {
+                if (ctx.cancelled) return;
+                // A magnet still resolving: its add job, to cancel if the user leaves.
+                if (problem.status === 503 && /^\/api\/v1\/adds\//.test(problem.location)) ctx.addJob = problem.location;
+                if (problem.status === 503 && Date.now() - started < RESOLVE_LIMIT_MS) {
+                    var waited = Math.round((Date.now() - started) / 1000);
+                    Lampa.Modal.update($('<div class="broadcast__text"></div>').text(t('seedpipe_resolving') + ' ' + waited + ' ' + t('seedpipe_seconds')));
+                    setTimeout(attempt, Math.max(1, problem.retryAfter || 3) * 1000);
+                    return;
+                }
+                cancelAdd(ctx);
+                fail(ctx, problem);
+            }, 60000);
+        };
+        attempt();
+    }
+
+    /** Stop the server fetching a magnet's metadata the user no longer waits for. */
+    function cancelAdd(ctx) {
+        if (ctx.addJob && !ctx.hash) api('DELETE', ctx.addJob, undefined);
+        ctx.addJob = null;
+    }
+
+    function fail(ctx, problem) {
+        if (ctx.cancelled) return;
+        Lampa.Modal.update(Lampa.Template.get('error', { title: escapeHtml(t('title_error')), text: escapeHtml(explain(problem)) }));
+    }
+
+    function loadingModal(ctx) {
+        // A file list left behind the player (it returns there) gives way.
+        if ($('.modal').length) Lampa.Modal.close();
+        Lampa.Modal.open({
+            title: '',
+            html: Lampa.Template.get('modal_loading'),
+            size: 'large',
+            mask: true,
+            onBack: function () {
+                ctx.cancelled = true;
+                cancelAdd(ctx);
+                Lampa.Modal.close();
+                if (typeof ctx.back === 'function') ctx.back();
+                else Lampa.Controller.toggle(ctx.back || 'content');
+            }
+        });
+    }
+
+    /**
+     * Play `link` (a magnet, info hash or .torrent URL) for the Lampa card
+     * `movie`: register it, list its videos, then play the chosen one.
+     */
+    function play(link, movie, back, opened) {
+        if (!link) {
+            Lampa.Noty.show(t('seedpipe_no_link'));
+            return null;
+        }
+        closeSession();
+        var ctx = { movie: movie || {}, back: back, opened: opened || null, cancelled: false };
+        session = ctx;
+        loadingModal(ctx);
+        register(ctx, link, function (hash) {
+            ctx.hash = hash;
+            showFiles(ctx);
+        });
+        return ctx;
+    }
+
+    /** Open a torrent seedpipe already has, by info hash. */
+    function openRegistered(hash, movie, fileIndex, back) {
+        closeSession();
+        var ctx = { movie: movie || {}, hash: hash, back: back, cancelled: false, focusFile: fileIndex };
+        session = ctx;
+        loadingModal(ctx);
+        showFiles(ctx);
+    }
+
+    function showFiles(ctx) {
+        api('GET', '/api/v1/torrents/' + ctx.hash + '/files', undefined, function (files) {
+            if (ctx.cancelled) return;
+            var serial = !!(ctx.movie.original_name || ctx.movie.number_of_seasons);
+            var videos = (files || []).filter(function (f) {
+                return VIDEO.indexOf(extension(baseName(f))) >= 0;
+            });
+            videos.sort(function (a, b) {
+                var ka = naturalKey(a.path.join('/'));
+                var kb = naturalKey(b.path.join('/'));
+                return ka < kb ? -1 : ka > kb ? 1 : 0;
+            });
+            if (!videos.length) {
+                Lampa.Modal.update(Lampa.Template.get('error', { title: escapeHtml(t('title_error')), text: escapeHtml(t('seedpipe_no_video')) }));
+                return;
+            }
+            ctx.single = videos.length === 1;
+            ctx.files = files;
+            var items = videos.map(function (file) {
+                var ep = episodeOf(file, serial || videos.length > 1);
+                var view = viewFor(ctx, file, ep);
+                seedTimeline(view, file);
+                return { file: file, ep: ep, view: view, title: ep ? ep.episode + ' / ' + prettyName(file) : prettyName(file) };
+            });
+            ctx.items = items;
+            // Nothing plays until the user picks a file, even a torrent's only one.
+            renderList(ctx);
+        }, function (problem) { fail(ctx, problem); });
+    }
+
+    function renderList(ctx) {
+        var html = $('<div class="torrent-files"></div>');
+        var focus = null;
+        ctx.items.forEach(function (item) {
+            var row = Lampa.Template.get('torrent_file', {
+                title: escapeHtml(item.title),
+                exe: escapeHtml(extension(baseName(item.file))),
+                size: escapeHtml(Lampa.Utils.bytesToSize(item.file.bytes))
+            });
+            row.append(Lampa.Timeline.render(item.view));
+            row.on('hover:enter', function () {
+                playItem(ctx, item);
+            }).on('hover:long', function () {
+                fileMenu(ctx, item);
+            });
+            html.append(row);
+            // The file to go on with (a continue-watching poster's), else the
+            // first one with progress, is focused but not played.
+            if (ctx.focusFile !== undefined ? item.file.index === ctx.focusFile : !focus && item.view.percent > 0 && item.view.percent < 100) {
+                focus = row;
+            }
+        });
+        Lampa.Modal.title(plainText(ctx.movie.title || ctx.movie.name || t('title_files')));
+        Lampa.Modal.update(html);
+        if (focus) Lampa.Controller.collectionFocus(focus, Lampa.Modal.scroll().render());
+    }
+
+    function fileMenu(ctx, item) {
+        var enabled = Lampa.Controller.enabled().name;
+        var menu = [
+            { title: t('seedpipe_mark_watched'), watched: true },
+            { title: t('seedpipe_mark_unwatched'), reset: true }
+        ];
+        if (Lampa.Platform.is('android')) menu.push({ title: t('player_lauch') + ' - Android', player: 'android' });
+        if (Lampa.Platform.is('webos')) menu.push({ title: t('player_lauch') + ' - WebOS', player: 'webos' });
+        menu.push({ title: t('player_lauch') + ' - Lampa', player: 'lampa' });
+        Lampa.Select.show({
+            title: t('title_action'),
+            items: menu,
+            onBack: function () { Lampa.Controller.toggle(enabled); },
+            onSelect: function (choice) {
+                var path = '/api/v1/torrents/' + ctx.hash + '/files/' + item.file.index;
+                var view = item.view;
+                if (choice.watched) {
+                    view.percent = 100;
+                    view.time = view.duration || 0;
+                    localUpdate(view);
+                    api('PUT', path + '/watched', undefined);
+                }
+                if (choice.reset) {
+                    view.percent = 0;
+                    view.time = 0;
+                    localUpdate(view);
+                    api('DELETE', path + '/watched', undefined);
+                    api('DELETE', path + '/resume', undefined);
+                }
+                Lampa.Controller.toggle(enabled);
+                if (choice.player) {
+                    Lampa.Player.runas(choice.player);
+                    playItem(ctx, item);
+                }
+            }
+        });
+    }
+
+    /** Ask seedpipe for a signed URL, wait for the buffer, then hand it to Lampa's player. */
+    /** Stop the server warming a file the user no longer waits for. */
+    function cancelWarm(ctx, item) {
+        api('DELETE', '/api/v1/torrents/' + ctx.hash + '/files/' + item.file.index + '/prebuffer', undefined);
+    }
+
+    function playItem(ctx, item) {
+        // One start at a time: a second OK while this one runs does nothing.
+        if (ctx.starting) return;
+        var attempt = {};
+        ctx.starting = attempt;
+        var release = function () {
+            if (ctx.starting === attempt) ctx.starting = null;
+        };
+        Lampa.Loading.start(function () {
+            attempt.aborted = true;
+            release();
+            Lampa.Loading.stop();
+        });
+        var body = { link: ctx.hash, file: item.file.index, prebuffer_seconds: prebufferSeconds(), ttl_seconds: LINK_TTL };
+        api('POST', '/api/v1/play', body, function (play) {
+            if (attempt.aborted) {
+                if (play && play.prebuffer) cancelWarm(ctx, item);
+                return;
+            }
+            Lampa.Loading.stop();
+            if (ctx.cancelled) return release();
+            var start = function () {
+                release();
+                launch(ctx, item, play);
+            };
+            if (play.prebuffer && !play.prebuffer.ready) buffer(ctx, item, play, start, release);
+            else start();
+        }, function (problem) {
+            if (attempt.aborted) return;
+            Lampa.Loading.stop();
+            release();
+            notify(problem);
+        }, 60000);
+    }
+
+    function buffer(ctx, item, play, done, release) {
+        var stopped = false;
+        var timer = null;
+        var warned = false;
+        var lastReady = -1;
+        var lastChange = Date.now();
+        var path = '/api/v1/torrents/' + ctx.hash + '/files/' + item.file.index + '/prebuffer/' + play.prebuffer.session_id;
+        var stop = function () {
+            stopped = true;
+            clearTimeout(timer);
+            Lampa.Loading.stop();
+            release();
+        };
+        var finish = function () {
+            if (stopped) return;
+            stop();
+            done();
+        };
+        // Back on the buffer screen: the user gave up on this file.
+        Lampa.Loading.start(function () {
+            if (!stopped) cancelWarm(ctx, item);
+            stop();
+        }, '', { media: { title: plainText(item.title), card: ctx.movie, img: ctx.movie.img } });
+        var peers = { active: 0, seeders: 0 };
+        var show = function (state) {
+            if (state.ready_bytes > lastReady) {
+                lastReady = state.ready_bytes;
+                lastChange = Date.now();
+            }
+            if (state.health === 'too_slow' && !warned) {
+                warned = true;
+                Lampa.Noty.show(t('seedpipe_too_slow'));
+            }
+            Lampa.Loading.setProgress(state.percent, {
+                speed: Lampa.Utils.bytesToSize((state.download_bytes_per_sec || 0) * 8, true),
+                active_peers: peers.active,
+                total_peers: peers.active,
+                seeders: peers.seeders,
+                preloaded: state.ready_bytes || 0,
+                preload_size: state.target_bytes || 0,
+                eta: state.eta_ms === null || state.eta_ms === undefined ? null : state.eta_ms / 1000
+            });
+        };
+        var tick = function () {
+            if (stopped || ctx.cancelled) return stop();
+            api('GET', '/api/v1/torrents/' + ctx.hash, undefined, function (torrent) {
+                if (torrent) peers = { active: torrent.peers || 0, seeders: torrent.connected_seeders || 0 };
+            });
+            api('GET', path, undefined, function (state) {
+                if (stopped) return;
+                show(state);
+                // Ready, or stuck for 30 s: start anyway, the player waits on its own.
+                if (state.ready || Date.now() - lastChange > 30000) return finish();
+                timer = setTimeout(tick, 1000);
+            }, function (problem) {
+                if (stopped) return;
+                // The session ended (the player took over, or it lapsed), or the
+                // server stays unreachable: just play. A passing error retries.
+                if (problem.status === 404 || Date.now() - lastChange > 30000) return finish();
+                timer = setTimeout(tick, 1000);
+            }, 5000);
+        };
+        show(play.prebuffer);
+        timer = setTimeout(tick, 1000);
+    }
+
+    /** The playback credential from a signed URL: valid for every file of the torrent when from the playlist. */
+    function credential(url) {
+        var at = url.indexOf('?');
+        return at < 0 ? '' : url.slice(at + 1);
+    }
+
+    function originOf(url) {
+        var m = /^(https?:\/\/[^\/]+)/.exec(url);
+        return m ? m[1] : server();
+    }
+
+    function subtitlesFor(file, origin, query) {
+        var subs = (file.subtitles || []).map(function (s, index) {
+            return { label: plainText(s.label || s.lang || ('#' + (index + 1))), url: origin + s.url + (s.url.indexOf('?') < 0 ? '?' : '&') + query, index: index };
+        });
+        return subs.length ? subs : false;
+    }
+
+    function launch(ctx, item, play) {
+        if (ctx.cancelled) return;
+        var origin = originOf(play.url);
+        // Root-relative when the server cannot tell its own origin (a proxy that names no host).
+        var mainUrl = /^\//.test(play.url) ? server() + play.url : play.url;
+        var query = credential(play.playlist);
+        var entry = function (it, url) {
+            var data = {
+                url: url,
+                title: plainText(it.title),
+                card: ctx.movie,
+                timeline: it.view,
+                torrent_hash: ctx.hash,
+                subtitles: subtitlesFor(it.file, origin, query)
+            };
+            if (it.ep) {
+                data.season = it.ep.season;
+                data.episode = it.ep.episode;
+            }
+            return data;
+        };
+        var playlist = ctx.items.map(function (it) {
+            if (it === item) return entry(it, mainUrl);
+            var stream = it.file.stream;
+            return entry(it, origin + stream + (stream.indexOf('?') < 0 ? '?' : '&') + query);
+        });
+        var data = entry(item, mainUrl);
+        // External players (Android, desktop) take the episodes from here;
+        // Lampa's own player from Player.playlist below.
+        data.playlist = playlist;
+        // A card rebuilt from what seedpipe kept is too thin for Lampa's history.
+        if (ctx.movie.id && !ctx.movie.seedpipe_partial) Lampa.Favorite.add('history', ctx.movie, 100);
+        Lampa.Player.play(data);
+        Lampa.Player.callback(function () {
+            Lampa.Controller.toggle('modal');
+        });
+        Lampa.Player.playlist(playlist);
+        if (ctx.opened) {
+            var callback = ctx.opened;
+            ctx.opened = null;
+            callback();
+        }
+    }
+
+    // ------------------------------------------------------------- library
+
+    var TMDB_PAGE = /^https:\/\/www\.themoviedb\.org\/(movie|tv)\/(\d+)$/;
+
+    function isTv(movie) {
+        return !!(movie.original_name || movie.number_of_seasons || movie.first_air_date);
+    }
+
+    /**
+     * The card's page in this Lampa (`?card=ID&media=movie|tv&source=…`, the
+     * address Lampa itself shows for a card), kept with the torrent as its
+     * description link. Where Lampa runs from no web address (a file: page
+     * in an app), the TMDB page instead, for TMDB and CUB cards.
+     */
+    function cardPage(movie) {
+        if (!movie || !movie.id || !/^[\w-]+$/.test(String(movie.id))) return '';
+        var media = isTv(movie) ? 'tv' : 'movie';
+        var source = String(movie.source || Lampa.Storage.field('source') || 'tmdb');
+        var origin = window.location.protocol + '//' + window.location.host;
+        if (/^https?:$/.test(window.location.protocol) && window.location.host) {
+            return origin + window.location.pathname + '?card=' + encodeURIComponent(movie.id) +
+                '&media=' + media + '&source=' + encodeURIComponent(source);
+        }
+        if ((source === 'tmdb' || source === 'cub') && /^\d+$/.test(String(movie.id))) {
+            return 'https://www.themoviedb.org/' + media + '/' + movie.id;
+        }
+        return '';
+    }
+
+    /** Card id, media and source from a description link `cardPage` wrote. */
+    function cardLink(url) {
+        url = String(url || '');
+        var tmdb = TMDB_PAGE.exec(url);
+        if (tmdb) return { id: tmdb[2], media: tmdb[1], source: 'tmdb' };
+        var query = url.split('#')[0].split('?')[1];
+        if (!/^https?:\/\//.test(url) || !query) return null;
+        var found = {};
+        query.split('&').forEach(function (pair) {
+            var at = pair.indexOf('=');
+            if (at > 0) {
+                try {
+                    found[pair.slice(0, at)] = decodeURIComponent(pair.slice(at + 1).replace(/\+/g, ' '));
+                } catch (e) { /* not ours */ }
+            }
+        });
+        if (!found.card || !/^[\w-]+$/.test(found.card) || (found.media !== 'movie' && found.media !== 'tv')) return null;
+        return { id: found.card, media: found.media, source: found.source || 'tmdb' };
+    }
+
+    /** The Lampa card a torrent was added for, rebuilt from what seedpipe kept. */
+    function cardOf(torrent) {
+        var title = torrent.title || torrent.display_title || torrent.name;
+        var movie = { title: title, img: torrent.poster_url, poster: torrent.poster_url };
+        var link = cardLink(torrent.description_url);
+        if (link) {
+            movie.seedpipe_partial = true;
+            movie.id = /^\d+$/.test(link.id) ? parseInt(link.id, 10) : link.id;
+            movie.source = link.source;
+            if (link.media === 'tv') {
+                movie.name = title;
+                movie.original_name = torrent.original_title || title;
+            } else {
+                movie.original_title = torrent.original_title || title;
+            }
+        }
+        return movie;
+    }
+
+    /**
+     * Seedpipe's torrents as a page of posters, like Lampa's own torrent
+     * list: what is being watched first (it opens on that file), then the
+     * rest, newest first.
+     */
+    function TorrentsPage(object) {
+        object.params = object.params || {};
+        object.params.empty = { title: t('seedpipe_empty'), descr: t('seedpipe_empty_descr') };
+        var page = Lampa.Maker.make('Category', object);
+        var cardModules = Lampa.Maker.module('Card').only('Card', 'Release', 'Callback');
+        page.use({
+            onCreate: function () {
+                var self = this;
+                var failed = function (problem) {
+                    notify(problem);
+                    self.empty();
+                };
+                api('GET', '/api/v1/resume', undefined, function (resume) {
+                    api('GET', '/api/v1/torrents?sort=added&order=desc&limit=500', undefined, function (torrents) {
+                        var byHash = {};
+                        (torrents || []).forEach(function (torrent) { byHash[torrent.info_hash] = torrent; });
+                        var seen = {};
+                        var cards = [];
+                        var add = function (torrent, file) {
+                            if (!torrent || seen[torrent.info_hash]) return;
+                            seen[torrent.info_hash] = true;
+                            var movie = cardOf(torrent);
+                            cards.push({
+                                title: movie.title,
+                                original_title: movie.original_title,
+                                original_name: movie.original_name,
+                                poster: torrent.poster_url,
+                                img: torrent.poster_url,
+                                release_date: '',
+                                hash: torrent.info_hash,
+                                file: file,
+                                movie: movie,
+                                params: { module: cardModules }
+                            });
+                        };
+                        (resume || []).forEach(function (entry) {
+                            add(byHash[entry.info_hash] || entry, entry.file_index);
+                        });
+                        (torrents || []).forEach(function (torrent) { add(torrent); });
+                        if (cards.length) self.build({ results: cards });
+                        else self.empty();
+                    }, failed);
+                }, failed);
+            },
+            onInstance: function (item, data) {
+                item.use({
+                    onEnter: function () {
+                        if (!this.disabled) openRegistered(data.hash, data.movie, data.file, 'content');
+                    },
+                    onFocus: function () {
+                        Lampa.Background.change(Lampa.Utils.cardImgBackground(data));
+                    },
+                    onLong: function () {
+                        if (this.disabled) return;
+                        var card = this;
+                        var enabled = Lampa.Controller.enabled().name;
+                        var menu = [];
+                        if (data.movie.id) {
+                            menu.push({
+                                title: t('title_card'),
+                                onSelect: function () {
+                                    Lampa.Router.call('full', data.movie);
+                                }
+                            });
+                        }
+                        menu.push({
+                            title: t('seedpipe_delete'),
+                            subtitle: t('seedpipe_delete_descr'),
+                            onSelect: function () {
+                                // Removing drops its resume and watched marks too: ask first.
+                                Lampa.Select.show({
+                                    title: plainText(data.title),
+                                    items: [{ title: t('seedpipe_delete'), remove: true }, { title: t('cancel') }],
+                                    onBack: function () { Lampa.Controller.toggle(enabled); },
+                                    onSelect: function (choice) {
+                                        Lampa.Controller.toggle(enabled);
+                                        if (!choice.remove) return;
+                                        api('DELETE', '/api/v1/torrents/' + data.hash, undefined, function () {
+                                            card.disable();
+                                            Lampa.Noty.show(t('seedpipe_deleted'));
+                                        }, notify);
+                                    }
+                                });
+                            }
+                        });
+                        Lampa.Select.show({
+                            title: t('title_action'),
+                            items: menu,
+                            onBack: function () { Lampa.Controller.toggle(enabled); }
+                        });
+                    }
+                });
+            }
+        });
+        return page;
+    }
+
+    /** Lampa's own torrent list page, kept to restore it when Seedpipe stops replacing it. */
+    var lampaTorrentsPage = null;
+    var menuButton = null;
+
+    /**
+     * Lampa's menu editor keeps the order of menu entries by their text and
+     * puts entries it has not seen last: the first time, file Seedpipe's
+     * just before Lampa's torrents entry. Once there, a move in the editor wins.
+     */
+    function placeInMenuOrder(before) {
+        try {
+            var order = Lampa.Storage.get('menu_sort', '[]');
+            var name = t('seedpipe_name');
+            if (!Array.isArray(order) || !order.length || order.indexOf(name) >= 0) return;
+            var at = order.indexOf(before);
+            if (at < 0) return;
+            order.splice(at, 0, name);
+            Lampa.Storage.set('menu_sort', order);
+        } catch (e) { /* the editor's own order then applies */ }
+    }
+
+    /** Lampa 3 builds pages with Lampa.Maker; older Lampa gets a plain list instead. */
+    function hasPages() {
+        return !!(Lampa.Maker && typeof Lampa.Maker.make === 'function' && typeof Lampa.Maker.module === 'function');
+    }
+
+    /** Seedpipe's torrents as a simple list, for Lampa without Lampa.Maker. */
+    function torrentList() {
+        var enabled = Lampa.Controller.enabled().name;
+        api('GET', '/api/v1/torrents?sort=added&order=desc&limit=200', undefined, function (torrents) {
+            var items = (torrents || []).map(function (torrent) {
+                // Lampa renders Select items through a template: markup.
+                return { title: escapeHtml(torrent.title || torrent.name), subtitle: escapeHtml(Lampa.Utils.bytesToSize(torrent.size_bytes)), torrent: torrent };
+            });
+            if (!items.length) items.push({ title: t('seedpipe_empty'), empty: true });
+            Lampa.Select.show({
+                title: t('seedpipe_name'),
+                items: items,
+                onBack: function () { Lampa.Controller.toggle(enabled); },
+                onSelect: function (item) {
+                    if (item.empty) return Lampa.Controller.toggle(enabled);
+                    openRegistered(item.torrent.info_hash, cardOf(item.torrent), undefined, enabled);
+                }
+            });
+        }, notify);
+    }
+
+    function replacingMyTorrents() {
+        return Lampa.Storage.field('seedpipe_mytorrents') !== false;
+    }
+
+    /**
+     * Seedpipe's page in place of Lampa's "My torrents", or as its own menu
+     * entry just before it (when not replacing, or when Lampa shows none).
+     */
+    function placePages() {
+        if (lampaTorrentsPage === null) lampaTorrentsPage = Lampa.Component.get('mytorrents') || false;
+        var pages = hasPages();
+        var replace = pages && replacingMyTorrents();
+        if (replace) Lampa.Component.add('mytorrents', TorrentsPage);
+        else if (lampaTorrentsPage) Lampa.Component.add('mytorrents', lampaTorrentsPage);
+        if (!menuButton) {
+            menuButton = Lampa.Menu.addButton(ICON, t('seedpipe_name'), function () {
+                if (pages) Lampa.Router.call('seedpipe', { title: t('seedpipe_name') });
+                else torrentList();
+            }).attr('data-action', 'seedpipe');
+        }
+        // The menu may not be in the page yet when plugins start: search its own element.
+        var menu = typeof Lampa.Menu.render === 'function' ? Lampa.Menu.render() : $('.menu');
+        var lampaItem = menu.find('.menu__item[data-action="mytorrents"]');
+        if (lampaItem.length) {
+            lampaItem.first().before(menuButton);
+            placeInMenuOrder(lampaItem.first().find('.menu__text').text().trim());
+        }
+        menuButton.toggleClass('hide', replace && lampaItem.length > 0);
+    }
+
+    // --------------------------------------------------------------- set up
+
+    function settings() {
+        Lampa.SettingsApi.addComponent({ component: 'seedpipe', name: 'Seedpipe', icon: ICON });
+        Lampa.SettingsApi.addParam({
+            component: 'seedpipe',
+            param: { name: 'seedpipe_url', type: 'input', values: '', default: '', placeholder: SCRIPT_ORIGIN || 'http://127.0.0.1:7373' },
+            field: { name: t('seedpipe_url'), description: t('seedpipe_url_descr') }
+        });
+        Lampa.SettingsApi.addParam({
+            component: 'seedpipe',
+            param: { name: 'seedpipe_token', type: 'input', values: '', default: '', placeholder: 'XXXX-XXXX' },
+            field: { name: t('seedpipe_token'), description: t('seedpipe_token_descr') }
+        });
+        Lampa.SettingsApi.addParam({
+            component: 'seedpipe',
+            param: { name: 'seedpipe_intercept', type: 'trigger', default: true },
+            field: { name: t('seedpipe_intercept'), description: t('seedpipe_intercept_descr') }
+        });
+        Lampa.SettingsApi.addParam({
+            component: 'seedpipe',
+            param: { name: 'seedpipe_mytorrents', type: 'trigger', default: true },
+            field: { name: t('seedpipe_mytorrents'), description: t('seedpipe_mytorrents_descr') },
+            onChange: function () { placePages(); }
+        });
+        var seconds = { '0': t('seedpipe_prebuffer_off') };
+        [5, 10, 20, 30, 60].forEach(function (n) { seconds[n] = n + ' ' + t('seedpipe_seconds'); });
+        Lampa.SettingsApi.addParam({
+            component: 'seedpipe',
+            param: { name: 'seedpipe_prebuffer', type: 'select', values: seconds, default: '10' },
+            field: { name: t('seedpipe_prebuffer') }
+        });
+        Lampa.SettingsApi.addParam({
+            component: 'seedpipe',
+            param: { name: 'seedpipe_test', type: 'button' },
+            field: { name: t('seedpipe_test'), description: 'seedpipe ' + VERSION },
+            onChange: function () {
+                api('GET', '/api/v1/torrents?limit=1', undefined, function () {
+                    Lampa.Noty.show(escapeHtml(t('seedpipe_connected') + ' (' + server() + ')'));
+                }, notify, 10000);
+            }
+        });
+    }
+
+    function hooks() {
+        var original = { start: Lampa.Torrent.start, opened: Lampa.Torrent.opened, back: Lampa.Torrent.back };
+        // The torrent list hands over a callback (mark the result as watched)
+        // just before it starts a torrent; keep it for when Seedpipe plays.
+        Lampa.Torrent.opened = function (callback) {
+            openedCallback = callback;
+            return original.opened.apply(this, arguments);
+        };
+        Lampa.Torrent.start = function (element, movie) {
+            // The callback belongs to this start only, played here or by Lampa.
+            var opened = openedCallback;
+            openedCallback = null;
+            if (!intercepting()) return original.start.apply(this, arguments);
+            // Lampa's own flow will not run, so its copy of the callback must not fire later.
+            original.opened.call(this, false);
+            var ctx = play(element && (element.MagnetUri || element.Link || element.InfoHash),
+                movie || (Lampa.Activity.active() || {}).movie, undefined, opened);
+            // Some callers (global search) set where Back returns right after starting.
+            justStarted = ctx;
+            setTimeout(function () { justStarted = null; }, 0);
+        };
+        Lampa.Torrent.back = function (callback) {
+            if (justStarted && original.back) {
+                justStarted.back = callback;
+                return original.back.call(this, false);
+            }
+            if (original.back) return original.back.apply(this, arguments);
+        };
+        Lampa.Listener.follow('torrent', function (e) {
+            if (e.type !== 'onlong' || !e.menu) return;
+            // With Seedpipe's page as "My torrents", adding to it adds to Seedpipe.
+            if (replacingMyTorrents() && hasPages()) {
+                e.menu.forEach(function (item) {
+                    if (!item || !item.tomy) return;
+                    delete item.tomy;
+                    item.onSelect = function () {
+                        var element = e.element || {};
+                        var link = element.MagnetUri || element.Link || element.InfoHash;
+                        if (!link) return Lampa.Noty.show(t('seedpipe_no_link'));
+                        var body = addBody(link, (Lampa.Activity.active() || {}).movie);
+                        api('POST', '/api/v1/torrents', body, function () {
+                            Lampa.Noty.show(t('seedpipe_added'));
+                        }, function (problem) {
+                            // Still resolving: the server keeps going and registers it.
+                            if (problem.status === 503) Lampa.Noty.show(t('seedpipe_added'));
+                            else notify(problem);
+                        }, 60000);
+                    };
+                });
+            }
+            e.menu.push({
+                title: t('seedpipe_play'),
+                onSelect: function () {
+                    var element = e.element || {};
+                    play(element.MagnetUri || element.Link || element.InfoHash, (Lampa.Activity.active() || {}).movie);
+                }
+            });
+        });
+        if (hasPages()) Lampa.Component.add('seedpipe', TorrentsPage);
+        placePages();
+    }
+
+    /**
+     * Lampa names an extension only when it comes from its store or the user
+     * renames it: give this plugin's own entry a name, author and description,
+     * leaving anything the user set alone.
+     */
+    function nameSelf() {
+        try {
+            if (!SCRIPT_URL || !Lampa.Plugins || typeof Lampa.Plugins.get !== 'function') return;
+            var bare = function (url) {
+                return String(url || '').split('?')[0].split('#')[0].replace(/^https?:\/\//, '');
+            };
+            var changed = false;
+            Lampa.Plugins.get().forEach(function (plugin) {
+                if (!plugin || bare(plugin.url) !== bare(SCRIPT_URL)) return;
+                if (!plugin.name) { plugin.name = t('seedpipe_name'); changed = true; }
+                if (!plugin.author) { plugin.author = '@seedpipe'; changed = true; }
+                if (!plugin.instruction) { plugin.instruction = t('seedpipe_instruction'); changed = true; }
+                // The card shows the URL rewritten to https on an https page; show the real one.
+                if ((!plugin.descr || /^https?:\/\/.*\/(seedpipe|lampa)\.js$/.test(plugin.descr)) && plugin.descr !== SCRIPT_URL) {
+                    plugin.descr = SCRIPT_URL;
+                    changed = true;
+                }
+            });
+            if (changed && typeof Lampa.Plugins.save === 'function') Lampa.Plugins.save();
+        } catch (e) { /* the list stays as Lampa keeps it */ }
+    }
+
+    /**
+     * On an https page Lampa rewrites every http address to https before
+     * using it, loopback ones included, so its Extensions screen checks
+     * https://127.0.0.1:PORT/seedpipe.js and reports a plain-HTTP seedpipe on
+     * this device as failing. Browsers treat loopback as secure (an https
+     * page may call it over http), so loopback addresses keep http.
+     */
+    function keepLoopbackHttp() {
+        var utils = Lampa.Utils;
+        if (!utils || typeof utils.rewriteIfHTTPS !== 'function' || utils.rewriteIfHTTPS.seedpipe) return;
+        var original = utils.rewriteIfHTTPS;
+        var loopback = /^http:\/\/(127(\.\d{1,3}){3}|localhost|\[::1\])(:\d+)?(\/|$)/i;
+        var rewrite = function (url) {
+            if (typeof url === 'string' && loopback.test(url)) return url;
+            return original.apply(this, arguments);
+        };
+        rewrite.seedpipe = true;
+        utils.rewriteIfHTTPS = rewrite;
+    }
+
+    function init() {
+        Lampa.Lang.add(TEXT);
+        keepLoopbackHttp();
+        nameSelf();
+        settings();
+        hooks();
+        followTimeline();
+    }
+
+    if (window.appready) init();
+    else {
+        Lampa.Listener.follow('app', function (e) {
+            if (e.type === 'ready') init();
+        });
+    }
+})();

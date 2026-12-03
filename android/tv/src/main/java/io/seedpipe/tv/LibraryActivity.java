@@ -1,0 +1,3632 @@
+package io.seedpipe.tv;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.ClipDrawable;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.OpenableColumns;
+import android.speech.RecognizerIntent;
+import android.text.InputType;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.TextUtils;
+import android.text.format.Formatter;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.webkit.MimeTypeMap;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import java.io.IOException;
+import java.net.ConnectException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/**
+ * The whole TV app in one activity, with views built in code: a Home screen of poster rows,
+ * a Detail screen per torrent, and full-screen overlays for buffering and for the QR panels.
+ */
+public final class LibraryActivity extends Activity {
+    static final String TAG = "Seedpipe";
+    private static final int BACKGROUND = 0xff0f1114;
+    static final int SURFACE = 0x12ffffff;
+    static final int SURFACE_FOCUSED = 0x2effffff;
+    static final int TEXT = 0xfff2f1ee;
+    static final int MUTED = 0xff9aa0a9;
+    static final int SOFT = 0xffc9cdd3;
+    private static final int TAB_TEXT = 0xffb9bec6;
+    private static final int BRAND = 0xffc4391f;
+    private static final int ACCENT = 0xffe4573a;
+    static final int ACCENT_SOFT = 0xffff8a70;
+    private static final int OK = 0xff3ecf8e;
+    private static final int OK_SOFT = 0xff8ee6b6;
+    private static final int WARNING = 0xfff0a43a;
+    static final int WARNING_SOFT = 0xffffbf5e;
+    static final int PRIMARY = 0, SECONDARY = 1, TAB = 2;
+    private static final int OPEN_TORRENT = 1;
+    /** The external player, started for a result so it can report where it stopped. */
+    private static final int PLAYER = 2;
+    /** The speech recognizer, for a spoken search. */
+    private static final int SPEECH = 3;
+    /**
+     * Where a Continue watching card's other choices are, the same words on screen and for a screen
+     * reader, with Menu for those who cannot hold a key.
+     */
+    private static final String MORE_HINT = I18n.t("Hold OK or press Menu for more");
+    /** Times an unchanged Watch Next row is written again after a failed sync (one per refresh). */
+    private static final int WATCH_NEXT_RETRIES = 10;
+    /** Vimu's result code for playback that reached the end. */
+    private static final int VIMU_COMPLETED = 1;
+    /** Seconds of playback buffered before the player starts by default (contract DEFAULT_PREBUFFER_SECS). */
+    static final int PREBUFFER_SECONDS = 10;
+    /** The choices for Settings > Buffer before play; 0 starts the player at once. */
+    static final int[] PREBUFFER_CHOICES = {0, 5, 10, 15, 20, 30, 45, 60};
+    private static final long BUFFER_POLL_MS = 1000;
+    private static final long LIBRARY_POLL_MS = 5000;
+    private static final long ERROR_MS = 8000;
+    private static final int CARD_W = 112, CARD_H = 168, CARD_GAP = 16;
+    /** Gap between a card's focus ring and its poster, in dp. */
+    private static final int RING = 6;
+    private static final String TOO_SLOW_TEXT = I18n.t("Connection is slower than the video needs. Expect pauses.");
+    private static final String[] TAB_NAMES = I18n.all("Home", "Movies", "Series", "Music", "Other");
+    /** The Music tab's index in {@link #TAB_NAMES}: hidden when no installed app plays audio. */
+    private static final int MUSIC_TAB = 3;
+    private static final String[] TAB_KEYS = {"", "movie", "series", "music", "other"};
+    /** Each tab's torrents in the empty-tab notices ("No movies yet"), English keys for {@link I18n}. */
+    private static final String[] TAB_WORDS = {"torrents", "movies", "series", "music", "other"};
+    private static final String[] CATEGORY_KEYS = {"movie", "series", "music", "other", "none"};
+    private static final String[] CATEGORY_ROWS = I18n.all("Movies", "Series", "Music", "Other", "Uncategorized");
+    private static final String[] CATEGORY_NAMES = I18n.all("Movie", "Series", "Music", "Other", "Uncategorized");
+    private static final int STREAMING = 0, READY = 1, SLOW = 2, ASLEEP = 3, STORED = 4;
+    private static final String[] STATE_NAMES = I18n.all("Streaming", "Ready", "Slow", "Asleep", "Stored");
+    private static final String[] STATE_LINES = I18n.all("Streaming now", "Ready to play", "Slow connection",
+            "Asleep · wakes on play", "Stored · loads on play");
+    private static final int[] STATE_COLORS = {ACCENT, OK, WARNING, MUTED, SOFT};
+
+    /** What the user asked for: requests, saves and lease drops. Never waits behind a poll. */
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    /** Background polls (library, Detail stats, buffering progress), one at a time. */
+    private final ExecutorService poller = Executors.newSingleThreadExecutor();
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable autoRefresh = this::autoRefresh;
+    private final Runnable hideMessage = () -> showMessage("");
+    private PosterLoader posters;
+    private float density;
+    private JSONArray torrents = new JSONArray();
+    private final HashMap<String, JSONObject> byHash = new HashMap<>();
+    /** The Home cards by info hash, to return focus to the same card. */
+    private final HashMap<String, View> cards = new HashMap<>();
+    /** Their state chips by info hash, updated in place while the rows keep their shape. */
+    private final HashMap<String, Chip> chips = new HashMap<>();
+    /** Continue watching ({@code GET /api/v1/resume}), newest first; refreshed with the library poll. */
+    private JSONArray resumeItems = new JSONArray();
+    /** The Continue watching cards by "hash:index", updated in place while the row keeps its shape. */
+    private final HashMap<String, ResumeCard> resumeCards = new HashMap<>();
+    /** The Continue watching card focused last ("hash:index"), or null when a library card was. */
+    private String focusResume;
+    private View firstCard;
+    private String firstHash;
+    private FrameLayout root;
+    private FrameLayout screens;
+    private FrameLayout detail;
+    FrameLayout settings;
+    private SettingsScreen settingsScreen;
+    /** The listing changed while Detail was open; rebuild the rows when Home shows again. */
+    private boolean homeStale;
+    private LinearLayout home;
+    private LinearLayout rows;
+    private LinearLayout notice;
+    private View noticeAction;
+    private ScrollView rowsScroll;
+    private View hero;
+    private GradientDrawable heroShade;
+    private TextView heroEyebrow;
+    private TextView heroTitle;
+    private TextView heroMeta;
+    private TextView status;
+    /** Status texts, longest first ({@link #showStatus}). */
+    private String[] statusForms = {I18n.t("Starting…")};
+    private GradientDrawable statusDot;
+    private TextView message;
+    private Button searchButton;
+    private final Button[] tabs = new Button[TAB_NAMES.length];
+    private String filter = "";
+    private int tab;
+    private String focusHash;
+    /** What the Home rows show now; a refresh with the same signature keeps the views (and focus). */
+    private String signature = "";
+    private boolean loaded;
+    private boolean listing;
+    /** Bumped by every user request and every listing shown: a poll started before either is stale. */
+    private int libraryGeneration;
+    /**
+     * Continue watching fetches, numbered as they are issued (main thread): a list applies only
+     * when it is newer than the one shown, so a poll that read before the player's position was
+     * saved cannot replace the answer fetched after it.
+     */
+    private int resumeTicket, resumeApplied;
+    boolean busy;
+    /** Bumped by every request and by Back while one runs: a result for an older one is dropped. */
+    private int generation;
+    /** The request in flight, how it reports failure, and its worker thread while it runs. */
+    private Future<?> running;
+    private Result<String> runningFailure;
+    private volatile Thread runningThread;
+    /** The overlay on top of the screens (buffering, a QR panel or a text panel), or null. */
+    private View overlay;
+    private Buffering buffering;
+    private Panel panel;
+    /** Between onStop and onStart: never start the player or poll the server from the background. */
+    private boolean stopped;
+    /** The file in the player now ("hash:index"), to save where it stops. */
+    private String playing;
+    /** A torrent last opened in a player that reports nothing back (VLC): refresh its Detail on return. */
+    private String playedWithoutResult;
+    /** The file of {@link #playedWithoutResult}, to offer the next episode if it played to the end. */
+    private int playedFileWithoutResult = -1;
+    /** Live stats on Detail while a torrent streams. */
+    private final Runnable detailStats = this::pollDetailStats;
+    private String detailHash;
+    private LinearLayout detailStatsBox;
+    /** A Detail stats poll is in flight; it schedules the next one itself. */
+    private boolean detailPolling;
+    /** Detail's action buttons and file rows, to keep the focused one across a re-render. */
+    private LinearLayout detailActions;
+    private final ArrayList<View> detailRows = new ArrayList<>();
+    /** A player start that waits for the activity to come back (buffering is off). */
+    private Runnable pendingLaunch;
+    /** The files Detail shows, to redraw it after an edit, and its Edit button to focus then. */
+    private JSONArray detailFiles;
+    private Button detailEdit;
+    /** Whether an installed app plays audio streams: audio files are listed and Music shown only then. */
+    private boolean audioPlayable;
+    /** Back on Android 13+ ({@link #syncBack}); null on older versions, which call onBackPressed. */
+    private BackDispatch backDispatch;
+    /**
+     * A link to add, a search or a Watch Next resume that came through {@link OpenActivity},
+     * waiting for the library to load and for the request running now ({@link #openPending}).
+     */
+    private Intent pendingOpen;
+    /**
+     * The ADD the viewer confirmed in {@link #confirmAdd}: only this very object adds (an extra
+     * would not do, since other apps can send LibraryActivity an ADD of their own).
+     */
+    private Intent confirmedAdd;
+    /** What Watch Next shows now ({@link WatchNextPlan#signature}), so an unchanged row is not rewritten. */
+    private String watchNextShown;
+    /** The signature whose Watch Next sync last failed, and how many times in a row. */
+    private String watchNextFailed;
+    private int watchNextFailures;
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) backDispatch = new BackDispatch(this, this::back);
+        density = getResources().getDisplayMetrics().density;
+        posters = new PosterLoader(main, getCacheDir());
+        if (state != null) {
+            filter = state.getString("filter", "");
+            tab = Math.max(0, Math.min(TAB_NAMES.length - 1, state.getInt("tab")));
+            playing = state.getString("playing");
+        } else {
+            // A recreated activity gets its first intent again: act on it only once.
+            pendingOpen = opened(getIntent());
+        }
+        audioPlayable = audioPlayerInstalled();
+        if (!audioPlayable && tab == MUSIC_TAB) tab = 0;
+        buildView();
+        refresh();
+    }
+
+    /** OpenActivity brought the library forward with something to do (the task was running). */
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        Intent open = opened(intent);
+        if (open == null) return;
+        pendingOpen = open;
+        if (!loaded && !busy) refresh();
+        else openPending();
+    }
+
+    /** {@code intent} when it is one of OpenActivity's (add, search, resume), else null. */
+    private static Intent opened(Intent intent) {
+        String action = intent == null ? null : intent.getAction();
+        return OpenActivity.ADD.equals(action) || OpenActivity.SEARCH.equals(action)
+                || OpenActivity.RESUME.equals(action) ? intent : null;
+    }
+
+    /**
+     * Acts on {@link #pendingOpen} once the library is loaded and no request runs (else a later
+     * {@link #finish} tries again): an add not yet confirmed asks first ({@link #confirmAdd});
+     * otherwise it closes what covers Home, then adds the link, searches, or resumes the Watch
+     * Next file.
+     */
+    private void openPending() {
+        Intent intent = pendingOpen;
+        if (intent == null || !loaded || busy || isDestroyed()) return;
+        pendingOpen = null;
+        String action = intent.getAction();
+        if (OpenActivity.ADD.equals(action) && intent != confirmedAdd) {
+            confirmAdd(intent);
+            return;
+        }
+        confirmedAdd = null;
+        if (buffering != null) buffering.cancel();
+        if (panel != null) panel.close();
+        if (onSubScreen()) showHome();
+        if (OpenActivity.ADD.equals(action)) {
+            Uri uri = intent.getData();
+            if (uri == null) return;
+            if ("magnet".equalsIgnoreCase(uri.getScheme())) {
+                String link = Links.torrentLink(uri.toString());
+                if (link == null) showError(I18n.t("This magnet link has no torrent in it."));
+                else addLink(link);
+            } else {
+                addFile(uri);
+            }
+        } else if (OpenActivity.SEARCH.equals(action)) {
+            String query = intent.getStringExtra(OpenActivity.EXTRA_QUERY);
+            if (tab != 0) selectTab(0);
+            setFilter(query == null ? "" : query.trim());
+        } else if (OpenActivity.RESUME.equals(action)) {
+            resumeFromWatchNext(intent.getStringExtra(OpenActivity.EXTRA_HASH),
+                    intent.getIntExtra(OpenActivity.EXTRA_FILE, -1));
+        }
+    }
+
+    /**
+     * Any app, or a page in the TV's browser, can hand Seedpipe a magnet link or .torrent file:
+     * name it and ask before anything downloads (and is shared from this TV's address). Asks over
+     * whatever is on screen; only Add interrupts it, through {@link #openPending} again.
+     */
+    private void confirmAdd(Intent intent) {
+        Uri uri = intent.getData();
+        if (uri == null) return;
+        boolean magnet = "magnet".equalsIgnoreCase(uri.getScheme());
+        String name;
+        if (magnet) {
+            String link = Links.torrentLink(uri.toString());
+            if (link == null) {
+                showError(I18n.t("This magnet link has no torrent in it."));
+                return;
+            }
+            name = Links.magnetName(link);
+        } else {
+            name = displayName(uri);
+        }
+        String what = name != null ? I18n.f("“%s”", name) : I18n.t(magnet ? "a magnet link" : "a .torrent file");
+        AlertDialog ask = new AlertDialog.Builder(this).setTitle(I18n.t("Add torrent?"))
+                .setMessage(I18n.f("Another app asked Seedpipe to add %s."
+                        + " Adding it starts downloading it and sharing it from this TV.", what))
+                .setNegativeButton(I18n.t("Cancel"), null)
+                .setPositiveButton(I18n.t("Add"), (ignored, which) -> {
+                    confirmedAdd = intent;
+                    pendingOpen = intent;
+                    openPending();
+                }).show();
+        // Another app opened this dialog, so a stray OK press must not add: start on Cancel.
+        Button cancel = ask.getButton(DialogInterface.BUTTON_NEGATIVE);
+        if (cancel != null) cancel.requestFocus();
+    }
+
+    /** The file name a content URI's provider gives, else its last path segment; null if neither. */
+    private String displayName(Uri uri) {
+        if ("content".equalsIgnoreCase(uri.getScheme())) {
+            try (Cursor cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME},
+                    null, null, null)) {
+                if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) return cursor.getString(0);
+            } catch (RuntimeException error) {
+                Log.d("Seedpipe", "No name for " + uri, error);
+            }
+        }
+        String last = uri.getLastPathSegment();
+        return last == null || last.isEmpty() ? null : last;
+    }
+
+    /** A Watch Next card: resume that file as its Continue watching card would, else open its torrent. */
+    private void resumeFromWatchNext(String hash, int index) {
+        if (hash == null) return;
+        String key = hash + ":" + index;
+        for (JSONObject item : continueItems()) {
+            if (!key.equals(resumeKey(item))) continue;
+            Video video = resumeVideo(item);
+            JSONObject torrent = byHash.get(hash);
+            String title = torrent == null ? item.optString("display_title") : title(torrent);
+            if (video.resumable()) play(hash, video, title, true);
+            else openDetail(hash);
+            return;
+        }
+        if (byHash.containsKey(hash)) openDetail(hash);
+        else showError(I18n.t("That video is no longer in the library."));
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("filter", filter);
+        state.putInt("tab", tab);
+        state.putString("playing", playing);
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        stopped = false;
+        // An audio player installed (or removed) while away shows (or hides) Music.
+        boolean audio = audioPlayerInstalled();
+        if (audio != audioPlayable) {
+            audioPlayable = audio;
+            tabs[MUSIC_TAB].setVisibility(audio ? View.VISIBLE : View.GONE);
+            if (!audio && tab == MUSIC_TAB) selectTab(0);
+            else if (loaded) renderHome(false);
+        }
+        if (buffering != null) buffering.resume();
+        Runnable launch = pendingLaunch;
+        pendingLaunch = null;
+        if (launch != null) launch.run();
+        main.post(autoRefresh);
+        main.post(detailStats);
+        String played = playedWithoutResult;
+        int playedFile = playedFileWithoutResult;
+        playedWithoutResult = null;
+        playedFileWithoutResult = -1;
+        // The engine notes where the stream stopped; give it a moment, then show it.
+        if (played != null) {
+            main.postDelayed(() -> {
+                refreshDetailFiles(played);
+                refreshContinue();
+                offerNextIfFinished(played, playedFile);
+            }, 1500);
+        }
+    }
+
+    /** Re-read a torrent's files (resume marks) if its Detail is still showing. */
+    private void refreshDetailFiles(String hash) {
+        SeedpipeApi client = SeedpipeService.api;
+        if (client == null || stopped || !hash.equals(detailHash) || detail.getVisibility() != View.VISIBLE) return;
+        try {
+            poller.execute(() -> {
+                try {
+                    JSONArray files = client.files(hash);
+                    main.post(() -> {
+                        JSONObject torrent = byHash.get(hash);
+                        if (torrent != null && hash.equals(detailHash) && detail.getVisibility() == View.VISIBLE && !busy) {
+                            rerenderDetail(torrent, files);
+                        }
+                    });
+                } catch (Exception error) {
+                    Log.w(TAG, "File list refresh failed", error);
+                    // The next visit shows it.
+                }
+            });
+        } catch (RejectedExecutionException closing) {
+            // Closing.
+        }
+    }
+
+    @Override protected void onStop() {
+        stopped = true;
+        main.removeCallbacks(autoRefresh);
+        main.removeCallbacks(detailStats);
+        if (buffering != null) buffering.pause();
+        super.onStop();
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_BACKGROUND) posters.clear();
+    }
+
+    @Override protected void onDestroy() {
+        main.removeCallbacks(autoRefresh);
+        main.removeCallbacks(detailStats);
+        main.removeCallbacks(hideMessage);
+        Buffering session = buffering;
+        if (session != null) {
+            session.close();
+            // Only a real exit drops the lease; otherwise it lapses on its own within a minute.
+            // The worker is shutting down, so cancel on a short-lived thread.
+            if (isFinishing()) new Thread(session::cancelOnServer, "seedpipe-prebuffer-cancel").start();
+        }
+        worker.shutdownNow();
+        poller.shutdownNow();
+        posters.shutdown();
+        super.onDestroy();
+    }
+
+    // ---------------------------------------------------------------- Layout
+
+    private void buildView() {
+        root = new FrameLayout(this);
+        root.setBackgroundColor(BACKGROUND);
+        screens = new FrameLayout(this);
+        root.addView(screens, new FrameLayout.LayoutParams(-1, -1));
+
+        home = column();
+        home.setPadding(dp(48), dp(27), dp(48), 0);
+        // Clip children so rows scrolled up stay below the hero; the rows area reaches into
+        // the side padding itself so a zoomed, ringed card is never cut at the edge.
+        home.setClipToPadding(false);
+        screens.addView(home, new FrameLayout.LayoutParams(-1, -1));
+        home.addView(topBar(), new LinearLayout.LayoutParams(-1, dp(44)));
+
+        FrameLayout heroBox = new FrameLayout(this);
+        heroShade = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{BACKGROUND, BACKGROUND});
+        heroShade.setCornerRadii(new float[]{dp(14), dp(14), 0, 0, 0, 0, dp(14), dp(14)});
+        heroBox.setBackground(heroShade);
+        LinearLayout heroText = column();
+        heroText.setGravity(Gravity.BOTTOM);
+        heroText.setPadding(0, 0, dp(248), dp(6));
+        heroEyebrow = caps(label("", 15, ACCENT_SOFT));
+        heroTitle = bold(label("", 34, TEXT));
+        heroTitle.setSingleLine(true);
+        heroTitle.setEllipsize(TextUtils.TruncateAt.END);
+        heroMeta = label("", 17, SOFT);
+        heroMeta.setSingleLine(true);
+        heroMeta.setEllipsize(TextUtils.TruncateAt.END);
+        heroText.addView(heroEyebrow);
+        heroText.addView(heroTitle, margins(-1, -2, 0, dp(4), 0, dp(4)));
+        heroText.addView(heroMeta);
+        heroBox.addView(heroText, new FrameLayout.LayoutParams(-1, -1));
+        hero = heroBox;
+        // The backdrop runs off the right edge rather than ending in a floating box.
+        home.addView(heroBox, margins(-1, dp(128), 0, dp(8), -dp(48), 0));
+
+        rowsScroll = new ScrollView(this);
+        rowsScroll.setFocusable(false);
+        rowsScroll.setVerticalScrollBarEnabled(false);
+        // Focus scrolling keeps a card this far from the edges (inside the overscan margin),
+        // and rows fade out there instead of ending in a hard cut.
+        rowsScroll.setVerticalFadingEdgeEnabled(true);
+        rowsScroll.setFadingEdgeLength(dp(40));
+        rowsScroll.setClipToPadding(false);
+        // Home clips this scroller to its frame; inside it nothing clips, so zoomed cards
+        // keep their focus ring and rows scroll off into the side margins.
+        rowsScroll.setClipChildren(false);
+        rowsScroll.setPadding(dp(48), 0, dp(48), dp(27));
+        rows = column();
+        rows.setClipChildren(false);
+        rowsScroll.addView(rows, new FrameLayout.LayoutParams(-1, -2));
+        home.addView(rowsScroll, margins(-1, 0, -dp(48), 0, -dp(48), 0, 1));
+
+        notice = column();
+        notice.setGravity(Gravity.CENTER);
+        notice.setClipChildren(false);
+        notice.setVisibility(View.GONE);
+        home.addView(notice, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        detail = new FrameLayout(this);
+        detail.setVisibility(View.GONE);
+        screens.addView(detail, new FrameLayout.LayoutParams(-1, -1));
+        settings = new FrameLayout(this);
+        settings.setVisibility(View.GONE);
+        screens.addView(settings, new FrameLayout.LayoutParams(-1, -1));
+
+        message = label("", 16, TEXT);
+        message.setBackground(round(0xf01a1d22, 10));
+        message.setPadding(dp(14), dp(8), dp(14), dp(8));
+        message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        message.setVisibility(View.GONE);
+        // Bottom-right: the screens keep their actions on the left, so the message never covers them.
+        FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        place.setMargins(dp(48), 0, dp(48), dp(27));
+        root.addView(message, place);
+        setContentView(root);
+    }
+
+    private View topBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setClipChildren(false);
+        bar.setClipToPadding(false);
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.seedpipe);
+        mark.setContentDescription("Seedpipe");
+        bar.addView(mark, margins(dp(30), dp(22), 0, 0, dp(14), 0));
+        for (int i = 0; i < TAB_NAMES.length; i++) {
+            int index = i;
+            Button button = button(TAB_NAMES[i], TAB, () -> selectTab(index));
+            button.setSelected(i == tab);
+            if (i == MUSIC_TAB && !audioPlayable) button.setVisibility(View.GONE);
+            tabs[i] = button;
+            bar.addView(button, margins(-2, dp(40), 0, 0, dp(4), 0));
+        }
+        searchButton = button(searchLabel(), TAB, this::search);
+        searchButton.setMaxWidth(dp(170));
+        bar.addView(searchButton, new LinearLayout.LayoutParams(-2, dp(40)));
+        status = label(I18n.t("Starting…"), 15, SOFT);
+        status.setSingleLine(true);
+        status.setEllipsize(TextUtils.TruncateAt.END);
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        statusDot = new GradientDrawable();
+        statusDot.setShape(GradientDrawable.OVAL);
+        statusDot.setSize(dp(9), dp(9));
+        statusDot.setColor(MUTED);
+        status.setCompoundDrawablesRelativeWithIntrinsicBounds(statusDot, null, null, null);
+        status.setCompoundDrawablePadding(dp(8));
+        // Right-aligned in the space the buttons leave: a long status ellipsizes rather than
+        // pushing Phone and Settings off the screen.
+        LinearLayout statusBox = new LinearLayout(this);
+        statusBox.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        statusBox.addView(status, new LinearLayout.LayoutParams(-2, -2));
+        bar.addView(statusBox, margins(0, -2, dp(12), 0, dp(12), 0, 1));
+        // The box narrows when the Search label grows: pick the longest status form that fits.
+        statusBox.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (right - left != oldRight - oldLeft) view.post(this::fitStatus);
+        });
+        Button add = button(I18n.t("Add"), SECONDARY, this::addTorrent);
+        add.setPadding(dp(16), 0, dp(16), 0);
+        bar.addView(add, margins(-2, dp(40), 0, 0, dp(8), 0));
+        Button phone = button(I18n.t("Phone"), SECONDARY, this::showWebConsole);
+        phone.setPadding(dp(16), 0, dp(16), 0);
+        phone.setContentDescription(I18n.t("Manage from your phone"));
+        bar.addView(phone, margins(-2, dp(40), 0, 0, dp(8), 0));
+        bar.addView(iconButton(R.drawable.settings, I18n.t("Settings"), this::openSettings), new LinearLayout.LayoutParams(dp(40), dp(40)));
+        return bar;
+    }
+
+    /**
+     * Shows the first of these status texts that fits the room beside Search, longest first;
+     * the last one is used when none fits. TalkBack always reads the first.
+     */
+    private void showStatus(String... forms) {
+        statusForms = forms;
+        status.setContentDescription(forms[0]);
+        fitStatus();
+    }
+
+    private void fitStatus() {
+        String[] forms = statusForms;
+        View box = (View) status.getParent();
+        int room = box == null ? 0 : box.getWidth() - status.getCompoundPaddingStart() - status.getCompoundPaddingEnd();
+        String pick = forms[forms.length - 1];
+        if (room <= 0) {
+            pick = forms[0];
+        } else {
+            for (String form : forms) {
+                if (status.getPaint().measureText(form) <= room) {
+                    pick = form;
+                    break;
+                }
+            }
+        }
+        if (!pick.contentEquals(status.getText())) status.setText(pick);
+    }
+
+    // ---------------------------------------------------------------- Library data
+
+    private void refresh() {
+        if (SeedpipeService.api == null) {
+            try {
+                startForegroundService(new Intent(this, SeedpipeService.class));
+            } catch (IllegalStateException error) {
+                showFailure(I18n.t("Could not start the Seedpipe service."));
+                return;
+            }
+        }
+        int ticket = ++resumeTicket;
+        request(I18n.t("Loading torrent library…"), () -> {
+            long deadline = System.currentTimeMillis() + START_WAIT_MS;
+            SeedpipeApi gone = null;
+            boolean waited = false;
+            for (boolean first = true; System.currentTimeMillis() < deadline; first = false) {
+                SeedpipeApi client = SeedpipeService.api;
+                if (client != null && client != gone) {
+                    try {
+                        JSONArray list = client.torrents();
+                        JSONArray resume = null;
+                        try {
+                            resume = client.continueWatching();
+                        } catch (Exception missing) {
+                            Log.w(TAG, "Continue watching failed", missing);
+                            // Home shows without the row; the next poll brings it.
+                        }
+                        return new JSONArray[]{list, resume};
+                    } catch (ConnectException refused) {
+                        String state = SeedpipeService.restartState().optString("state");
+                        if ("restarting".equals(state)) {
+                            // Settings restarts the engine in place: wait for it (once; it settles
+                            // within RESTART_WAIT_MS either way).
+                            if (!waited) deadline = System.currentTimeMillis() + RESTART_WAIT_MS;
+                            waited = true;
+                        } else {
+                            // The engine is gone (a restart gave up) while the service still runs:
+                            // stop and start it, then wait for the new one.
+                            if (gone != null) throw refused;
+                            gone = client;
+                            restartService();
+                            deadline = System.currentTimeMillis() + RESTART_WAIT_MS;
+                        }
+                    }
+                } else if (!first && SeedpipeService.failure != null) {
+                    throw new IOException(SeedpipeService.failure);
+                }
+                Thread.sleep(100);
+            }
+            throw new IOException(I18n.t("Seedpipe is still starting. Select Retry to try again."));
+        }, pair -> showLibrary(pair[0], newerResume(ticket, pair[1])), this::showFailure);
+    }
+
+    /** {@code list} when fetch {@code ticket} is newer than the Continue watching list shown, else null. */
+    private JSONArray newerResume(int ticket, JSONArray list) {
+        if (list == null || ticket < resumeApplied) return null;
+        resumeApplied = ticket;
+        return list;
+    }
+
+    /** Whether Home shows the Continue watching row now (the whole library, no search, no overlay). */
+    private boolean continueShown() {
+        return tab == 0 && filter.isEmpty() && home.getVisibility() == View.VISIBLE;
+    }
+
+    /** Asks the running service to stop and start the engine (from any thread). */
+    void restartService() throws IOException {
+        SeedpipeService.failure = null;
+        try {
+            startService(new Intent(this, SeedpipeService.class).setAction(SeedpipeService.RESTART));
+        } catch (IllegalStateException error) {
+            throw new IOException(I18n.t("Could not restart the Seedpipe service."));
+        }
+    }
+
+    /**
+     * Every {@link #LIBRARY_POLL_MS} while started: one short {@code GET /api/v1/torrents} on the
+     * worker, skipped while a request, a previous listing or buffering is in flight.
+     */
+    private void autoRefresh() {
+        main.removeCallbacks(autoRefresh);
+        if (stopped || isDestroyed()) return;
+        main.postDelayed(autoRefresh, LIBRARY_POLL_MS);
+        if (busy || listing || buffering != null) return;
+        SeedpipeApi client = SeedpipeService.api;
+        if (client == null) {
+            if (loaded) showFailure(I18n.t("Seedpipe is stopped."));
+            return;
+        }
+        listing = true;
+        int generation = libraryGeneration;
+        // Only while the row can show: a category tab, a search, Detail or Settings poll the
+        // library alone (showHome, selectTab and setFilter ask again on the way back).
+        int ticket = continueShown() ? ++resumeTicket : 0;
+        try {
+            poller.execute(() -> {
+                JSONArray result = null;
+                JSONArray resume = null;
+                boolean dead = false;
+                try {
+                    result = client.torrentsPoll();
+                    if (ticket > 0) {
+                        try {
+                            resume = client.continueWatching();
+                        } catch (Exception error) {
+                            Log.d(TAG, "Continue watching poll failed", error);
+                            // Keep the last row; the next tick asks again.
+                        }
+                    }
+                } catch (Exception error) {
+                    Log.d(TAG, "Library poll failed", error);
+                    // Keep the last listing; the next tick tries again, unless the
+                    // engine gave up restarting: then only Retry (a service
+                    // restart) brings it back, so show it.
+                    dead = "failed".equals(SeedpipeService.restartState().optString("state"));
+                }
+                JSONArray list = result;
+                JSONArray more = resume;
+                boolean gone = dead;
+                main.post(() -> {
+                    listing = false;
+                    if (isDestroyed()) return;
+                    // A request (add, remove, edit, restart) that ran meanwhile has
+                    // newer data: an older listing must not overwrite it.
+                    if (generation != libraryGeneration) return;
+                    if (gone && !busy) showFailure(I18n.t("The engine stopped after a failed restart. Select Retry to start it again."));
+                    else if (list != null && !busy) showLibrary(list, newerResume(ticket, more));
+                });
+            });
+        } catch (RejectedExecutionException closing) {
+            listing = false;
+        }
+    }
+
+    void showLibrary(JSONArray result) {
+        showLibrary(result, null);
+    }
+
+    /** As above, with a new Continue watching list ({@code resume}; null keeps the last one). */
+    void showLibrary(JSONArray result, JSONArray resume) {
+        libraryGeneration++;
+        if (resume != null) resumeItems = resume;
+        torrents = result;
+        loaded = true;
+        byHash.clear();
+        int peers = 0;
+        for (int i = 0; i < result.length(); i++) {
+            JSONObject torrent = result.optJSONObject(i);
+            if (torrent == null) continue;
+            byHash.put(torrent.optString("info_hash"), torrent);
+            peers += Math.max(0, torrent.optInt("peers"));
+        }
+        if (detailHash != null && detail.getVisibility() == View.VISIBLE && !byHash.containsKey(detailHash)) {
+            // Removed elsewhere (the phone console): Play and Remove would only fail now.
+            if (detailHash.equals(focusHash)) focusHash = null;
+            showHome();
+            showError(I18n.t("This torrent was removed from the library."));
+        }
+        int count = byHash.size();
+        statusDot.setColor(OK);
+        String torrents = I18n.plural(count, "%d torrent", "%d torrents");
+        if (peers > 0) {
+            showStatus(torrents + "  ·  " + I18n.plural(peers, "%d peer", "%d peers"), torrents, String.valueOf(count));
+        } else {
+            showStatus(torrents, String.valueOf(count));
+        }
+        renderHome(false);
+        syncWatchNext();
+    }
+
+    private void showFailure(String text) {
+        View focused = getCurrentFocus();
+        loaded = false;
+        signature = "";
+        statusDot.setColor(WARNING);
+        showStatus(I18n.t("Not running"));
+        clearRows();
+        notice(I18n.t("Seedpipe isn't running"), text, I18n.t("Retry"), this::refresh, null, null);
+        keepFocus(focused);
+    }
+
+    /**
+     * After rebuilding Home: if the focused view went away with the old rows, or was hidden
+     * (such as Retry in the notice once the rows come back), focus Home again.
+     */
+    private void keepFocus(View before) {
+        if (before == null || !before.isAttachedToWindow() || !before.isShown()) restoreHomeFocus();
+    }
+
+    // ---------------------------------------------------------------- Home
+
+    private boolean audioPlayerInstalled() {
+        return !players(new Intent(Intent.ACTION_VIEW)
+                .setDataAndType(Uri.parse("http://127.0.0.1/track.mp3"), "audio/*")).isEmpty();
+    }
+
+    private void selectTab(int index) {
+        tab = index;
+        for (int i = 0; i < tabs.length; i++) tabs[i].setSelected(i == index);
+        if (loaded) renderHome(true);
+        if (continueShown()) refreshContinue();
+    }
+
+    private void renderHome(boolean force) {
+        String key = TAB_KEYS[tab];
+        String query = filter.toLowerCase(Locale.ROOT);
+        var visible = new ArrayList<JSONObject>();
+        for (JSONObject torrent : byHash.values()) {
+            if (!key.isEmpty() && !key.equals(torrent.optString("category"))) continue;
+            String searchable = title(torrent) + "\n" + torrent.optString("name") + "\n" + torrent.optString("info_hash");
+            if (searchable.toLowerCase(Locale.ROOT).contains(query)) visible.add(torrent);
+        }
+        visible.sort(Comparator.comparing(LibraryActivity::title, String.CASE_INSENSITIVE_ORDER));
+        var next = new StringBuilder().append(tab).append('\n').append(filter).append('\n').append(byHash.size())
+                .append(audioPlayable);
+        for (JSONObject torrent : visible) {
+            // Only streaming or not moves a card (to or from the Streaming now row); other state
+            // changes update its chip in place, so posters and focus stay.
+            next.append('\n').append(torrent.optString("info_hash")).append(state(torrent) == STREAMING)
+                    .append(torrent.optString("category")).append(title(torrent)).append(str(torrent, "poster_url"));
+        }
+        // Continue watching shows on the whole library only (not a category tab or a search).
+        List<JSONObject> resume = tab == 0 && filter.isEmpty() ? continueItems() : new ArrayList<>();
+        for (JSONObject item : resume) next.append("\nR").append(resumeKey(item));
+        String built = next.toString();
+        if (!force && built.equals(signature)) {
+            // Same cards in the same order: only the state chips, resume times and bars move.
+            for (JSONObject torrent : visible) {
+                Chip chip = chips.get(torrent.optString("info_hash"));
+                if (chip != null) chip.set(state(torrent));
+            }
+            for (JSONObject item : resume) {
+                ResumeCard card = resumeCards.get(resumeKey(item));
+                if (card != null) card.update(item);
+            }
+            showHero(focusHash);
+            return;
+        }
+        // Rebuilding the hidden rows would also drop Detail's queued poster; do it on the way back.
+        if (!force && onSubScreen()) {
+            homeStale = true;
+            return;
+        }
+        homeStale = false;
+        signature = built;
+        View focused = getCurrentFocus();
+        clearRows();
+        if (byHash.isEmpty()) {
+            notice(I18n.t("No torrents yet"), I18n.t("Add one here or scan the Phone code to add from your phone"),
+                    I18n.t("Add"), this::addTorrent, I18n.t("Phone"), this::showWebConsole);
+        } else if (visible.isEmpty()) {
+            String what = TAB_WORDS[tab];
+            if (filter.isEmpty()) notice(I18n.t("No " + what + " yet"), I18n.t("Torrents you add in this category appear here."), null, null, null, null);
+            else notice(I18n.f("Nothing matches “%s”", filter), I18n.t("Try another search or clear it to see all " + what + "."),
+                    I18n.t("Clear search"), () -> setFilter(""), null, null);
+        } else {
+            rowsScroll.setVisibility(View.VISIBLE);
+            notice.setVisibility(View.GONE);
+            hero.setVisibility(View.VISIBLE);
+            if (tab == 0) {
+                addContinueRow(resume);
+                var streaming = new ArrayList<JSONObject>();
+                for (JSONObject torrent : visible) if (state(torrent) == STREAMING) streaming.add(torrent);
+                addRow(I18n.t("Streaming now"), streaming);
+                for (int c = 0; c < CATEGORY_KEYS.length; c++) {
+                    var group = new ArrayList<JSONObject>();
+                    for (JSONObject torrent : visible) {
+                        if (state(torrent) != STREAMING && categoryIndex(torrent.optString("category")) == c) group.add(torrent);
+                    }
+                    // Without an audio player a music torrent has nothing to play: say so.
+                    boolean silent = !audioPlayable && "music".equals(CATEGORY_KEYS[c]);
+                    addRow(silent ? CATEGORY_ROWS[c] + "  ·  " + I18n.t("install an app that plays audio") : CATEGORY_ROWS[c], group);
+                }
+            } else {
+                addGrid(TAB_NAMES[tab] + "  ·  " + visible.size(), visible);
+            }
+        }
+        keepFocus(focused);
+        showHero(focusHash);
+    }
+
+    private void clearRows() {
+        posters.cancel();
+        cards.clear();
+        chips.clear();
+        resumeCards.clear();
+        firstCard = null;
+        firstHash = null;
+        rows.removeAllViews();
+    }
+
+    private void addRow(String header, List<JSONObject> items) {
+        if (items.isEmpty()) return;
+        addScrollingRow(header, cardLine(items));
+    }
+
+    private void addScrollingRow(CharSequence header, LinearLayout line) {
+        rows.addView(rowHeader(header));
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setFocusable(false);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setClipToPadding(false);
+        scroll.setClipChildren(false);
+        scroll.addView(line);
+        rows.addView(scroll, margins(-1, -2, -dp(8), 0, 0, 0));
+    }
+
+    /** A category tab: every match in wrapped rows, so D-pad down walks the grid. */
+    private void addGrid(String header, List<JSONObject> items) {
+        rows.addView(rowHeader(header));
+        int width = getResources().getConfiguration().screenWidthDp - 96;
+        int columns = Math.max(1, (width + CARD_GAP) / (CARD_W + CARD_GAP));
+        for (int start = 0; start < items.size(); start += columns) {
+            rows.addView(cardLine(items.subList(start, Math.min(items.size(), start + columns))),
+                    margins(-2, -2, -dp(8), 0, 0, 0));
+        }
+    }
+
+    private TextView rowHeader(CharSequence text) {
+        TextView header = bold(label("", 19, TEXT));
+        header.setText(text);
+        header.setPadding(0, dp(12), 0, 0);
+        return header;
+    }
+
+    private LinearLayout cardLine(List<JSONObject> items) {
+        LinearLayout line = new LinearLayout(this);
+        line.setClipChildren(false);
+        // The frame's ring margin hangs into the padding, so the posters line up with the headers.
+        line.setPadding(dp(8 - RING), dp(10 - RING), dp(8), dp(10 - RING));
+        for (JSONObject torrent : items) {
+            line.addView(card(torrent), margins(dp(CARD_W + 2 * RING), dp(CARD_H + 2 * RING), 0, 0, dp(CARD_GAP - 2 * RING), 0));
+        }
+        return line;
+    }
+
+    /** A poster tile: tinted colour with the title, covered by the poster image once it loads. */
+    private FrameLayout tile(JSONObject torrent, int width, int height, int textSize) {
+        String hash = torrent.optString("info_hash");
+        FrameLayout tile = new FrameLayout(this);
+        tile.setBackground(round(tint(hash), 10));
+        tile.setClipToOutline(true);
+        TextView name = bold(label(title(torrent), textSize, 0xebffffff));
+        name.setGravity(Gravity.BOTTOM | Gravity.START);
+        name.setPadding(dp(10), dp(34), dp(10), dp(10));
+        name.setMaxLines(5);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        tile.addView(name, new FrameLayout.LayoutParams(-1, -1));
+        String poster = str(torrent, "poster_url");
+        // Cleartext is blocked except to the local daemon: http posters are tried over https.
+        if (PosterLoader.fetchUrl(poster) != null) {
+            ImageView image = new ImageView(this);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            tile.addView(image, new FrameLayout.LayoutParams(-1, -1));
+            posters.load(image, poster, dp(width), dp(height));
+        }
+        return tile;
+    }
+
+    /** A Home card's state chip (dot and name) and spoken description, changed in place. */
+    private static final class Chip {
+        final View card;
+        final TextView name;
+        final GradientDrawable dot;
+        final String title;
+        final String category;
+        int state = -1;
+
+        Chip(View card, TextView name, GradientDrawable dot, String title, String category) {
+            this.card = card;
+            this.name = name;
+            this.dot = dot;
+            this.title = title;
+            this.category = category;
+        }
+
+        void set(int next) {
+            if (next == state) return;
+            state = next;
+            name.setText(STATE_NAMES[next]);
+            dot.setColor(STATE_COLORS[next]);
+            card.setContentDescription(title + ", " + STATE_NAMES[next] + ", " + category);
+        }
+    }
+
+    private View card(JSONObject torrent) {
+        String hash = torrent.optString("info_hash");
+        String name = title(torrent);
+        int state = state(torrent);
+        FrameLayout poster = tile(torrent, CARD_W, CARD_H, 16);
+        LinearLayout chip = new LinearLayout(this);
+        chip.setGravity(Gravity.CENTER_VERTICAL);
+        chip.setBackground(round(0xd90f1114, 999));
+        chip.setPadding(dp(8), dp(2), dp(9), dp(2));
+        View dot = new View(this);
+        GradientDrawable fill = new GradientDrawable();
+        fill.setShape(GradientDrawable.OVAL);
+        fill.setColor(STATE_COLORS[state]);
+        dot.setBackground(fill);
+        chip.addView(dot, margins(dp(8), dp(8), 0, 0, dp(6), 0));
+        TextView stateName = label(STATE_NAMES[state], 14, TEXT);
+        chip.addView(stateName);
+        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        corner.setMargins(dp(6), dp(6), dp(6), 0);
+        poster.addView(chip, corner);
+        // The ring sits on a frame RING dp larger than the poster, outside its rounded clip.
+        FrameLayout card = new FrameLayout(this);
+        card.setBackground(focusRing(10 + RING));
+        // After setBackground, which replaces the padding with the drawable's own.
+        card.setPadding(dp(RING), dp(RING), dp(RING), dp(RING));
+        card.addView(poster, new FrameLayout.LayoutParams(-1, -1));
+        card.setFocusable(true);
+        card.setClickable(true);
+        Chip holder = new Chip(card, stateName, fill, name, CATEGORY_NAMES[categoryIndex(torrent.optString("category"))]);
+        holder.set(state);
+        chips.put(hash, holder);
+        card.setOnFocusChangeListener((view, focused) -> {
+            // Zoom the poster inside the fixed frame: nothing grows past the frame, so scroll
+            // containers cannot clip the ring.
+            lift(poster, focused, 1.05f);
+            if (focused) {
+                focusHash = hash;
+                focusResume = null;
+                showHero(hash);
+            }
+        });
+        card.setOnClickListener(view -> { if (!busy) openDetail(hash); });
+        cards.put(hash, card);
+        if (firstCard == null) {
+            firstCard = card;
+            firstHash = hash;
+        }
+        return card;
+    }
+
+    private void showHero(String hash) {
+        ResumeCard resume = focusResume == null ? null : resumeCards.get(focusResume);
+        if (resume != null && resume.hash.equals(hash)) {
+            showResumeHero(resume);
+            return;
+        }
+        // Only a title shown on Home: after a tab change the last focused one may be filtered out.
+        if (hash == null || !cards.containsKey(hash)) hash = firstHash;
+        JSONObject torrent = hash == null ? null : byHash.get(hash);
+        if (torrent == null) {
+            heroShade.setColors(new int[]{BACKGROUND, BACKGROUND});
+            return;
+        }
+        heroEyebrow.setText(STATE_LINES[state(torrent)]);
+        heroTitle.setText(title(torrent));
+        heroMeta.setText(meta(torrent));
+        int tint = tint(torrent.optString("info_hash"));
+        heroShade.setColors(new int[]{BACKGROUND, BACKGROUND, (tint & 0x00ffffff) | 0x99000000});
+    }
+
+    /** "Movie · 6.1 GB · Speed OK · 24 seeders", with the speed verdict coloured. */
+    private CharSequence meta(JSONObject torrent) {
+        var text = new SpannableStringBuilder(CATEGORY_NAMES[categoryIndex(torrent.optString("category"))]);
+        text.append("  ·  ").append(size(torrent.optLong("size_bytes")));
+        String health = switch (torrent.optString("health")) {
+            case "ok" -> I18n.t("Speed OK");
+            case "marginal" -> I18n.t("Marginal speed");
+            case SeedpipeApi.TOO_SLOW -> I18n.t("Slow connection");
+            default -> null;
+        };
+        if (health != null) {
+            text.append("  ·  ");
+            int start = text.length();
+            text.append(health);
+            text.setSpan(new ForegroundColorSpan("ok".equals(torrent.optString("health")) ? OK_SOFT : WARNING_SOFT),
+                    start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        int seeders = Math.max(0, torrent.optInt("connected_seeders"));
+        text.append("  ·  ").append(I18n.plural(seeders, "%d seeder", "%d seeders"));
+        return text;
+    }
+
+    /** A centred message in place of the rows, with up to two buttons. */
+    private void notice(String heading, String text, String first, Runnable firstAction, String second, Runnable secondAction) {
+        rowsScroll.setVisibility(View.GONE);
+        hero.setVisibility(View.GONE);
+        notice.setVisibility(View.VISIBLE);
+        notice.removeAllViews();
+        notice.addView(bold(label(heading, 34, TEXT)));
+        TextView body = label(text, 18, SOFT);
+        body.setGravity(Gravity.CENTER);
+        notice.addView(body, margins(-2, -2, 0, dp(10), 0, 0));
+        noticeAction = null;
+        if (first == null) return;
+        LinearLayout actions = new LinearLayout(this);
+        actions.setClipChildren(false);
+        Button primary = button(first, PRIMARY, firstAction);
+        actions.addView(primary, new LinearLayout.LayoutParams(-2, dp(48)));
+        if (second != null) actions.addView(button(second, SECONDARY, secondAction), margins(-2, dp(48), dp(14), 0, 0, 0));
+        notice.addView(actions, margins(-2, -2, 0, dp(26), 0, dp(40)));
+        noticeAction = primary;
+    }
+
+    private void restoreHomeFocus() {
+        if (overlay != null || onSubScreen()) return;
+        ResumeCard resume = focusResume == null ? null : resumeCards.get(focusResume);
+        View target = resume != null ? resume.view : focusHash == null ? null : cards.get(focusHash);
+        if (target == null) target = firstCard;
+        if (target == null) target = noticeAction;
+        if (target == null) target = tabs[tab];
+        target.requestFocus();
+    }
+
+    /** Detail or Settings covers Home. */
+    private boolean onSubScreen() {
+        return detail.getVisibility() == View.VISIBLE || settings.getVisibility() == View.VISIBLE;
+    }
+
+    void showHome() {
+        main.removeCallbacks(detailStats);
+        detailHash = null;
+        detailStatsBox = null;
+        detailFiles = null;
+        detailEdit = null;
+        detailActions = null;
+        detailRows.clear();
+        detail.setVisibility(View.GONE);
+        detail.removeAllViews();
+        settings.setVisibility(View.GONE);
+        settings.removeAllViews();
+        settingsScreen = null;
+        home.setVisibility(View.VISIBLE);
+        syncBack();
+        if (homeStale) renderHome(true);
+        restoreHomeFocus();
+        if (continueShown()) refreshContinue();
+    }
+
+    private String searchLabel() {
+        return filter.isEmpty() ? I18n.t("Search") : I18n.f("Search: %s", filter);
+    }
+
+    private void setFilter(String text) {
+        filter = text;
+        searchButton.setText(searchLabel());
+        if (loaded) renderHome(true);
+        if (continueShown()) refreshContinue();
+    }
+
+    private void search() {
+        EditText input = field(I18n.t("Title, torrent name or info hash"));
+        input.setText(filter);
+        input.setSelection(input.length());
+        // The keyboard's action key (and Enter) searches, rather than moving focus to Clear.
+        input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle(I18n.t("Search torrents")).setView(input)
+                .setNeutralButton(I18n.t("Clear"), (ignored, which) -> setFilter(""))
+                .setPositiveButton(I18n.t("Search"), (ignored, which) -> setFilter(input.getText().toString().trim()));
+        // Back cancels anyway, so the third button speaks when the TV can listen.
+        if (speechAvailable()) dialog.setNegativeButton(I18n.t("Speak"), (ignored, which) -> voiceSearch());
+        else dialog.setNegativeButton(I18n.t("Cancel"), null);
+        AlertDialog shown = dialog.show();
+        input.setOnEditorActionListener((view, action, event) -> {
+            boolean enter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER;
+            if (enter && event.getAction() != KeyEvent.ACTION_DOWN) return true;
+            if (action != EditorInfo.IME_ACTION_SEARCH && action != EditorInfo.IME_ACTION_DONE && !enter) return false;
+            setFilter(input.getText().toString().trim());
+            shown.dismiss();
+            return true;
+        });
+    }
+
+    /** Whether an installed app turns speech into text (the TV's voice input). */
+    private boolean speechAvailable() {
+        return !getPackageManager().queryIntentActivities(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH), 0).isEmpty();
+    }
+
+    /** Asks the TV's speech recognizer for a title; the words become the search ({@link #SPEECH}). */
+    private void voiceSearch() {
+        Intent speech = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a title")
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        try {
+            startActivityForResult(speech, SPEECH);
+        } catch (ActivityNotFoundException | SecurityException error) {
+            search();
+        }
+    }
+
+    /** The remote's search key (KEYCODE_SEARCH), when the TV hands it to the app: search by voice. */
+    @Override public boolean onSearchRequested() {
+        if (busy || overlay != null) return true;
+        if (speechAvailable()) voiceSearch();
+        else search();
+        return true;
+    }
+
+    // ---------------------------------------------------------------- Continue watching
+
+    /** "hash:index" of a Continue watching entry. */
+    private static String resumeKey(JSONObject item) {
+        return item.optString("info_hash") + ":" + item.optInt("file_index", -1);
+    }
+
+    /** The Continue watching entries Home can show: video files of torrents in the listing. */
+    private List<JSONObject> continueItems() {
+        var items = new ArrayList<JSONObject>();
+        for (int i = 0; i < resumeItems.length(); i++) {
+            JSONObject item = resumeItems.optJSONObject(i);
+            if (item == null || item.optInt("file_index", -1) < 0) continue;
+            // Removed since the last poll, or nothing here can play it.
+            if (!byHash.containsKey(item.optString("info_hash")) || mediaType(item.optString("file_name")) == null) continue;
+            items.add(item);
+        }
+        return items;
+    }
+
+    /**
+     * Mirrors the Continue watching row into the launcher's Watch Next row ({@link WatchNext}, on
+     * the poller), when what it shows changed. Only with the library loaded: an empty listing
+     * would otherwise clear the row.
+     */
+    private void syncWatchNext() {
+        if (!loaded) return;
+        var entries = new ArrayList<WatchNextPlan.Entry>();
+        for (JSONObject item : continueItems()) {
+            String hash = item.optString("info_hash");
+            JSONObject torrent = byHash.get(hash);
+            Video video = resumeVideo(item);
+            String category = torrent == null ? item.optString("category") : torrent.optString("category");
+            entries.add(new WatchNextPlan.Entry(hash, video.index,
+                    torrent == null ? item.optString("display_title") : title(torrent), resumeWhich(item),
+                    PosterLoader.fetchUrl(str(torrent == null ? item : torrent, "poster_url")),
+                    "series".equals(category), "movie".equals(category),
+                    video.resumeMs, video.durationMs, item.optLong("resume_at") * 1000));
+        }
+        String shown = WatchNextPlan.signature(entries);
+        if (shown.equals(watchNextShown)) return;
+        watchNextShown = shown;
+        android.content.Context app = getApplicationContext();
+        try {
+            poller.execute(() -> {
+                boolean done = WatchNext.sync(app, entries);
+                main.post(() -> {
+                    if (done) {
+                        watchNextFailed = null;
+                        watchNextFailures = 0;
+                    } else if (shown.equals(watchNextShown)) {
+                        // Not written (TvProvider not up yet after boot, say): the next refresh
+                        // syncs again although Continue watching has not changed, a few times.
+                        watchNextFailures = shown.equals(watchNextFailed) ? watchNextFailures + 1 : 1;
+                        watchNextFailed = shown;
+                        if (watchNextFailures <= WATCH_NEXT_RETRIES) watchNextShown = null;
+                    }
+                });
+            });
+        } catch (RejectedExecutionException closing) {
+            watchNextShown = null;
+        }
+    }
+
+    /** The entry as a {@link Video}, for the same Resume path Detail uses. */
+    private Video resumeVideo(JSONObject item) {
+        String name = item.optString("file_name");
+        String mime = mediaType(name);
+        return video(item.optInt("file_index", -1), name, path(item.optJSONArray("path"), name),
+                mime == null ? "video/*" : mime, item);
+    }
+
+    /** Which file of a pack ("S01 E03", else its name), or null for a single-file torrent. */
+    private static String resumeWhich(JSONObject item) {
+        return Episodes.which(item.optString("file_name"), item.optInt("torrent_files", 1));
+    }
+
+    /**
+     * Asks for Continue watching now (after the player closed): one short request on the
+     * poller, dropped if a request or a newer listing came meanwhile.
+     */
+    private void refreshContinue() {
+        SeedpipeApi client = SeedpipeService.api;
+        if (client == null || stopped || !loaded) return;
+        int ticket = ++resumeTicket;
+        try {
+            poller.execute(() -> {
+                JSONArray list;
+                try {
+                    list = client.continueWatching();
+                } catch (Exception error) {
+                    Log.w(TAG, "Continue watching refresh failed", error);
+                    return; // The next library poll brings it.
+                }
+                main.post(() -> {
+                    if (isDestroyed() || busy || newerResume(ticket, list) == null) return;
+                    resumeItems = list;
+                    renderHome(false);
+                    syncWatchNext();
+                });
+            });
+        } catch (RejectedExecutionException closing) {
+            // Closing.
+        }
+    }
+
+    /** A Continue watching card: where it stopped, its live label and bar. */
+    private final class ResumeCard {
+        final String key;
+        final String hash;
+        final View view;
+        final TextView where;
+        final View fill;
+        final View rest;
+        JSONObject item;
+
+        ResumeCard(String key, String hash, View view, TextView where, View fill, View rest) {
+            this.key = key;
+            this.hash = hash;
+            this.view = view;
+            this.where = where;
+            this.fill = fill;
+            this.rest = rest;
+        }
+
+        void update(JSONObject next) {
+            item = next;
+            Video video = resumeVideo(next);
+            int percent = Math.max(0, Math.min(100, next.optInt("percent",
+                    video.bytes > 0 && video.resumeOffset > 0 ? (int) (video.resumeOffset * 100 / video.bytes) : 0)));
+            where.setText(video.resumable() ? "▶ " + video.resumeClock() : I18n.f("%d%% watched", percent));
+            ((LinearLayout.LayoutParams) fill.getLayoutParams()).weight = percent;
+            ((LinearLayout.LayoutParams) rest.getLayoutParams()).weight = Math.max(1, 100 - percent);
+            fill.requestLayout();
+            JSONObject torrent = byHash.get(hash);
+            String which = resumeWhich(next);
+            String progress = video.progress();
+            view.setContentDescription((torrent == null ? next.optString("display_title") : title(torrent))
+                    + (which == null ? "" : ", " + which)
+                    + ", " + (video.resumable() ? I18n.f("resume at %s", video.resumeClock()) : progress == null ? I18n.t("started") : progress)
+                    + ". " + MORE_HINT + ".");
+            if (view.isFocused()) showResumeHero(this);
+        }
+    }
+
+    private void addContinueRow(List<JSONObject> items) {
+        if (items.isEmpty()) return;
+        LinearLayout line = new LinearLayout(this);
+        line.setClipChildren(false);
+        line.setPadding(dp(8 - RING), dp(10 - RING), dp(8), dp(10 - RING));
+        for (JSONObject item : items) {
+            line.addView(resumeCard(item), margins(dp(CARD_W + 2 * RING), dp(CARD_H + 2 * RING), 0, 0, dp(CARD_GAP - 2 * RING), 0));
+        }
+        // Select resumes at once, so say where the other choices are.
+        var header = new SpannableStringBuilder(I18n.t("Continue watching"));
+        int hint = header.length();
+        header.append("  ·  " + MORE_HINT);
+        header.setSpan(new ForegroundColorSpan(MUTED), hint, header.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        header.setSpan(new RelativeSizeSpan(0.8f), hint, header.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        addScrollingRow(header, line);
+    }
+
+    /** A library-style card with the resume time (or how far) and a bar; select resumes at once. */
+    private View resumeCard(JSONObject item) {
+        String hash = item.optString("info_hash");
+        String key = resumeKey(item);
+        JSONObject torrent = byHash.get(hash);
+        FrameLayout poster = tile(torrent == null ? item : torrent, CARD_W, CARD_H, 16);
+        // Without a poster the tile's title sits at the bottom, under the foot: move it to the top.
+        TextView name = (TextView) poster.getChildAt(0);
+        name.setGravity(Gravity.TOP | Gravity.START);
+        name.setPadding(dp(10), dp(12), dp(10), dp(10));
+        name.setMaxLines(3);
+        LinearLayout foot = column();
+        foot.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x000f1114, 0xe60f1114}));
+        foot.setPadding(dp(8), dp(20), dp(8), dp(8));
+        String which = resumeWhich(item);
+        if (which != null) {
+            TextView label = bold(label(which, 13, TEXT));
+            label.setSingleLine(true);
+            label.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            foot.addView(label);
+        }
+        TextView where = bold(label("", 14, ACCENT_SOFT));
+        where.setSingleLine(true);
+        where.setEllipsize(TextUtils.TruncateAt.END);
+        foot.addView(where);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setBackground(round(0x40ffffff, 2));
+        bar.setClipToOutline(true);
+        View fill = new View(this);
+        fill.setBackground(round(ACCENT, 2));
+        View rest = new View(this);
+        bar.addView(fill, new LinearLayout.LayoutParams(0, -1, 0));
+        bar.addView(rest, new LinearLayout.LayoutParams(0, -1, 100));
+        foot.addView(bar, margins(-1, dp(4), 0, dp(5), 0, 0));
+        poster.addView(foot, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        FrameLayout card = new FrameLayout(this);
+        card.setBackground(focusRing(10 + RING));
+        card.setPadding(dp(RING), dp(RING), dp(RING), dp(RING));
+        card.addView(poster, new FrameLayout.LayoutParams(-1, -1));
+        card.setFocusable(true);
+        card.setClickable(true);
+        ResumeCard holder = new ResumeCard(key, hash, card, where, fill, rest);
+        holder.update(item);
+        card.setOnFocusChangeListener((view, focused) -> {
+            lift(poster, focused, 1.05f);
+            if (focused) {
+                focusHash = hash;
+                focusResume = key;
+                showResumeHero(holder);
+            }
+        });
+        card.setOnClickListener(view -> { if (!busy) resumeFromHome(holder); });
+        card.setOnLongClickListener(view -> {
+            if (!busy) resumeMenu(holder);
+            return true;
+        });
+        card.setOnKeyListener((view, code, event) -> {
+            if (code != KeyEvent.KEYCODE_MENU) return false;
+            if (event.getAction() == KeyEvent.ACTION_UP && !busy) resumeMenu(holder);
+            return true;
+        });
+        resumeCards.put(key, holder);
+        if (firstCard == null) {
+            firstCard = card;
+            firstHash = hash;
+        }
+        return card;
+    }
+
+    private void showResumeHero(ResumeCard card) {
+        JSONObject torrent = byHash.get(card.hash);
+        Video video = resumeVideo(card.item);
+        String which = resumeWhich(card.item);
+        String progress = video.progress();
+        heroEyebrow.setText(I18n.t("Continue watching"));
+        heroTitle.setText(torrent == null ? card.item.optString("display_title") : title(torrent));
+        heroMeta.setText((which == null ? "" : which + "  ·  ")
+                + (progress == null ? size(video.bytes) : progress));
+        int tint = tint(card.hash);
+        heroShade.setColors(new int[]{BACKGROUND, BACKGROUND, (tint & 0x00ffffff) | 0x99000000});
+    }
+
+    /** Select on a card: resume at once (the Detail Resume path); with no time known, ask. */
+    private void resumeFromHome(ResumeCard card) {
+        Video video = resumeVideo(card.item);
+        if (!video.resumable()) {
+            resumeMenu(card);
+            return;
+        }
+        play(card.hash, video, playerTitle(card), true);
+    }
+
+    private String playerTitle(ResumeCard card) {
+        JSONObject torrent = byHash.get(card.hash);
+        return torrent == null ? card.item.optString("display_title") : title(torrent);
+    }
+
+    /** Long-press or Menu on a card: open its Detail, play from the start, or forget the mark. */
+    private void resumeMenu(ResumeCard card) {
+        Video video = resumeVideo(card.item);
+        String hash = card.hash;
+        var labels = new ArrayList<String>();
+        var actions = new ArrayList<Runnable>();
+        if (video.resumable()) {
+            labels.add(I18n.f("Resume from %s", video.resumeClock()));
+            actions.add(() -> play(hash, video, playerTitle(card), true));
+        }
+        labels.add(I18n.t("Play from the start"));
+        actions.add(() -> play(hash, video, playerTitle(card), false));
+        labels.add(I18n.t("Open details"));
+        actions.add(() -> openDetail(hash));
+        labels.add(I18n.t("Forget where it stopped"));
+        actions.add(() -> forgetFromHome(card));
+        String which = resumeWhich(card.item);
+        String heading = playerTitle(card) + (which == null ? "" : " · " + which);
+        new AlertDialog.Builder(this).setTitle(heading)
+                .setItems(labels.toArray(new String[0]), (dialog, which2) -> actions.get(which2).run())
+                .setNegativeButton(I18n.t("Cancel"), null).show();
+    }
+
+    /** Forget a mark from Home; focus moves to the next card in the row (else the previous one). */
+    private void forgetFromHome(ResumeCard card) {
+        int index = card.item.optInt("file_index", -1);
+        String hash = card.hash;
+        List<JSONObject> shown = continueItems();
+        String neighbour = null;
+        for (int i = 0; i < shown.size(); i++) {
+            if (!card.key.equals(resumeKey(shown.get(i)))) continue;
+            if (i + 1 < shown.size()) neighbour = resumeKey(shown.get(i + 1));
+            else if (i > 0) neighbour = resumeKey(shown.get(i - 1));
+        }
+        String next = neighbour;
+        request(I18n.t("Forgetting…"), () -> {
+            SeedpipeApi client = api();
+            client.clearResume(hash, index);
+            return client.continueWatching();
+        }, list -> {
+            resumeApplied = ++resumeTicket;
+            resumeItems = list;
+            focusResume = next;
+            renderHome(false);
+            restoreHomeFocus();
+            syncWatchNext();
+        });
+    }
+
+    // ---------------------------------------------------------------- Detail
+
+    /**
+     * A file of the listing, or a Continue watching entry, as a {@link Video}: {@code path} is its
+     * path in the torrent ({@link #path}).
+     */
+    private static Video video(int index, String name, String path, String mime, JSONObject file) {
+        return new Video(index, name, path, mime,
+                // A file listing says "bytes"; a Continue watching entry "size_bytes".
+                file.optLong("bytes", file.optLong("size_bytes")),
+                file.optLong("resume_position_ms", -1),
+                file.optBoolean("resume_estimated", false),
+                file.optLong("duration_ms", file.optLong("resume_duration_ms", -1)),
+                file.optLong("resume_offset", -1),
+                file.optLong("resume_at", 0),
+                // Continue watching entries carry neither: they are in progress by definition.
+                file.optBoolean("resume_finished", false),
+                file.optBoolean("resume_in_progress", true),
+                file.optBoolean("watched", false),
+                file.has("index") ? subtitles(file) : null);
+    }
+
+    /** Path components joined with '/', or {@code fallback} without any. */
+    private static String path(JSONArray components, String fallback) {
+        if (components == null || components.length() == 0) return fallback;
+        var joined = new StringBuilder();
+        for (int i = 0; i < components.length(); i++) {
+            if (i > 0) joined.append('/');
+            joined.append(components.optString(i));
+        }
+        return joined.toString();
+    }
+
+    /** The subtitles of one file of the listing, the one named like the video first. */
+    private static List<Subtitle> subtitles(JSONObject file) {
+        var out = new ArrayList<Subtitle>();
+        JSONArray list = file.optJSONArray("subtitles");
+        for (int i = 0; list != null && i < list.length() && out.size() < Subtitle.MAX; i++) {
+            JSONObject sub = list.optJSONObject(i);
+            if (sub == null || !sub.optString("url", "").startsWith("/stream/")) continue;
+            out.add(new Subtitle(sub.optString("label", "Subtitles"), sub.isNull("lang") ? null : sub.optString("lang"),
+                    sub.optString("url", "")));
+        }
+        return out;
+    }
+
+    /** The subtitles of file {@code index} in a whole listing. */
+    private static List<Subtitle> subtitles(JSONArray files, int index) {
+        for (int i = 0; i < files.length(); i++) {
+            JSONObject file = files.optJSONObject(i);
+            if (file != null && file.optInt("index", -1) == index) return subtitles(file);
+        }
+        return new ArrayList<>();
+    }
+
+    /** Playback links to a video's subtitles, for the player's intent extras. */
+    private static final class PlayerSubs {
+        final ArrayList<Uri> uris = new ArrayList<>();
+        final ArrayList<String> names = new ArrayList<>();
+        final ArrayList<String> langs = new ArrayList<>();
+
+        /** The one VLC gets: in the device's language, else the first (the one named like the video). */
+        Uri preferred() {
+            return uris.get(Subtitle.preferred(langs, Locale.getDefault().getLanguage()));
+        }
+    }
+
+    /**
+     * Signed links to the video's subtitles: one playback credential for the whole torrent signs
+     * them all, so this costs one request, none without subtitles (plus the file listing for a
+     * Continue watching entry). Best effort: a failure leaves them out.
+     */
+    private static PlayerSubs playerSubs(SeedpipeApi client, String hash, Video video) {
+        PlayerSubs subs = new PlayerSubs();
+        try {
+            List<Subtitle> listed = video.subtitles;
+            // A Continue watching entry: the file listing has them.
+            if (listed == null) listed = subtitles(client.files(hash), video.index);
+            if (listed.isEmpty()) return subs;
+            String credential = client.torrentCredential(hash);
+            for (Subtitle sub : listed) {
+                subs.uris.add(client.streamUri(sub.url, credential));
+                subs.names.add(sub.label);
+                subs.langs.add(sub.lang);
+            }
+        } catch (Exception error) {
+            Log.w(TAG, "Subtitle links failed", error);
+            return new PlayerSubs();
+        }
+        return subs;
+    }
+
+    /** 1:02:03, or 12:34 under an hour ({@link Format#clock}). */
+    private static String clock(long ms) {
+        return Format.clock(ms);
+    }
+
+    private void openDetail(String hash) {
+        JSONObject torrent = byHash.get(hash);
+        if (torrent == null) return;
+        focusHash = hash;
+        request(I18n.t("Loading files…"), () -> api().files(hash), files -> renderDetail(torrent, files));
+    }
+
+    /** The files of a listing the TV offers to play, in episode order (not the torrent's). */
+    private List<Video> playable(JSONArray files) {
+        var videos = new ArrayList<Video>();
+        for (int i = 0; i < files.length(); i++) {
+            JSONObject file = files.optJSONObject(i);
+            if (file == null) continue;
+            JSONArray components = file.optJSONArray("path");
+            if (components == null || components.length() == 0) continue;
+            String filename = components.optString(components.length() - 1);
+            String mime = mediaType(filename);
+            if (mime != null) videos.add(video(file.optInt("index", -1), filename, path(components, filename), mime, file));
+        }
+        // S01E02 before S01E10, Season 1 before Season 2.
+        videos.sort((a, b) -> Episodes.compare(a.path, b.path));
+        return videos;
+    }
+
+    /**
+     * Up next: after file {@code index} of a pack played to the end, offer the file after it in
+     * episode order, for a series or files numbered like episodes (not an album or extras). It
+     * resumes where that file stopped, if it did.
+     */
+    private void offerNext(String hash, int index, JSONArray files) {
+        JSONObject torrent = byHash.get(hash);
+        if (torrent == null || stopped || isDestroyed() || busy || overlay != null) return;
+        List<Video> videos = playable(files);
+        var paths = new ArrayList<String>();
+        int current = -1;
+        for (int i = 0; i < videos.size(); i++) {
+            paths.add(videos.get(i).path);
+            if (videos.get(i).index == index) current = i;
+        }
+        int next = Episodes.next(paths, current);
+        if (next < 0) return;
+        Video after = videos.get(next);
+        boolean episodes = "series".equals(torrent.optString("category"))
+                || (Episodes.seasonEpisode(paths.get(current)) != null && Episodes.seasonEpisode(after.path) != null);
+        if (!episodes) return;
+        String name = title(torrent);
+        new AlertDialog.Builder(this).setTitle(I18n.t("Up next"))
+                .setMessage(name + "\n" + after.name)
+                .setPositiveButton(I18n.f("Play %s", episode(after, videos)), (dialog, which) -> play(hash, after, name, after.resumable()))
+                .setNegativeButton(I18n.t("Not now"), null)
+                .show();
+    }
+
+    /** Whether file {@code index} of a listing is watched to the end by its resume mark. */
+    private static boolean finishedIn(JSONArray files, int index) {
+        for (int i = 0; i < files.length(); i++) {
+            JSONObject file = files.optJSONObject(i);
+            if (file != null && file.optInt("index", -1) == index) return file.optBoolean("resume_finished", false);
+        }
+        return false;
+    }
+
+    /**
+     * After a player that reports nothing (VLC): if the engine's mark says file {@code index}
+     * played to the end, offer the next episode.
+     */
+    private void offerNextIfFinished(String hash, int index) {
+        SeedpipeApi client = SeedpipeService.api;
+        if (client == null || stopped || index < 0) return;
+        try {
+            poller.execute(() -> {
+                try {
+                    JSONArray files = client.files(hash);
+                    main.post(() -> { if (finishedIn(files, index)) offerNext(hash, index, files); });
+                } catch (Exception error) {
+                    Log.d(TAG, "File list for the next episode failed", error);
+                    // No prompt; Detail's Play next offers it.
+                }
+            });
+        } catch (RejectedExecutionException closing) {
+            // Closing.
+        }
+    }
+
+    private void renderDetail(JSONObject torrent, JSONArray files) {
+        String hash = torrent.optString("info_hash");
+        String name = title(torrent);
+        int state = state(torrent);
+        List<Video> videos = playable(files);
+        int listed = 0;
+        for (int i = 0; i < files.length(); i++) {
+            JSONObject file = files.optJSONObject(i);
+            JSONArray components = file == null ? null : file.optJSONArray("path");
+            if (components != null && components.length() > 0) listed++;
+        }
+        int hidden = listed - videos.size();
+
+        detail.removeAllViews();
+        LinearLayout page = new LinearLayout(this);
+        page.setPadding(dp(48), dp(27), dp(40), 0);
+        page.setClipChildren(false);
+
+        LinearLayout side = column();
+        side.addView(tile(torrent, 200, 300, 24), new LinearLayout.LayoutParams(dp(200), dp(300)));
+        side.addView(info(I18n.t("Size"), size(torrent.optLong("size_bytes"))), margins(-1, -2, 0, dp(16), 0, 0));
+        side.addView(info(I18n.t("Seeders"), I18n.f("%d connected", Math.max(0, torrent.optInt("connected_seeders")))),
+                margins(-1, -2, 0, dp(8), 0, 0));
+        side.addView(info(I18n.t("State"), STATE_LINES[state]), margins(-1, -2, 0, dp(8), 0, 0));
+        side.getChildAt(0).setContentDescription(I18n.f("Poster for %s", name));
+        page.addView(side, new LinearLayout.LayoutParams(dp(200), -1));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFocusable(false);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setClipToPadding(false);
+        scroll.setVerticalFadingEdgeEnabled(true);
+        scroll.setFadingEdgeLength(dp(40));
+        LinearLayout body = column();
+        body.setClipChildren(false);
+        body.setPadding(dp(8), 0, dp(8), dp(27));
+        String category = CATEGORY_NAMES[categoryIndex(torrent.optString("category"))];
+        body.addView(caps(label(category + "  ·  " + I18n.plural(videos.size(), "%d video file", "%d video files"),
+                15, MUTED)));
+        TextView heading = bold(label(name, 32, TEXT));
+        heading.setMaxLines(2);
+        heading.setEllipsize(TextUtils.TruncateAt.END);
+        body.addView(heading, margins(-1, -2, 0, dp(6), 0, 0));
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setClipChildren(false);
+        actions.setPadding(0, dp(4), 0, dp(4));
+        detailActions = actions;
+        detailRows.clear();
+        Button play = null;
+        if (!videos.isEmpty()) {
+            Video latest = null;
+            for (Video video : videos) if (video.resumable() && (latest == null || video.resumeAt > latest.resumeAt)) latest = video;
+            if (latest != null) {
+                Video resume = latest;
+                String which = videos.size() > 1 ? " " + episode(resume, videos) : "";
+                play = button(I18n.t("Resume") + which + " · " + resume.resumeClock(), PRIMARY,
+                        () -> play(hash, resume, name, true));
+            } else if (Video.nextUp(videos) >= 0) {
+                // The file after the last one watched to the end.
+                Video next = videos.get(Video.nextUp(videos));
+                play = button(I18n.t("Play next") + " · " + episode(next, videos), PRIMARY, () -> play(hash, next, name, false));
+            } else {
+                Video first = videos.get(0);
+                String label = videos.size() > 1 && "series".equals(torrent.optString("category")) ? I18n.t("Play episode 1") : I18n.t("Play");
+                play = button(label, PRIMARY, () -> play(hash, first, name, false));
+            }
+            actions.addView(play, margins(-2, dp(48), 0, 0, dp(12), 0));
+        }
+        String magnet = str(torrent, "magnet_uri");
+        if (magnet != null) {
+            actions.addView(button(I18n.t("Send magnet to phone"), SECONDARY, () -> showMagnet(name, magnet)),
+                    margins(-2, dp(48), 0, 0, dp(12), 0));
+        }
+        detailEdit = button(I18n.t("Edit"), SECONDARY, () -> editDetails(hash));
+        actions.addView(detailEdit, margins(-2, dp(48), 0, 0, dp(12), 0));
+        actions.addView(button(I18n.t("Remove"), SECONDARY, () -> confirmRemove(hash, name)), new LinearLayout.LayoutParams(-2, dp(48)));
+        // A long Resume label and the magnet button can outgrow the column: scroll the row (it
+        // follows D-pad focus) rather than letting LinearLayout squeeze Remove down to "Re…".
+        HorizontalScrollView actionRow = new HorizontalScrollView(this);
+        actionRow.setFocusable(false);
+        actionRow.setHorizontalScrollBarEnabled(false);
+        actionRow.setClipToPadding(false);
+        actionRow.setClipChildren(false);
+        actionRow.addView(actions);
+        body.addView(actionRow, margins(-1, -2, 0, dp(18), 0, 0));
+        // Live numbers while the torrent is loaded; hidden for a stored one.
+        Stats live = new Stats();
+        live.view.setTag(live);
+        live.view.setVisibility(View.GONE);
+        body.addView(live.view, margins(-1, -2, 0, dp(18), 0, 0));
+        detailHash = hash;
+        detailFiles = files;
+        detailStatsBox = live.view;
+        main.post(detailStats);
+
+        if (videos.isEmpty()) {
+            String none = !audioPlayable && "music".equals(torrent.optString("category"))
+                    ? I18n.t("Install an app that plays audio to play this music.")
+                    : I18n.t("This torrent has no supported video files.");
+            body.addView(label(none, 17, SOFT), margins(-1, -2, 0, dp(22), 0, 0));
+        } else {
+            body.addView(bold(label(I18n.t("Files"), 19, TEXT)), margins(-1, -2, 0, dp(22), 0, dp(2)));
+            for (int i = 0; i < videos.size(); i++) {
+                View row = fileRow(i + 1, videos.get(i), hash, name);
+                detailRows.add(row);
+                body.addView(row, margins(-1, dp(72), 0, dp(8), 0, 0));
+                if (i == 0) linkBelow(actions, play != null ? play : actions.getChildAt(0), row);
+            }
+        }
+        if (hidden > 0) {
+            String hiddenText = audioPlayable ? I18n.plural(hidden, "%d other file hidden", "%d other files hidden")
+                    : I18n.plural(hidden, "%d non-video file hidden", "%d non-video files hidden");
+            body.addView(label(hiddenText, 15, MUTED),
+                    margins(-1, -2, 0, dp(10), 0, 0));
+        }
+        scroll.addView(body, new FrameLayout.LayoutParams(-1, -2));
+        page.addView(scroll, margins(0, -1, dp(32), 0, 0, 0, 1));
+        detail.addView(page, new FrameLayout.LayoutParams(-1, -1));
+
+        home.setVisibility(View.GONE);
+        detail.setVisibility(View.VISIBLE);
+        syncBack();
+        (play != null ? play : actions.getChildAt(0)).requestFocus();
+    }
+
+    /**
+     * Redraws Detail with new data (resume marks) without moving the user: focus stays on the
+     * same file row or action button instead of jumping back to Play.
+     */
+    private void rerenderDetail(JSONObject torrent, JSONArray files) {
+        View focused = getCurrentFocus();
+        int row = detailRows.indexOf(focused);
+        int action = focused != null && detailActions != null && focused.getParent() == detailActions
+                ? detailActions.indexOfChild(focused) : -1;
+        renderDetail(torrent, files);
+        View target = row >= 0 && row < detailRows.size() ? detailRows.get(row)
+                : action >= 0 && action < detailActions.getChildCount() ? detailActions.getChildAt(action) : null;
+        if (target != null) target.requestFocus();
+    }
+
+    private View info(String name, String value) {
+        LinearLayout line = new LinearLayout(this);
+        line.addView(label(name, 15, MUTED), new LinearLayout.LayoutParams(dp(76), -2));
+        TextView text = label(value, 16, TEXT);
+        text.setMaxLines(2);
+        line.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+        return line;
+    }
+
+    private View fileRow(int number, Video video, String hash, String title) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(20), 0, dp(20), 0);
+        row.setFocusable(true);
+        row.setClickable(true);
+        row.setBackground(states(SURFACE, SURFACE_FOCUSED, 12, false));
+        row.addView(bold(label(String.valueOf(number), 22, ACCENT)), new LinearLayout.LayoutParams(dp(40), -2));
+        LinearLayout texts = column();
+        TextView name = bold(label(video.name, 18, TEXT));
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        texts.addView(name);
+        int dot = video.name.lastIndexOf('.');
+        String type = dot < 0 ? I18n.t("Video") : video.name.substring(dot + 1).toUpperCase(Locale.ROOT);
+        String meta = type + "  ·  " + size(video.bytes);
+        String progress = video.progress();
+        var line = new SpannableStringBuilder(meta);
+        if (progress != null) {
+            line.append("  ·  ");
+            int start = line.length();
+            line.append(progress);
+            line.setSpan(new ForegroundColorSpan(ACCENT_SOFT), start, line.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            meta += ", " + progress;
+        }
+        texts.addView(label("", 15, MUTED), margins(-2, -2, 0, dp(2), 0, 0));
+        ((TextView) texts.getChildAt(texts.getChildCount() - 1)).setText(line);
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+        row.setContentDescription(I18n.f("Play %s", video.name) + ", " + meta);
+        // Full-width rows sit flush with the scroller's edges: lift without zooming, so the
+        // focus ring is never cut.
+        row.setOnFocusChangeListener((view, focused) -> lift(view, focused, 1f));
+        row.setOnClickListener(view -> {
+            if (busy) return;
+            if (video.progress() == null) play(hash, video, title, false);
+            else chooseStart(hash, video, title);
+        });
+        return row;
+    }
+
+    /** Edit: the category or the display title. The poster and original title are set from the phone console. */
+    private void editDetails(String hash) {
+        JSONObject torrent = byHash.get(hash);
+        if (torrent == null) return;
+        String name = title(torrent);
+        new AlertDialog.Builder(this).setTitle(I18n.f("Edit “%s”", name))
+                .setItems(new String[]{I18n.f("Category: %s", CATEGORY_NAMES[categoryIndex(torrent.optString("category"))]),
+                        I18n.f("Title: %s", name)}, (dialog, which) -> {
+                    // Back or Cancel in either editor returns here.
+                    Runnable back = () -> editDetails(hash);
+                    if (which == 0) chooseCategory(hash, I18n.t("Category"), I18n.t("Cancel"), back);
+                    else editTitle(hash, back);
+                })
+                .setNegativeButton(I18n.t("Cancel"), null).show();
+    }
+
+    /** A single choice of category; a new one is saved at once. */
+    private void chooseCategory(String hash, String heading, String dismiss) {
+        chooseCategory(hash, heading, dismiss, null);
+    }
+
+    /** As above; {@code back} (if set) runs when the list is left with Back or {@code dismiss}. */
+    private void chooseCategory(String hash, String heading, String dismiss, Runnable back) {
+        JSONObject torrent = byHash.get(hash);
+        int checked = categoryIndex(torrent == null ? null : torrent.optString("category"));
+        new AlertDialog.Builder(this).setTitle(heading)
+                .setSingleChoiceItems(CATEGORY_NAMES, checked, (dialog, which) -> {
+                    dialog.dismiss();
+                    if (which != checked) saveDetails(hash, "category", CATEGORY_KEYS[which]);
+                    else if (back != null) back.run();
+                })
+                .setNegativeButton(dismiss, back == null ? null : (dialog, which) -> back.run())
+                .setOnCancelListener(back == null ? null : dialog -> back.run())
+                .show();
+    }
+
+    /** The display title; an empty one falls back to the torrent's own name. */
+    private void editTitle(String hash, Runnable back) {
+        JSONObject torrent = byHash.get(hash);
+        if (torrent == null) return;
+        EditText input = field(I18n.t("Title (empty: the torrent's name)"));
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        input.setText(title(torrent));
+        input.setSelection(input.getText().length());
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(I18n.t("Title")).setView(input)
+                .setNegativeButton(I18n.t("Cancel"), (ignored, which) -> back.run()).setPositiveButton(I18n.t("Save"), null)
+                .setOnCancelListener(ignored -> back.run()).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String text = input.getText().toString().trim();
+            // The server's limit is 512 UTF-8 bytes.
+            if (text.getBytes(StandardCharsets.UTF_8).length > 512) {
+                input.setError(I18n.t("Too long"));
+                return;
+            }
+            dialog.dismiss();
+            saveDetails(hash, "title", text.isEmpty() ? JSONObject.NULL : text);
+        }));
+        dialog.show();
+    }
+
+    /** PATCH one detail, then redraw Home and, if it shows this torrent, Detail. */
+    private void saveDetails(String hash, String key, Object value) {
+        request(I18n.t("Saving…"), () -> {
+            SeedpipeApi client = api();
+            client.edit(hash, new JSONObject().put(key, value));
+            return client.torrents();
+        }, list -> {
+            showLibrary(list);
+            JSONObject torrent = byHash.get(hash);
+            if (torrent != null && hash.equals(detailHash) && detailFiles != null && detail.getVisibility() == View.VISIBLE) {
+                renderDetail(torrent, detailFiles);
+                if (detailEdit != null) detailEdit.requestFocus();
+            }
+        });
+    }
+
+    private void confirmRemove(String hash, String name) {
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(I18n.f("Remove “%s”?", name))
+                .setMessage(I18n.t("It leaves the Seedpipe library on this TV."))
+                .setNegativeButton(I18n.t("Cancel"), null)
+                .setPositiveButton(I18n.t("Remove"), (ignored, which) -> request(I18n.t("Removing torrent…"), () -> {
+                    SeedpipeApi client = api();
+                    client.remove(hash);
+                    return client.torrents();
+                }, list -> {
+                    if (hash.equals(focusHash)) focusHash = null;
+                    showHome();
+                    showLibrary(list);
+                })).create();
+        // A stray OK should never delete: start on Cancel.
+        dialog.setOnShowListener(ignored -> {
+            Button cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+            if (cancel != null) cancel.requestFocus();
+        });
+        dialog.show();
+    }
+
+    // ---------------------------------------------------------------- Playback
+
+    /** A playback link, its subtitles' links and the first prebuffer answer (or why prebuffering failed). */
+    private static final class Prepared {
+        final Uri uri;
+        final PlayerSubs subs;
+        final SeedpipeApi.Prebuffer status;
+        final String error;
+
+        Prepared(Uri uri, PlayerSubs subs, SeedpipeApi.Prebuffer status, String error) {
+            this.uri = uri;
+            this.subs = subs;
+            this.status = status;
+            this.error = error;
+        }
+    }
+
+    /** "E02" from a series file name, else "file 2" by its place in {@code all}. */
+    private static String episode(Video video, List<Video> all) {
+        return Episodes.shortLabel(video.name, all.indexOf(video) + 1);
+    }
+
+    /** A file that stopped part-way: resume, start over, or forget the mark. */
+    private void chooseStart(String hash, Video video, String title) {
+        var labels = new ArrayList<String>();
+        var actions = new ArrayList<Runnable>();
+        if (video.resumable()) {
+            labels.add(I18n.f("Resume from %s", video.resumeClock()));
+            actions.add(() -> play(hash, video, title, true));
+        }
+        labels.add(I18n.t("Play from the start"));
+        actions.add(() -> play(hash, video, title, false));
+        labels.add(I18n.t("Forget where it stopped"));
+        actions.add(() -> request(I18n.t("Forgetting…"), () -> {
+            api().clearResume(hash, video.index);
+            return api().files(hash);
+        }, files -> {
+            JSONObject torrent = byHash.get(hash);
+            if (torrent != null) rerenderDetail(torrent, files);
+        }));
+        if (video.watched) {
+            labels.add(I18n.t("Mark as unwatched"));
+            actions.add(() -> request(I18n.t("Saving…"), () -> {
+                api().setWatched(hash, video.index, false);
+                return api().files(hash);
+            }, files -> {
+                refreshContinue();
+                JSONObject torrent = byHash.get(hash);
+                if (torrent != null) rerenderDetail(torrent, files);
+            }));
+        }
+        new AlertDialog.Builder(this).setTitle(video.name)
+                .setItems(labels.toArray(new String[0]), (dialog, which) -> actions.get(which).run())
+                .setNegativeButton(I18n.t("Cancel"), null).show();
+    }
+
+    private void play(String hash, Video video, String title, boolean resume) {
+        long startMs = resume ? video.startMs() : 0;
+        long startBytes = resume ? video.resumeBytes() : 0;
+        int index = video.index;
+        String mime = video.mime;
+        // Before buffering: without a player there is nothing to buffer for.
+        if (players(new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("http://127.0.0.1/stream"), mime)).isEmpty()
+                && players(new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("http://127.0.0.1/stream"), anyType(mime))).isEmpty()) {
+            showError(NO_PLAYER);
+            return;
+        }
+        int seconds = prebufferSeconds();
+        request(resume ? I18n.f("Preparing to resume at %s…", clock(startMs)) : I18n.t("Preparing stream…"), () -> {
+            SeedpipeApi client = api();
+            Uri uri = client.playback(hash, index);
+            PlayerSubs subs = playerSubs(client, hash, video);
+            if (seconds == 0) return new Prepared(uri, subs, null, null);
+            try {
+                return new Prepared(uri, subs, client.prebuffer(hash, index, seconds, startBytes), null);
+            } catch (Exception error) {
+                return new Prepared(uri, subs, null, failureText(error));
+            }
+        }, prepared -> {
+            if (seconds == 0) {
+                // No buffering: start the player now, or once the activity is back.
+                Runnable launch = () -> launchPlayer(prepared.uri, prepared.subs, mime, title, hash, index, startMs);
+                if (stopped) pendingLaunch = launch;
+                else launch.run();
+                return;
+            }
+            // From the background, show the overlay instead: it launches once the activity is back.
+            if (prepared.status != null && prepared.status.ready && !stopped) {
+                launchPlayer(prepared.uri, prepared.subs, mime, title, hash, index, startMs);
+            } else {
+                new Buffering(hash, index, prepared.uri, prepared.subs, mime, title, startMs, startBytes, seconds).show(prepared);
+            }
+        });
+    }
+
+    /** Settings > Buffer before play, in seconds; 0 starts the player at once. */
+    int prebufferSeconds() {
+        int seconds = getSharedPreferences("player", MODE_PRIVATE).getInt("prebuffer_secs", PREBUFFER_SECONDS);
+        return Math.max(0, Math.min(60, seconds));
+    }
+
+    private void launchPlayer(Uri uri, PlayerSubs subs, String mime, String title, String hash, int index, long startMs) {
+        if (stopped) return;
+        Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime);
+        if (subs != null && !subs.uris.isEmpty()) {
+            // MX Player and Just Player: "subs" (Uri[]) and "subs.name", none enabled, so the
+            // viewer picks one in the player. VLC takes one, "subtitles_location", and shows it.
+            view.putExtra("subs", subs.uris.toArray(new Uri[0]));
+            view.putExtra("subs.name", subs.names.toArray(new String[0]));
+            view.putExtra("subtitles_location", subs.preferred().toString());
+        }
+        // Player intent extras: where to start, a title, and to hand back where playback
+        // stopped. MX Player, Just Player and VLC read "position"/"title"/"return_result";
+        // Vimu reads "startfrom"/"forcename".
+        int start = (int) Math.min(Integer.MAX_VALUE, Math.max(0, startMs));
+        view.putExtra("title", title);
+        view.putExtra("forcename", title);
+        view.putExtra("return_result", true);
+        if (startMs > 0) {
+            view.putExtra("position", start);
+            view.putExtra("startfrom", start);
+            view.putExtra("from_start", false);
+        } else {
+            view.putExtra("from_start", true);
+        }
+        List<Player> players = players(view);
+        if (players.isEmpty()) {
+            view.setDataAndType(uri, anyType(mime));
+            players = players(view);
+        }
+        if (players.isEmpty()) {
+            // Uninstalled while buffering: drop the lease rather than let it hold memory until it lapses.
+            cancelLease(hash, index);
+            showError(NO_PLAYER);
+            return;
+        }
+        String preferred = preferredPlayer();
+        for (Player player : players) {
+            if (player.component.flattenToString().equals(preferred)) {
+                startPlayer(view, player, hash, index);
+                return;
+            }
+        }
+        if (players.size() == 1) {
+            startPlayer(view, players.get(0), hash, index);
+            return;
+        }
+        choosePlayer(view, players, hash, index);
+    }
+
+    private static final String NO_PLAYER = I18n.t("No installed app can play this. Install a player such as VLC, then try again.");
+
+    /** "audio/*" for an audio type, else "video/*": what most players register for. */
+    private static String anyType(String mime) {
+        return mime.startsWith("audio/") ? "audio/*" : "video/*";
+    }
+
+    /** An installed app that plays the stream. */
+    static final class Player {
+        final android.content.ComponentName component;
+        final String name;
+
+        Player(android.content.ComponentName component, String name) {
+            this.component = component;
+            this.name = name;
+        }
+    }
+
+    /** Android TV's placeholder ("None"): it claims video/* but only says it is unsupported. */
+    private static final java.util.Set<String> NOT_PLAYERS = java.util.Set.of("com.android.tv.frameworkpackagestubs");
+
+    /** Players for `view`, one per app, by name. */
+    List<Player> players(Intent view) {
+        var pm = getPackageManager();
+        var out = new ArrayList<Player>();
+        var seen = new java.util.HashSet<String>();
+        for (var info : pm.queryIntentActivities(view, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)) {
+            var activity = info.activityInfo;
+            if (activity == null || getPackageName().equals(activity.packageName)
+                    || NOT_PLAYERS.contains(activity.packageName) || !seen.add(activity.packageName)) continue;
+            out.add(new Player(new android.content.ComponentName(activity.packageName, activity.name),
+                    String.valueOf(info.loadLabel(pm))));
+        }
+        out.sort(Comparator.comparing(p -> p.name, String.CASE_INSENSITIVE_ORDER));
+        return out;
+    }
+
+    /** The saved default player ("package/activity"), or null to ask every time. */
+    String preferredPlayer() {
+        return getSharedPreferences("player", MODE_PRIVATE).getString("component", null);
+    }
+
+    void setPreferredPlayer(Player player) {
+        var edit = getSharedPreferences("player", MODE_PRIVATE).edit();
+        if (player == null) edit.remove("component").remove("name");
+        else edit.putString("component", player.component.flattenToString()).putString("name", player.name);
+        edit.apply();
+    }
+
+    /** "Ask every time", or the default player's name. */
+    String preferredPlayerName() {
+        var prefs = getSharedPreferences("player", MODE_PRIVATE);
+        return prefs.getString("component", null) == null ? "Ask every time" : prefs.getString("name", "Saved player");
+    }
+
+    /** Our own chooser, so a player can be kept as the default ("Always"). */
+    private void choosePlayer(Intent view, List<Player> players, String hash, int index) {
+        String[] names = new String[players.size()];
+        for (int i = 0; i < names.length; i++) names[i] = players.get(i).name;
+        int[] picked = {0};
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(I18n.t("Play with"))
+                .setSingleChoiceItems(names, 0, (ignored, which) -> picked[0] = which)
+                .setPositiveButton(I18n.t("Always"), (ignored, which) -> {
+                    Player player = players.get(picked[0]);
+                    setPreferredPlayer(player);
+                    showError(I18n.f("%s now opens videos. Change it in Settings.", player.name));
+                    startPlayer(view, player, hash, index);
+                })
+                .setNeutralButton(I18n.t("Just once"), (ignored, which) -> startPlayer(view, players.get(picked[0]), hash, index))
+                // No player: drop the prebuffer lease rather than let it hold memory until it lapses.
+                .setNegativeButton(I18n.t("Cancel"), (ignored, which) -> cancelLease(hash, index))
+                .setOnCancelListener(ignored -> cancelLease(hash, index))
+                .create();
+        dialog.show();
+    }
+
+    /** Best-effort DELETE of a prebuffer lease, on the poller so it follows any queued lease POST. */
+    private void cancelLease(String hash, int index) {
+        try {
+            poller.execute(() -> {
+                SeedpipeApi client = SeedpipeService.api;
+                if (client == null) return;
+                try {
+                    client.cancelPrebuffer(hash, index);
+                } catch (Exception error) {
+                    Log.w(TAG, "Prebuffer lease cancel failed", error);
+                    // The lease lapses on its own.
+                }
+            });
+        } catch (RejectedExecutionException closing) {
+            // The activity is closing; the lease lapses on its own.
+        }
+    }
+
+    /** VLC's launcher activity only forwards to its player in a new task and finishes at once. */
+    private static final String VLC = "org.videolan.vlc";
+
+    private void startPlayer(Intent view, Player player, String hash, int index) {
+        if (stopped) return;
+        Intent launch = new Intent(view).setComponent(player.component);
+        boolean vlc = VLC.equals(player.component.getPackageName());
+        if (vlc) {
+            // VLC's player is single-task: started for a result from another app, Android
+            // answers at once, Seedpipe comes back over it and VLC stops. So start it
+            // plainly (no result: the engine's byte offset marks the place, and the
+            // server turns it into a time with the file's container duration) with the
+            // position as the long VLC reads: VideoPlayerActivity.loadMedia takes
+            // extras.getLong(PLAY_EXTRA_START_TIME) ("position", ms), falling back to getInt.
+            long start = view.getIntExtra("position", 0);
+            launch.removeExtra("position");
+            launch.removeExtra("return_result");
+            if (start > 0) launch.putExtra("position", start);
+            // In its own task: started inside Seedpipe's task, VLC's launcher re-starts the
+            // player from the background, Seedpipe stays in front and VLC pauses the stream.
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
+        try {
+            playing = vlc ? null : hash + ":" + index;
+            playedWithoutResult = vlc ? hash : null;
+            playedFileWithoutResult = vlc ? index : -1;
+            if (vlc) startActivity(launch);
+            else startActivityForResult(launch, PLAYER);
+            // The service tells, in its notification, when this stream is too slow.
+            SeedpipeService.watchStreams();
+        } catch (ActivityNotFoundException | SecurityException error) {
+            playing = null;
+            playedWithoutResult = null;
+            cancelLease(hash, index);
+            // A default that disappeared or refuses: forget it and ask next time.
+            if (player.component.flattenToString().equals(preferredPlayer())) setPreferredPlayer(null);
+            showError(I18n.f("Could not open %s.", player.name));
+        }
+    }
+
+    /**
+     * The full-screen buffering overlay shown before the player starts. It polls the prebuffer
+     * once a second on the worker (bypassing the busy-guarded {@link #request}), starts the
+     * player once the target is buffered, and drops the server-side lease when the user cancels.
+     * Polling pauses while the activity is stopped (so the lease is not renewed from the
+     * background) and resumes with a POST, which restores a lapsed lease, on the next onStart;
+     * a "ready" answer that arrives while stopped launches the player only after that POST.
+     */
+    private final class Buffering {
+        private final String hash;
+        private final int index;
+        private final Uri uri;
+        private final PlayerSubs subs;
+        private final String mime;
+        private final String title;
+        private final long startMs;
+        private final long startBytes;
+        private final int seconds;
+        private final Runnable poll = this::poll;
+        private Stats stats;
+        private View view;
+        private View previous;
+        private ProgressBar progress;
+        private TextView amount;
+        private TextView target;
+        private TextView rate;
+        private TextView warning;
+        private View warningBox;
+        private TextView footer;
+        private Button whenReady;
+        private Button now;
+        private Button cancelButton;
+        private boolean done;
+        private boolean inFlight;
+        /** The Seedpipe service stopped: there is no server for the stream URL any more. */
+        private boolean serviceGone;
+        /** After a failed poll or a pause, ask again with POST, which also restores a lapsed lease. */
+        private boolean restart;
+
+        Buffering(String hash, int index, Uri uri, PlayerSubs subs, String mime, String title, long startMs, long startBytes,
+                int seconds) {
+            this.seconds = seconds;
+            this.hash = hash;
+            this.index = index;
+            this.uri = uri;
+            this.subs = subs;
+            this.mime = mime;
+            this.title = title;
+            this.startMs = startMs;
+            this.startBytes = startBytes;
+        }
+
+        void show(Prepared prepared) {
+            view = build();
+            buffering = this;
+            // "Play when ready" takes focus, so a stray OK press never skips buffering.
+            previous = openOverlay(view, whenReady);
+            if (prepared.status != null) update(prepared.status);
+            else failed(prepared.error);
+            if (stopped) pause();
+            schedule();
+        }
+
+        private View build() {
+            FrameLayout screen = new FrameLayout(LibraryActivity.this);
+            screen.setBackgroundColor(blend(BACKGROUND, tint(hash), 0.22f));
+            screen.setClickable(true);
+            LinearLayout content = column();
+            content.setGravity(Gravity.CENTER_HORIZONTAL);
+            content.setClipChildren(false);
+            content.addView(caps(label(startMs > 0 ? I18n.f("Resuming at %s", clock(startMs)) : I18n.t("Getting ready"), 15, SOFT)));
+            TextView heading = bold(label(title, 34, TEXT));
+            heading.setGravity(Gravity.CENTER);
+            heading.setMaxLines(2);
+            heading.setEllipsize(TextUtils.TruncateAt.END);
+            content.addView(heading, margins(-2, -2, 0, dp(10), 0, 0));
+
+            progress = new ProgressBar(LibraryActivity.this, null, android.R.attr.progressBarStyleHorizontal);
+            progress.setMax(100);
+            progress.setFocusable(false);
+            progress.setContentDescription(I18n.t("Buffering progress"));
+            GradientDrawable fill = round(ACCENT, 5);
+            Drawable track = round(0x26ffffff, 5);
+            LayerDrawable bar = new LayerDrawable(new Drawable[]{track, new ClipDrawable(fill, Gravity.START, ClipDrawable.HORIZONTAL)});
+            bar.setId(0, android.R.id.background);
+            bar.setId(1, android.R.id.progress);
+            progress.setProgressDrawable(bar);
+            content.addView(progress, margins(-1, dp(10), 0, dp(24), 0, 0));
+
+            LinearLayout numbers = new LinearLayout(LibraryActivity.this);
+            amount = bold(label(I18n.t("Starting…"), 18, TEXT));
+            numbers.addView(amount, new LinearLayout.LayoutParams(0, -2, 1));
+            target = label("", 16, SOFT);
+            numbers.addView(target);
+            content.addView(numbers, margins(-1, -2, 0, dp(10), 0, 0));
+            rate = label("", 15, MUTED);
+            content.addView(rate, margins(-1, -2, 0, dp(2), 0, 0));
+            stats = new Stats();
+            content.addView(stats.view, margins(-1, -2, 0, dp(16), 0, 0));
+
+            LinearLayout box = new LinearLayout(LibraryActivity.this);
+            box.setGravity(Gravity.CENTER_VERTICAL);
+            GradientDrawable boxShape = round(0x29f0a43a, 12);
+            boxShape.setStroke(dp(1), 0x80f0a43a);
+            box.setBackground(boxShape);
+            box.setPadding(dp(16), dp(10), dp(16), dp(10));
+            box.addView(bold(label("!", 20, WARNING_SOFT)), margins(-2, -2, 0, 0, dp(12), 0));
+            warning = label("", 17, TEXT);
+            warning.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            box.addView(warning, new LinearLayout.LayoutParams(0, -2, 1));
+            box.setVisibility(View.GONE);
+            warningBox = box;
+            content.addView(box, margins(-1, -2, 0, dp(16), 0, 0));
+
+            LinearLayout actions = new LinearLayout(LibraryActivity.this);
+            actions.setClipChildren(false);
+            whenReady = button(I18n.t("Play when ready"), PRIMARY,
+                    () -> whenReady.announceForAccessibility(I18n.t("Opens automatically at 100%")));
+            now = button(I18n.t("Play now"), SECONDARY, this::launch);
+            cancelButton = button(I18n.t("Cancel"), SECONDARY, this::cancel);
+            actions.addView(whenReady, margins(-2, dp(48), 0, 0, dp(12), 0));
+            actions.addView(now, margins(-2, dp(48), 0, 0, dp(12), 0));
+            actions.addView(cancelButton, new LinearLayout.LayoutParams(-2, dp(48)));
+            content.addView(actions, margins(-2, -2, 0, dp(22), 0, 0));
+            footer = label(I18n.t("Opens in your player automatically at 100%."), 15, MUTED);
+            content.addView(footer, margins(-2, -2, 0, dp(14), 0, 0));
+
+            FrameLayout.LayoutParams centre = new FrameLayout.LayoutParams(dp(570), -2, Gravity.CENTER);
+            screen.addView(content, centre);
+            return screen;
+        }
+
+        private void schedule() {
+            if (!done && !stopped && !serviceGone) main.postDelayed(poll, BUFFER_POLL_MS);
+        }
+
+        /** onStop: stop renewing the lease; the next onStart re-POSTs. */
+        void pause() {
+            main.removeCallbacks(poll);
+            restart = true;
+        }
+
+        /** onStart: poll again at once (an in-flight answer reschedules on its own). */
+        void resume() {
+            if (done || serviceGone) return;
+            main.removeCallbacks(poll);
+            main.post(poll);
+        }
+
+        private void poll() {
+            if (done || inFlight || stopped || serviceGone) return;
+            SeedpipeApi client = SeedpipeService.api;
+            if (client == null) {
+                stoppedService();
+                return;
+            }
+            inFlight = true;
+            boolean post = restart;
+            try {
+                poller.execute(() -> {
+                    SeedpipeApi.Prebuffer status = null;
+                    String error = null;
+                    try {
+                        status = post ? client.prebuffer(hash, index, seconds, startBytes)
+                                : client.prebufferStatus(hash, index);
+                    } catch (Exception failure) {
+                        error = failureText(failure);
+                    }
+                    JSONObject telemetry = null;
+                    try {
+                        telemetry = client.torrentStatus(hash);
+                    } catch (Exception statsError) {
+                        Log.d(TAG, "Buffering stats poll failed", statsError);
+                        // Stats are extra; buffering goes on without them.
+                    }
+                    SeedpipeApi.Prebuffer answer = status;
+                    String problem = error;
+                    JSONObject live = telemetry;
+                    main.post(() -> {
+                        inFlight = false;
+                        if (done || isDestroyed()) return;
+                        if (live != null) stats.update(live, index);
+                        if (SeedpipeService.api == null) stoppedService();
+                        else if (answer != null) update(answer);
+                        else failed(problem);
+                        schedule();
+                    });
+                });
+            } catch (RejectedExecutionException closing) {
+                inFlight = false;
+            }
+        }
+
+        private void update(SeedpipeApi.Prebuffer status) {
+            restart = false;
+            if (status.ready && !stopped) {
+                launch();
+                return;
+            }
+            // Ready while stopped: onStart re-POSTs, and that answer launches the player.
+            if (stopped) restart = true;
+            progress.setProgress(status.percent);
+            amount.setText(status.percent + "%" + (status.etaMillis >= 0
+                    ? "  ·  " + I18n.f("about %d s left", Math.max(1, (status.etaMillis + 999) / 1000)) : ""));
+            target.setText(I18n.f("%s of %s", size(status.readyBytes), size(status.targetBytes)));
+            String download = size(status.downloadBytesPerSec) + "/s";
+            rate.setText(status.neededBytesPerSec > 0 ? download + "  ·  " + I18n.f("needs %s/s", size(status.neededBytesPerSec))
+                    : download);
+            setWarning(!status.tooSlow() ? "" : status.neededBytesPerSec > 0
+                    ? I18n.f("Connection is slower than the video needs (%s/s of %s/s). Expect pauses.",
+                    size(status.downloadBytesPerSec), size(status.neededBytesPerSec))
+                    : TOO_SLOW_TEXT);
+        }
+
+        private void failed(String problem) {
+            restart = true;
+            setWarning((problem == null ? I18n.t("Buffering failed.") : problem) + " " + I18n.t("Select Play now to start anyway."));
+        }
+
+        private void setWarning(String text) {
+            warning.setText(text);
+            warningBox.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+
+        /** The service is gone: stop polling for good and leave only Close. */
+        private void stoppedService() {
+            serviceGone = true;
+            main.removeCallbacks(poll);
+            setWarning(I18n.t("Seedpipe is stopped."));
+            cancelButton.setText(I18n.t("Close"));
+            cancelButton.requestFocus();
+            whenReady.setVisibility(View.GONE);
+            now.setVisibility(View.GONE);
+            footer.setVisibility(View.GONE);
+        }
+
+        private void launch() {
+            if (done || stopped || serviceGone) return;
+            close();
+            launchPlayer(uri, subs, mime, title, hash, index, startMs);
+        }
+
+        /** Cancel, Close or Back. */
+        void cancel() {
+            if (done) return;
+            close();
+            try {
+                // On the poller, after any lease POST still queued there, so the
+                // DELETE cannot overtake it and leave a lease nobody cancels.
+                poller.execute(this::cancelOnServer);
+            } catch (RejectedExecutionException closing) {
+                // The activity is closing; the lease lapses on its own.
+            }
+        }
+
+        /** Stops polling and removes the overlay; safe to call more than once. */
+        void close() {
+            if (done) return;
+            done = true;
+            main.removeCallbacks(poll);
+            if (buffering == this) buffering = null;
+            closeOverlay(view, previous);
+        }
+
+        /** Best-effort DELETE of the lease, off the main thread. */
+        void cancelOnServer() {
+            SeedpipeApi client = SeedpipeService.api;
+            if (client == null) return;
+            try {
+                client.cancelPrebuffer(hash, index);
+            } catch (Exception error) {
+                Log.w(TAG, "Prebuffer lease cancel failed", error);
+                // The lease lapses on its own.
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- Live stats
+
+    /**
+     * A grid of live numbers for one torrent and (when it streams) one file, from
+     * {@code GET /api/v1/torrents/{hash}/status}: speed, peers, buffer and health.
+     */
+    private final class Stats {
+        final LinearLayout view = column();
+        private final HashMap<String, TextView> values = new HashMap<>();
+        private static final String[] NAMES = {"Download", "Video needs", "Buffered ahead", "Peers",
+                "Sending to you", "Finding peers", "Downloaded", "Health"};
+
+        Stats() {
+            view.setBackground(round(SURFACE, 12));
+            view.setPadding(dp(16), dp(10), dp(16), dp(12));
+            LinearLayout row = null;
+            for (int i = 0; i < NAMES.length; i++) {
+                if (i % 2 == 0) {
+                    row = new LinearLayout(LibraryActivity.this);
+                    view.addView(row, margins(-1, -2, 0, i == 0 ? 0 : dp(6), 0, 0));
+                }
+                LinearLayout cell = new LinearLayout(LibraryActivity.this);
+                cell.addView(label(I18n.t(NAMES[i]), 15, MUTED), new LinearLayout.LayoutParams(0, -2, 1));
+                TextView value = bold(label("–", 15, TEXT));
+                values.put(NAMES[i], value);
+                cell.addView(value);
+                row.addView(cell, margins(0, -2, i % 2 == 0 ? 0 : dp(24), 0, 0, 0, 1));
+            }
+            view.setContentDescription(I18n.t("Streaming statistics"));
+        }
+
+        /** Fill in from a torrent status; `file` picks the stream to describe (-1: the first). */
+        void update(JSONObject status, int file) {
+            JSONObject peers = orEmpty(status.optJSONObject("peers"));
+            JSONObject transfer = orEmpty(status.optJSONObject("transfer"));
+            JSONObject stream = null;
+            JSONArray streams = status.optJSONArray("streams");
+            for (int i = 0; streams != null && i < streams.length(); i++) {
+                JSONObject candidate = streams.optJSONObject(i);
+                if (candidate != null && (file < 0 || candidate.optInt("file_index", -1) == file)) {
+                    stream = candidate;
+                    break;
+                }
+            }
+            set("Download", size(transfer.optLong("download_bytes_per_sec")) + "/s");
+            set("Peers", I18n.f("%d of %d", peers.optInt("connected"), peers.optInt("target")));
+            set("Sending to you", String.valueOf(peers.optInt("unchoked")));
+            set("Finding peers", peers.optInt("dials_in_flight") > 0 ? I18n.f("%d dialing", peers.optInt("dials_in_flight")) : I18n.t("idle"));
+            set("Downloaded", size(transfer.optLong("downloaded_bytes")));
+            if (stream == null) {
+                set("Video needs", "–");
+                set("Buffered ahead", "–");
+                set("Health", I18n.t("Not streaming"));
+                values.get("Health").setTextColor(TEXT);
+                return;
+            }
+            long needed = stream.isNull("needed_bytes_per_sec") ? -1 : stream.optLong("needed_bytes_per_sec", -1);
+            set("Video needs", needed > 0 ? size(needed) + "/s" : "–");
+            double ahead = stream.optDouble("buffer_seconds", -1);
+            set("Buffered ahead", ahead >= 0 ? I18n.f("%.0f s · %s", ahead,
+                    size(stream.optLong("buffer_ready_bytes"))) : "–");
+            String health = stream.optString("health");
+            set("Health", switch (health) {
+                case "ok" -> I18n.t("Smooth");
+                case "marginal" -> I18n.t("Marginal");
+                case SeedpipeApi.TOO_SLOW -> I18n.t("Too slow");
+                default -> I18n.t("Measuring…");
+            });
+            TextView healthValue = values.get("Health");
+            healthValue.setTextColor("ok".equals(health) ? OK_SOFT
+                    : SeedpipeApi.TOO_SLOW.equals(health) || "marginal".equals(health) ? WARNING_SOFT : TEXT);
+        }
+
+        private void set(String name, String text) {
+            values.get(name).setText(text);
+        }
+    }
+
+    private static final long DETAIL_STATS_MS = 2000;
+
+    /**
+     * While Detail shows a loaded torrent, poll its stats every two seconds. Under an overlay
+     * (buffering polls the same status itself) it only waits. A stored torrent has nothing live
+     * to show, so polling stops; onStart and closing an overlay start it again, after a Play
+     * may have loaded the torrent.
+     */
+    private void pollDetailStats() {
+        main.removeCallbacks(detailStats);
+        String hash = detailHash;
+        LinearLayout box = detailStatsBox;
+        if (stopped || detailPolling || hash == null || box == null || detail.getVisibility() != View.VISIBLE) return;
+        if (overlay != null) {
+            main.postDelayed(detailStats, DETAIL_STATS_MS);
+            return;
+        }
+        SeedpipeApi client = SeedpipeService.api;
+        if (client == null) return;
+        detailPolling = true;
+        try {
+            poller.execute(() -> {
+                JSONObject status = null;
+                try {
+                    status = client.torrentStatus(hash);
+                } catch (Exception error) {
+                    Log.d(TAG, "Torrent status poll failed", error);
+                    // Keep the last numbers; the next tick tries again.
+                }
+                JSONObject live = status;
+                main.post(() -> {
+                    detailPolling = false;
+                    if (!hash.equals(detailHash) || box != detailStatsBox) {
+                        // Detail changed meanwhile; its own poll was skipped while this one ran.
+                        main.post(detailStats);
+                        return;
+                    }
+                    if (live != null && "stored".equals(live.optString("state"))) {
+                        box.setVisibility(View.GONE);
+                        return;
+                    }
+                    if (live != null) {
+                        Stats stats = (Stats) box.getTag();
+                        stats.update(live, -1);
+                        box.setVisibility(View.VISIBLE);
+                    }
+                    main.postDelayed(detailStats, DETAIL_STATS_MS);
+                });
+            });
+        } catch (RejectedExecutionException closing) {
+            detailPolling = false;
+        }
+    }
+
+    // ---------------------------------------------------------------- Overlays
+
+    /** Puts {@code view} over the screens, focuses {@code focus}; returns the focus to restore. */
+    private View openOverlay(View view, View focus) {
+        View previous = getCurrentFocus();
+        overlay = view;
+        syncBack();
+        root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        focus.requestFocus();
+        screens.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        screens.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        return previous;
+    }
+
+    private void closeOverlay(View view, View previous) {
+        root.removeView(view);
+        syncBack();
+        if (overlay != view) return;
+        overlay = null;
+        screens.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        screens.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        if (previous != null && previous.isAttachedToWindow() && previous.isShown()) previous.requestFocus();
+        else if (detail.getVisibility() == View.VISIBLE) detail.requestFocus();
+        else restoreHomeFocus();
+        if (detail.getVisibility() == View.VISIBLE) main.post(detailStats);
+    }
+
+    /**
+     * A full-screen panel with a QR code on a white square and text beside it. The buttons go
+     * under the code when there is one, so the text column only holds text; and the page scales
+     * down to fit when it is still taller than the screen (Phone with Control from network and
+     * Web apps on, or a large font size), so no line and no button is ever off screen.
+     */
+    /** A full-screen panel that Back and Done close. */
+    private interface Panel {
+        void close();
+    }
+
+    private final class QrPanel implements Panel {
+        private final FrameLayout view = new FrameLayout(LibraryActivity.this);
+        private final LinearLayout text = column();
+        /** The QR code and, under it, the buttons; null without a code. */
+        private LinearLayout codeColumn;
+        private final boolean secure;
+        private LinearLayout box;
+        private View previous;
+        private String extraName;
+        private Runnable extraAction;
+
+        QrPanel(Bitmap code, String description, String eyebrow, String heading, boolean secure) {
+            this.secure = secure;
+            view.setBackgroundColor(BACKGROUND);
+            view.setClickable(true);
+            LinearLayout page = new LinearLayout(LibraryActivity.this);
+            page.setGravity(Gravity.CENTER_VERTICAL);
+            // Inside the TV title-safe area (5% of 960 x 540 dp: 48 x 27 dp), with room to spare.
+            page.setPadding(dp(72), dp(36), dp(72), dp(36));
+            page.setClipChildren(false);
+            if (code != null) {
+                codeColumn = column();
+                codeColumn.setClipChildren(false);
+                FrameLayout square = new FrameLayout(LibraryActivity.this);
+                square.setBackground(round(Color.WHITE, 16));
+                square.setPadding(dp(14), dp(14), dp(14), dp(14));
+                ImageView image = new ImageView(LibraryActivity.this);
+                BitmapDrawable modules = new BitmapDrawable(getResources(), code);
+                modules.setFilterBitmap(false);
+                image.setImageDrawable(modules);
+                image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                image.setContentDescription(description);
+                square.addView(image, new FrameLayout.LayoutParams(-1, -1));
+                codeColumn.addView(square, new LinearLayout.LayoutParams(-1, dp(255)));
+                page.addView(codeColumn, margins(dp(255), -2, 0, 0, dp(48), 0));
+            }
+            text.setClipChildren(false);
+            text.addView(caps(label(eyebrow, 15, ACCENT_SOFT)));
+            TextView title = bold(label(heading, 28, TEXT));
+            title.setMaxLines(3);
+            text.addView(title, margins(-1, -2, 0, dp(4), 0, dp(4)));
+            page.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+            FitToScreen fit = new FitToScreen(LibraryActivity.this);
+            fit.addView(page, new FrameLayout.LayoutParams(-1, -1));
+            view.addView(fit, new FrameLayout.LayoutParams(-1, -1));
+        }
+
+        void steps(String... lines) {
+            for (int i = 0; i < lines.length; i++) {
+                LinearLayout step = new LinearLayout(LibraryActivity.this);
+                step.addView(bold(label(String.valueOf(i + 1), 17, MUTED)), new LinearLayout.LayoutParams(dp(24), -2));
+                step.addView(label(lines[i], 17, TEXT), new LinearLayout.LayoutParams(0, -2, 1));
+                text.addView(step, margins(-1, -2, 0, dp(6), 0, 0));
+            }
+        }
+
+        /** A caption and a monospace value, in one shared surface box. */
+        void value(String caption, String value, int maxLines) {
+            if (box == null) {
+                box = column();
+                box.setBackground(round(SURFACE, 12));
+                box.setPadding(dp(16), dp(6), dp(16), dp(10));
+                text.addView(box, margins(-1, -2, 0, dp(14), 0, 0));
+            }
+            box.addView(label(caption, 13, MUTED), margins(-1, -2, 0, dp(4), 0, 0));
+            TextView mono = label(value, 17, TEXT);
+            mono.setTypeface(Typeface.MONOSPACE);
+            mono.setMaxLines(maxLines);
+            mono.setEllipsize(TextUtils.TruncateAt.END);
+            box.addView(mono);
+        }
+
+        void note(String line) {
+            text.addView(label(line, 15, WARNING_SOFT), margins(-1, -2, 0, dp(10), 0, 0));
+        }
+
+        /** A second button beside Done (Done keeps the focus). */
+        void action(String name, Runnable action) {
+            extraName = name;
+            extraAction = action;
+        }
+
+        void show() {
+            Button done = button(I18n.t("Done"), SECONDARY, this::close);
+            LinearLayout under = codeColumn != null ? codeColumn : text;
+            if (extraName == null) {
+                under.addView(done, margins(-2, dp(48), 0, dp(18), 0, 0));
+            } else {
+                LinearLayout buttons = new LinearLayout(LibraryActivity.this);
+                buttons.setClipChildren(false);
+                buttons.addView(done, margins(-2, dp(48), 0, 0, dp(12), 0));
+                buttons.addView(button(extraName, SECONDARY, extraAction), new LinearLayout.LayoutParams(-2, dp(48)));
+                under.addView(buttons, margins(-2, -2, 0, dp(18), 0, 0));
+            }
+            panel = this;
+            if (secure) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            previous = openOverlay(view, done);
+        }
+
+        public void close() {
+            if (panel != this) return;
+            panel = null;
+            if (secure) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            closeOverlay(view, previous);
+        }
+    }
+
+    /**
+     * Shows long read-only text (the licenses) in a full-screen panel: a heading, the text in a
+     * scroller that takes the focus, so the D-pad scrolls it, and Done under it. Down at the end
+     * of the text moves on to Done; Back closes it as it does the QR panels. The text goes in a
+     * piece at a time as the reader nears the end of what is laid out: the third-party notices
+     * run to about 9,000 lines, too much to lay out at once on the UI thread of a TV box.
+     */
+    void showText(String eyebrow, String heading, CharSequence body) {
+        new TextPanel(eyebrow, heading, body).show();
+    }
+
+    private final class TextPanel implements Panel {
+        /** Lines per TextView: a few screens each, so a piece lays out quickly. */
+        private static final int PIECE_LINES = 150;
+        private final FrameLayout view = new FrameLayout(LibraryActivity.this);
+        private final ScrollView scroll = new ScrollView(LibraryActivity.this);
+        private final LinearLayout page = column();
+        private final LinearLayout pieces = column();
+        private final List<String> rest;
+        private int next;
+        private View previous;
+
+        TextPanel(String eyebrow, String heading, CharSequence body) {
+            view.setBackgroundColor(BACKGROUND);
+            view.setClickable(true);
+            page.setClipChildren(false);
+            // Inside the TV title-safe area, as the QR panel.
+            page.setPadding(dp(72), dp(36), dp(72), dp(36));
+            page.addView(caps(label(eyebrow, 15, ACCENT_SOFT)));
+            page.addView(bold(label(heading, 28, TEXT)), margins(-1, -2, 0, dp(4), 0, dp(14)));
+            rest = Format.chunks(body.toString(), PIECE_LINES);
+            scroll.addView(pieces, new FrameLayout.LayoutParams(-1, -2));
+            addPiece();
+            addPiece();
+            // Within a screen of the end of what is laid out, lay out the next piece.
+            scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
+                if (next < rest.size() && y + 2 * scroll.getHeight() >= pieces.getHeight()) addPiece();
+            });
+            scroll.setFocusable(true);
+            scroll.setPadding(dp(20), dp(14), dp(20), dp(14));
+            scroll.setClipToPadding(true);
+            scroll.setBackground(states(SURFACE, SURFACE, 12, false));
+            scroll.setContentDescription(heading);
+            page.addView(scroll, margins(-1, 0, 0, 0, 0, 0, 1));
+        }
+
+        private void addPiece() {
+            if (next >= rest.size()) return;
+            // Monospace keeps the license files' own line layout (they wrap at 80 columns). The
+            // last line of a piece ends in a newline, which TextView would show as an empty line.
+            String piece = rest.get(next++);
+            if (next < rest.size() && piece.endsWith("\n")) piece = piece.substring(0, piece.length() - 1);
+            TextView text = label(piece, 15, SOFT);
+            text.setTypeface(Typeface.MONOSPACE);
+            pieces.addView(text, new LinearLayout.LayoutParams(-1, -2));
+        }
+
+        void show() {
+            Button done = button(I18n.t("Done"), SECONDARY, this::close);
+            page.addView(done, margins(-2, dp(48), 0, dp(18), 0, 0));
+            view.addView(page, new FrameLayout.LayoutParams(-1, -1));
+            panel = this;
+            previous = openOverlay(view, scroll);
+        }
+
+        public void close() {
+            if (panel != this) return;
+            panel = null;
+            closeOverlay(view, previous);
+        }
+    }
+
+    /**
+     * Holds one child at its natural height and, when that is taller than this view, scales it
+     * down from the top left until it fits, so a long panel shrinks rather than runs off screen.
+     */
+    static final class FitToScreen extends FrameLayout {
+        private float scale = 1;
+
+        FitToScreen(Context context) {
+            super(context);
+            setClipChildren(false);
+        }
+
+        @Override
+        protected void onMeasure(int widthSpec, int heightSpec) {
+            int width = MeasureSpec.getSize(widthSpec);
+            int height = MeasureSpec.getSize(heightSpec);
+            View child = getChildCount() == 0 ? null : getChildAt(0);
+            scale = 1;
+            if (child == null || MeasureSpec.getMode(heightSpec) == MeasureSpec.UNSPECIFIED) {
+                super.onMeasure(widthSpec, heightSpec);
+                return;
+            }
+            // Laid out wider by 1/scale, the text wraps less, so the second pass always fits.
+            for (int pass = 0; pass < 2; pass++) {
+                child.measure(MeasureSpec.makeMeasureSpec(Math.round(width / scale), MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                int natural = child.getMeasuredHeight();
+                if (natural * scale <= height) break;
+                scale = (float) height / natural;
+            }
+            child.measure(MeasureSpec.makeMeasureSpec(Math.round(width / scale), MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(Math.round(height / scale), MeasureSpec.EXACTLY));
+            setMeasuredDimension(width, height);
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            if (getChildCount() == 0) return;
+            View child = getChildAt(0);
+            child.layout(0, 0, child.getMeasuredWidth(), child.getMeasuredHeight());
+            child.setPivotX(0);
+            child.setPivotY(0);
+            child.setScaleX(scale);
+            child.setScaleY(scale);
+        }
+    }
+
+    void showWebConsole() {
+        SeedpipeApi client = SeedpipeService.api;
+        if (client == null) {
+            showError(I18n.t("Seedpipe is stopped. Select Retry first."));
+            return;
+        }
+        if (!client.webConsole()) {
+            // Turned off in Settings: say so rather than show a code for a page that is not served.
+            QrPanel screen = new QrPanel(null, "", I18n.t("Manage from your phone"), I18n.t("The web console is off"), client.lanControl() || client.webApps());
+            screen.steps(I18n.t("On this TV, open Settings and go to Phone and service."),
+                    I18n.t("Set Web console to On. Seedpipe restarts for a few seconds."),
+                    I18n.t("Select Phone again for the code to scan."));
+            showLanApi(screen, client);
+            screen.show();
+            return;
+        }
+        if (client.lanConsoleUrl() == null) {
+            // Offline: no other device can reach the console, so no code to make.
+            showConsolePanel(client, null);
+            return;
+        }
+        request(I18n.t("Making a sign-in code…"), client::pairingCode, issued -> showConsolePanel(client, issued),
+                error -> showConsolePanel(client, null));
+    }
+
+    /**
+     * The Phone panel: a QR code with the console's LAN address and a one-time pairing code
+     * ({@code issued}; null when none could be made), so the management token itself is never
+     * shown for the console. Only Control from network shows it, as the API credential.
+     */
+    private void showConsolePanel(SeedpipeApi client, JSONObject issued) {
+        String lan = client.lanConsoleUrl();
+        String code = issued == null ? null : str(issued, "code");
+        String url = code == null ? null : client.pairingUrl(code);
+        Bitmap qr = url == null ? null : qrBitmap(url);
+        QrPanel screen = new QrPanel(qr, I18n.t("QR code that opens and signs in to the web console"), I18n.t("Manage from your phone"),
+                I18n.t(qr != null ? "Scan to add torrents and edit your library" : "Manage your library from another device"), true);
+        if (qr != null) {
+            long minutes = Math.max(1, issued.optLong("expires_in_secs", 300) / 60);
+            screen.steps(I18n.t("Open your phone camera and point it at the code."),
+                    I18n.plural(minutes, "It signs one phone in, within %d minute. For another phone, select New code.",
+                            "It signs one phone in, within %d minutes. For another phone, select New code."),
+                    I18n.t("New torrents appear on this TV right away."));
+        }
+        if (lan != null) screen.value(I18n.t("Or type this address on any device on the network"), lan, 2);
+        else screen.value(I18n.t("Console address on this TV"), client.consoleUrl(), 2);
+        if (code != null) screen.value(I18n.t("Then enter this one-time code"), code, 1);
+        if (lan == null) {
+            screen.note(I18n.t("This TV is not connected to a network, so other devices cannot reach it."));
+        } else {
+            if (code == null) screen.note(I18n.t("No sign-in code could be made. Select New code to try again."));
+            showLanApi(screen, client);
+            screen.action(I18n.t("New code"), () -> {
+                screen.close();
+                showWebConsole();
+            });
+        }
+        screen.show();
+    }
+
+    /**
+     * With Control from network on: the API address and token other devices use. With only Web
+     * apps on: the address and token for web apps (Lampa) on this TV.
+     */
+    private static void showLanApi(QrPanel screen, SeedpipeApi client) {
+        if (!client.lanControl()) {
+            if (client.webApps()) {
+                screen.value(I18n.t("Address for web apps on this TV (Web apps is on)"), client.localOrigin(), 1);
+                screen.value(I18n.t("Management token"), client.managementToken(), 1);
+            }
+            return;
+        }
+        String lan = client.lanOrigin();
+        if (lan == null) {
+            screen.note(I18n.t("This TV is not connected to a network, so other devices cannot reach it."));
+            return;
+        }
+        screen.value(I18n.t("API for other devices (Control from network is on)"), lan + "/api/v1", 1);
+        if (client.webApps()) screen.value(I18n.t("Address for web apps on this TV"), client.localOrigin(), 1);
+        screen.value(I18n.t("Management token"), client.managementToken(), 1);
+    }
+
+    private void showMagnet(String name, String magnet) {
+        Bitmap code = qrBitmap(magnet);
+        QrPanel screen = new QrPanel(code, I18n.f("QR code with the magnet link for %s", name), I18n.t("Send to your phone"),
+                I18n.t(code != null ? "Scan to copy this magnet link" : "This magnet link is too long for a QR code"), false);
+        if (code != null) {
+            screen.steps(I18n.t("Open your phone camera and point it at the code."),
+                    I18n.t("Copy the link, or open it in a torrent app."));
+        }
+        screen.value(name, magnet, 3);
+        screen.show();
+    }
+
+    /** The QR modules for `text` with a 2-module border (the white square adds the rest), or null. */
+    private static Bitmap qrBitmap(String text) {
+        String encoded;
+        try {
+            encoded = SeedpipeService.qrNative(text);
+        } catch (RuntimeException | LinkageError error) {
+            Log.w(TAG, "QR code failed", error);
+            return null;
+        }
+        if (encoded == null) return null;
+        int colon = encoded.indexOf(':');
+        int size;
+        try {
+            size = Integer.parseInt(encoded.substring(0, Math.max(0, colon)));
+        } catch (NumberFormatException error) {
+            return null;
+        }
+        if (size <= 0 || encoded.length() < colon + 1 + size * size) return null;
+        int border = 2, side = size + 2 * border;
+        int[] pixels = new int[side * side];
+        java.util.Arrays.fill(pixels, Color.WHITE);
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                if (encoded.charAt(colon + 1 + y * size + x) == '1') {
+                    pixels[(y + border) * side + x + border] = Color.BLACK;
+                }
+            }
+        }
+        return Bitmap.createBitmap(pixels, side, side, Bitmap.Config.ARGB_8888);
+    }
+
+    // ---------------------------------------------------------------- Settings
+
+    /** The engine restart gives up after about 25 s (stop, then backoff with and without saved settings). */
+    static final long RESTART_WAIT_MS = 30000;
+    /** How long a fresh start may take before Home offers Retry. */
+    private static final long START_WAIT_MS = 5000;
+
+    private void openSettings() {
+        openSettings(null);
+    }
+
+    /** Opens Settings with the row for {@code focusKey} focused (the first row for null). */
+    private void openSettings(String focusKey) {
+        openSettings(focusKey, null);
+    }
+
+    /** As above, keeping the unsaved edits in {@code draft} (null: start from the saved values). */
+    void openSettings(String focusKey, JSONObject draft) {
+        request(I18n.t("Loading settings…"), () -> {
+            if (SeedpipeService.api == null) throw new IOException(I18n.t("Seedpipe is still starting. Try again in a moment."));
+            String json = SeedpipeService.settingsNative();
+            if (json == null) throw new IOException(I18n.t("Seedpipe is stopped. Go back to Home and select Retry."));
+            return new JSONObject(json);
+        }, state -> {
+            settingsScreen = new SettingsScreen(this, state, draft);
+            // Visible first: focus requests on a hidden screen are dropped.
+            home.setVisibility(View.GONE);
+            detail.setVisibility(View.GONE);
+            settings.setVisibility(View.VISIBLE);
+            syncBack();
+            settingsScreen.render(focusKey);
+        });
+    }
+
+    static JSONObject orEmpty(JSONObject json) {
+        return json == null ? new JSONObject() : json;
+    }
+
+    static void copy(JSONObject from, JSONObject to, String key) {
+        try {
+            to.put(key, from.get(key));
+        } catch (org.json.JSONException ignored) {
+            // Absent keys stay at their default.
+        }
+    }
+
+    // ---------------------------------------------------------------- Adding torrents
+
+    private void addTorrent() {
+        new AlertDialog.Builder(this).setTitle(I18n.t("Add torrent"))
+                .setItems(I18n.all("Magnet link or info hash", "Open .torrent file"), (dialog, selection) -> {
+                    if (selection == 0) addMagnet();
+                    else chooseFile();
+                }).setNegativeButton(I18n.t("Cancel"), null).show();
+    }
+
+    private void addMagnet() {
+        EditText input = field(I18n.t("Magnet link or info hash"));
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(I18n.t("Add magnet")).setView(input)
+                .setNegativeButton(I18n.t("Cancel"), null).setPositiveButton(I18n.t("Add"), null).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String link = input.getText().toString().trim();
+            if (link.isEmpty()) {
+                input.setError(I18n.t("Enter a magnet link or info hash"));
+                return;
+            }
+            dialog.dismiss();
+            addLink(link);
+        }));
+        dialog.show();
+    }
+
+    /** Adds a magnet link or info hash, then shows it (and asks for a category). */
+    private void addLink(String link) {
+        request(I18n.t("Adding torrent…"), () -> {
+            SeedpipeApi client = api();
+            JSONObject torrent = client.addLink(link);
+            return new Added(torrent, client.torrents());
+        }, this::added);
+    }
+
+    /** Uploads the .torrent file at {@code uri} (the document picker's, or another app's), then shows it. */
+    private void addFile(Uri uri) {
+        request(I18n.t("Adding torrent…"), () -> {
+            SeedpipeApi client = api();
+            JSONObject torrent;
+            try (var input = getContentResolver().openInputStream(uri)) {
+                if (input == null) throw new IOException(I18n.t("Could not read the selected file"));
+                torrent = client.addFile(input);
+            }
+            return new Added(torrent, client.torrents());
+        }, this::added);
+    }
+
+    private void chooseFile() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        try {
+            startActivityForResult(intent, OPEN_TORRENT);
+        } catch (ActivityNotFoundException error) {
+            showError(I18n.t("This TV has no compatible file picker. You can add a magnet link."));
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent result) {
+        super.onActivityResult(requestCode, resultCode, result);
+        if (requestCode == PLAYER) {
+            playerClosed(resultCode, result);
+            return;
+        }
+        if (requestCode == SPEECH) {
+            ArrayList<String> heard = resultCode == RESULT_OK && result != null
+                    ? result.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
+            if (heard != null && !heard.isEmpty() && heard.get(0) != null) setFilter(heard.get(0).trim());
+            return;
+        }
+        if (requestCode != OPEN_TORRENT || resultCode != RESULT_OK || result == null) return;
+        Uri uri = result.getData();
+        if (uri != null) addFile(uri);
+    }
+
+    /** A torrent just added and the listing after it. */
+    private static final class Added {
+        final JSONObject torrent;
+        final JSONArray list;
+
+        Added(JSONObject torrent, JSONArray list) {
+            this.torrent = torrent;
+            this.list = list;
+        }
+    }
+
+    /**
+     * Show the new listing, then ask what an uncategorized torrent is: Home and the tabs are
+     * built around categories, so one left uncategorized only shows under "Uncategorized".
+     */
+    private void added(Added added) {
+        showLibrary(added.list);
+        String hash = added.torrent.optString("info_hash");
+        JSONObject torrent = byHash.get(hash);
+        if (torrent != null && categoryIndex(torrent.optString("category")) == CATEGORY_KEYS.length - 1) {
+            chooseCategory(hash, I18n.f("What is “%s”?", title(torrent)), I18n.t("Skip"));
+        }
+    }
+
+    /**
+     * The player returned: save where it stopped if it said so (MX Player and Just Player send
+     * "position"/"duration", VLC "extra_position"/"extra_duration"). Players that report nothing
+     * still leave the byte offset the engine noted while streaming.
+     */
+    private void playerClosed(int resultCode, Intent result) {
+        String file = playing;
+        playing = null;
+        if (file == null) return;
+        Bundle extras = result == null ? null : result.getExtras();
+        long position = extras == null ? -1 : number(extras, "position", "extra_position");
+        long duration = extras == null ? -1 : number(extras, "duration", "extra_duration");
+        // Played to the end (Vimu answers 1; MX Player and Just Player say "end_by"): it is
+        // watched, with nothing left to resume.
+        boolean finished = (resultCode == VIMU_COMPLETED && position <= 0)
+                || (extras != null && "playback_completion".equals(extras.getString("end_by")));
+        if (position <= 0 && !finished) return;
+        int colon = file.indexOf(':');
+        String hash = file.substring(0, colon);
+        int index = Integer.parseInt(file.substring(colon + 1));
+        SeedpipeApi client = SeedpipeService.api;
+        if (client == null) return;
+        try {
+            worker.execute(() -> {
+                try {
+                    if (finished) client.setWatched(hash, index, true);
+                    else client.saveResume(hash, index, position, duration);
+                    JSONArray files = client.files(hash);
+                    main.post(() -> {
+                        refreshContinue();
+                        if (!finished) showError(I18n.f("Saved your place at %s.", clock(position)));
+                        JSONObject torrent = byHash.get(hash);
+                        if (torrent != null && hash.equals(detailHash) && detail.getVisibility() == View.VISIBLE && !busy) {
+                            rerenderDetail(torrent, files);
+                        }
+                        // A reported time near the end counts as finished too.
+                        if (finished || finishedIn(files, index)) offerNext(hash, index, files);
+                    });
+                } catch (Exception error) {
+                    Log.w(TAG, "Saving the resume position failed", error);
+                    // The engine's own byte offset still marks the place.
+                }
+            });
+        } catch (RejectedExecutionException closing) {
+            // Closing; nothing to save to.
+        }
+    }
+
+    /** The first of `keys` that holds a number (players send int or long), or -1. */
+    private static long number(Bundle extras, String... keys) {
+        for (String key : keys) {
+            Object value = extras.get(key);
+            if (value instanceof Number n) return n.longValue();
+        }
+        return -1;
+    }
+
+    /** Whether Back closes something of the app's own (else it leaves the app). */
+    private boolean handlesBack() {
+        return buffering != null || panel != null || busy || onSubScreen();
+    }
+
+    /** Back: cancel buffering, close a panel, cancel the running request, or return Home. */
+    private void back() {
+        if (buffering != null) buffering.cancel();
+        else if (panel != null) panel.close();
+        else if (busy) cancelRequest();
+        else if (onSubScreen()) showHome();
+        else {
+            // Only when a state change missed syncBack: leave as the system would.
+            syncBack();
+            if (isTaskRoot()) moveTaskToBack(false);
+            else finish();
+        }
+    }
+
+    /**
+     * After every change to what {@link #handlesBack} reads: on Android 13+ the Back callback is
+     * registered only while the app has something to close.
+     */
+    private void syncBack() {
+        if (backDispatch != null) backDispatch.set(handlesBack());
+    }
+
+    /** Android 12 and older (Back never reaches here on 13+ with the callback opt-in). */
+    @Override public void onBackPressed() {
+        if (handlesBack()) back();
+        else super.onBackPressed();
+    }
+
+    // ---------------------------------------------------------------- Requests
+
+    static SeedpipeApi api() throws IOException {
+        SeedpipeApi client = SeedpipeService.api;
+        if (client == null) throw new IOException(I18n.t("Seedpipe is stopped. Go back to Home and select Retry."));
+        return client;
+    }
+
+    interface Request<T> { T run() throws Exception; }
+    interface Result<T> { void accept(T value); }
+
+    <T> void request(String pending, Request<T> job, Result<T> success) {
+        request(pending, job, success, this::showError);
+    }
+
+    /**
+     * One busy-guarded job on the worker; success or failure runs on the main thread. Back while
+     * it runs cancels it ({@link #cancelRequest}): the screen frees at once and a late result is
+     * dropped.
+     */
+    <T> void request(String pending, Request<T> job, Result<T> success, Result<String> failure) {
+        if (busy) return;
+        busy = true;
+        syncBack();
+        libraryGeneration++;
+        int ticket = ++generation;
+        runningFailure = failure;
+        showMessage(pending + "  ·  " + I18n.t("Back to cancel"));
+        try {
+            running = worker.submit(() -> {
+                runningThread = Thread.currentThread();
+                try {
+                    T result = job.run();
+                    runOnUiThread(() -> { if (finish(ticket)) success.accept(result); });
+                } catch (Exception | LinkageError error) {
+                    // LinkageError: the native library is not loaded yet (the service is starting).
+                    String text = error instanceof Exception exception ? failureText(exception)
+                            : I18n.t("Seedpipe is still starting. Try again in a moment.");
+                    runOnUiThread(() -> { if (finish(ticket)) failure.accept(text); });
+                } finally {
+                    runningThread = null;
+                }
+            });
+        } catch (RejectedExecutionException closing) {
+            busy = false;
+            runningFailure = null;
+            syncBack();
+        }
+    }
+
+    /** Ends request {@code ticket}; false when it was cancelled or the activity is closing. */
+    private boolean finish(int ticket) {
+        if (ticket != generation || isDestroyed() || isFinishing()) return false;
+        busy = false;
+        running = null;
+        runningFailure = null;
+        syncBack();
+        showMessage("");
+        // After this request's own result has run.
+        if (pendingOpen != null) main.post(this::openPending);
+        return true;
+    }
+
+    /**
+     * Back while busy: drop the request's result, interrupt it and close its connection (a
+     * request otherwise holds the screen for up to its read timeout), and report "Cancelled."
+     * the way that request reports failures. A call the server already got may still apply.
+     */
+    private void cancelRequest() {
+        generation++;
+        busy = false;
+        syncBack();
+        Future<?> job = running;
+        Thread thread = runningThread;
+        Result<String> failure = runningFailure;
+        running = null;
+        runningFailure = null;
+        if (job != null) job.cancel(true);
+        if (thread != null) SeedpipeApi.abort(thread);
+        showMessage("");
+        if (failure != null) failure.accept(I18n.t("Cancelled."));
+    }
+
+    private static String failureText(Exception error) {
+        return error.getMessage() == null ? I18n.t("Seedpipe request failed.") : error.getMessage();
+    }
+
+    private void showMessage(String text) {
+        main.removeCallbacks(hideMessage);
+        message.setText(text);
+        message.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    /** A message that clears itself after a few seconds. */
+    void showError(String text) {
+        showMessage(text);
+        main.postDelayed(hideMessage, ERROR_MS);
+    }
+
+    // ---------------------------------------------------------------- View helpers
+
+    Button button(String text, int kind, Runnable action) {
+        Button button = new Button(this);
+        button.setText(text);
+        button.setAllCaps(false);
+        button.setTextSize(kind == TAB ? 17 : 18);
+        button.setSingleLine(true);
+        button.setEllipsize(TextUtils.TruncateAt.END);
+        button.setMinWidth(0);
+        button.setMinHeight(0);
+        button.setMinimumWidth(0);
+        button.setMinimumHeight(0);
+        button.setStateListAnimator(null);
+        int side = dp(kind == TAB ? 14 : 22);
+        button.setPadding(side, 0, side, 0);
+        if (kind == PRIMARY) button.setTypeface(Typeface.DEFAULT_BOLD);
+        int fill = kind == PRIMARY ? BRAND : kind == SECONDARY ? 0x1fffffff : 0;
+        button.setBackground(states(fill, kind == PRIMARY ? BRAND : SURFACE_FOCUSED, kind == TAB ? 999 : 10, kind == TAB));
+        button.setTextColor(kind == TAB
+                ? new ColorStateList(new int[][]{{android.R.attr.state_focused}, {android.R.attr.state_selected}, {}},
+                        new int[]{TEXT, TEXT, TAB_TEXT})
+                : ColorStateList.valueOf(kind == PRIMARY ? Color.WHITE : TEXT));
+        // Ring and lift only: a zoomed button grew into the next one (tabs sit 4 dp apart)
+        // and its ring was cut by the scroller on Detail.
+        button.setOnFocusChangeListener((view, focused) -> lift(view, focused, 1f));
+        button.setOnClickListener(view -> { if (!busy) action.run(); });
+        return button;
+    }
+
+    /**
+     * Up from every button in `buttons` goes to `above`, and down from `above` to `primary`.
+     * Focus search otherwise picks whatever is nearest the row's centre, often the last button.
+     */
+    static void linkVertically(View above, View primary, ViewGroup buttons) {
+        if (above == null || primary == null) return;
+        if (above.getId() == View.NO_ID) above.setId(View.generateViewId());
+        if (primary.getId() == View.NO_ID) primary.setId(View.generateViewId());
+        above.setNextFocusDownId(primary.getId());
+        for (int i = 0; i < buttons.getChildCount(); i++) buttons.getChildAt(i).setNextFocusUpId(above.getId());
+    }
+
+    /** Down from every button in `buttons` goes to `below`, and up from `below` to `primary`. */
+    private static void linkBelow(ViewGroup buttons, View primary, View below) {
+        if (below.getId() == View.NO_ID) below.setId(View.generateViewId());
+        if (primary.getId() == View.NO_ID) primary.setId(View.generateViewId());
+        below.setNextFocusUpId(primary.getId());
+        for (int i = 0; i < buttons.getChildCount(); i++) buttons.getChildAt(i).setNextFocusDownId(below.getId());
+    }
+
+    /** A square secondary button showing only an icon, named for accessibility. */
+    private View iconButton(int icon, String description, Runnable action) {
+        ImageView button = new ImageView(this);
+        button.setImageResource(icon);
+        button.setScaleType(ImageView.ScaleType.CENTER);
+        button.setContentDescription(description);
+        button.setFocusable(true);
+        button.setClickable(true);
+        button.setBackground(states(0x1fffffff, SURFACE_FOCUSED, 10, false));
+        button.setOnFocusChangeListener((view, focused) -> lift(view, focused, 1f));
+        button.setOnClickListener(view -> { if (!busy) action.run(); });
+        return button;
+    }
+
+    /** Rest fill, and a focused fill with the white focus ring (plus a selected pill for tabs). */
+    StateListDrawable states(int fill, int focusedFill, int radius, boolean selectable) {
+        StateListDrawable background = new StateListDrawable();
+        GradientDrawable focused = round(focusedFill, radius);
+        focused.setStroke(dp(3), Color.WHITE);
+        background.addState(new int[]{android.R.attr.state_focused}, focused);
+        if (selectable) background.addState(new int[]{android.R.attr.state_selected}, round(0x24ffffff, radius));
+        background.addState(new int[0], round(fill, radius));
+        return background;
+    }
+
+    private Drawable focusRing(int radius) {
+        StateListDrawable ring = new StateListDrawable();
+        GradientDrawable focused = new GradientDrawable();
+        focused.setCornerRadius(dp(radius));
+        focused.setStroke(dp(3), Color.WHITE);
+        ring.addState(new int[]{android.R.attr.state_focused}, focused);
+        ring.addState(new int[0], new ColorDrawable(Color.TRANSPARENT));
+        return ring;
+    }
+
+    /** Focus is a ring plus a slight scale and lift, never colour alone. */
+    void lift(View view, boolean focused, float scale) {
+        view.animate().scaleX(focused ? scale : 1f).scaleY(focused ? scale : 1f)
+                .translationZ(focused ? dp(8) : 0).setDuration(120).start();
+    }
+
+    EditText field(String hint) {
+        EditText edit = new EditText(this);
+        edit.setSingleLine(true);
+        edit.setHint(hint);
+        edit.setTextSize(18);
+        return edit;
+    }
+
+    TextView label(String text, int size, int color) {
+        TextView label = new TextView(this);
+        label.setText(text);
+        label.setTextSize(size);
+        label.setTextColor(color);
+        return label;
+    }
+
+    static TextView bold(TextView view) {
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        return view;
+    }
+
+    static TextView caps(TextView view) {
+        view.setAllCaps(true);
+        view.setLetterSpacing(0.1f);
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        return view;
+    }
+
+    LinearLayout column() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    static LinearLayout.LayoutParams margins(int width, int height, int start, int top, int end, int bottom) {
+        return margins(width, height, start, top, end, bottom, 0);
+    }
+
+    static LinearLayout.LayoutParams margins(int width, int height, int start, int top, int end, int bottom, float weight) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(width, height, weight);
+        params.setMarginStart(start);
+        params.topMargin = top;
+        params.setMarginEnd(end);
+        params.bottomMargin = bottom;
+        return params;
+    }
+
+    private GradientDrawable round(int fill, int radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(fill);
+        drawable.setCornerRadius(dp(radius));
+        return drawable;
+    }
+
+    int dp(int value) {
+        return Math.round(value * density);
+    }
+
+    private String size(long bytes) {
+        return Formatter.formatShortFileSize(this, Math.max(0, bytes));
+    }
+
+    // ---------------------------------------------------------------- Torrent helpers
+
+    /** A string field, or null when missing, JSON null or empty. */
+    private static String str(JSONObject json, String key) {
+        if (json.isNull(key)) return null;
+        String value = json.optString(key, "");
+        return value.isEmpty() ? null : value;
+    }
+
+    private static String title(JSONObject torrent) {
+        String title = str(torrent, "title");
+        if (title == null) title = str(torrent, "name");
+        return title == null ? I18n.t("Untitled") : title;
+    }
+
+    private static int state(JSONObject torrent) {
+        if (torrent.optInt("streams") > 0) return STREAMING;
+        if (!torrent.optBoolean("loaded", true)) return STORED;
+        if (torrent.optBoolean("asleep")) return ASLEEP;
+        if (SeedpipeApi.TOO_SLOW.equals(torrent.optString("health"))) return SLOW;
+        return READY;
+    }
+
+    /** The category's index in {@link #CATEGORY_KEYS}; unknown keys count as uncategorized. */
+    private static int categoryIndex(String key) {
+        for (int i = 0; i < CATEGORY_KEYS.length - 1; i++) if (CATEGORY_KEYS[i].equals(key)) return i;
+        return CATEGORY_KEYS.length - 1;
+    }
+
+    /** A muted colour derived from the info hash, stable across runs. */
+    private static int tint(String hash) {
+        int seed;
+        try {
+            seed = Integer.parseInt(hash.substring(0, 6), 16);
+        } catch (RuntimeException error) {
+            seed = hash.hashCode() & 0xffffff;
+        }
+        return Color.HSVToColor(new float[]{seed % 360, 0.42f, 0.40f});
+    }
+
+    private static int blend(int base, int over, float amount) {
+        int r = Math.round(Color.red(base) + (Color.red(over) - Color.red(base)) * amount);
+        int g = Math.round(Color.green(base) + (Color.green(over) - Color.green(base)) * amount);
+        int b = Math.round(Color.blue(base) + (Color.blue(over) - Color.blue(base)) * amount);
+        return Color.rgb(r, g, b);
+    }
+
+    /** The type a player is asked to open a file as, or null for a file the TV does not offer to play. */
+    private String mediaType(String filename) {
+        String extension = MediaTypes.extension(filename);
+        if (extension == null) return null;
+        String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
+        if (type != null && type.startsWith("video/")) return type;
+        if (type != null && type.startsWith("audio/") && !type.equals("audio/x-mpegurl")) return audioPlayable ? type : null;
+        return MediaTypes.byExtension(extension, audioPlayable);
+    }
+}

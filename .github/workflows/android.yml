@@ -1,0 +1,145 @@
+name: Android builds
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Only pull requests cancel a superseded run.
+concurrency:
+  group: android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Pinned so a new toolchain, NDK or build-tools release cannot change the
+  # shipped binaries (or their 16 KB alignment) without a commit.
+  RUST_VERSION: "1.100.1"
+  NDK_VERSION: "30.0.16248370"
+  BUILD_TOOLS_VERSION: "37.0.0"
+  PLATFORM_VERSION: "android-36"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  android:
+    name: cli (${{ matrix.abi }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-linux-android
+            abi: arm64-v8a
+          - target: armv7-linux-androideabi
+            abi: armeabi-v7a
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust and the pinned NDK
+        env:
+          RUST_TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target "$RUST_TARGET"
+          rustup default "$RUST_VERSION"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes 2>/dev/null | "$sdkmanager" --licenses >/dev/null || true
+          "$sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      # Only main writes the cache, so branches cannot fill the repo's cache.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build Android binary
+        env:
+          RUST_TARGET: ${{ matrix.target }}
+          ANDROID_ABI: ${{ matrix.abi }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash .github/scripts/build-android.sh "$RUST_TARGET"
+          bash .github/scripts/size-gate.sh "seedpipe/$RUST_TARGET" "target/$RUST_TARGET/release/seedpipe"
+          tar -C "target/$RUST_TARGET/release" -czf "seedpipe-$ANDROID_ABI.tar.gz" seedpipe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: seedpipe-${{ matrix.abi }}.tar.gz
+          archive: false
+          if-no-files-found: error
+
+  tv-tests:
+    name: tv jvm tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The app's plain-Java logic (parsing, formatting, episode order, caches) with JDK 17
+      # alone: no Android SDK, emulator or test framework.
+      - name: Run the TV app's JVM tests
+        shell: bash
+        run: JAVA_HOME="$JAVA_HOME_17_X64" bash android/tv/test.sh
+
+  tv:
+    name: tv apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust, JDK 17 and the pinned Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_VERSION" --profile minimal \
+            --target aarch64-linux-android --target armv7-linux-androideabi
+          rustup default "$RUST_VERSION"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes 2>/dev/null | "$sdkmanager" --licenses >/dev/null || true
+          "$sdkmanager" --install "ndk;$NDK_VERSION" "build-tools;$BUILD_TOOLS_VERSION" \
+            "platforms;$PLATFORM_VERSION" >/dev/null
+          {
+            echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION"
+            echo "ANDROID_BUILD_TOOLS=$BUILD_TOOLS_VERSION"
+            echo "SEEDPIPE_TV_PLATFORM=$PLATFORM_VERSION"
+            echo "JAVA_HOME=$JAVA_HOME_17_X64"
+          } >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # build.sh checks each .so for the JNI symbols SeedpipeService declares and
+      # 16 KB LOAD alignment, then signs, runs `apksigner verify` and checks that
+      # every .so is stored uncompressed and 16 KB aligned in the APK.
+      - name: Build, check and sign the APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=$(android/tv/build.sh | tail -n 1)
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION/apksigner" verify --verbose "$apk"
+          {
+            echo '| File | Bytes |'
+            echo '| --- | ---: |'
+            echo "| seedpipe-tv.apk | $(stat -c %s "$apk") |"
+            for so in target/*/release/libseedpipe.so; do
+              echo "| $so | $(stat -c %s "$so") |"
+            done
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          for target in aarch64-linux-android armv7-linux-androideabi; do
+            bash .github/scripts/size-gate.sh "libseedpipe.so/$target" "target/$target/release/libseedpipe.so"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: target/android-tv/seedpipe-tv.apk
+          archive: false
+          if-no-files-found: error

@@ -1,0 +1,18 @@
+# Seeds of sim_random_seeds (scenarios::random_mix) that failed once.
+# They run on every `cargo test -p seedpipe-testkit --test sim_seeds`.
+# One seed per line; '#' starts a comment.
+5
+10
+13
+19
+24
+27
+29
+34
+38
+40
+41
+45
+48
+59
+72

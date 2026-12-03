@@ -1,0 +1,67 @@
+name: Bug report
+description: Something in seedpipe, the web console, the TV app or the Lampa plugin does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. **A security problem goes through SECURITY.md** (the private "Report a vulnerability" form on the Security tab), not a public issue.
+
+        Before you paste anything, remove the **token**, **pairing codes**, **playback links** (they are signed), **private tracker URLs** (they carry your passkey) and **IP addresses** you do not want public. With `-v` the log names torrents and files; replace names you do not want to share.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The commands, or the screens and buttons, in order. A public-domain torrent (Big Buck Bunny, Sintel, a Linux ISO) that reproduces it helps most.
+      placeholder: |
+        1. seedpipe serve --web-ui
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: seedpipe version
+      description: The output of `seedpipe --version` (version, commit, date and platform).
+      placeholder: seedpipe 0.1.0 (3f2a9c1d0b7e 2026-12-01, linux-x86_64)
+    validations:
+      required: true
+  - type: input
+    id: tv-version
+    attributes:
+      label: TV app version
+      description: For the TV app only, from Settings > About. Also name the device or TV box.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      multiple: true
+      options:
+        - Linux
+        - macOS
+        - Windows
+        - Android TV app
+        - Android (command line)
+        - Docker image
+        - Lampa plugin
+        - Web console
+    validations:
+      required: true
+  - type: input
+    id: player
+    attributes:
+      label: Player
+      description: The player and its version, if playback is involved (VLC 3.0.21, mpv, MX Player ...).
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Run with `-v` (or `adb logcat -s Seedpipe` for the TV app) and paste the relevant part, redacted as above. `seedpipe doctor` output helps for setup problems.
+      render: text

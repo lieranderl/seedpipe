@@ -1,0 +1,13 @@
+profile	round	engine	elapsed_s	MiB_s	first_body_s	verified_bytes
+uniform	1	seedpipe	7.3907	54.122	0.0843	419430400
+uniform	1	prototype	10.1163	39.540	0.0906	419430400
+uniform	2	prototype	10.2584	38.992	0.0906	419430400
+uniform	2	seedpipe	7.3491	54.428	0.0567	419430400
+uniform	3	seedpipe	7.3584	54.360	0.0588	419430400
+uniform	3	prototype	12.9457	30.898	0.0928	419430400
+mixed	1	seedpipe	7.3984	54.066	0.0854	419430400
+mixed	1	prototype	8.9682	44.602	0.1779	419430400
+mixed	2	prototype	10.5921	37.764	0.0631	419430400
+mixed	2	seedpipe	7.4354	53.797	0.0849	419430400
+mixed	3	seedpipe	7.5290	53.128	0.0858	419430400
+mixed	3	prototype	9.4659	42.257	0.0716	419430400

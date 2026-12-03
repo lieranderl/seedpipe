@@ -1,0 +1,141 @@
+# Android TV
+
+The Seedpipe TV app runs the Seedpipe engine on an Android TV or Google TV device and plays torrents in a player installed on it. It keeps the torrent library in the app's private storage and serves playback on `127.0.0.1:7373`. A phone or browser on the same network can manage the library through the web console, other apps such as [Lampa](lampa.md) can use it through the API, and smart TVs elsewhere in the home can play from it over DLNA.
+
+The app needs Android 8.0 (API 26) or later. Fire OS 6 devices (API 25) are not supported. The app follows the TV's language: Russian when the TV is set to Russian, English otherwise.
+
+To run only the command-line `seedpipe` on an Android device, see [Standalone binary](#standalone-binary).
+
+## Install
+
+1. Install a video player that accepts HTTP video URLs, such as VLC, Just Player or MX Player. Seedpipe has no player of its own; without one it asks you to install one.
+2. Download `seedpipe-tv-X.Y.Z.apk` from the [Releases page](https://github.com/lieranderl/seedpipe/releases). The APK carries both `arm64-v8a` and `armeabi-v7a` code, so the same file fits 64-bit and 32-bit devices. `SHA256SUMS` on the same page checks the download (`sha256sum -c SHA256SUMS --ignore-missing`).
+3. Allow the app that installs it (the file manager) to install unknown apps. The setting is in the TV's security or app settings; its name and place differ between devices and Android versions. Installing over ADB needs no such setting.
+4. Install the APK, either way:
+   - **File manager or USB.** Copy the APK to a USB stick or to the TV's storage, open it in a file manager on the TV and confirm the install.
+   - **ADB over the network.** Turn on the TV's developer options and network (ADB) debugging, then from a computer on the same network:
+
+     ```bash
+     adb connect <tv-ip>:5555
+     adb install seedpipe-tv-X.Y.Z.apk
+     ```
+
+     The TV asks once to allow the computer's debugging key.
+
+A file named `seedpipe-tv-X.Y.Z-debug-signed.apk` comes from a pre-release built without the release key: it installs, but it cannot update a release-signed install, and the next release cannot update it (see [Updating and uninstalling](#updating-and-uninstalling)).
+
+## First run
+
+Opening the app starts the engine as an Android foreground service. If another app holds port `7373`, it uses the first free port from `7374` to `7380` and keeps it on later starts; the **Phone** screen shows the address in use.
+
+### Adding torrents
+
+**Add** takes a magnet link or info hash, or opens a `.torrent` file through the system document picker where the TV has one. Other apps can hand Seedpipe a `magnet:` link or a `.torrent` file (Open with Seedpipe); it names the torrent and asks before adding it, since any app or web page can send one. Torrents can also be added from a phone through the web console (see [Phone and web console](#phone-and-web-console)).
+
+**Search** filters the library by title, torrent name or info hash. It has **Speak** when the TV has voice input, and a remote's search key opens it by voice where the TV passes that key to apps (many TVs keep the microphone button for the Assistant). Seedpipe does not show up in the TV's own or the Assistant's search.
+
+A torrent's detail screen has **Edit** for its category and display title; Back or **Cancel** in either editor returns to the Edit list. The poster and original title are set from the web console. Posters are kept on disk as small thumbnails (up to 8 MiB, least recently used first out, in the app's cache, which Android may clear), so they show without the network after a restart; a torrent changing state (Ready, Asleep, Slow) updates its card in place.
+
+### Playing
+
+Select a video with the remote and choose an installed player that accepts HTTP video URLs. Pick **Always** to make it the default or **Just once**; **Cancel** or Back drops the buffered video at once instead of holding it until its lease lapses. Change the default later under **Settings > Playback > Video player** (**Ask every time** clears it). Android TV's placeholder package `com.android.tv.frameworkpackagestubs` is not offered as a player.
+
+Before opening the player the app buffers 10 seconds of video; change this under **Settings > Playback > Buffer before play** (0 to 60 seconds; **Off** opens the player at once). This setting applies to playback started with the remote; the web console's own buffer setting applies to links it hands out. Playback links stay valid for 4 hours.
+
+While a video buffers, and on a torrent's detail screen, the app shows live stream statistics: download rate, the rate the video needs, seconds buffered ahead, connected peers, peers sending to you, dials in flight, bytes downloaded and overall health.
+
+### Resume and episodes
+
+Players that report where they stopped (MX Player, Just Player, Vimu) save a resume time per file. The detail screen's main button then reads like `Resume E02 · 30:04`, and selecting a file that stopped part-way offers **Resume from**, **Play from the start** and **Forget where it stopped**. VLC opens in its own task and reports no position, so for MKV/WebM and MP4/MOV files the time is estimated from the byte offset and the container's duration (`Resume E02 · ~30:04`); VLC then starts 10 seconds before it, and the buffer starts there too.
+
+A pack lists its files in episode order (`S01E02` before `S01E10`, Season 1 before Season 2), and once a file is watched to the end the main button reads like `Play next · E04`; when a player reports reaching the end (or VLC's stream ends), an **Up next** prompt offers the next episode. Files watched to the end show `Watched` and are not offered for resume; they stay watched when you go back to an earlier scene, until **Forget where it stopped** or **Mark as unwatched**. Sidecar subtitles go to the player: MX Player and Just Player list them all (up to 8), VLC gets one (the TV's language, else the one named like the video, else the first).
+
+Home opens with a **Continue watching** row, newest first. Select a card to resume at once; hold OK or press Menu (as the row's hint says) for **Play from the start**, **Open details** and **Forget where it stopped**. The same files appear in the TV home screen's **Watch Next** row, where a card resumes the file in Seedpipe.
+
+### Closing and stopping
+
+The engine keeps running after Back closes the app, so phones can still reach the console. **Settings > Phone and service > Stop Seedpipe** stops it and closes the app; opening Seedpipe starts it again. While it runs, Android restarts the service if it has to kill it. When Android runs low on memory, the engine gives back the part of the video cache no stream is about to read (Android 14 and later no longer tell apps, so there the app checks free memory itself, only while a video plays from the TV's own player).
+
+## Phone and web console
+
+The app's **Phone** button shows the console's network address, a one-time pairing code such as `XXXX-XXXX`, and a QR code with both. Scan the code with a phone on the same network to open the console already signed in, or open the address in any browser there and type the code under **Or a pairing code**. A code signs in one browser, within five minutes; **New code** makes another. Changes made in the browser appear on the TV within about 5 seconds.
+
+The console uses plain HTTP, so use it only on a network you trust. To guard against DNS rebinding, it accepts only requests addressed to an IP literal, so over a VPN such as Tailscale use the shown address with the TV's VPN IP (`<tv-ip>`) rather than its DNS name. Rejected sign-ins are limited to about one per second.
+
+The management token (also of the form `XXXX-XXXX`) is the API credential. The **Phone** screen shows it only with **Control from network** or **Web apps** on (see [Settings](#settings)). Unless **Control from network** is on, the REST API under `/api/v1`, and the token on playback routes, are accepted only from the TV itself; the one exception is `GET /metrics` with `Authorization: Bearer <token>`, so a Prometheus server on the LAN can scrape it.
+
+## Settings
+
+**Settings** (the gear button on Home) has four sections.
+
+**Playback.** **Video player** and **Buffer before play**, as described in [Playing](#playing). They apply at once.
+
+**Streaming engine.** The same engine settings as the web console: **Memory cache for video**, **Peers per torrent**, **BitTorrent port**, **Stall timeout**, **DHT peer discovery**, **UPnP port mapping** and **NAT-PMP and PCP port mapping**. The TV profile's default cache is 32 MiB. When the BitTorrent port could not be bound, its row reads **Running on** the free port used instead, with the reason below it, or **Not listening** when no port could be bound ([outbound-only mode](guide.md#outbound-only-mode)). Changes apply with **Save and restart**, which restarts the engine in place and interrupts playback for a few seconds; it does nothing when no setting changed (a port that just failed to bind does not count), and asks first while a video plays on the TV or another device. **Reset to defaults** clears the edits back to the defaults, to be saved the same way.
+
+**Phone and service.** Each of the first four switches asks first and restarts the engine, which interrupts playback for a few seconds; unsaved edits to the engine settings stay unsaved.
+
+- **Web console** (on by default) serves the phone and browser console. Off, the **Phone** screen says so and shows no QR code; the API and playback keep working.
+- **Control from network** (off by default) accepts the REST API from the LAN with the token in a header, as in `seedpipe ls --server http://<tv-ip>:7373 --token XXXX-XXXX --allow-http`; the **Phone** screen then shows the API address and the token. The token crosses the network in cleartext, so turn it on only on a network you trust.
+- **Web apps** (off by default) lets web pages of any origin, such as Lampa on the TV or (with **Control from network**) on another device, call the API and read its answers. They still need the token in a header, which the **Phone** screen then shows with the address to enter. See [Lampa plugin](lampa.md).
+- **DLNA for smart TVs** (off by default); see [DLNA for smart TVs](#dlna-for-smart-tvs).
+- **Start with the TV** (off by default); see [Start with the TV](#start-with-the-tv).
+- **New sign-in code** replaces the management token and restarts the engine, which signs out every phone and browser; they must scan the new code or type it.
+- **Stop Seedpipe** stops the engine and the phone console and closes the app.
+
+With **Web console**, **Control from network** and **DLNA for smart TVs** all off, the app listens on `127.0.0.1` only, so nothing on the network (`/metrics` included) can reach it.
+
+**About.** **Version** (include it when you report a problem), **Open-source licenses** (Seedpipe's license and the third-party notices) and **Privacy** (what stays on the TV and what others can see; see also [PRIVACY.md](../PRIVACY.md)).
+
+The TV app has no setting for fetching `.torrent` links from private addresses: it fetches them only from public addresses, so a Jackett or Prowlarr on the LAN cannot serve it `.torrent` links; magnet links work either way (see `--fetch-private` in the [guide](guide.md#configuration-and-lifecycle)).
+
+## DLNA for smart TVs
+
+**Settings > Phone and service > DLNA for smart TVs** (off by default) makes the device a DLNA media server: a smart TV elsewhere in the home (Samsung, LG, Sony), Kodi or VLC on the same network lists **seedpipe on <name>** (the device name from the TV's settings, or its model) and can browse and play the library and see **Continue watching** (what you are in the middle of), read-only and without the token. The guide's [DLNA for smart TVs](guide.md#dlna-for-smart-tvs) describes what the other TV sees, how to find the server on it, and what to check when it does not appear.
+
+It shows every torrent's titles and file names to every device on the network, so turn it on only on a network you trust. It waits for the device to get an IPv4 address on Wi-Fi or Ethernet, and follows the address when the device moves to another network (within about 30 seconds). A DLNA player on the same device cannot use it (the server does not answer the device's own address); play from Seedpipe directly there.
+
+## Start with the TV
+
+**Settings > Phone and service > Start with the TV** (off by default) starts Seedpipe when the TV boots, and again after the app is updated, so phones reach the console without opening the app first. It changes nothing until the next boot or app update, and the switch does not restart the engine. Android may still refuse to start it (for example for an app the user force-stopped); opening the app then starts it.
+
+## Updating and uninstalling
+
+Install a newer APK over the old one the same way as the first time (`adb install -r seedpipe-tv-X.Y.Z.apk` over ADB). The library, settings and resume marks stay. Android accepts an update only when the new APK is signed with the same key as the installed one: a release APK cannot replace a build signed with another key (a `-debug-signed` pre-release or your own build), and the other way round. Android then refuses the install; the only way forward is to uninstall first, which deletes the library.
+
+Uninstalling the app, or clearing its storage in Android's app settings, deletes the library, settings and resume marks. The app opts out of Android backup, so they are not restored on reinstall. Downloaded data lives only in the app's private storage.
+
+## Build from source
+
+Build with JDK 17, Android SDK platform 36 (the app's targetSdk, as CI uses; `SEEDPIPE_TV_PLATFORM=android-NN` compiles against another, API 33 or later) and Build Tools 37.0.0, the Android NDK, and the Rust Android targets. Set `JAVA_HOME`, `ANDROID_HOME` and `ANDROID_NDK_HOME` for those installations.
+
+```bash
+rustup target add armv7-linux-androideabi aarch64-linux-android
+android/tv/build.sh
+adb install -r target/android-tv/seedpipe-tv.apk
+```
+
+The build includes both ARM ABIs by default. Set `SEEDPIPE_TV_ABIS=armeabi-v7a` (or `arm64-v8a`) for a smaller APK with one. The script signs with a local development key kept at `~/.android/seedpipe-tv-debug.keystore`, outside `target/`, so `cargo clean` does not change the signature. Such a build cannot update a release install, nor a release update it (see [Updating and uninstalling](#updating-and-uninstalling)); to sign with your own key, set `SEEDPIPE_TV_KEYSTORE` (and `SEEDPIPE_TV_KEYSTORE_PASS`, `SEEDPIPE_TV_KEY_ALIAS`, `SEEDPIPE_TV_KEY_PASS`). The versionCode comes from the workspace version, so each release installs over the last; see [Releasing](release.md).
+
+## Standalone binary
+
+The command-line `seedpipe` also runs on Android without the app, for example over ADB. Check the device's userspace ABI with `adb shell getprop ro.product.cpu.abilist`, then download `seedpipe-X.Y.Z-android-armeabi-v7a.tar.gz` (for `armeabi-v7a`) or `seedpipe-X.Y.Z-android-arm64-v8a.tar.gz` (for `arm64-v8a`) from the [Releases page](https://github.com/lieranderl/seedpipe/releases). Each holds the binary in a `seedpipe-X.Y.Z-android-ABI/` directory. The binaries are built for API level 26 (Android 8.0) and later.
+
+To build one instead, install the Android NDK and use the Rust target `armv7-linux-androideabi` for `armeabi-v7a` or `aarch64-linux-android` for `arm64-v8a`:
+
+```bash
+export ANDROID_NDK_HOME=/path/to/android-ndk
+ANDROID_TARGET=armv7-linux-androideabi
+rustup target add "$ANDROID_TARGET"
+bash .github/scripts/build-android.sh "$ANDROID_TARGET"
+```
+
+The binary is then at `target/$ANDROID_TARGET/release/seedpipe`. With the device connected over ADB, copy the binary (from the release archive's directory or the build) over and start it:
+
+```bash
+adb push path/to/seedpipe /data/local/tmp/seedpipe
+adb shell chmod 700 /data/local/tmp/seedpipe
+adb shell /data/local/tmp/seedpipe serve --profile tv --listen 127.0.0.1:7373 \
+  --state-dir /data/local/tmp/seedpipe-state
+```
+
+The example uses port `7373`, the TV app's default, so stop the TV app first if it is installed on the same device. To reach this loopback listener from the computer, run `adb forward tcp:7374 tcp:7373` in a second terminal (local port 7374, so it does not clash with a Seedpipe running on the computer), then point the local Seedpipe CLI at `http://127.0.0.1:7374` with `--server`.

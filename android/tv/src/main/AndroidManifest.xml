@@ -1,0 +1,110 @@
+<!-- Placeholders: android/tv/build.sh always replaces versionCode and versionName (aapt2
+     link replace-version) with values derived from the workspace version in Cargo.toml
+     (.github/scripts/version.sh), so a version bump touches Cargo.toml alone. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.seedpipe.tv"
+    android:versionCode="1"
+    android:versionName="0.0.0-dev">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+    <uses-feature android:name="android.software.leanback" android:required="true" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- LSD (local service discovery) and DLNA discovery (SSDP) hear multicast on Wi-Fi only with a lock. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Settings > Start with the TV (off by default): BootReceiver starts the service. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Continue watching in the home screen's Watch Next row (TvProvider); a normal permission. -->
+    <uses-permission android:name="com.android.providers.tv.permission.WRITE_EPG_DATA" />
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="http" android:mimeType="video/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="http" android:mimeType="audio/*" />
+        </intent>
+        <!-- Search by voice. -->
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+    </queries>
+    <!-- enableOnBackInvokedCallback: Back reaches the app through OnBackInvokedDispatcher on
+         Android 13 and 14 too, as it must on Android 16 with targetSdk 36 (BackDispatch). -->
+    <application
+        android:allowBackup="false"
+        android:extractNativeLibs="false"
+        android:banner="@drawable/tv_banner"
+        android:enableOnBackInvokedCallback="true"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="Seedpipe"
+        android:localeConfig="@xml/locales_config"
+        android:networkSecurityConfig="@xml/network_security"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+        <!-- The layout is built in code with fixed colors and no per-configuration resources, so
+             handle configuration changes in place rather than recreating the activity (which
+             would drop a running buffering dialog and its prebuffer). -->
+        <activity android:name=".LibraryActivity" android:exported="true"
+            android:configChanges="keyboard|keyboardHidden|navigation|uiMode|screenSize|smallestScreenSize|screenLayout|orientation|locale|layoutDirection|density|fontScale">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- What other apps and the launcher hand over: magnet links, .torrent files, searches,
+             Watch Next cards. Forwards to LibraryActivity's task and finishes before showing. -->
+        <activity android:name=".OpenActivity" android:exported="true"
+            android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="magnet" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="application/x-bittorrent" />
+            </intent-filter>
+            <!-- Many file managers and download handlers type a .torrent as a generic binary: match
+                 those by name. pathPattern is no regex (".*" stops at the first match of what
+                 follows), so a name with more dots needs a pattern of its own. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:host="*" android:mimeType="application/octet-stream" />
+                <data android:pathPattern=".*\\.torrent" />
+                <data android:pathPattern=".*\\..*\\.torrent" />
+                <data android:pathPattern=".*\\..*\\..*\\.torrent" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.torrent" />
+            </intent-filter>
+            <!-- A search another app sends. The TV's own and the Assistant's search do not reach
+                 apps this way (that needs a searchable configuration with a suggestions provider). -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- The Watch Next cards' explicit intent: Android 15+ matches it against a filter. -->
+            <intent-filter>
+                <action android:name="io.seedpipe.tv.RESUME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <service android:name=".SeedpipeService" android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Runs the streaming engine that serves the videos the user selects to a player on this device, and the library console the user opens from a phone on the local network, until the user selects Stop Seedpipe in Settings." />
+        </service>
+        <!-- Exported for the system's broadcasts; it acts only when the user turned boot start on. -->
+        <receiver android:name=".BootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

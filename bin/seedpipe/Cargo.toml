@@ -1,0 +1,84 @@
+[package]
+name = "seedpipe"
+description = "Stream media files from torrents over HTTP"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "seedpipe"
+path = "src/main.rs"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+seedpipe-engine = { path = "../../crates/engine" }
+seedpipe-httpd = { path = "../../crates/httpd" }
+seedpipe-persist-redb = { path = "../../modules/persist-redb", optional = true }
+seedpipe-types.workspace = true
+seedpipe-wire = { workspace = true, optional = true }
+clap = { version = "4.6.10", features = ["derive", "env"] }
+httpdate = "1.0.3"
+reqwest = { workspace = true, features = ["multipart", "query"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "process", "time"] }
+tracing.workspace = true
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std", "registry"] }
+terminal_size = "0.4.4"
+# The serve banner's and `seedpipe pair`'s QR code (web-ui only).
+qrcodegen = { version = "1.8.0", optional = true }
+
+[features]
+default = ["persist", "web-ui", "api-docs", "lampa"]
+# Torrents added to `serve` survive restarts (DESIGN §11.1).
+persist = ["dep:seedpipe-persist-redb"]
+web-ui = ["seedpipe-httpd/web-ui", "dep:qrcodegen"]
+# GET /api/docs: the API reference with Try it (DESIGN §11); --no-default-features drops it.
+api-docs = ["seedpipe-httpd/api-docs"]
+# GET /seedpipe.js: the plugin for the Lampa media app (integrations/lampa).
+lampa = ["seedpipe-httpd/lampa"]
+# --proxy, --bind-interface and --bind-address for `serve`: peer and tracker
+# traffic only through a SOCKS5 proxy, an interface or an address (off by default).
+proxy = ["seedpipe-engine/proxy", "dep:seedpipe-wire"]
+# BitTorrent protocol encryption (MSE/PE): --encryption.
+mse = ["seedpipe-engine/mse"]
+# An IP blocklist for peer connections: --blocklist.
+blocklist = ["seedpipe-engine/blocklist"]
+# `serve --dlna`: a read-only DLNA / UPnP AV media server for smart TVs.
+dlna = ["seedpipe-httpd/dlna", "rustix/system"]
+# `serve --mdns`: a minimal multicast DNS responder (Unix only; DESIGN §11).
+mdns = ["rustix/net", "rustix/system"]
+# The TV library: release builds compile out tracing events below WARN. Its
+# logcat subscriber drops them anyway, so nothing visible changes, and the .so
+# is about 300 KB smaller (aarch64). build-android.sh turns this on for `--lib` builds;
+# never for the executable, whose -v and -vv need them.
+logcat-warn = ["tracing/release_max_level_warn"]
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["fs", "param", "process"] }
+libc.workspace = true
+
+# Switches Windows consoles to ANSI escapes; clap already depends on it.
+[target.'cfg(windows)'.dependencies]
+anstyle-query = "1.1.5"
+# Process metrics and sleep inhibition; already in the tree through tokio and clap.
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.4"
+qrcodegen = "1.8.0"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+reqwest = { workspace = true, features = ["form"] }
+librqbit-sha1-wrapper.workspace = true
+seedpipe-wire.workspace = true
+librqbit-bencode = "9.1.0"
+tokio = { workspace = true, features = ["io-util"] }
+
+[lints]
+workspace = true

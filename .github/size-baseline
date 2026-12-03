@@ -1,0 +1,44 @@
+# Release artefact sizes in bytes, checked by .github/scripts/size-gate.sh.
+# CI fails when an artefact grows more than 3% over its line. Raise a line in
+# the same change as the growth and say why in the commit; lower it when a
+# change shrinks the artefact, so the gate keeps the savings. An artefact with
+# no line passes with a warning that prints the line to add, except where a
+# gate runs with --require (ci.yml's seedpipe/x86_64-unknown-linux-musl and
+# the macOS release slices): those fail, printing it. To write a line:
+#   .github/scripts/size-gate.sh --record NAME FILE
+#
+# Linux: zig 0.17.1 and cargo-zigbuild 0.24.1 (install-zigbuild.sh), Rust
+# 1.100.1, build-musl.sh, measured on a macOS host on 2026-12-02 (zig links
+# the same way on CI's Linux runner).
+#
+# macOS: Rust 1.100.1, `cargo build --release --target T -p seedpipe --bin
+# seedpipe`, then Xcode's strip (as release.yml does: rustc's own strip fails
+# on macOS with 1.100.1), measured on an Apple silicon Mac on 2026-12-02.
+# Unstripped, the slices are 15528040 and 17596432 bytes.
+#
+# Android: NDK 30.0.16248370, Rust 1.100.1 (rustc 1.100.1 (20ddd0171
+# 2026-11-25)), build-android.sh (the executable with default features, the
+# .so with --lib --features persist,web-ui; lampa adds about 11 KB since), measured on a macOS host on
+# 2026-12-02 (CI's Linux NDK may differ slightly). All four shrank with Rust
+# 1.100.1 and the dependency upgrade of 2026-12-02 (the 1.91.0 lines were
+# 11932272, 10150648, 8726956 and 7124572).
+#
+# The .so lines were raised on 2026-12-03 when the TV app gained DLNA for smart
+# TVs: android/tv/build.sh now builds --features persist,web-ui,lampa,dlna.
+# Two growths, kept apart:
+# - Without dlna the libraries had already grown to 10339952 and 7213808 bytes
+#   (+2.85%, +3.21% over the lines above: lampa and later changes; the DLNA
+#   review fixes' engine accessors add 240 and 128 bytes of that).
+# - The dlna feature itself adds 138976 bytes on aarch64 and 93264 on armv7
+#   (+1.34%, +1.29%; 116048 and 77040 before the review fixes, which added the
+#   SSDP supervisor that follows the LAN address, Browse on blocking threads
+#   and the linear SOAP scanner). macOS arm64: +149152 bytes (+1.23%).
+seedpipe/aarch64-linux-android 11565472
+libseedpipe.so/aarch64-linux-android 10478928
+seedpipe/armv7-linux-androideabi 8317660
+libseedpipe.so/armv7-linux-androideabi 7307072
+seedpipe/x86_64-unknown-linux-musl 12898680
+seedpipe/aarch64-unknown-linux-musl 11322840
+seedpipe/armv7-unknown-linux-musleabihf 11449512
+seedpipe/aarch64-apple-darwin 11901976
+seedpipe/x86_64-apple-darwin 13924520

@@ -1,0 +1,54 @@
+# cargo-deny (https://embarkstudios.github.io/cargo-deny/): licenses, bans and
+# sources gate every push in CI; advisories run there too but only fail the
+# nightly workflow, so a new advisory does not block unrelated changes.
+# The crate layering rules (DESIGN §3) are checked by
+# crates/testkit/tests/source_rules.rs.
+
+[graph]
+all-features = true
+
+[advisories]
+ignore = []
+
+[licenses]
+# Every license in the tree today; anything new needs a look first.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+exceptions = [
+    # File-level copyleft, used unmodified (librqbit-core -> directories -> dirs-sys).
+    { allow = ["MPL-2.0"], crate = "option-ext" },
+]
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+    # TLS is rustls on ring, and piece SHA-1 is aws-lc: no third crypto stack.
+    { crate = "openssl", reason = "TLS is rustls on ring" },
+    { crate = "openssl-sys", reason = "TLS is rustls on ring" },
+    { crate = "native-tls", reason = "TLS is rustls on ring" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

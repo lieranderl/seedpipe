@@ -1,0 +1,42 @@
+{
+    "version": "@VERSION@",
+    "description": "Stream media from BitTorrent v1 torrents over HTTP",
+    "homepage": "@HOMEPAGE@",
+    "license": "Apache-2.0",
+    "architecture": {
+        "64bit": {
+            "url": "@BASE_URL@/seedpipe-@VERSION@-windows-x86_64.zip",
+            "hash": "@SHA256_WINDOWS_X86_64@",
+            "extract_dir": "seedpipe-@VERSION@-windows-x86_64"
+        },
+        "arm64": {
+            "url": "@BASE_URL@/seedpipe-@VERSION@-windows-arm64.zip",
+            "hash": "@SHA256_WINDOWS_ARM64@",
+            "extract_dir": "seedpipe-@VERSION@-windows-arm64"
+        }
+    },
+    "bin": "seedpipe.exe",
+    "checkver": {
+        "github": "@HOMEPAGE@"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "@HOMEPAGE@/releases/download/v$version/seedpipe-$version-windows-x86_64.zip",
+                "extract_dir": "seedpipe-$version-windows-x86_64",
+                "hash": {
+                    "url": "$baseurl/SHA256SUMS",
+                    "regex": "$sha256\\s+$basename"
+                }
+            },
+            "arm64": {
+                "url": "@HOMEPAGE@/releases/download/v$version/seedpipe-$version-windows-arm64.zip",
+                "extract_dir": "seedpipe-$version-windows-arm64",
+                "hash": {
+                    "url": "$baseurl/SHA256SUMS",
+                    "regex": "$sha256\\s+$basename"
+                }
+            }
+        }
+    }
+}

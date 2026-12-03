@@ -1,0 +1,158 @@
+# HTTP API
+
+The REST API, playback routes and Prometheus metrics served by `seedpipe serve` and the TV app.
+
+The API is built into `seedpipe serve`. See the [OpenAPI contract](openapi.yaml) for control request and response schemas. In the paths below, `{ih}` is the torrent's hexadecimal `info_hash` and `{file}` is its zero-based file index.
+
+## API docs page and spec
+
+**API docs page.** Open `http://127.0.0.1:7373/api/docs` (the console's **API reference** links there) for every endpoint with its parameters, request body and responses, rendered from the bundled spec at build time; it works with or without the web console. Endpoints are grouped by the spec's tags (Library, Magnet adds, Playback, Watch progress, Streaming, Pairing, Server, Diagnostics) in a side list you can filter by text and method (press `/` to filter, Enter to open the first match); opening one puts its link in the address. To try a call, paste the token into **API token** at the top (it is kept in that browser tab only, never in the address or on disk; **Forget** clears it), open an endpoint, fill in its fields (a JSON body starts from the spec's example) and press **Send**: the page sends the request to the same server with `Authorization: Bearer` and shows the status, headers and body (JSON pretty-printed; media, downloads and event streams show their headers and size only). It asks before any `POST`, `PUT`, `PATCH` or `DELETE`, and shows each call as a `curl` command. The page itself needs no token, but it is served only where the API is: over loopback, or to other devices with `--lan-control` or on the HTTPS listener when a token is set, and only to IP addresses, `localhost`, local names and `--allow-host` names (a public host name gets `403 host-not-allowed`). Builds without the `api-docs` cargo feature (on by default) have no `/api/docs`.
+
+**Importing the spec.** `GET /api/v1/openapi.yaml` needs the token like the rest of the API: use **Download it with the token** on the docs page, or `curl -H "Authorization: Bearer $TOKEN" -o seedpipe-openapi.yaml http://127.0.0.1:7373/api/v1/openapi.yaml`, then import the file into Bruno, Postman, Insomnia or Hoppscotch and set the token there as a Bearer token.
+
+## Endpoints
+
+| Request | Result |
+|---|---|
+| `GET /api/v1/torrents` | List torrent summaries, each with `added_at`, `download_bytes_per_sec`, `upload_bytes_per_sec` and `file_count`. `sort` (`hash`, `name`, `added`, `size`), `order`, `limit` (1 to 500) and `cursor` page the list: responses carry `X-Total-Count` and, when more follow, `X-Next-Cursor`, which stays valid while torrents are added or removed. |
+| `GET /api/v1/adds`, `GET /api/v1/adds/{ih}` | List magnet adds still fetching metadata (`elapsed_ms`, `peers_found`, `peers_connected`, `last_error`) and those that failed in the last ten minutes (`error`). |
+| `DELETE /api/v1/adds/{ih}` | Cancel a running add (its waiting callers get `409` `add-cancelled`) or dismiss a failed one. `DELETE /api/v1/torrents/{ih}` also cancels an add still resolving. |
+| `POST /api/v1/play` | From a `link` to a playable URL in one call: registers it if needed, picks the main media file unless `file` names one, starts warming it, and returns signed `url` and `playlist` URLs with the prebuffer's progress. JSON only. |
+| `GET /api/v1/events` | Server-Sent Events: `torrent.added`, `torrent.state`, `torrent.removed`, `stream.started`, `stream.stopped`, `add.started`, `add.failed`. A client that falls behind gets `resync`; at most 32 listen at once. |
+| `GET /api/v1/torrents/{ih}/files/{file}/info` | The file's container and duration, read only from header bytes already in memory (never fetched). |
+| `GET /api/v1/openapi.yaml` | This API's OpenAPI description. The browsable version with Try it is `GET /api/docs` (above). |
+| `POST /api/v1/torrents` | Add a torrent and return its summary. A new torrent returns `201` with `Location`. An existing torrent returns `200`. Send JSON with a `link` containing a v1 magnet, an info hash or an `http(s)` URL of a `.torrent` file, or upload raw `.torrent` bytes as `application/x-bittorrent`. The server fetches a URL itself (at most 16 MiB, 20 s and 5 redirects; a redirect to a magnet is followed, as indexers such as Jackett and Prowlarr send), so a web page can add search results whose `.torrent` it cannot download; a failed fetch returns `502` `torrent-fetch-failed`. Only public addresses are fetched, on every redirect too, unless the daemon runs with `--fetch-private` (`"fetch_private"` in the config file; the TV app has no such option): a link to loopback, the LAN, a link-local address (cloud metadata included) or another non-public address fails the same way. Host names are checked on the addresses they resolve to, and the connection uses only those. The body may be up to 16 MiB; a larger one returns `413`. |
+| `GET /api/v1/torrents/{ih}` | Return one torrent summary. |
+| `PATCH /api/v1/torrents/{ih}` | Edit the category, titles, poster and description links. Omitted fields keep their values; an empty string or `null` clears a text field and `none` clears the category. Returns the updated summary. |
+| `GET /api/v1/torrents/{ih}/files` | List files excluding padding. Each entry has `index`, `path` (an array of path components), `bytes`, `stream` (the canonical URL path), `watched` and, once watched, `watched_at` (Unix seconds). A video with sidecar subtitles (SRT, WebVTT, ASS or SSA, matched by name: `Movie.srt`, `Movie.en.srt`, `Subs/Movie.en.srt`, `Subs/Movie/2_English.srt`, the longest video name winning, or any for a torrent with one video that is not a sample) has `subtitles`: `[{file, lang, label, format, url}]`, the one named like the video first. `lang` is an ISO 639-1 code or `null`; `url` is the WebVTT path for SRT and WebVTT, the plain stream path for ASS/SSA (not converted), authorised like `stream`. |
+| `POST /api/v1/torrents/{ih}/files/{file}/prebuffer` | Start or refresh warming a file before playback, as `seedpipe playback --prebuffer` does. Send `application/json` (an empty body uses the defaults) with optional `start_bytes` and `seconds` (default 10, at most 600). One session per file; it ends 60 seconds after the last `POST` or `GET`, about 5 seconds after a player opens the file, or on `DELETE`. Returns the session's progress. |
+| `GET /api/v1/torrents/{ih}/files/{file}/prebuffer` | Poll a prebuffer session, which also extends it; `404` when none is live. |
+| `DELETE /api/v1/torrents/{ih}/files/{file}/prebuffer` | End the session; the warmed data stays cached. Returns `204`. |
+| `…/prebuffer/{session}` (`GET`, `POST`, `DELETE`) | A session of the caller's own, opened with `"new_session": true` on the `POST` above, which other callers do not move (at most four per torrent). Every prebuffer response carries `session_id` and `shared`. |
+| `GET /api/v1/resume` | List **Continue watching**: files that stopped part-way, newest first (`?limit`, default 20, at most 100). Empty without daemon state. |
+| `PUT /api/v1/torrents/{ih}/files/{file}/resume` | Save where a player stopped. Send `{"position_ms": …, "duration_ms": …}` (`duration_ms` optional). When the duration is known, a position in the last 2% or the last 60 seconds counts as finished: it clears the mark and marks the file watched. Returns `204`, `400` for a malformed body, `409` without daemon state, or `503` with `Retry-After` when the store could not save it. |
+| `PUT /api/v1/torrents/{ih}/files/{file}/watched` | Mark the file watched, as a player finishing it does: its resume mark goes and it leaves Continue watching. It stays watched through later streams. Returns `204`, `409` without daemon state, or `503` with `Retry-After` when the store could not save it. |
+| `DELETE /api/v1/torrents/{ih}/files/{file}/watched` | Mark the file unwatched; a resume mark at the end goes too, one part-way is kept. Same answers as `PUT`. |
+| `DELETE /api/v1/torrents/{ih}/files/{file}/resume` | Forget where the file stopped, and that it was watched. Streams of the file that are open at that moment add no new mark until they close. Returns `204`, `409` without daemon state, or `503` with `Retry-After` when the store could not save it. |
+| `POST /api/v1/torrents/{ih}/playback` | Return `path` and `expires_in_seconds` for a playback link. Send a JSON object with optional `file` and `ttl_seconds`. Omit `file` for the playlist. |
+| `GET /api/v1/status` | Report uptime, active profile, effective limits, cache budget and usage, current reader counts, persistence, and the network: the bound BitTorrent port (`0` when not listening), `bt_port_error`, DHT, UPnP, NAT-PMP/PCP, LSD and `egress` (the path set by `--proxy`, `--bind-interface` or `--bind-address`, or `null`). |
+| `GET /api/v1/torrents/{ih}/status` | Report torrent state, peer and dial counts, transfer rates and totals, request depth, piece-cache usage, and open stream details. |
+| `GET /api/v1/torrents/{ih}/debug` | Return the scheduler's stall report as plain text, for hosts without logs. The format is unstable. Returns `409` while the torrent is stored or asleep and `503` with `Retry-After: 1` when busy. |
+| `GET /api/v1/settings` | Return the engine settings as `saved`, `defaults` (profile plus launch options), `running` and `locked`, with `persisted`, `restart_supported` and `restart_required`. `bt_port_error` says why the configured BitTorrent port could not be bound: the engine then listens on a free port (`running.bt_port`), or, when none binds (`running.bt_port` 0), runs in [outbound-only mode](guide.md#outbound-only-mode). Such a port does not count toward `restart_required`. `persistence_error` says why state is off although a state directory was configured. |
+| `PUT /api/v1/settings` | Replace the saved settings with a JSON object of `cache_mib`, `peers`, `bt_port`, `dht`, `upnp`, `natpmp`, `stall_timeout_secs`, `download_limit_kib` and `upload_limit_kib` (all optional; the limits are KiB/s, `0` for none or 16 to 4194304) and return the new view. The rate limits apply to the running engine at once; the rest at the next start. A malformed body or unknown field returns `400`, out-of-range values `422`, and `409` without daemon state. |
+| `POST /api/v1/restart` | Restart the engine in place to apply saved settings: the listeners stay bound, so requests during the restart wait a moment and then succeed. Returns `202` (`seedpipe serve` and the TV app), or `501` (`restart-unsupported`) from a host that cannot. |
+| `POST /api/v1/pairing` | Issue a one-time pairing code (management). Returns `201` with `code` (`XXXX-XXXX`) and `expires_in_secs` (300), and with `--tls-self-signed` also `https_port` and `tls_fingerprint` (the certificate's SHA-256, lowercase hex) for clients that pin it. A new code replaces the live one. Present only when the daemon has a token. |
+| `POST /api/v1/pairing/redeem` | Exchange a pairing code for the management token: send `{"code": "XXXX-XXXX"}` (case, dashes and spaces ignored), get `{"token": …}`. No credential needed, but only where other devices may manage the daemon (loopback, `--lan-control`, or HTTPS with a token); a code works once. Returns `403` (`pairing-code-invalid`) for a wrong, used or expired code, and `429` with `Retry-After: 1` within a second of the same device's last try. |
+| `POST /api/v1/shutdown` | Stop the daemon gracefully, as SIGTERM does: open streams end, state is saved and the process exits. Returns `202` from `seedpipe serve`, and `501` (`shutdown-unsupported`) from the TV app, whose service owns the lifecycle. `seedpipe stop` sends it. |
+| `DELETE /api/v1/torrents/{ih}` | Remove the torrent. Returns `204` on success or `503` if the durable delete failed. |
+| `GET /stream?link=…&file=…` | Redirect to the canonical stream path for a registered torrent. Register the torrent with `POST` first. Omit `file` to select the largest media file (by extension), or the largest file when none is media. |
+| `GET /stream/{ih}/{file}` | Stream file bytes. Send `Range` for `206 Partial Content`. An optional trailing filename (`/stream/{ih}/{file}/{name}`) makes the URL player-friendly. |
+| `HEAD /stream/{ih}/{file}` | Read headers from the file list alone: no stream is opened and a stored torrent is not loaded. `HEAD /stream?link=…` answers the same redirect as `GET`. |
+| `GET /stream/{ih}/{file}.vtt` | A subtitle file (SRT converted, WebVTT as is) as UTF-8 `text/vtt`; `HEAD` reads nothing. Authorised like the subtitle file's own stream: append the query of a playback link for the subtitle (`POST .../playback` with its `file`) or for the whole torrent (without `file`) to the files listing's `url`; a link for the video alone does not open it. A legacy encoding is read in the Windows code page of the language the file name ends with (`Movie.pl.srt`: Windows-1250), else as Windows-1251 when it looks Cyrillic and Windows-1252 otherwise. At most 4 convert at once; more get `503`. |
+| `GET /playlist/{ih}.m3u` | Return an M3U playlist (`.m3u8` works too). Entries are absolute URLs on `--public-origin` when set, else on the scheme and `Host` of the request. `X-Forwarded-*` and `Forwarded` count only with `--trust-proxy` (then the host comes from `X-Forwarded-Host`, else from the first `Forwarded` element's `host=`); without a usable host, entries are root-relative. A video with subtitles gets `#EXTVLCOPT:sub-file=` with one, for VLC: the first in the language of `Accept-Language`, else the one named like the video, else the first. |
+| `GET /metrics` | Return Prometheus metrics for torrents, peers, transfers, streams, the scheduler, the cache, magnets, persistence, the network and settings in effect. The families are listed below. |
+| `GET /healthz` | Return `ok` without authentication. |
+
+The same listener serves a few routes outside the API and the spec: the web console under `/ui` with `serve --web-ui` (cargo feature `web-ui`, in the default build; see the [guide](guide.md#web-console)), the [Lampa plugin](lampa.md) at `GET /seedpipe.js` (feature `lampa`, on by default; no authentication, as it holds no secret), and the DLNA media server under `/dlna/` (device description, SOAP control and media for smart TVs) with `serve --dlna` (cargo feature `dlna`, not in the release binaries or the Docker image) or the TV app's **DLNA for smart TVs** switch. `/dlna/` answers only LAN peers that address it by the IPv4 address SSDP advertises; loopback, this host's own address and any other `Host` get `403`. See [DLNA for smart TVs](guide.md#dlna-for-smart-tvs).
+
+## Responses and errors
+
+Torrent summaries include `loaded`, which is false for lazy records, and `persisted` when state is enabled. If an add returns `persisted: false`, the daemon accepted it in memory and will retry the save. File entries can include `resume_offset` in bytes (sampled from the last long-running stream) and `resume_at` in Unix seconds, plus `resume_position_ms` (the player-reported time, or the offset scaled by a known duration) and `resume_duration_ms`. Control handlers use `application/problem+json` for errors. Unknown torrents or files return `404`. Add requests with invalid input return `400`, and unsupported content types return `415`. Magnet and hash resolution wait up to 20 seconds. If metadata is still resolving, the API returns `503` (`torrent-unavailable`) with `Retry-After: 5`; resolution keeps running in the background for up to the metadata timeout (60 seconds), and a retry joins it. When no peer sent the metadata in that time the add returns `504` (`metadata-timeout`), and when it could not be fetched for another reason (no way to find peers, or metadata that does not match the info hash) `502` (`metadata-unavailable`). A mistyped category returns `400` `invalid-category`, and a bad title or URL `400` `invalid-torrent-details`. A torrent whose four pieces exceed the payload limit (the cache size, or 256 MiB if that is larger) is refused with `422`.
+
+Status responses include `sampled_at_unix_ms`. In a stream entry, `read_offset_bytes` is the file-relative offset of the next byte the server will yield. `buffer_ready_bytes` counts contiguous verified bytes from that offset up to the first gap or the end of the requested range. When `buffer_scan_limited` is true, the scan reached its 256-piece limit and the reported count is a lower bound. `target_window_bytes` is the scheduler's readahead target. Player playback position and decoder buffer require player-side instrumentation. `target_window_bytes` and `watchdog_stage` can be `null` while the scheduler has no plan for the reader or the torrent is asleep. A busy torrent can return `503` with `Retry-After: 1`.
+
+## Metrics
+
+`/metrics` uses the Prometheus text format 0.0.4. Every family has `# HELP` and `# TYPE`, and `_total` counters never go down while the engine runs: removing a torrent does not lower them. A scrape only reads counters, so it never waits on a torrent. The scheduler counters (`seedpipe_sched_*`) and the gauges marked *sampled* below are copied from each torrent about once a second, and again when it sleeps or is removed, so they can lag by up to a second. Labels take fixed values only, never info hashes or peer addresses.
+
+The `seedpipe_streams_*` gauges count player streams only; prebuffer sessions are `seedpipe_prebuffers_active`, as in the `streams` object of `GET /api/v1/status` (`prebuffers`).
+
+Where management over plain HTTP is loopback-only (`seedpipe serve` without `--lan-control`, and the TV app unless **Control from network** is on), a server with a token still lets a LAN scraper read `/metrics` with `Authorization: Bearer <token>`. The `X-Seedpipe-Token` header and query strings are refused there with `403`, and a server without a token answers no LAN scrape. The token is the management token (on the TV, the **Management token** on the **Phone** screen, shown when **Control from network** or **Web apps** is on; not the one-time pairing code), and plain HTTP sends it in cleartext with every scrape, so scrape only over a network you trust or through a tunnel (`adb forward`, SSH, Tailscale). A wrong token uses up that client's sign-in attempt for one second, shared with the console sign-in; attempts sooner get `429`.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `seedpipe_build_info` | gauge | `version`, `commit`, `profile` | Always 1. `commit` is the Git commit a release build was made from, and empty in a plain `cargo build`. `profile` appears when the server runs with one (always on the TV). |
+| `seedpipe_engine_uptime_seconds` | gauge | | Time since the engine started. |
+| `seedpipe_torrents`, `seedpipe_torrents_asleep`, `seedpipe_torrents_stored` | gauge | | Torrents loaded, loaded but asleep, and in the store. |
+| `seedpipe_peers`, `seedpipe_peers_seeders` | gauge | | Connected peers not being disconnected, and those with every piece. |
+| `seedpipe_peers_unchoked` | gauge | | Peers unchoking us (sampled). |
+| `seedpipe_dials_in_flight`, `seedpipe_peer_target` | gauge | | Outbound dials in progress, and the peer target summed over awake torrents. |
+| `seedpipe_peer_dials_total` | counter | `result`: `ok`, `timeout`, `refused`, `reset`, `unreachable`, `handshake_failed`, `closed_early`, `other` | Outbound connection attempts by outcome. |
+| `seedpipe_known_peer_dials_total` | counter | `result`: `ok`, `failed` | Dials to peers remembered from earlier sessions. |
+| `seedpipe_peers_discovered_total` | counter | | Addresses from trackers, DHT and PEX, repeats included. |
+| `seedpipe_inbound_connections_total` | counter | `transport`: `tcp`, `utp`; `result`: `accepted`, `handshake_failed`, `rejected` | Inbound connections. `accepted` means the handshake finished and the torrent was handed the peer. |
+| `seedpipe_banned_ips`, `seedpipe_peer_bans_total` | gauge, counter | | Addresses banned for bad data, and bans issued. |
+| `seedpipe_magnets_resolving`, `seedpipe_magnet_resolutions_total` | gauge, counter | `result`: `ok`, `timeout`, `error` (counter) | Magnet metadata lookups in progress and finished. |
+| `seedpipe_torrent_wakes_total` | counter | | Sleeping torrents woken up. |
+| `seedpipe_blocked_peers_total` | counter | `direction`: `outbound`, `inbound` | Peer addresses the IP blocklist refused: candidates and dials (repeats included), and inbound connections (also counted as `rejected` inbound). |
+| `seedpipe_encrypted_connections_total` | counter | `direction`: `outbound`, `inbound` | Peer connections that completed an MSE/PE exchange (magnet metadata fetches are not counted). Stays 0 without the `mse` feature. |
+| `seedpipe_blocklist_ranges` | gauge | | Merged address ranges in the IP blocklist; 0 without one or before it is first needed. |
+| `seedpipe_actor_panics_total` | counter | | Torrent actors that panicked. Each is restarted; a fourth panic within a minute fails the torrent (remove it and add it again). |
+| `seedpipe_streams_active`, `_paused`, `_waiting`, `_stalled`, `_slow` | gauge | | Player streams: reading, paused, waiting for a piece, waiting past the stall warning, downloading slower than playback. |
+| `seedpipe_prebuffers_active` | gauge | | Prebuffer sessions in progress. |
+| `seedpipe_stream_opens_total` | counter | `kind`: `player`, `prebuffer` | Streams opened. Each HTTP request, Range requests included, is one player stream. |
+| `seedpipe_stream_served_bytes_total` | counter | | Bytes delivered to players. |
+| `seedpipe_stream_first_byte_seconds` | histogram | | Time from a player stream opening to its first byte. Buckets 0.1 to 30 s. |
+| `seedpipe_stream_watchdog_escalations_total` | counter | `level`: `1`, `2`, `3` | Stall watchdog steps: widen, rediscover, warn. |
+| `seedpipe_stall_warnings_total` | counter | | Stream waits past the warning threshold (the same events as level 3). |
+| `seedpipe_stream_failures_total` | counter | | Player streams the watchdog ended after the stall timeout. |
+| `seedpipe_downloaded_bytes_total`, `seedpipe_uploaded_bytes_total` | counter | | Piece payload received (duplicates excluded) and uploaded. |
+| `seedpipe_upload_queued_bytes` | gauge | | Upload payload queued to peers, pinning cached pieces (capped engine-wide). |
+| `seedpipe_duplicate_received_bytes_total` | counter | | Blocks received that another peer had already delivered. |
+| `seedpipe_pieces_verified_total`, `seedpipe_hash_failures_total` | counter | | Pieces that passed or failed their hash check. |
+| `seedpipe_requests_on_wire`, `seedpipe_pieces_resident`, `seedpipe_pieces_partial` | gauge | | Block requests awaiting data, verified pieces in memory, pieces partly downloaded (sampled). |
+| `seedpipe_sched_requests_total`, `seedpipe_sched_duplicate_requests_total`, `seedpipe_sched_duplicate_request_bytes_total` | counter | | Block requests sent (duplicates included), and the duplicate requests and bytes among them. |
+| `seedpipe_sched_cancels_total` | counter | `kind`: `cancel`, `retract` | Requests withdrawn: a cancel sent to the peer, or dropped before sending. |
+| `seedpipe_sched_cancelled_arrived_total` | counter | | Blocks that arrived after their request was cancelled. |
+| `seedpipe_sched_blocks_received_total` | counter | `result`: `accepted`, `duplicate` | Blocks received for a piece in progress. |
+| `seedpipe_sched_request_timeouts_total` | counter | | Requests that timed out and went to another peer. |
+| `seedpipe_sched_piece_resets_total` | counter | `reason`: `hash_fail`, `abandon` | Pieces dropped and restarted. |
+| `seedpipe_sched_evictions_total` | counter | | Verified pieces evicted from memory. |
+| `seedpipe_cache_configured_bytes`, `seedpipe_cache_capacity_bytes` | gauge | | Configured cache size, and the cap in effect (raised to hold four pieces of the largest torrent). |
+| `seedpipe_cache_charged_bytes`, `seedpipe_cache_live_bytes`, `seedpipe_cache_orphan_bytes`, `seedpipe_cache_hot_free_bytes` | gauge | | Cache charged against the cap, slabs holding data, live slabs of released reservations, free slabs still committed. |
+| `seedpipe_cache_arenas`, `seedpipe_cache_arenas_unmapped_total` | gauge, counter | | Arenas mapped, and idle arenas unmapped. |
+| `seedpipe_cache_steals_total`, `seedpipe_cache_decommits_total` | counter | | Pieces evicted from idle torrents for another, and calls returning free pages to the OS. |
+| `seedpipe_bt_listening`, `seedpipe_bt_port` | gauge | | 1 when peers can connect in, and the peer port (0 when not listening). |
+| `seedpipe_dht_running`, `seedpipe_dht_nodes` | gauge | | 1 once the DHT has started, and its routing-table size. |
+| `seedpipe_store_write_failures_total` | counter | | Failed writes of torrent records or metadata. |
+| `seedpipe_store_last_save_timestamp_seconds`, `seedpipe_store_pending_records` | gauge | | Unix time of the last successful write (0 = none since start), and records not yet saved. |
+| `seedpipe_persistence_enabled` | gauge | `reason`: `ok`, `off`, `error` | 1 when torrents and resume positions survive a restart. `off`: no state directory; `error`: the default one failed to open. |
+| `seedpipe_http_connections`, `seedpipe_http_connections_limit`, `seedpipe_http_connections_per_client_limit` | gauge | | Open HTTP connections (every listener), and the limits per listener: 256 in all, 32 from one non-loopback client (an IPv6 client by its /64). |
+| `seedpipe_http_connections_refused_total` | counter | `reason`: `full`, `client` | Connections answered `503` with `Retry-After: 1` at once because every slot, or the client's share, was taken. |
+| `seedpipe_http_connections_dropped_total` | counter | | Connections over a limit closed without an answer, because 16 were already being answered `503`. |
+| `seedpipe_http_requests_total`, `seedpipe_http_request_duration_seconds` | counter, histogram | `family`: `stream`, `playlist`, `events`, `api`, `console`, `metrics`, `health`, `other`; `code` (counter): `1xx` to `5xx` | HTTP requests, and their time to the response headers (a stream's body is not timed). `api` covers every `/api/` path (`/api/docs` included), `console` is `/ui`, and `other` the rest, such as `/seedpipe.js` and DLNA's `/dlna/`. |
+| `seedpipe_config_*` | gauge | | Settings in effect: `peers_per_torrent`, `dials_per_torrent`, `stall_warning_seconds`, `stall_timeout_seconds`, `hash_threads`, `dht_enabled`, `upnp_enabled`, `natpmp_enabled`, `lsd_enabled`, `download_limit_bytes_per_second`, `upload_limit_bytes_per_second` (0: none). |
+| `process_resident_memory_bytes`, `process_virtual_memory_bytes` | gauge | | Resident and virtual memory of the process. |
+| `seedpipe_process_resident_memory_peak_bytes` | gauge | | Highest resident memory since the process started. |
+| `process_cpu_seconds_total` | counter | | User and system CPU time of the process. Resets only with the process, not with an engine restart. |
+| `seedpipe_process_threads` | gauge | | Threads in the process. |
+| `process_open_fds`, `process_max_fds` | gauge | | Open file descriptors, and the soft limit. |
+| `process_start_time_seconds` | gauge | | Unix time the process started: the start of `main` on the desktop, the first engine start in the TV app. |
+| `seedpipe_host_memory_total_bytes`, `seedpipe_host_memory_available_bytes` | gauge | | Physical memory of the host and memory available without swapping (`MemTotal` and `MemAvailable` on Linux and Android). |
+| `seedpipe_host_cache_limit_bytes` | gauge | | Largest cache the TV app allows on this host: a quarter of its memory, at least 32 MiB. Reported only by the TV app, which applies it; the desktop daemon has no such limit. |
+| `seedpipe_host_state_free_bytes` | gauge | | Free space on the state directory's file system, for an unprivileged writer (Unix; absent without a state store). |
+
+The `process_*`, `seedpipe_process_*` and `seedpipe_host_*` families are read from the operating system on each scrape. A value the platform cannot report is left out rather than sent as 0: macOS has no `seedpipe_host_memory_available_bytes`, and Windows has no `process_virtual_memory_bytes`, `process_max_fds`, `seedpipe_process_threads` or `seedpipe_host_state_free_bytes`. On Windows `process_open_fds` counts open handles, as other Prometheus exporters do there.
+
+## Browsers and proxies
+
+**Browsers and proxies.** `serve --cors-origin ORIGIN` (repeatable, or `"cors_origins"` in the config file) lets web pages on that origin call `/api/v1`, `/stream`, `/playlist` and `/metrics`; it is off by default, never covers the console, and never admits cookies. Without a token, a listed origin may also manage the server. `--cors-origin '*'` admits every origin, including the `null` origin of `file:` pages and TV app wrappers, for web apps such as Lampa whose origin you cannot know; it requires a token, which pages then send in a header, and never lets a page past the cross-site guard. A page's wrong token waits about a second before its next try (`429`), per page origin, even over loopback, so a page open on the same machine cannot guess the token quickly; `*` does not cover `/api/v1/pairing`, and `serve` warns when the token has fewer than 8 characters, not counting dashes and spaces. Preflights that ask for Chromium's Private Network Access get `Access-Control-Allow-Private-Network: true`. `--public-origin https://media.example` makes playlist entries and `POST /api/v1/play` URLs absolute on that origin, lets tokenless playback answer its host (as `--allow-host` does) and is the console's default playback origin; `X-Forwarded-Host`, `X-Forwarded-Proto` and `Forwarded` are believed only with `--trust-proxy`, behind a proxy that overwrites them.
+
+## Monitoring
+
+**Monitoring.** [`monitoring/README.md`](../monitoring/README.md) has two ways to watch a server over time: `monitoring/collect.py`, a standard-library Python collector that appends each scrape to a JSON-lines file and prints a plain-text report, and a Prometheus scrape config with a Grafana dashboard.
+
+## Example
+
+With token auth enabled, use the following requests to upload a torrent and look up its playback URL. Set `INFO_HASH` to the `info_hash` from the upload response.
+
+```bash
+SERVER=http://127.0.0.1:7373
+curl --fail-with-body -H "Authorization: Bearer $SEEDPIPE_TOKEN" \
+  -H 'Content-Type: application/x-bittorrent' --data-binary @/path/to/file.torrent \
+  "$SERVER/api/v1/torrents"
+curl --fail-with-body -H "Authorization: Bearer $SEEDPIPE_TOKEN" \
+  "$SERVER/api/v1/torrents/$INFO_HASH/files"
+```
+
+For magnets, send `application/json` with `{"link":"magnet:?xt=urn:btih:…"}` using a real magnet. To play a listed file, append its `stream` path to the server's base URL and pass the configured credentials. Use `curl --cacert /path/to/ca.pem` when testing HTTPS with a private CA.

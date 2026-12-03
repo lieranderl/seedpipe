@@ -1,0 +1,28 @@
+# LF everywhere, on every OS. Windows runners check out with core.autocrlf=true,
+# and a CRLF shell script fails under Git Bash ("set: pipefail\r: invalid
+# option name"); test fixtures and golden files compare bytes.
+* text=auto eol=lf
+*.sh text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary: never converted or diffed as text.
+*.redb binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.jks binary
+*.keystore binary
+*.apk binary
+*.torrent binary
+# Fuzz seeds are raw inputs (HTTP ranges with CR LF, container headers).
+fuzz/seeds/** binary
+fuzz/seeds/*.py text eol=lf
+
+# Generated or vendored: collapsed in diffs, left out of language stats.
+Cargo.lock linguist-generated
+crates/httpd/src/web_ui/assets/app.css linguist-generated
+crates/httpd/src/web_ui/assets/datastar.js linguist-vendored
+crates/httpd/src/web_ui/assets/package-lock.json linguist-generated
+vendor/** linguist-vendored

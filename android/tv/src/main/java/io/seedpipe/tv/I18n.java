@@ -1,0 +1,481 @@
+package io.seedpipe.tv;
+
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * The app's words in the device's language. The English text stays in the code and is the key;
+ * {@link #RU} holds the Russian, used when the device language is Russian. The web console and
+ * the API's error details follow the same choice through Accept-Language
+ * ({@link #acceptLanguage}). Plain Java and a plain table rather than Android string resources,
+ * so the JVM tests (android/tv/test.sh) check it and the classes they cover.
+ */
+final class I18n {
+    private I18n() {}
+
+    /** Russian at start-up when the device language is; the tests switch it. */
+    static boolean russian = "ru".equals(Locale.getDefault().getLanguage());
+
+    private static Map<String, String> table;
+
+    /** {@code en} in the app's language: {@code en} itself when there is no translation. */
+    static String t(String en) {
+        if (!russian) return en;
+        String ru = russianTable().get(en);
+        return ru == null ? en : ru;
+    }
+
+    /** {@link #t} of each. */
+    static String[] all(String... en) {
+        String[] out = new String[en.length];
+        for (int i = 0; i < en.length; i++) out[i] = t(en[i]);
+        return out;
+    }
+
+    /** {@link String#format} of the translated pattern; a translation may reorder (%1$s) or drop arguments. */
+    static String f(String en, Object... args) {
+        return String.format(Locale.ROOT, t(en), args);
+    }
+
+    /**
+     * {@code n} with its noun, as {@code plural(3, "%d torrent", "%d torrents")}. The Russian for
+     * {@code one} holds the three forms "one|few|many" (1 торрент, 2 торрента, 5 торрентов).
+     */
+    static String plural(long n, String one, String other) {
+        if (russian) {
+            String[] forms = t(one).split("\\|");
+            if (forms.length == 3) return String.format(Locale.ROOT, forms[russianForm(n)], n);
+        }
+        return String.format(Locale.ROOT, n == 1 ? one : other, n);
+    }
+
+    /** 0 for 1, 21, 101…; 1 for 2–4, 22–24…; 2 for the rest (0, 5–20, 25…). */
+    static int russianForm(long n) {
+        long abs = Math.abs(n), ten = abs % 10, hundred = abs % 100;
+        if (ten == 1 && hundred != 11) return 0;
+        if (ten >= 2 && ten <= 4 && (hundred < 12 || hundred > 14)) return 1;
+        return 2;
+    }
+
+    /** The Accept-Language header for the app's requests, so the server answers in the same language. */
+    static String acceptLanguage() {
+        return russian ? "ru, en;q=0.5" : "en";
+    }
+
+    private static synchronized Map<String, String> russianTable() {
+        if (table == null) {
+            var built = new HashMap<String, String>(RU.length);
+            for (int i = 0; i + 1 < RU.length; i += 2) built.put(RU[i], RU[i + 1]);
+            table = built;
+        }
+        return table;
+    }
+
+    /**
+     * English, Russian, English, Russian… Units (MiB, s) stay Latin, as in the web console.
+     * Keep in step with the web console's words (crates/httpd/src/i18n/ru.rs).
+     */
+    static final String[] RU = {
+        // Library
+        "Home", "Главная",
+        "Movies", "Фильмы",
+        "Series", "Сериалы",
+        "Music", "Музыка",
+        "Other", "Другое",
+        "Uncategorized", "Без категории",
+        "Movie", "Фильм",
+        "Video", "Видео",
+        "Streaming", "Идёт поток",
+        "Ready", "Готов",
+        "Slow", "Медленно",
+        "Asleep", "Спит",
+        "Stored", "Сохранён",
+        "Streaming now", "Сейчас в потоке",
+        "Ready to play", "Готов к просмотру",
+        "Slow connection", "Медленное соединение",
+        "Asleep · wakes on play", "Спит · проснётся при запуске",
+        "Stored · loads on play", "Сохранён · загрузится при запуске",
+        "Starting…", "Запуск…",
+        "Hold OK or press Menu for more", "Удерживайте OK или нажмите Меню, чтобы увидеть больше",
+        "Continue watching", "Продолжить просмотр",
+        "Add", "Добавить",
+        "Phone", "Телефон",
+        "Settings", "Настройки",
+        "Search", "Поиск",
+        "Search: %s", "Поиск: %s",
+        "Search torrents", "Поиск торрентов",
+        "Title, torrent name or info hash", "Название, имя торрента или инфо-хеш",
+        "Clear", "Очистить",
+        "Speak", "Голосом",
+        "Cancel", "Отмена",
+        "Retry", "Повторить",
+        "Not running", "Не запущен",
+        "Seedpipe isn't running", "Seedpipe не запущен",
+        "No torrents yet", "Торрентов пока нет",
+        "Add one here or scan the Phone code to add from your phone",
+        "Добавьте торрент здесь или отсканируйте код из раздела «Телефон», чтобы добавить его с телефона",
+        "No movies yet", "Фильмов пока нет",
+        "No series yet", "Сериалов пока нет",
+        "No music yet", "Музыки пока нет",
+        "No other yet", "Других торрентов пока нет",
+        "Torrents you add in this category appear here.", "Здесь появятся торренты, добавленные в эту категорию.",
+        "Nothing matches “%s”", "Ничего не найдено по запросу «%s»",
+        "Try another search or clear it to see all torrents.", "Попробуйте другой запрос или очистите поиск, чтобы увидеть все торренты.",
+        "Try another search or clear it to see all movies.", "Попробуйте другой запрос или очистите поиск, чтобы увидеть все фильмы.",
+        "Try another search or clear it to see all series.", "Попробуйте другой запрос или очистите поиск, чтобы увидеть все сериалы.",
+        "Try another search or clear it to see all music.", "Попробуйте другой запрос или очистите поиск, чтобы увидеть всю музыку.",
+        "Try another search or clear it to see all other.", "Попробуйте другой запрос или очистите поиск, чтобы увидеть всё остальное.",
+        "Clear search", "Очистить поиск",
+        "install an app that plays audio", "установите приложение для воспроизведения аудио",
+        "Speed OK", "Скорость в норме",
+        "Marginal speed", "Скорость на пределе",
+        "%d torrent", "%d торрент|%d торрента|%d торрентов",
+        "%d peer", "%d пир|%d пира|%d пиров",
+        "%d seeder", "%d сид|%d сида|%d сидов",
+        "%d%% watched", "Просмотрено %d%%",
+        "resume at %s", "продолжить с %s",
+        "started", "начато",
+        "Resume from %s", "Продолжить с %s",
+        "Play from the start", "Смотреть с начала",
+        "Open details", "Открыть подробности",
+        "Forget where it stopped", "Забыть место остановки",
+        "Forgetting…", "Забываем…",
+        "Untitled", "Без названия",
+
+        // Adding
+        "This magnet link has no torrent in it.", "В этой magnet-ссылке нет торрента.",
+        "“%s”", "«%s»",
+        "a magnet link", "magnet-ссылку",
+        "a .torrent file", "файл .torrent",
+        "Add torrent?", "Добавить торрент?",
+        "Another app asked Seedpipe to add %s. Adding it starts downloading it and sharing it from this TV.",
+        "Другое приложение просит Seedpipe добавить %s. После добавления торрент начнёт скачиваться и раздаваться с этого телевизора.",
+        "Add torrent", "Добавить торрент",
+        "Magnet link or info hash", "Magnet-ссылка или инфо-хеш",
+        "Open .torrent file", "Открыть файл .torrent",
+        "Add magnet", "Добавить magnet-ссылку",
+        "Enter a magnet link or info hash", "Введите magnet-ссылку или инфо-хеш",
+        "Adding torrent…", "Добавляем торрент…",
+        "Could not read the selected file", "Не удалось прочитать выбранный файл",
+        "This TV has no compatible file picker. You can add a magnet link.",
+        "На этом телевизоре нет подходящего выбора файлов. Можно добавить magnet-ссылку.",
+        "What is “%s”?", "Что такое «%s»?",
+        "Skip", "Пропустить",
+
+        // Service and requests
+        "That video is no longer in the library.", "Этого видео больше нет в библиотеке.",
+        "Manage from your phone", "Управление с телефона",
+        "Could not start the Seedpipe service.", "Не удалось запустить службу Seedpipe.",
+        "Loading torrent library…", "Загружаем библиотеку торрентов…",
+        "Seedpipe is still starting. Select Retry to try again.", "Seedpipe ещё запускается. Выберите «Повторить», чтобы попробовать снова.",
+        "Could not restart the Seedpipe service.", "Не удалось перезапустить службу Seedpipe.",
+        "Seedpipe is stopped.", "Seedpipe остановлен.",
+        "The engine stopped after a failed restart. Select Retry to start it again.",
+        "Движок остановился после неудачного перезапуска. Выберите «Повторить», чтобы запустить его снова.",
+        "This torrent was removed from the library.", "Этот торрент удалён из библиотеки.",
+        "Seedpipe is stopped. Select Retry first.", "Seedpipe остановлен. Сначала выберите «Повторить».",
+        "Loading settings…", "Загружаем настройки…",
+        "Seedpipe is still starting. Try again in a moment.", "Seedpipe ещё запускается. Попробуйте чуть позже.",
+        "Seedpipe is stopped. Go back to Home and select Retry.", "Seedpipe остановлен. Вернитесь на главную и выберите «Повторить».",
+        "Back to cancel", "Назад — отмена",
+        "Cancelled.", "Отменено.",
+        "Seedpipe request failed.", "Запрос к Seedpipe не удался.",
+        "Seedpipe returned HTTP %d", "Seedpipe вернул HTTP %d",
+        "The torrent or response is too large", "Торрент или ответ слишком большой",
+        "Ready to stream on this TV", "Готов к потоковому просмотру на этом телевизоре",
+        "Connection too slow for smooth playback", "Соединение слишком медленное для плавного просмотра",
+        "Seedpipe service", "Служба Seedpipe",
+        "Android did not let Seedpipe start in the background. Select Retry.",
+        "Android не разрешил Seedpipe запуститься в фоне. Выберите «Повторить».",
+        "Could not start Seedpipe", "Не удалось запустить Seedpipe",
+        "Stop", "Остановить",
+
+        // Details
+        "Loading files…", "Загружаем файлы…",
+        "Up next", "Далее",
+        "Play %s", "Смотреть %s",
+        "Not now", "Не сейчас",
+        "Size", "Размер",
+        "Seeders", "Сиды",
+        "%d connected", "%d подключено",
+        "State", "Состояние",
+        "Poster for %s", "Постер: %s",
+        "%d video file", "%d видеофайл|%d видеофайла|%d видеофайлов",
+        "Resume", "Продолжить",
+        "Play next", "Смотреть следующую",
+        "Play episode 1", "Смотреть 1-ю серию",
+        "Play", "Смотреть",
+        "Send magnet to phone", "Отправить magnet на телефон",
+        "Edit", "Изменить",
+        "Remove", "Удалить",
+        "Install an app that plays audio to play this music.", "Установите приложение для воспроизведения аудио, чтобы слушать эту музыку.",
+        "This torrent has no supported video files.", "В этом торренте нет поддерживаемых видеофайлов.",
+        "Files", "Файлы",
+        "%d other file hidden", "%d другой файл скрыт|%d других файла скрыто|%d других файлов скрыто",
+        "%d non-video file hidden", "%d файл не видео скрыт|%d файла не видео скрыто|%d файлов не видео скрыто",
+        "file %d", "файл %d",
+        "Edit “%s”", "Изменить «%s»",
+        "Category: %s", "Категория: %s",
+        "Title: %s", "Название: %s",
+        "Category", "Категория",
+        "Title (empty: the torrent's name)", "Название (пусто — имя торрента)",
+        "Title", "Название",
+        "Save", "Сохранить",
+        "Too long", "Слишком длинно",
+        "Saving…", "Сохраняем…",
+        "Remove “%s”?", "Удалить «%s»?",
+        "It leaves the Seedpipe library on this TV.", "Он будет убран из библиотеки Seedpipe на этом телевизоре.",
+        "Removing torrent…", "Удаляем торрент…",
+        "Mark as unwatched", "Отметить как непросмотренное",
+        "Stopped at %s of %s", "Остановлено на %s из %s",
+        "Stopped at %s", "Остановлено на %s",
+        "Watched", "Просмотрено",
+        "Watched to about %d%%", "Просмотрено примерно на %d%%",
+
+        // Playback
+        "Preparing to resume at %s…", "Готовимся продолжить с %s…",
+        "Preparing stream…", "Готовим поток…",
+        "No installed app can play this. Install a player such as VLC, then try again.",
+        "Ни одно установленное приложение не может это воспроизвести. Установите плеер, например VLC, и попробуйте снова.",
+        "Play with", "Чем открыть",
+        "Always", "Всегда",
+        "%s now opens videos. Change it in Settings.", "Теперь видео открывает %s. Это можно изменить в настройках.",
+        "Just once", "Только сейчас",
+        "Could not open %s.", "Не удалось открыть %s.",
+        "Resuming at %s", "Продолжение с %s",
+        "Getting ready", "Подготовка",
+        "Buffering progress", "Ход буферизации",
+        "Play when ready", "Смотреть, когда будет готово",
+        "Opens automatically at 100%", "Откроется автоматически на 100%",
+        "Play now", "Смотреть сейчас",
+        "Close", "Закрыть",
+        "Opens in your player automatically at 100%.", "Откроется в плеере автоматически на 100%.",
+        "about %d s left", "осталось около %d s",
+        "%s of %s", "%s из %s",
+        "needs %s/s", "нужно %s/s",
+        "Connection is slower than the video needs. Expect pauses.", "Соединение медленнее, чем нужно видео. Возможны паузы.",
+        "Connection is slower than the video needs (%s/s of %s/s). Expect pauses.",
+        "Соединение медленнее, чем нужно видео (%s/s из %s/s). Возможны паузы.",
+        "Buffering failed.", "Буферизация не удалась.",
+        "Select Play now to start anyway.", "Выберите «Смотреть сейчас», чтобы всё равно начать.",
+        "Saved your place at %s.", "Место сохранено: %s.",
+
+        // Streaming statistics
+        "Streaming statistics", "Статистика потока",
+        "Download", "Загрузка",
+        "Video needs", "Нужно видео",
+        "Buffered ahead", "В буфере",
+        "Peers", "Пиры",
+        "Sending to you", "Отдают вам",
+        "Finding peers", "Поиск пиров",
+        "Downloaded", "Скачано",
+        "Health", "Состояние",
+        "%d of %d", "%d из %d",
+        "%d dialing", "%d подключается",
+        "idle", "ожидание",
+        "Not streaming", "Нет потока",
+        "%.0f s · %s", "%.0f s · %s",
+        "Smooth", "Плавно",
+        "Marginal", "На пределе",
+        "Too slow", "Слишком медленно",
+        "Measuring…", "Измеряем…",
+
+        // Phone panel
+        "Done", "Готово",
+        "The web console is off", "Веб-консоль выключена",
+        "On this TV, open Settings and go to Phone and service.", "На этом телевизоре откройте «Настройки» и перейдите в раздел «Телефон и служба».",
+        "Set Web console to On. Seedpipe restarts for a few seconds.", "Включите «Веб-консоль». Seedpipe перезапустится на несколько секунд.",
+        "Select Phone again for the code to scan.", "Снова выберите «Телефон», чтобы получить код для сканирования.",
+        "Making a sign-in code…", "Создаём код входа…",
+        "QR code that opens and signs in to the web console", "QR-код, открывающий веб-консоль со входом",
+        "Scan to add torrents and edit your library", "Отсканируйте, чтобы добавлять торренты и править библиотеку",
+        "Manage your library from another device", "Управляйте библиотекой с другого устройства",
+        "Open your phone camera and point it at the code.", "Откройте камеру телефона и наведите её на код.",
+        "It signs one phone in, within %d minute. For another phone, select New code.",
+        "Код впускает один телефон в течение %d минуты. Для другого телефона выберите «Новый код».|"
+                + "Код впускает один телефон в течение %d минут. Для другого телефона выберите «Новый код».|"
+                + "Код впускает один телефон в течение %d минут. Для другого телефона выберите «Новый код».",
+        "New torrents appear on this TV right away.", "Новые торренты сразу появятся на этом телевизоре.",
+        "Or type this address on any device on the network", "Или введите этот адрес на любом устройстве в сети",
+        "Console address on this TV", "Адрес консоли на этом телевизоре",
+        "Then enter this one-time code", "Затем введите этот одноразовый код",
+        "This TV is not connected to a network, so other devices cannot reach it.",
+        "Этот телевизор не подключён к сети, поэтому другие устройства не могут к нему подключиться.",
+        "No sign-in code could be made. Select New code to try again.", "Не удалось создать код входа. Выберите «Новый код», чтобы попробовать снова.",
+        "New code", "Новый код",
+        "Address for web apps on this TV (Web apps is on)", "Адрес для веб-приложений на этом телевизоре (веб-приложения включены)",
+        "Management token", "Токен управления",
+        "API for other devices (Control from network is on)", "API для других устройств (управление из сети включено)",
+        "Address for web apps on this TV", "Адрес для веб-приложений на этом телевизоре",
+        "QR code with the magnet link for %s", "QR-код с magnet-ссылкой для %s",
+        "Send to your phone", "Отправить на телефон",
+        "Scan to copy this magnet link", "Отсканируйте, чтобы скопировать magnet-ссылку",
+        "This magnet link is too long for a QR code", "Эта magnet-ссылка слишком длинная для QR-кода",
+        "Copy the link, or open it in a torrent app.", "Скопируйте ссылку или откройте её в торрент-приложении.",
+
+        // Settings
+        "Playback", "Воспроизведение",
+        "Video player", "Видеоплеер",
+        "Which app opens videos. Ask every time shows a list when you press Play.",
+        "Каким приложением открывать видео. «Спрашивать каждый раз» показывает список при нажатии «Смотреть».",
+        "Buffer before play", "Буфер перед просмотром",
+        "How much video to load before the player opens. Off starts at once but may pause early.",
+        "Сколько видео загрузить до открытия плеера. «Выкл.» запускает сразу, но вначале возможны паузы.",
+        "Off", "Выкл.",
+        "On", "Вкл.",
+        "Off · start at once", "Выкл. · запускать сразу",
+        "(default)", "(по умолчанию)",
+        "Streaming engine", "Потоковый движок",
+        "These apply when the engine restarts. Playback stops for a few seconds while it does.",
+        "Применяются при перезапуске движка. Воспроизведение остановится на несколько секунд.",
+        "Save and restart", "Сохранить и перезапустить",
+        "Reset to defaults", "Сбросить по умолчанию",
+        "Phone and service", "Телефон и служба",
+        "Web console", "Веб-консоль",
+        "The phone and browser console the Phone button opens. Off leaves the API and playback.",
+        "Консоль для телефона и браузера, которую открывает кнопка «Телефон». Выключение оставляет API и воспроизведение.",
+        "Control from network", "Управление из сети",
+        "Other devices may use the Seedpipe API with the sign-in code, sent unencrypted.",
+        "Другие устройства могут использовать API Seedpipe с кодом входа, который передаётся без шифрования.",
+        "Web apps", "Веб-приложения",
+        "Apps such as Lampa may use the Seedpipe API with the sign-in code.", "Приложения вроде Lampa могут использовать API Seedpipe с кодом входа.",
+        "DLNA for smart TVs", "DLNA для смарт-телевизоров",
+        "Smart TVs and players on this network can browse and play the library, without a sign-in.",
+        "Смарт-телевизоры и плееры в этой сети смогут просматривать и воспроизводить библиотеку без входа.",
+        "Start with the TV", "Запускать вместе с телевизором",
+        "Start Seedpipe when the TV turns on, so phones reach it without opening the app first.",
+        "Запускать Seedpipe при включении телевизора, чтобы телефоны подключались без открытия приложения.",
+        "New sign-in code", "Новый код входа",
+        "Replaces the management token. Phones and browsers signed in now must sign in again.",
+        "Заменяет токен управления. Телефонам и браузерам, которые сейчас вошли, придётся войти снова.",
+        "Stop Seedpipe", "Остановить Seedpipe",
+        "Stops the engine and the phone console on this TV and closes the app. Opening Seedpipe starts it again.",
+        "Останавливает движок и консоль для телефона на этом телевизоре и закрывает приложение. Seedpipe снова запустится при открытии.",
+        "Turn on the web console?", "Включить веб-консоль?",
+        "Turn off the web console?", "Выключить веб-консоль?",
+        "Allow web apps?", "Разрешить веб-приложения?",
+        "Turn off web apps?", "Выключить веб-приложения?",
+        "Allow control from the network?", "Разрешить управление из сети?",
+        "Turn on DLNA for smart TVs?", "Включить DLNA для смарт-телевизоров?",
+        "Turn off DLNA?", "Выключить DLNA?",
+        "Smart TVs, Kodi and VLC on this network list Seedpipe as a media server and can browse"
+                + " and play every torrent in the library, without the sign-in code, and see Continue watching:"
+                + " what you are in the middle of. They cannot add, remove or change anything."
+                + " Turn this on only on a network you trust.",
+        "Смарт-телевизоры, Kodi и VLC в этой сети увидят Seedpipe как медиасервер и смогут просматривать"
+                + " и воспроизводить все торренты библиотеки без кода входа, а также увидят «Продолжить просмотр»:"
+                + " что вы сейчас смотрите. Добавить, удалить или изменить они ничего не смогут."
+                + " Включайте это только в доверенной сети.",
+        "TVs on this network no longer see Seedpipe. This TV and the phone console keep working.",
+        "Телевизоры в этой сети больше не увидят Seedpipe. Этот телевизор и консоль для телефона продолжат работать.",
+        "Turn off control from the network?", "Выключить управление из сети?",
+        "Web apps such as Lampa, on this TV or (with Control from network) another device, can use Seedpipe through its API."
+                + " The Phone screen then shows the address and the management token to enter in the app.",
+        "Веб-приложения вроде Lampa на этом телевизоре или (с управлением из сети) на другом устройстве смогут работать с Seedpipe"
+                + " через API. Экран «Телефон» покажет адрес и токен управления для ввода в приложении.",
+        "Web apps can no longer read Seedpipe's answers. Players keep working.",
+        "Веб-приложения больше не смогут читать ответы Seedpipe. Плееры продолжат работать.",
+        "Phones and browsers can open the console again with the Phone code.", "Телефоны и браузеры снова смогут открыть консоль по коду из раздела «Телефон».",
+        "Phones and browsers can no longer open the console. This TV, the API and playback keep working.",
+        "Телефоны и браузеры больше не смогут открыть консоль. Телевизор, API и воспроизведение продолжат работать.",
+        "Other devices on this network can manage Seedpipe through its API with the sign-in code,"
+                + " for example: seedpipe ls --server http://ADDRESS:PORT --token CODE --allow-http."
+                + " The code travels unencrypted, so turn this on only on a network you trust.",
+        "Другие устройства в этой сети смогут управлять Seedpipe через API с кодом входа,"
+                + " например: seedpipe ls --server http://ADDRESS:PORT --token CODE --allow-http."
+                + " Код передаётся без шифрования, поэтому включайте это только в доверенной сети.",
+        "Only this TV and the web console can manage Seedpipe again.", "Управлять Seedpipe снова смогут только этот телевизор и веб-консоль.",
+        "Seedpipe restarts, so playback stops for a few seconds.", "Seedpipe перезапустится, поэтому воспроизведение остановится на несколько секунд.",
+        "Turn on", "Включить",
+        "Turn off", "Выключить",
+        "Restarting Seedpipe…", "Перезапускаем Seedpipe…",
+        "Could not save the setting.", "Не удалось сохранить настройку.",
+        "Seedpipe did not come back. Select Retry on Home.", "Seedpipe не запустился снова. Выберите «Повторить» на главной.",
+        "Make a new sign-in code?", "Создать новый код входа?",
+        "Phones and browsers signed in now are signed out and must sign in again with a code from the Phone button."
+                + " Other devices using the API need the new token.",
+        "Телефоны и браузеры, которые сейчас вошли, выйдут, и им придётся войти снова с кодом из раздела «Телефон»."
+                + " Другим устройствам, использующим API, понадобится новый токен.",
+        "Making a new sign-in code…", "Создаём новый код входа…",
+        "Stop Seedpipe?", "Остановить Seedpipe?",
+        "Playback on this TV and on other devices stops, and phones cannot reach the console until you open Seedpipe again.",
+        "Воспроизведение на этом телевизоре и других устройствах остановится, а телефоны не смогут открыть консоль, пока вы снова не откроете Seedpipe.",
+        "Could not stop the Seedpipe service.", "Не удалось остановить службу Seedpipe.",
+        "About", "О приложении",
+        "Version", "Версия",
+        "Include it when you report a problem.", "Укажите её, когда сообщаете о проблеме.",
+        "Open-source licenses", "Лицензии открытого ПО",
+        "Seedpipe's license and the notices for the code it includes.", "Лицензия Seedpipe и уведомления о коде, который в него входит.",
+        "Loading licenses…", "Загружаем лицензии…",
+        "The licenses are missing from this build.", "В этой сборке нет файлов лицензий.",
+        "Privacy", "Конфиденциальность",
+        "What stays on this TV and what others can see.", "Что хранится на этом телевизоре и что видят другие.",
+        "Seedpipe's developers collect nothing: no accounts, analytics or crash reports."
+                + " Your library, settings and where you stopped stay on this TV."
+                + " BitTorrent peers and trackers see your IP address and the torrents you download and share."
+                + " Posters load straight from the sites that host them, which see this TV's address."
+                + " To delete everything, clear the app's storage in Android Settings.",
+        "Разработчики Seedpipe ничего не собирают: ни учётных записей, ни аналитики, ни отчётов о сбоях."
+                + " Библиотека, настройки и места остановки хранятся на этом телевизоре."
+                + " Пиры и трекеры BitTorrent видят ваш IP-адрес и торренты, которые вы скачиваете и раздаёте."
+                + " Постеры загружаются прямо с сайтов, где они размещены, и эти сайты видят адрес телевизора."
+                + " Чтобы удалить всё, очистите хранилище приложения в настройках Android.",
+        "Ask every time", "Спрашивать каждый раз",
+        "Memory cache for video", "Кэш видео в памяти",
+        "Peers per torrent", "Пиров на торрент",
+        "BitTorrent port", "Порт BitTorrent",
+        "Stall timeout", "Тайм-аут простоя",
+        "DHT peer discovery", "Поиск пиров через DHT",
+        "NAT-PMP and PCP port mapping", "Проброс порта через NAT-PMP и PCP",
+        "UPnP port mapping", "Проброс порта через UPnP",
+        "How far ahead to buffer. Larger values smooth fast connections but can slow startup on slow ones.",
+        "Насколько вперёд буферизовать. Большие значения сглаживают быстрые соединения, но могут замедлить старт на медленных.",
+        "How many peers to keep connected for each torrent.", "Сколько пиров держать подключёнными для каждого торрента.",
+        "The port other peers connect to. Automatic picks a free port and keeps it while it stays free.",
+        "Порт, к которому подключаются другие пиры. «Автоматически» выбирает свободный порт и держит его, пока он свободен.",
+        "A stream stops after waiting this long for data.", "Поток останавливается, если данных нет дольше этого времени.",
+        "Find peers without trackers.", "Искать пиров без трекеров.",
+        "Forward the BitTorrent port with one small router message an hour.", "Пробрасывать порт BitTorrent одним коротким сообщением роутеру в час.",
+        "Ask the router to forward the BitTorrent port so more peers can reach this TV.",
+        "Просить роутер пробросить порт BitTorrent, чтобы больше пиров могли подключиться к телевизору.",
+        "Auto", "Авто",
+        "Default", "По умолчанию",
+        "Automatic", "Автоматически",
+        "restart to apply", "применится после перезапуска",
+        "BitTorrent port %1$d could not be bound (%2$s), so this TV listens on port %3$d until the engine restarts."
+                + " Peers can still connect, but a router forward for port %1$d does not reach it.",
+        "Не удалось занять порт BitTorrent %1$d (%2$s), поэтому до перезапуска движка телевизор слушает порт %3$d."
+                + " Пиры по-прежнему могут подключаться, но проброс порта %1$d на роутере сюда не ведёт.",
+        "Choose another port or Automatic, then Save and restart.", "Выберите другой порт или «Автоматически», затем «Сохранить и перезапустить».",
+        "Not listening for peers: BitTorrent port %d could not be bound (%s), nor any other."
+                + " Other peers cannot connect to this TV.",
+        "Входящие подключения пиров не принимаются: не удалось занять ни порт BitTorrent %d (%s), ни другой."
+                + " Другие пиры не могут подключиться к этому телевизору.",
+        "Seedpipe still connects out and asks trackers and the DHT for peers.", "Seedpipe по-прежнему подключается сам и ищет пиров через трекеры и DHT.",
+        "Seedpipe still connects out and asks trackers for peers.", "Seedpipe по-прежнему подключается сам и ищет пиров через трекеры.",
+        "Running on %d", "Сейчас порт %d",
+        "Not listening", "Не слушает",
+        "Running on", "Сейчас вкл.",
+        "Running off", "Сейчас выкл.",
+        "Running %s", "Сейчас %s",
+        "1024 to 65535, or 0 for automatic", "От 1024 до 65535 или 0 — автоматически",
+        "Set", "Задать",
+        "Enter 1024 to 65535, or 0 for automatic", "Введите от 1024 до 65535 или 0 — автоматически",
+        "Nothing changed, so the engine kept running.", "Ничего не изменилось, движок продолжает работать.",
+        "Checking for playback…", "Проверяем воспроизведение…",
+        "Restart while playing?", "Перезапустить во время просмотра?",
+        "%d video is playing on this TV or another device.",
+        "%d видео воспроизводится на этом телевизоре или другом устройстве.|"
+                + "%d видео воспроизводятся на этом телевизоре или другом устройстве.|"
+                + "%d видео воспроизводятся на этом телевизоре или другом устройстве.",
+        "The restart stops playback for a few seconds.", "Перезапуск остановит воспроизведение на несколько секунд.",
+        "Restart", "Перезапустить",
+        "Restarting the engine…", "Перезапускаем движок…",
+        "The engine did not come back. Select Retry on Home.", "Движок не запустился снова. Выберите «Повторить» на главной.",
+        "The engine did not come back (%s). Select Retry on Home.", "Движок не запустился снова (%s). Выберите «Повторить» на главной.",
+        "These settings kept the engine from starting (%s). It runs with the defaults; change the settings and try again.",
+        "С этими настройками движок не запустился (%s). Он работает с настройками по умолчанию; измените их и попробуйте снова.",
+        "Settings saved. The engine restarted with them.", "Настройки сохранены. Движок перезапущен с ними.",
+    };
+}

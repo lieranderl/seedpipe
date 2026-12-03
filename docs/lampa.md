@@ -1,0 +1,46 @@
+# Lampa plugin
+
+[Lampa](https://github.com/yumata/lampa) is a media catalog app (web, Android, Tizen, webOS) that finds torrents through Jackett or Prowlarr. The Seedpipe plugin for it, [`integrations/lampa/seedpipe.js`](../integrations/lampa/seedpipe.js), plays those torrents through seedpipe instead of Lampa's own torrent playback. seedpipe serves it at `/seedpipe.js`: release builds and the TV app include it (cargo feature `lampa`, on by default; about 16 KiB gzipped).
+
+## Setup
+
+The plugin calls seedpipe's API from Lampa's page, so seedpipe must let web pages read its answers (CORS) and Lampa needs the management token. Pick the case that fits:
+
+**Lampa on the same Android TV as the Seedpipe TV app.**
+
+1. In the TV app, turn on **Settings > Phone and service > Web apps**. The **Phone** screen then shows the address for web apps (normally `http://127.0.0.1:7373`) and the management token.
+2. In Lampa, open **Settings > Extensions > Add plugin** and enter that address with `/seedpipe.js`, for example `http://127.0.0.1:7373/seedpipe.js`.
+
+**Lampa on another device (a Tizen or webOS TV, a phone, a browser) and the Seedpipe TV app on an Android TV box on the LAN.**
+
+1. In the TV app, turn on **Settings > Phone and service > Web apps** and **Control from network**. The **Phone** screen then shows the API address for other devices, such as `http://<tv-ip>:7373/api/v1`, and the management token. (Ignore the row with the address for web apps on this TV, which is `127.0.0.1`.)
+2. In Lampa, add the plugin at that address without `/api/v1`: `http://<tv-ip>:7373/seedpipe.js`.
+
+**Lampa against `seedpipe serve` on a computer or NAS.**
+
+1. Start the daemon with a token and `--cors-origin '*'` (or Lampa's own origin). When Lampa runs on another device, also pass `--lan-control` and listen on the LAN:
+
+   ```bash
+   SEEDPIPE_TOKEN=XXXX-XXXX seedpipe serve --listen 0.0.0.0:7373 --lan-control --cors-origin '*'
+   ```
+
+   When Lampa runs in a browser on the same machine, the default `--listen 127.0.0.1:7373` is enough and `--lan-control` is not needed.
+2. In Lampa, add the plugin `http://<seedpipe-address>/seedpipe.js`, for example `http://192.168.1.50:7373/seedpipe.js`.
+
+Then, in every case:
+
+3. Under **Settings > Seedpipe** in Lampa, enter the management token and press **Check connection**. **Server address** can stay empty: the plugin then uses the address it was loaded from.
+
+If Jackett or Prowlarr runs on the seedpipe host or the LAN, start `serve` with `--fetch-private`: otherwise the server fetches `.torrent` links only from public addresses. The TV app has no such setting, so its fetches reach public indexers only; magnet links work either way.
+
+Open Lampa over `http`: a page on `https` cannot call a plain-HTTP server on the LAN (browsers allow it only for `127.0.0.1`), and on such a page Lampa checks plugins over `https`, so the plugin keeps loopback addresses on `http` for it (an `https` page may call `127.0.0.1` over plain HTTP).
+
+When **Check connection** fails, the plugin says why: seedpipe cannot be reached (check the address, **Web apps** or `--cors-origin`, and that Lampa is opened over `http`), the token was refused, or seedpipe answers only its own device (turn on **Control from network** or pass `--lan-control`).
+
+## Use
+
+Selecting a torrent in Lampa's search results then plays it through seedpipe: magnets, info hashes and indexer `.torrent` links (fetched by the server) are added with the card's title and poster, the videos are listed in episode order, the buffer fills with peers, speed and time left on Lampa's loading screen, and Lampa's player (or the external player chosen for torrents) gets a signed stream URL, the episode playlist and the subtitles. **Buffer before playing** under **Settings > Seedpipe** sets how much is buffered first. Lampa's progress is sent to seedpipe's resume marks and seedpipe's marks show in Lampa.
+
+**Open search results in Seedpipe** off keeps Lampa's own playback, with **Play with Seedpipe** in a torrent's long-press menu. Lampa's **Torrents** page lists seedpipe's torrents as posters, what you are watching first (it opens on that file); a long press opens the movie's card or removes the torrent. With **Show in My torrents** off, Lampa's own page comes back and seedpipe's gets its own **Seedpipe** menu entry just before it.
+
+Torrents added from Lampa keep a link to the card's page in that Lampa (its address with `?card=ID&media=movie&source=SOURCE`, or `media=tv` for a series, where SOURCE is the card's catalog source such as `tmdb` or `cub`; for TMDB and CUB cards, the TMDB page where Lampa has no web address, as in an app) as their description link, shown by the console and the TV app, which is also how a poster finds its card again.

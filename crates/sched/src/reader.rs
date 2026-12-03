@@ -1,0 +1,827 @@
+//! Readers (HTTP streams): plan, play-rate EWMA, window by the rho table, want
+//! ranges by class, protected and pinned ranges, linger and seek handling (§8, §6).
+
+use std::ops::Range;
+
+use seedpipe_types::{ByteRange, FileIdx, PieceIdx, ReaderId, Tick, ticks};
+use smallvec::SmallVec;
+
+use crate::api::{Command, MediaHints, SchedConfig};
+use crate::{NEVER, Scheduler};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum RState {
+    Open,
+    /// The player stopped pulling: keeps its critical piece, readahead lapses.
+    Paused,
+    /// Closed, plan frozen until the tick, so a quick re-open inherits it.
+    Lingering(Tick),
+}
+
+/// Want classes in strict scheduling order (Index is kept separately: several ranges).
+pub(crate) const CRIT: usize = 0;
+pub(crate) const URG: usize = 1;
+pub(crate) const RA: usize = 2;
+
+#[derive(Clone, Debug)]
+pub(crate) struct Reader {
+    pub id: ReaderId,
+    pub file: FileIdx,
+    pub span: ByteRange,
+    pub hints: MediaHints,
+    pub pos: u64,
+    /// Playback rate EWMA, bytes/s.
+    pub rate: f64,
+    pub rate_sampled: bool,
+    /// A prebuffer (`Event::PrebufferOpen`): nobody consumes from it, so its moves
+    /// are seeks and never sample the playback or advance rate.
+    pub prebuffer: bool,
+    /// Position advance rate EWMA (bytes/s), sampled on every move whether or not
+    /// the reader waited: how fast the player actually consumes. A reader that reads
+    /// flat out never yields a playback sample, but its deadlines are this close.
+    pub adv_rate: f64,
+    /// `adv_rate` without the rate a fresh seek's reader is seeded with: what this
+    /// reader (or the one it continues) measured itself. The urgent span is sized
+    /// from it, so the seed tightens deadlines without widening urgent work; a wide
+    /// urgent span right after a seek queues work that peers ignoring cancels still
+    /// serve ahead of the next seek.
+    adv_own: f64,
+    adv_from: (Tick, u64),
+    /// Advance rate EWMA with unclamped samples (same τ): what the reader actually
+    /// consumed, bursts after a wait included. Only `adv_estimate` reads it.
+    adv_bulk: f64,
+    /// When the first advance sample window opened (0: none yet). The EWMAs start
+    /// from zero, so `adv_estimate` corrects for that start-up bias.
+    adv_start: Tick,
+    /// Download-bound: sized at its consumption rate (`window_rate`). Entered at
+    /// ρ ≤ the ρ table's middle threshold, left above its top one, so a ρ hovering
+    /// near the entry threshold does not resize the protected range every turn.
+    pub bulk: bool,
+    /// Last time the reader reported waiting for data (0: never). Only a reader
+    /// that waits can be download-bound: one draining cached data never waits.
+    last_wait: Tick,
+    pub last_move: Tick,
+    /// The reader waited for data since its last move, so the advance measures the
+    /// download, not the player: no play-rate sample.
+    pub waited: bool,
+    pub st: RState,
+    /// Play-rate window: urgent span and cancel-sweep reach.
+    pub window: u64,
+    /// How far ahead pieces are fetched and protected: at least `window`, sized at
+    /// the advance rate for a reader that reads flat out (see `window_rate`).
+    pub readahead: u64,
+    /// Maximum urgent span, frozen with the window while lingering.
+    urgent_limit: u64,
+    pub window_secs: u64,
+    /// Start of the last seek (the first 4 blocks after it get more duplicate copies).
+    pub seek_pos: u64,
+    /// Critical, Urgent, Readahead piece ranges and their frontier cursors.
+    pub ranges: [Range<u32>; 3],
+    pub cursors: [u32; 3],
+    /// Index class: pinned head, prober ranges, generic tail (pieces) and cursors.
+    pub index: SmallVec<[Range<u32>; 6]>,
+    pub index_cursors: SmallVec<[u32; 6]>,
+    /// Protected piece ranges (behind+window, pinned).
+    pub prot: SmallVec<[Range<u32>; 8]>,
+    /// Bytes pinned for this reader's file.
+    pub pinned_bytes: u64,
+    pub waiting: Option<(PieceIdx, Tick)>,
+    pub ladder: u8,
+}
+
+impl Reader {
+    pub fn new(
+        id: ReaderId,
+        file: FileIdx,
+        span: ByteRange,
+        pos: u64,
+        hints: MediaHints,
+        now: Tick,
+        cfg: &SchedConfig,
+    ) -> Self {
+        let rate = hints
+            .bytes_per_sec
+            .map_or(cfg.default_rate as f64, |b| b as f64);
+        Self {
+            id,
+            file,
+            span,
+            hints,
+            pos,
+            rate,
+            rate_sampled: false,
+            prebuffer: false,
+            last_move: now,
+            waited: false,
+            adv_rate: 0.0,
+            adv_own: 0.0,
+            adv_from: (0, 0),
+            adv_bulk: 0.0,
+            adv_start: 0,
+            bulk: false,
+            last_wait: 0,
+            st: RState::Open,
+            window: cfg.min_window,
+            readahead: cfg.min_window,
+            urgent_limit: cfg.min_window,
+            window_secs: 0,
+            seek_pos: pos,
+            ranges: [0..0, 0..0, 0..0],
+            cursors: [0; 3],
+            index: SmallVec::new(),
+            index_cursors: SmallVec::new(),
+            prot: SmallVec::new(),
+            pinned_bytes: 0,
+            waiting: None,
+            ladder: 0,
+        }
+    }
+
+    /// Open or paused: has wants.
+    pub fn active(&self) -> bool {
+        matches!(self.st, RState::Open | RState::Paused)
+    }
+
+    pub fn rate_eff(&self, cfg: &SchedConfig) -> f64 {
+        self.rate.max(cfg.min_rate as f64)
+    }
+
+    /// The rate deadlines are computed at: the faster of the playback estimate and
+    /// the actual advance rate.
+    pub fn deadline_rate(&self, cfg: &SchedConfig) -> f64 {
+        self.rate_eff(cfg).max(self.adv_rate)
+    }
+
+    /// The rate the readahead extent and cache share are sized at: the playback
+    /// estimate, or the consumption rate while the reader is download-bound (`bulk`).
+    /// A reader that reads flat out never yields a playback sample, so its estimate
+    /// stays at the 8 Mbit/s default, and a window sized at that holds nothing for
+    /// some peers under partial availability. A player that is ahead of the swarm
+    /// keeps its playback-sized window even while it refills a buffer: queuing further
+    /// ahead would only delay its next seek behind peers that ignore cancels.
+    ///
+    /// The consumption estimate is capped at twice the download rate: a reader that
+    /// is download-bound consumes about what arrives, and the cap keeps a burst of
+    /// cached data from taking other readers' cache share (R2).
+    pub fn window_rate(&self, dl: f64, now: Tick) -> f64 {
+        let rate = self.rate.max(1.0);
+        if self.bulk {
+            rate.max(self.adv_estimate(now).min(2.0 * dl.max(1.0)))
+        } else {
+            rate
+        }
+    }
+
+    /// Enter or leave the download-bound state from ρ = dl / consumption rate.
+    pub fn update_bulk(&mut self, dl: f64, now: Tick, cfg: &SchedConfig) {
+        let adv = self.adv_estimate(now);
+        if adv <= self.rate.max(1.0) || dl <= 0.0 {
+            self.bulk = false;
+            return;
+        }
+        let rho = dl / adv;
+        let enter = cfg.window_t.get(1).map_or(1.5, |&(thr, _)| thr);
+        let leave = cfg.window_t.first().map_or(3.0, |&(thr, _)| thr);
+        let waits = self.last_wait != 0 && now.saturating_sub(self.last_wait) <= ticks::secs(3);
+        if rho <= enter && waits {
+            self.bulk = true;
+        } else if rho > leave {
+            self.bulk = false;
+        }
+    }
+
+    /// How fast the reader consumes, for sizing (not deadlines): the unclamped advance
+    /// EWMA, corrected for starting at zero as the torrent rate meter is. The clamped
+    /// `adv_rate` undercounts a reader that waits for a piece and then drains what
+    /// completed behind it, and uncorrected, a fresh read looks half as fast as it is
+    /// for its first few seconds. Zero for the first 300 ms, while one move decides it.
+    pub fn adv_estimate(&self, now: Tick) -> f64 {
+        if self.adv_start == 0 {
+            return 0.0;
+        }
+        let elapsed = now.saturating_sub(self.adv_start);
+        if elapsed < ticks::ms(300) {
+            return 0.0;
+        }
+        let corr = 1.0 - (-(elapsed as f64) / ticks::secs(3) as f64).exp();
+        self.adv_bulk / corr
+    }
+
+    /// Seconds until the player reaches `off` (0 for bytes behind it).
+    pub fn deadline_secs(&self, off: u64, cfg: &SchedConfig) -> f64 {
+        off.saturating_sub(self.pos) as f64 / self.deadline_rate(cfg)
+    }
+
+    /// Advance-rate sample for a continuation move to `new_pos` (τ = 3 s). Moves
+    /// closer than 100 ms are accumulated into the next sample.
+    ///
+    /// Samples are clamped to `limit` (what the swarm can supply): a player draining
+    /// bytes already in memory advances at RAM speed for a moment, and taken at face
+    /// value that would make every deadline imminent (mass duplicates, slow peers
+    /// skipped) for the next few seconds.
+    pub fn sample_advance(&mut self, now: Tick, new_pos: u64, limit: f64) {
+        let (t0, p0) = self.adv_from;
+        if t0 == 0 || new_pos < p0 {
+            if self.adv_start == 0 {
+                self.adv_start = now;
+            }
+            self.adv_from = (now, new_pos);
+            return;
+        }
+        let dt = now.saturating_sub(t0);
+        if dt < ticks::ms(100) {
+            return;
+        }
+        let raw = (new_pos - p0) as f64 / ticks::as_secs_f64(dt);
+        let sample = raw.min(limit);
+        let a = 1.0 - (-(dt as f64) / ticks::secs(3) as f64).exp();
+        self.adv_rate += a * (sample - self.adv_rate);
+        self.adv_own += a * (sample - self.adv_own);
+        // One sample spanning a long stall must not replace the estimate outright.
+        let a_bulk = 1.0 - (-(dt.min(ticks::secs(1)) as f64) / ticks::secs(3) as f64).exp();
+        self.adv_bulk += a_bulk * (raw - self.adv_bulk);
+        self.adv_from = (now, new_pos);
+    }
+
+    pub fn wants(&self, p: u32) -> bool {
+        self.ranges.iter().any(|r| r.contains(&p)) || self.index.iter().any(|r| r.contains(&p))
+    }
+
+    pub fn wants_urgent(&self, p: u32) -> bool {
+        self.ranges[CRIT].contains(&p) || self.ranges[URG].contains(&p)
+    }
+
+    pub fn protects(&self, p: u32) -> bool {
+        self.prot.iter().any(|r| r.contains(&p))
+    }
+
+    /// EWMA (tau = 10 s) of position advance, only while the player is the bottleneck.
+    /// Use the same supply limit as the advance rate. A reader draining cached data
+    /// can inflate the playback estimate and make distant pieces look urgent.
+    pub fn sample_rate(&mut self, now: Tick, new_pos: u64, cfg: &SchedConfig, limit: f64) {
+        let dt = now.saturating_sub(self.last_move);
+        if self.waited || dt < ticks::ms(10) || new_pos <= self.pos {
+            return;
+        }
+        let sample = ((new_pos - self.pos) as f64 / ticks::as_secs_f64(dt)).min(limit);
+        if !self.rate_sampled {
+            self.rate = sample;
+            self.rate_sampled = true;
+        } else {
+            let a = 1.0 - (-(dt as f64) / cfg.play_rate_tau.max(1) as f64).exp();
+            self.rate += a * (sample - self.rate);
+        }
+    }
+
+    pub fn next_ladder_due(&self, cfg: &SchedConfig) -> Tick {
+        match self.waiting {
+            Some((_, since)) if (self.ladder as usize) < cfg.stall_ladder.len() => {
+                since + cfg.stall_ladder[self.ladder as usize]
+            }
+            _ => NEVER,
+        }
+    }
+}
+
+/// T from the rho table: the first row whose threshold rho exceeds.
+pub(crate) fn window_secs(cfg: &SchedConfig, rho: f64) -> u64 {
+    for &(thr, t) in &cfg.window_t {
+        if rho > thr {
+            return t;
+        }
+    }
+    cfg.window_t.last().map_or(90, |&(_, t)| t)
+}
+
+impl Scheduler {
+    pub(crate) fn reader_idx(&self, id: ReaderId) -> Option<usize> {
+        self.readers
+            .iter()
+            .position(|r| r.id == id && !matches!(r.st, RState::Lingering(_)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn on_reader_open(
+        &mut self,
+        id: ReaderId,
+        file: FileIdx,
+        pos: u64,
+        hints: MediaHints,
+        prebuffer: bool,
+        now: Tick,
+        out: &mut Vec<Command>,
+    ) {
+        let Some(span) = self.geom.file_span(file) else {
+            return;
+        };
+        if let Some(i) = self.readers.iter().position(|r| r.id == id) {
+            self.readers.remove(i);
+        }
+        let pos = pos.clamp(span.start, span.end);
+        let mut r = Reader::new(id, file, span, pos, hints, now, &self.cfg);
+        r.prebuffer = prebuffer;
+        // Continuation test: an open or lingering reader of the same file whose window
+        // covers the new start hands over its plan.
+        let cont = self.readers.iter().position(|o| {
+            o.file == file && o.pos <= pos && pos <= o.pos + o.readahead.max(self.lay.piece_len)
+        });
+        if let Some(i) = cont {
+            let o = &self.readers[i];
+            r.rate = o.rate;
+            r.rate_sampled = o.rate_sampled;
+            r.window = o.window;
+            r.readahead = o.readahead;
+            r.seek_pos = o.seek_pos;
+            // The same consumer: keep its consumption state, or the first replan
+            // shrinks the readahead and makes what it just fetched far ahead the
+            // first eviction victims. adv_from stays unset so the reconnect gap is
+            // not sampled. A prebuffer consumed nothing: there is no state to keep.
+            if !o.prebuffer {
+                r.adv_rate = o.adv_rate;
+                r.adv_own = o.adv_own;
+                r.adv_bulk = o.adv_bulk;
+                r.adv_start = o.adv_start;
+                r.bulk = o.bulk;
+                r.last_wait = o.last_wait;
+            }
+            if matches!(o.st, RState::Lingering(_)) {
+                self.readers.remove(i);
+            }
+        } else if !prebuffer {
+            // A fresh start elsewhere in the file (a player's seek opens a new
+            // request): left at zero, its deadlines would run at the 1 MiB/s floor
+            // or the bitrate, so a piece a few MiB ahead looks due seconds away and
+            // slow peers are given the very pieces the player waits on. Start from
+            // how fast the file's last reader consumed, or failing that what the
+            // swarm supplies, clamped as samples are; real consumption corrects it
+            // within a few seconds (τ = 3 s). Only deadlines use it: `adv_own` stays
+            // at zero, so the urgent span grows with measured consumption as before.
+            let limit = 2.0 * self.supply_rate(now);
+            let last = self
+                .readers
+                .iter()
+                .filter(|o| o.file == file && !o.prebuffer && o.adv_rate > 0.0)
+                .max_by_key(|o| o.last_move)
+                .map(|o| o.adv_rate);
+            r.adv_rate = last.unwrap_or_else(|| self.supply_rate(now)).min(limit);
+        }
+        self.readers.push(r);
+        self.replan(now, out);
+        if cont.is_none() {
+            self.sweep_unwanted(now, out);
+        }
+    }
+
+    pub(crate) fn on_reader_moved(
+        &mut self,
+        id: ReaderId,
+        pos: u64,
+        now: Tick,
+        out: &mut Vec<Command>,
+    ) {
+        let Some(i) = self.reader_idx(id) else { return };
+        let limit = (2.0 * self.supply_rate(now)).max(self.cfg.min_rate as f64);
+        let cfg = &self.cfg;
+        let r = &mut self.readers[i];
+        let pos = pos.clamp(r.span.start, r.span.end);
+        r.st = RState::Open;
+        // Within the readahead extent, not just the play-rate window: a download-
+        // bound reader that waited on a gap drains everything completed behind it,
+        // which can jump past the window. Calling that a seek would cancel its
+        // readahead and restart its consumption estimate. For a player the two are
+        // the same. A prebuffer's move is the caller re-aiming it, not playback: a
+        // seek, so it never yields a rate sample a player would inherit.
+        let continuation = !r.prebuffer && pos >= r.pos && pos <= r.pos + r.readahead;
+        if continuation {
+            r.sample_rate(now, pos, cfg, limit);
+            r.sample_advance(now, pos, limit);
+            // Pieces the player read through become LRU-recent and "read".
+            let from = r.pos;
+            r.pos = pos;
+            r.last_move = now;
+            // A throttled position update can arrive after the reader has already
+            // reported that it is waiting for the destination piece.
+            if r.waiting
+                .is_none_or(|(piece, _)| self.geom.piece_at(pos) != Some(piece))
+            {
+                r.waited = false;
+                r.waiting = None;
+                r.ladder = 0;
+            }
+            let ps = self.lay.pieces_in(from, pos.max(from + 1));
+            for p in ps {
+                if let Some(pc) = self.pieces.get_mut(p as usize) {
+                    pc.last_access = now;
+                    pc.ever_read = true;
+                }
+            }
+            self.clear_boosts();
+            self.replan(now, out);
+        } else {
+            r.pos = pos;
+            r.seek_pos = pos;
+            r.last_move = now;
+            r.adv_from = (now, pos);
+            // Consumption is re-measured from the new position, as for a new reader
+            // (adv_start is set here because adv_from already is).
+            r.bulk = false;
+            r.adv_bulk = 0.0;
+            r.adv_start = now;
+            r.waited = false;
+            r.waiting = None;
+            r.ladder = 0;
+            self.clear_boosts();
+            self.replan(now, out);
+            self.sweep_unwanted(now, out);
+        }
+    }
+
+    pub(crate) fn on_reader_waiting(
+        &mut self,
+        id: ReaderId,
+        piece: PieceIdx,
+        now: Tick,
+        out: &mut Vec<Command>,
+    ) {
+        let Some(i) = self.reader_idx(id) else { return };
+        if piece.0 as usize >= self.lay.num_pieces || self.pver.get(piece.usize()) {
+            return;
+        }
+        let r = &self.readers[i];
+        if !r.ranges[CRIT].contains(&piece.0) {
+            // The player is somewhere our plan does not know about: treat as a move.
+            let off = self.lay.piece_start(piece.usize()).max(r.span.start);
+            self.on_reader_moved(id, off, now, out);
+        }
+        let Some(i) = self.reader_idx(id) else { return };
+        let r = &mut self.readers[i];
+        let paused = r.st == RState::Paused;
+        r.st = RState::Open;
+        r.waited = true;
+        r.last_wait = now;
+        match r.waiting {
+            Some((p, _)) if p == piece => {}
+            _ => {
+                r.waiting = Some((piece, now));
+                r.ladder = 0;
+            }
+        }
+        if paused {
+            self.replan(now, out);
+        }
+    }
+
+    /// New prober hints for `file`: every reader of it (lingering ones included, so
+    /// a re-open inherits them) takes the hints, and an unsampled playback rate is
+    /// re-seeded from the media bitrate. Windows follow on the replan.
+    pub(crate) fn on_reader_hints(
+        &mut self,
+        file: FileIdx,
+        hints: MediaHints,
+        now: Tick,
+        out: &mut Vec<Command>,
+    ) {
+        let mut changed = false;
+        for r in self.readers.iter_mut().filter(|r| r.file == file) {
+            if !r.rate_sampled
+                && let Some(b) = hints.bytes_per_sec.filter(|&b| b > 0)
+            {
+                r.rate = b as f64;
+            }
+            r.hints = hints.clone();
+            changed = true;
+        }
+        if changed {
+            self.replan(now, out);
+        }
+    }
+
+    pub(crate) fn on_reader_paused(&mut self, id: ReaderId, now: Tick, out: &mut Vec<Command>) {
+        let Some(i) = self.reader_idx(id) else { return };
+        let r = &mut self.readers[i];
+        r.st = RState::Paused;
+        r.waiting = None;
+        r.ladder = 0;
+        self.clear_boosts();
+        self.replan(now, out);
+    }
+
+    pub(crate) fn on_reader_closed(&mut self, id: ReaderId, now: Tick, out: &mut Vec<Command>) {
+        let Some(i) = self.reader_idx(id) else { return };
+        let r = &mut self.readers[i];
+        r.st = RState::Lingering(now + self.cfg.reader_linger);
+        r.waiting = None;
+        r.ladder = 0;
+        // Lingering keeps the readahead in flight for a reconnect at the same place.
+        // When a newer reader of the file already plays elsewhere (a seek whose new
+        // request opened before the old one closed), nobody will reconnect here, and
+        // the old readahead would hold the peers' request slots until the linger ends.
+        let (file, from, to) = (r.file, r.pos, r.pos + r.readahead);
+        let superseded = self.readers.iter().any(|o| {
+            o.id != id && o.file == file && o.st == RState::Open && !o.prebuffer && (o.pos < from || o.pos > to)
+        });
+        self.clear_boosts();
+        self.replan(now, out);
+        if superseded {
+            self.sweep_unwanted(now, out);
+        }
+    }
+
+    /// Recompute every reader's window, want ranges and protection (R2), then sync
+    /// MarkEvictable. Called whenever readers change; cheap (a few readers).
+    pub(crate) fn replan(&mut self, now: Tick, out: &mut Vec<Command>) {
+        // Partials wanted under the old plan were wanted until now.
+        self.touch_wanted_partials(now);
+        let cfg = &self.cfg;
+        let lay = &self.lay;
+        let pl = lay.piece_len;
+        let cap = self.cap_bytes as f64;
+        let dl = self.rate_dl.get(now);
+
+        // Pinned ranges first: they come out of the budget before windows (R2).
+        let pin_cap = (cfg.pinned_share * cap) as u64;
+        let mut pinned_total = 0u64;
+        let mut crit_total = 0u64;
+        let mut rate_sum = 0f64;
+        for i in 0..self.readers.len() {
+            let r = &self.readers[i];
+            let first_of_file = !self.readers[..i].iter().any(|o| o.file == r.file);
+            let pinned = pinned_ranges(r, cfg, pl, pin_cap);
+            let bytes: u64 = pinned.iter().map(|x| (x.end - x.start) * pl).sum();
+            if first_of_file {
+                pinned_total += bytes;
+            }
+            if r.active() {
+                crit_total += (cfg.critical_bytes.div_ceil(pl) + 1) * pl;
+            }
+            let r = &mut self.readers[i];
+            if r.st == RState::Open {
+                r.update_bulk(dl, now, cfg);
+                rate_sum += r.window_rate(dl, now);
+            }
+            r.index = pinned
+                .iter()
+                .map(|x| x.start as u32..x.end as u32)
+                .collect();
+            r.pinned_bytes = bytes;
+        }
+        let avail = (cap * cfg.readahead_share - pinned_total as f64 - crit_total as f64).max(0.0);
+
+        for r in &mut self.readers {
+            if r.st == RState::Open {
+                // The window follows the measured consumption rate itself; only
+                // deadlines use the 1 MB/s floor.
+                let lo = (2 * pl).max(cfg.min_window) as f64;
+                let rate = r.window_rate(dl, now);
+                let fraction = rate / rate_sum;
+                let share = (avail * fraction).max(pl as f64);
+                let sized = |rate: f64| {
+                    let t = window_secs(cfg, dl / rate);
+                    ((rate * t as f64).max(lo).min(share) as u64, t)
+                };
+                let (window, t) = sized(r.rate.max(1.0));
+                r.window = window;
+                r.window_secs = t;
+                // Only the fetch range (and with it the protected range and the
+                // continuation test) grows with the consumption rate. Urgent work and
+                // the cancel sweep's reach keep the play-rate window: a download-bound
+                // reader's long readahead must not turn urgent and spread duplicates
+                // and partials across the cache.
+                r.readahead = sized(rate).0.max(window);
+                // In a small cache the reservations above may leave little readahead.
+                // Keep the urgent minimum useful without borrowing another reader's share.
+                let urgent_floor = cfg.min_window.min((cap * fraction) as u64);
+                r.urgent_limit = window.max(urgent_floor);
+            }
+            set_ranges(r, cfg, lay);
+        }
+        self.touch_wanted_partials(now);
+        self.sync_evictable(out);
+        self.dirty_all = true;
+    }
+
+    pub(crate) fn clear_boosts(&mut self) {
+        let waiting: SmallVec<[u32; 8]> = self
+            .readers
+            .iter()
+            .filter(|r| r.ladder >= 1)
+            .filter_map(|r| r.waiting.map(|(p, _)| p.0))
+            .collect();
+        for p in self.peers.iter_mut().flatten() {
+            let boost = waiting.iter().any(|&w| p.holds(w as usize));
+            self.dirty_all |= boost && !p.boost;
+            p.boost = boost;
+        }
+    }
+
+    pub(crate) fn wanted(&self, p: u32) -> bool {
+        self.readers.iter().any(|r| r.wants(p))
+    }
+
+    pub(crate) fn protected(&self, p: u32) -> bool {
+        self.readers.iter().any(|r| r.protects(p))
+    }
+
+    pub(crate) fn touch_wanted_partials(&mut self, now: Tick) {
+        for i in 0..self.partials.len() {
+            let p = self.partials[i];
+            if self.readers.iter().any(|r| r.wants(p))
+                && let Some(pc) = self.pieces.get_mut(p as usize)
+            {
+                pc.last_wanted = now;
+            }
+        }
+    }
+
+    /// A block of piece `p` became requestable again: move cursors back.
+    pub(crate) fn rewind(&mut self, p: u32) {
+        for r in &mut self.readers {
+            for k in 0..3 {
+                if r.ranges[k].contains(&p) && r.cursors[k] > p {
+                    r.cursors[k] = p;
+                }
+            }
+            for (k, rg) in r.index.iter().enumerate() {
+                if rg.contains(&p)
+                    && let Some(c) = r.index_cursors.get_mut(k)
+                    && *c > p
+                {
+                    *c = p;
+                }
+            }
+        }
+    }
+
+    /// End every lingering reader now: an active reader's critical or urgent piece
+    /// needs memory their protected windows hold. Their plans are gone, so a later
+    /// re-open near them starts fresh. Windows are recomputed at the end of the turn.
+    ///
+    /// Readers stay in place (callers may hold indices): their protection is cleared
+    /// and their linger set to expire now, so the end of the turn removes them.
+    ///
+    /// Only lingering readers whose protection alone keeps a resident verified piece
+    /// from being a victim are ended; the others free nothing and keep lingering.
+    pub(crate) fn drop_lingering(&mut self, now: Tick) -> bool {
+        let freeable = self.lingering_freeable();
+        if freeable.is_empty() {
+            return false;
+        }
+        for r in &mut self.readers {
+            if matches!(r.st, RState::Lingering(_)) && freeable.iter().any(|&p| r.protects(p)) {
+                r.st = RState::Lingering(now);
+                r.prot.clear();
+            }
+        }
+        self.lingering_dropped = true;
+        true
+    }
+
+    /// Resident verified pieces protected by a lingering reader and by no active one.
+    pub(crate) fn lingering_freeable(&self) -> SmallVec<[u32; 8]> {
+        let mut out = SmallVec::new();
+        if !self
+            .readers
+            .iter()
+            .any(|r| matches!(r.st, RState::Lingering(_)) && !r.prot.is_empty())
+        {
+            return out;
+        }
+        for &p in &self.resident {
+            let pc = &self.pieces[p as usize];
+            if pc.st != crate::piece::PState::Verified {
+                continue;
+            }
+            let lingering = self
+                .readers
+                .iter()
+                .any(|r| matches!(r.st, RState::Lingering(_)) && r.protects(p));
+            let active = self.readers.iter().any(|r| r.active() && r.protects(p));
+            if lingering && !active {
+                out.push(p);
+                if out.len() == out.inline_size() {
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    /// Linger expiry: drop readers whose linger ran out.
+    pub(crate) fn expire_lingering(&mut self, now: Tick, out: &mut Vec<Command>) {
+        let before = self.readers.len();
+        self.readers
+            .retain(|r| !matches!(r.st, RState::Lingering(t) if t <= now));
+        if self.readers.len() != before {
+            self.replan(now, out);
+            self.sweep_unwanted(now, out);
+        }
+    }
+}
+
+/// Head min(4 MiB, 2 pieces), prober ranges, tail max(1 MiB, 1 piece), as piece
+/// ranges, truncated so the total stays under the pinned share of the cap.
+fn pinned_ranges(r: &Reader, cfg: &SchedConfig, pl: u64, cap: u64) -> SmallVec<[Range<u64>; 6]> {
+    let mut out: SmallVec<[Range<u64>; 6]> = SmallVec::new();
+    let span = r.span;
+    if span.is_empty() {
+        return out;
+    }
+    let to_pieces = |a: u64, b: u64| -> Range<u64> {
+        if b <= a {
+            a / pl..a / pl
+        } else {
+            a / pl..(b - 1) / pl + 1
+        }
+    };
+    let head_len = cfg.head_pin_bytes.min(2 * pl);
+    let tail_len = cfg.tail_pin_bytes.max(pl);
+    let mut cand: SmallVec<[Range<u64>; 8]> = SmallVec::new();
+    cand.push(to_pieces(span.start, (span.start + head_len).min(span.end)));
+    for x in &r.hints.index {
+        let x = x.intersect(&span);
+        if !x.is_empty() {
+            cand.push(to_pieces(x.start, x.end));
+        }
+    }
+    cand.push(to_pieces(
+        span.end.saturating_sub(tail_len).max(span.start),
+        span.end,
+    ));
+    let mut used = 0u64;
+    for c in cand {
+        if out.len() == out.inline_size() {
+            break;
+        }
+        let room = cap.saturating_sub(used) / pl;
+        let n = (c.end - c.start).min(room);
+        if n == 0 {
+            break;
+        }
+        used += n * pl;
+        out.push(c.start..c.start + n);
+    }
+    out
+}
+
+/// Want ranges (rounded out to whole pieces: a piece is only useful once verified)
+/// and protected ranges from the current position and window.
+fn set_ranges(r: &mut Reader, cfg: &SchedConfig, lay: &crate::piece::Layout) {
+    let span = r.span;
+    // The urgent horizon is time to deadline: use the real consumption rate, as
+    // measured by this reader (not a seek's inherited seed, see `adv_own`).
+    let rate = r.rate_eff(cfg).max(r.adv_own);
+    let pos = r.pos;
+    let prot_lo = pos.saturating_sub(cfg.keep_behind).max(span.start);
+    let mut prot: SmallVec<[Range<u32>; 8]> = SmallVec::new();
+    if span.is_empty() || pos >= span.end {
+        r.ranges = [0..0, 0..0, 0..0];
+    } else {
+        let p0 = (pos / lay.piece_len) as u32;
+        let crit_end = lay
+            .piece_end_for((pos + cfg.critical_bytes).min(span.end))
+            .max(p0 + 1);
+        // Capping the urgent span keeps distant partial pieces from crowding out
+        // critical work.
+        let urg_bytes = (rate * ticks::as_secs_f64(cfg.urgent_horizon)) as u64;
+        let urg_off = pos.saturating_add(urg_bytes.min(r.urgent_limit));
+        let urg_end = lay.piece_end_for(urg_off.min(span.end)).max(crit_end);
+        let ra_end = lay
+            .piece_end_for((pos + r.readahead).min(span.end))
+            .max(urg_end);
+        r.ranges = [p0..crit_end, crit_end..urg_end, urg_end..ra_end];
+        match r.st {
+            RState::Open | RState::Lingering(_) => {
+                prot.push(
+                    lay.pieces_in(
+                        prot_lo,
+                        (pos + r.readahead)
+                            .min(span.end)
+                            .max(lay.piece_start(ra_end as usize)),
+                    ),
+                );
+            }
+            RState::Paused => prot.push(lay.pieces_in(prot_lo, lay.piece_start(crit_end as usize))),
+        }
+    }
+    if prot.is_empty() && !span.is_empty() {
+        prot.push(lay.pieces_in(prot_lo, (pos + 1).min(span.end).max(prot_lo + 1)));
+    }
+    for x in &r.index {
+        prot.push(x.clone());
+    }
+    match r.st {
+        RState::Open => {}
+        RState::Paused => {
+            r.ranges[URG] = 0..0;
+            r.ranges[RA] = 0..0;
+            r.index.clear();
+        }
+        RState::Lingering(_) => {
+            r.ranges = [0..0, 0..0, 0..0];
+            r.index.clear();
+        }
+    }
+    r.prot = prot;
+    r.cursors = [r.ranges[0].start, r.ranges[1].start, r.ranges[2].start];
+    r.index_cursors = r.index.iter().map(|x| x.start).collect();
+}

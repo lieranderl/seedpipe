@@ -1,0 +1,44 @@
+# Prometheus scrape config for seedpipe.
+#
+#   prometheus --config.file=monitoring/prometheus.yml \
+#              --storage.tsdb.path=monitoring/data/prometheus \
+#              --storage.tsdb.retention.time=30d
+#
+# Replace <tv-ip> with the TV's LAN or Tailscale IP (the console address shown
+# on the TV's Phone screen, port 7373 unless the app picked 7374-7380).
+#
+# SECURITY: the bearer token is the TV's management token. /metrics is plain
+# HTTP, so the token crosses the network in cleartext on every scrape. Scrape
+# only over a LAN you trust, or through Tailscale / an SSH or adb tunnel.
+# Keep the token file private (chmod 600); it is git-ignored.
+
+global:
+  scrape_interval: 30s
+  scrape_timeout: 5s
+
+scrape_configs:
+  - job_name: seedpipe-tv
+    scrape_interval: 30s
+    scrape_timeout: 5s
+    metrics_path: /metrics
+    scheme: http
+    authorization:
+      type: Bearer
+      # Relative paths resolve against this file's directory, so this is
+      # monitoring/.token (one line: the token, e.g. XXXX-XXXX).
+      credentials_file: .token
+    static_configs:
+      - targets: ["<tv-ip>:7373"]
+        labels:
+          device: tv
+
+  # Optional: the desktop daemon (`seedpipe serve`, default 127.0.0.1:7373).
+  # Loopback scrapes need no token unless the daemon has one (then add an
+  # authorization block like the TV job's). Uncomment to use.
+  # - job_name: seedpipe-desktop
+  #   scrape_interval: 30s
+  #   metrics_path: /metrics
+  #   static_configs:
+  #     - targets: ["127.0.0.1:7373"]
+  #       labels:
+  #         device: desktop

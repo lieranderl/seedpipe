@@ -1,0 +1,3 @@
+engine	round	status	meta_s	seq400_MBs	seq_ttfb_s	seq300_MBs	parallel_MBs	seek5_p50_s	seek5_max_s	seek1_p50_s	seek1_p90_s	seek1_max_s	seek10_p50_s	seek10_p90_s	seek10_max_s	peak_rss_MB	peak_fp_MB	idle_rss_MB	idle_fp_MB	cpu_s	errors	alive
+sp	1	ok	5.30	5.2	0.001030	4.6	18.0	0.175	0.258	0.274	0.393	0.536	0	0	0	89	79	90	75	15.9	0	yes	
+proto	1	ok	1.85	18.1	0.001183	14.2	13.0	1.514	2.087	0.466	0.561	0.853	0	0	0	223	218	189	184	53.9	0	yes	

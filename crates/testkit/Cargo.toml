@@ -1,0 +1,17 @@
+[package]
+name = "seedpipe-testkit"
+description = "Deterministic simulation and test helpers for seedpipe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+seedpipe-types.workspace = true
+seedpipe-sched = { workspace = true, features = ["sim"] }
+rand.workspace = true
+smallvec.workspace = true
+
+[lints]
+workspace = true

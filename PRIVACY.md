@@ -1,0 +1,121 @@
+# Privacy policy
+
+Effective date: 2026-12-03
+
+This policy covers seedpipe: the `seedpipe` command line and daemon, its web console, the Seedpipe Android TV app and the Lampa plugin it serves.
+
+## Summary
+
+The seedpipe developers collect no data about you. There are no accounts, analytics, telemetry, advertising, crash reports or update checks, and nothing is sent to the developers. What seedpipe stores stays on your own device.
+
+seedpipe is a BitTorrent client, so it does talk to other computers: peers, trackers, the DHT, your router and, when a torrent has a poster, image hosts. That traffic goes straight from your device to those third parties, never through the developers. It is listed below so you know who can see what.
+
+## What stays on your device
+
+seedpipe keeps the following locally and never uploads it:
+
+- **The torrent list:** each torrent's metadata, tracker addresses and file list, and the title, original title, category, poster address and description link you or a client such as Lampa set.
+- **Viewing history:** where each file stopped, the times players reported, and which files were watched and when. These drive **Continue watching**.
+- **Settings**, the management token (the sign-in code) and the secret used to sign playback links.
+- **Network state:** DHT nodes learned last time, and up to 50 recent peer addresses per torrent, removed with the torrent.
+- **Video data**, in a memory cache with a fixed size limit. Media is not written to disk as files.
+
+Where it is kept:
+
+| | State (`seedpipe.redb`) | Config (`config.json`) | Log (`seedpipe.log`) |
+|---|---|---|---|
+| Linux | `$XDG_STATE_HOME/seedpipe`, else `~/.local/state/seedpipe` | `$XDG_CONFIG_HOME/seedpipe`, else `~/.config/seedpipe` | the state directory |
+| macOS | `~/Library/Application Support/seedpipe` | `~/Library/Application Support/seedpipe` | `~/Library/Logs/seedpipe` |
+| Windows | `%LOCALAPPDATA%\seedpipe` | `%APPDATA%\seedpipe` | the state directory |
+| Android TV app | the app's private storage | the app's private settings | none (see [Logs](#logs)) |
+
+`--state-dir` or `SEEDPIPE_STATE_DIR` moves the state, and `--config` or `SEEDPIPE_CONFIG` the config. The Docker image keeps its state on the `/data` volume. The config file can hold the management token in plain text, so keep it readable by you only. The TV app also keeps up to 8 MiB of poster images in its cache directory. Its data is excluded from Android backup (`allowBackup="false"`), so none of it goes to a cloud backup.
+
+## What others see when you use BitTorrent
+
+BitTorrent is a public, peer-to-peer protocol. When seedpipe downloads or streams a torrent, it also uploads pieces of it to other peers. As a result:
+
+- **Peers** in the swarm see your IP address and port, which torrent you are fetching and sharing, and your client name and version (`seedpipe` followed by the version number, and a peer ID that starts with `-SE` and the version digits, such as `-SE0100-` for 0.1.0).
+- **Trackers** named in the torrent receive its info hash, your IP address and port, and how much you have transferred. HTTP trackers also see a User-Agent of `seedpipe/` and the version.
+- **The DHT**, a public network of other BitTorrent clients, learns the info hashes you look up and your address.
+- **Peer exchange (PEX)** passes your address on to other peers, for public torrents only.
+
+If you do not want your IP address visible to the swarm, use a VPN. Builds with the `proxy` feature can send peer and tracker traffic through a SOCKS5 proxy (`--proxy`) or a chosen interface or address. Builds with the `mse` feature can encrypt peer connections (`--encryption`), which hides the content of the traffic from your network provider but not your address or the torrents from the peers. The TV app is built without either feature.
+
+## Third parties contacted, and when
+
+| Who | When | What they receive | How to turn it off |
+|---|---|---|---|
+| DHT bootstrap routers `dht.transmissionbt.com` and `dht.libtorrent.org` | At startup, with DHT on (the default) | Your IP address | `--no-dht`, or **DHT peer discovery** in the console's engine settings |
+| Trackers listed in a torrent | While the torrent is active | See above | Use torrents without trackers |
+| Your router, by UPnP | At startup and while running, on desktop by default (off in the TV app) | A request to forward the BitTorrent port from the internet | `--no-upnp`, or **UPnP port mapping** in the console |
+| Your router, by NAT-PMP and PCP | At startup and about once an hour, by default everywhere | The same request | `--no-natpmp`, or **NAT-PMP and PCP port mapping** in the console |
+| Your local network, by Local Service Discovery (LSD) | While a torrent is active, by default | Multicast announcements with the info hash of each active torrent, visible to every device on the same network, including public Wi-Fi | `--no-lsd` (the TV app has no switch) |
+| Your local network, by DLNA (SSDP) | Only in builds with the `dlna` feature, with `serve --dlna`; in the TV app (always built with it) with **DLNA for smart TVs** | Multicast announcements of the name `seedpipe on <hostname>` (`seedpipe on <device name or model>` in the TV app), the address and HTTP port, a fixed device ID (UUID), and the operating system family and seedpipe version (for example `linux/1.0 UPnP/1.0 seedpipe/0.1.0`; `android/…` in the TV app, `macos/…` on a Mac); then, to any device on the network that asks, the library's titles and file names, **Continue watching** (the files in progress, most recent first, which is viewing history), and its media | Off unless you turn it on |
+| Your local network, by mDNS | Only in builds with the `mdns` feature, with `serve --mdns` | The name `seedpipe on <hostname>`, its address and port | Off unless you turn it on |
+| The site of a `.torrent` link | When you or a client such as Lampa add an `http`/`https` link; only public addresses unless the daemon runs with `--fetch-private` (or `"fetch_private": true` in its config file; the TV app has no such switch) | Your IP address, and a User-Agent of `seedpipe/` and the version | Add magnets or files instead |
+| Poster image hosts (often TMDB or Lampa's image servers) | When a torrent has a poster address and the TV app, your browser or the TV's home screen shows it | The viewing device's IP address | Clear the torrent's poster address |
+| Android (the system and the launcher) | In the TV app | See [Android TV app](#android-tv-app) | |
+
+seedpipe does not proxy poster images, so they are fetched directly by whatever shows them, outside any `--proxy` setting. The web console asks the browser not to send a referrer with them.
+
+## Local network access
+
+The desktop daemon (`seedpipe serve`) listens on `127.0.0.1` only by default: nothing else on the network can reach it until you choose `--listen` on another address with `--lan-control`, the web console, HTTPS or a reverse proxy. The Docker image is the exception: it listens on all of the container's addresses with LAN control on, and refuses to start without a management token.
+
+With `serve --dlna`, or **DLNA for smart TVs** in the TV app, the library is shared on the local network the way DLNA servers share it: without a password, every device there (TVs, phones, computers, a guest's laptop) can list the torrents' titles and file names and play them, and see **Continue watching**: which files you are in the middle of, most recent first. That is part of your viewing history. It is off unless you turn it on, and it answers only devices on the local network (not loopback nor the machine's own advertised address, so not through a reverse proxy or tunnel on the same machine). Its SSDP announcements carry the name `seedpipe on <hostname>` (`seedpipe on <device name or model>` in the TV app), the address and HTTP port, a fixed device ID (UUID), and the operating system family and seedpipe version (for example `linux/1.0 UPnP/1.0 seedpipe/0.1.0`; `android/…` in the TV app, `macos/…` on a Mac), to every device on the network.
+
+In the TV app, **Web console** is on by default, so the app listens on the local network for phones and browsers. Every request needs the management token or a one-time pairing code, which is valid for five minutes and burned after five wrong guesses. **Control from network** and **Web apps** are off by default. Turn **Web console** off under **Settings > Phone and service** to keep the app on the TV itself.
+
+The web console sets two cookies, both strictly functional: `seedpipe_ui` keeps you signed in and `seedpipe_lang` remembers your language. There are no tracking cookies.
+
+## Logs
+
+By default seedpipe logs warnings and errors only, to the terminal. With `-v` the log also records the names of the torrents you stream, and with `-vv` the IP addresses of peers and of devices the HTTP server turns away. A log file (`--log-file`, or `seedpipe.log` while `seedpipe stream` shows its live status) starts one level higher, so it records torrent names by default, and IP addresses already with `-v`. Tokens are not written to the log. Logs stay on your device; remove torrent names, IP addresses, tokens and tracker addresses before you share one in a bug report.
+
+The TV app's engine is built without messages below warnings and writes them to the Android system log only.
+
+`/metrics` reports counters and timings to whoever you let scrape it, such as your own Prometheus server; it contains no info hashes, peer addresses or titles. seedpipe itself sends it nowhere.
+
+## Android TV app
+
+**Settings > About > Privacy** in the app gives a short version of this policy.
+
+Permissions, and why the app asks for them:
+
+| Permission | Why |
+|---|---|
+| `INTERNET` | To talk to peers, trackers and the DHT, and to serve the video to players and the web console. |
+| `CHANGE_WIFI_MULTICAST_STATE` | To hear Local Service Discovery announcements from other clients on Wi-Fi, and, with **DLNA for smart TVs** on (off by default), TVs searching for media servers. That switch shows the library and **Continue watching** to every device on the network; see [Local network access](#local-network-access). |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE` | To keep the streaming engine running while a player shows the video, and for the phone console, until you choose **Settings > Phone and service > Stop Seedpipe**. |
+| `RECEIVE_BOOT_COMPLETED` | To start when the TV boots, only if you turn on **Start with the TV** (off by default). |
+| `WRITE_EPG_DATA` | To put up to 10 **Continue watching** items in the home screen's Watch Next row. |
+
+The Watch Next row holds the titles, posters and positions of the files you are watching. Android and the launcher (for example Google TV) show it, and handle it under their own privacy policies. **Forget where it stopped** in the app removes an item; uninstalling the app removes all of them.
+
+Voice search uses the system's speech recognizer (usually Google's). seedpipe receives only the recognized text, and the audio is handled under the provider's own policy.
+
+When you choose an external player, the app hands it a link to the video on the TV itself (`127.0.0.1`). That player may keep the link and the title in its own history.
+
+## Lampa plugin
+
+The plugin talks only to the seedpipe address you enter in Lampa. It sends seedpipe the torrents you choose with their title and poster, and your playback position. Lampa itself, its indexers and image hosts work under their own policies.
+
+## Deleting your data
+
+- **One torrent:** remove it in the TV app, the web console or with `seedpipe rm`. This also deletes its resume marks and its saved peer addresses.
+- **One resume mark:** **Forget where it stopped** in the TV app or console, or `seedpipe resume clear TORRENT FILE`.
+- **Everything, desktop:** stop the daemon and delete the state directory, `config.json` and the log file listed above.
+- **Everything, TV:** **Settings > Apps > Seedpipe > Clear storage** on the TV, or uninstall the app. The system then also removes its Watch Next items.
+
+## Children
+
+seedpipe is a general-purpose tool and is not directed at children.
+
+## Changes
+
+Changes to this policy are recorded in [CHANGELOG.md](CHANGELOG.md) and in this file's history, with a new effective date at the top.
+
+## Contact
+
+Ask questions about this policy in a GitHub issue on this repository. Report a privacy or security problem privately as described in [SECURITY.md](SECURITY.md).

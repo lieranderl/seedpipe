@@ -1,0 +1,337 @@
+/*
+ * Checks that seedpipe.js puts no torrent or server text into Lampa's markup
+ * as markup. Runs the plugin against a stand-in for Lampa and jQuery whose
+ * templates substitute as Lampa's do (String.replace on the raw HTML), with a
+ * torrent whose names are hostile.
+ *
+ *     node integrations/lampa/test.js
+ *
+ * Plain Node, no packages.
+ */
+'use strict';
+
+var assert = require('assert');
+var fs = require('fs');
+var path = require('path');
+var vm = require('vm');
+
+var SOURCE = fs.readFileSync(path.join(__dirname, 'seedpipe.js'), 'utf8');
+var HOSTILE = '<img src=x onerror=alert(1)>$&';
+/** The hostile name as markup that shows it: escaped, `$&` included (else it repeats the placeholder). */
+var SHOWN = '&lt;img src=x onerror=alert(1)&gt;&#36;&amp;';
+
+// ----------------------------------------------------------- the stand-in
+
+/** Lampa's templates the plugin uses, as Lampa ships them. */
+var TEMPLATES = {
+    torrent_file: '<div class="torrent-file selector">\n    <div class="torrent-file__title">{title}<span class="exe">.{exe}</span></div>\n    <div class="torrent-file__size">{size}</div>\n</div>',
+    error: '<div class="error">\n    <div class="error__ico"></div>\n    <div class="error__body">\n        <div class="error__title">{title}</div>\n        <div class="error__text">{text}</div>\n    </div>\n</div>',
+    selectbox_item: '<div class="selectbox-item selector">\n    <div class="selectbox-item__title">{title}</div>\n    <div class="selectbox-item__subtitle">{subtitle}</div>\n</div>',
+    modal_loading: '<div class="modal-loading"></div>'
+};
+
+/** Every string that became markup, and every one shown as text. */
+var markup = [];
+var text = [];
+/** The file list's rows, to select one. */
+var rows = [];
+var player = {};
+var menuOpen = null;
+var testButton = null;
+var testField = null;
+var store = { seedpipe_url: 'http://tv:7373', seedpipe_token: 'token' };
+var routes = {};
+
+function element(html) {
+    var el = {
+        html: html || '',
+        length: 0,
+        handlers: {},
+        append: function () { return el; },
+        on: function (event, fn) { el.handlers[event] = fn; return el; },
+        attr: function () { return el; },
+        toggleClass: function () { return el; },
+        find: function () { return element(); },
+        first: function () { return el; },
+        before: function () { return el; },
+        text: function () { return ''; }
+    };
+    return el;
+}
+
+/** Lampa.Template.get: values replaced into the raw HTML, as Lampa does. */
+function template(name, vars) {
+    var tpl = TEMPLATES[name];
+    for (var n in vars) tpl = tpl.replace(new RegExp('{' + n + '}', 'g'), vars[n]);
+    markup.push(tpl);
+    var el = element(tpl);
+    if (name === 'torrent_file') rows.push(el);
+    return el;
+}
+
+/** Lampa.Select: the title as text, each item through a template. */
+function select(params) {
+    text.push(params.title);
+    params.items.forEach(function (item) {
+        item.title = String(item.title || '');
+        item.title = item.title.charAt(0).toUpperCase() + item.title.slice(1);
+        template('selectbox_item', item);
+    });
+    select.last = params;
+}
+
+function $(selector) {
+    return element(typeof selector === 'string' && selector.charAt(0) === '<' ? selector : '');
+}
+
+$.ajax = function (options) {
+    var route = routes[options.type + ' ' + options.url.replace(store.seedpipe_url, '')];
+    assert.ok(route, 'no route for ' + options.type + ' ' + options.url);
+    if (route.status) {
+        options.error({
+            status: route.status,
+            responseText: JSON.stringify(route.problem),
+            getResponseHeader: function () { return null; }
+        });
+    } else {
+        options.success(JSON.stringify(route.json), 'success', {});
+    }
+};
+
+var strings = {};
+var Lampa = {
+    Lang: {
+        add: function (table) { for (var k in table) strings[k] = table[k].en; },
+        translate: function (key) { return strings[key] || key; }
+    },
+    Storage: {
+        get: function (name, fallback) { return name in store ? store[name] : fallback; },
+        field: function (name) { return store[name]; },
+        set: function (name, value) { store[name] = value; }
+    },
+    SettingsApi: {
+        addComponent: function () {},
+        addParam: function (param) {
+            if (param.param.name === 'seedpipe_test') { testButton = param.onChange; testField = param.field; }
+        }
+    },
+    Torrent: { start: function () {}, opened: function () {}, back: function () {} },
+    Listener: { follow: function () {} },
+    Component: { get: function () { return null; }, add: function () {} },
+    Menu: {
+        addButton: function (icon, title, onOpen) { menuOpen = onOpen; return element(); },
+        render: function () { return element(); }
+    },
+    Timeline: {
+        listener: { follow: function () {} },
+        view: function (hash) { return { hash: hash, time: 0, percent: 0, duration: 0 }; },
+        link: function () { return null; },
+        update: function () {},
+        render: function () { return element(); }
+    },
+    Player: {
+        listener: { follow: function () {} },
+        play: function (data) { player.data = data; text.push(data.title); },
+        playlist: function (list) { player.playlist = list; },
+        callback: function () {},
+        runas: function () {}
+    },
+    Utils: {
+        hash: function (value) { return String(value); },
+        bytesToSize: function (bytes) { return bytes + ' B'; }
+    },
+    Template: { get: template },
+    Modal: {
+        open: function (params) { text.push(params.title); },
+        update: function () {},
+        close: function () {},
+        title: function (title) { text.push(title); }
+    },
+    Select: { show: select },
+    Noty: { show: function (message) { markup.push(message); } },
+    Controller: { enabled: function () { return { name: 'content' }; }, toggle: function () {} },
+    Platform: { is: function () { return false; } },
+    Loading: {
+        start: function (onBack, message, params) { if (params) text.push(params.media.title); },
+        stop: function () {},
+        setProgress: function () {}
+    },
+    Favorite: { add: function () {} },
+    Activity: { active: function () { return {}; } },
+    Router: { call: function () {} },
+    Background: { change: function () {} }
+};
+
+var sandbox = {
+    Lampa: Lampa,
+    $: $,
+    setTimeout: setTimeout,
+    clearTimeout: clearTimeout,
+    document: { currentScript: null },
+    localStorage: { getItem: function () { return null; }, setItem: function () {} },
+    appready: true
+};
+sandbox.window = sandbox;
+vm.runInNewContext(SOURCE, sandbox, { filename: 'seedpipe.js' });
+
+// ------------------------------------------------------------- the checks
+
+var checks = 0;
+
+/** Run `steps`, then: no tag in what became markup or was shown as text. */
+function check(name, steps) {
+    markup = [];
+    text = [];
+    steps();
+    assert.ok(markup.length, name + ': nothing rendered');
+    markup.forEach(function (html) {
+        assert.ok(!/<(img|svg|script|iframe)\b/i.test(html), name + ': a live tag in ' + html);
+    });
+    text.forEach(function (shown) {
+        assert.ok(String(shown).indexOf('<') < 0, name + ': a tag in text ' + shown);
+    });
+    checks++;
+    console.log('ok - ' + name);
+}
+
+routes['GET /api/v1/torrents?sort=added&order=desc&limit=200'] = {
+    json: [{ info_hash: 'aa', title: HOSTILE, size_bytes: 1 }]
+};
+routes['GET /api/v1/torrents/aa/files'] = {
+    json: [
+        {
+            index: 0, path: ['Show', HOSTILE + '.mkv'], bytes: 1, stream: '/stream/aa/0?k=v',
+            subtitles: [{ label: HOSTILE, url: '/subtitles/aa/0/0' }]
+        },
+        { index: 1, path: ['Show', 'Ocean\'s.Eleven.mkv'], bytes: 2, stream: '/stream/aa/1?k=v' }
+    ]
+};
+routes['POST /api/v1/play'] = {
+    json: { url: 'http://tv:7373/stream/aa/0?k=v', playlist: 'http://tv:7373/playlist/aa?k=v', prebuffer: null }
+};
+routes['POST /api/v1/torrents'] = {
+    status: 502, problem: { type: 'urn:seedpipe:problem:torrent-fetch-failed', detail: HOSTILE }
+};
+
+check('torrent list (Lampa without pages)', function () {
+    menuOpen();
+    assert.ok(markup[0].indexOf('selectbox-item__title">' + SHOWN + '<') >= 0, markup[0]);
+});
+
+check('file list', function () {
+    select.last.onSelect(select.last.items[0]);
+    assert.strictEqual(rows.length, 2);
+    assert.ok(rows[0].html.indexOf('torrent-file__title">' + SHOWN + '<') >= 0, rows[0].html);
+    assert.ok(rows[1].html.indexOf('Ocean&#39;s Eleven') >= 0, rows[1].html);
+});
+
+check('player, and its playlist and subtitle menus', function () {
+    rows[0].handlers['hover:enter']();
+    assert.ok(player.data, 'nothing played');
+    assert.strictEqual(player.data.title, '$&');
+    assert.strictEqual(player.playlist[1].title, 'Ocean\'s Eleven');
+    // Lampa's player lists both through its Select.
+    select({ title: 'Playlist', items: player.playlist });
+    select({
+        title: 'Subtitles',
+        items: player.data.subtitles.map(function (sub, p) { return { title: (p + 1) + ' / ' + sub.label }; })
+    });
+});
+
+check('error from the server', function () {
+    Lampa.Torrent.start({ MagnetUri: 'magnet:?xt=urn:btih:bb' }, { title: HOSTILE });
+    var shown = markup[markup.length - 1];
+    assert.ok(shown.indexOf('error__text">') >= 0 && shown.indexOf(SHOWN) >= 0, shown);
+});
+
+check('notices', function () {
+    routes['GET /api/v1/torrents?limit=1'] = { status: 500, problem: { detail: HOSTILE } };
+    testButton();
+    assert.strictEqual(markup[0], SHOWN);
+    routes['GET /api/v1/torrents?limit=1'] = { json: [] };
+    store.seedpipe_url = 'http://tv:7373/' + HOSTILE;
+    testButton();
+    assert.ok(markup[1].indexOf(SHOWN) >= 0, markup[1]);
+    store.seedpipe_url = 'http://tv:7373';
+});
+
+// ------------------------------------------------- the source's call sites
+
+/**
+ * Walk `code` from `from`, past string literals, calling `visit(c, i, depth)`
+ * for each other character until it returns true; the index it stopped at.
+ */
+function walk(code, from, visit) {
+    var depth = 0;
+    for (var i = from; i < code.length; i++) {
+        var c = code.charAt(i);
+        if (c === '\'' || c === '"') {
+            for (i++; i < code.length && code.charAt(i) !== c; i++) if (code.charAt(i) === '\\') i++;
+            continue;
+        }
+        if (c === ')' || c === '}' || c === ']') depth--;
+        if (visit(c, i, depth)) return i;
+        if (c === '(' || c === '{' || c === '[') depth++;
+    }
+    return code.length;
+}
+
+/** The argument list of each call to `call` in `source`. */
+function callArguments(source, call) {
+    var found = [];
+    var at = source.indexOf(call);
+    while (at >= 0) {
+        var start = at + call.length;
+        var end = walk(source, start, function (c, i, depth) { return depth < 0; });
+        found.push(source.slice(start, end));
+        at = source.indexOf(call, end);
+    }
+    return found;
+}
+
+/** `list` split at `separator` outside brackets and strings. */
+function topLevel(list, separator) {
+    var parts = [];
+    var from = 0;
+    walk(list, 0, function (c, i, depth) {
+        if (c === separator && depth === 0) {
+            parts.push(list.slice(from, i).trim());
+            from = i + 1;
+        }
+        return false;
+    });
+    parts.push(list.slice(from).trim());
+    return parts;
+}
+
+// Every Template.get value and Noty.show message is escaped or a translated
+// constant: a guard for call sites the checks above do not reach.
+var CONSTANT = /^t\('\w+'\)$/;
+var ESCAPED = /^escapeHtml\(/;
+var sites = 0;
+callArguments(SOURCE, 'Lampa.Template.get(').forEach(function (args) {
+    sites++;
+    var vars = topLevel(args, ',')[1];
+    if (!vars) return;
+    topLevel(vars.replace(/^\{|\}$/g, ''), ',').forEach(function (prop) {
+        var value = prop.slice(prop.indexOf(':') + 1).trim();
+        assert.ok(ESCAPED.test(value), 'Template.get value not escaped: ' + prop);
+    });
+});
+callArguments(SOURCE, 'Lampa.Noty.show(').forEach(function (args) {
+    sites++;
+    var message = topLevel(args, ',')[0];
+    assert.ok(CONSTANT.test(message) || ESCAPED.test(message), 'Noty.show message not escaped: ' + message);
+});
+assert.ok(sites >= 10, 'call sites not found: ' + sites);
+checks++;
+console.log('ok - every Template.get value and Noty.show message (' + sites + ' calls) is escaped or constant');
+
+// The raw source holds a placeholder that seedpipe's build fills in; run as
+// is, the plugin calls itself "dev" rather than show the placeholder.
+assert.ok(/var VERSION = '@SEEDPIPE_VERSION@';/.test(SOURCE), 'version placeholder missing');
+assert.strictEqual(testField && testField.description, 'seedpipe dev');
+checks++;
+console.log('ok - version placeholder, shown as dev when unfilled');
+
+console.log(checks + ' checks passed');

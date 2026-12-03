@@ -1,0 +1,112 @@
+//! Peers that held a connection are remembered in the store and dialled first after
+//! a restart, before (here: without) any discovery source.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod support;
+
+use std::{
+    net::SocketAddr,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use seedpipe_engine::{AddOptions, Engine, EngineConfig, MemStore, MetaStore};
+use seedpipe_wire::{Capabilities, Handshake, Id20, PeerConnection, Role};
+use support::Fixture;
+use tokio::net::TcpListener;
+
+const CAPS: Capabilities = Capabilities {
+    extended: true,
+    fast: true,
+    dht: false,
+};
+
+fn config() -> EngineConfig {
+    EngineConfig {
+        cache_bytes: 16 << 20,
+        hash_threads: Some(1),
+        dht: false,
+        peer_target: 4,
+        listen: None,
+        // Nothing streams here: stay awake (connected) for the whole test.
+        sleep_after: Duration::from_secs(60),
+        ..EngineConfig::default()
+    }
+}
+
+/// A peer that handshakes and holds every connection; logs when each was accepted.
+async fn holding_peer(ih: Id20, stop: Arc<AtomicBool>) -> (SocketAddr, Arc<Mutex<Vec<Instant>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let accepted = log.clone();
+    tokio::spawn(async move {
+        while let Ok((sock, _)) = listener.accept().await {
+            accepted.lock().unwrap().push(Instant::now());
+            let local = Handshake::new(ih, Id20::new([7u8; 20]), CAPS);
+            let stop = stop.clone();
+            tokio::spawn(async move {
+                let Ok(mut peer) = PeerConnection::open(sock, &local, Role::Inbound).await else {
+                    return;
+                };
+                while !stop.load(Ordering::Acquire) {
+                    if tokio::time::timeout(Duration::from_millis(50), peer.receive())
+                        .await
+                        .is_ok_and(|r| r.is_err())
+                    {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (addr, log)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_peer_that_held_a_connection_is_redialled_after_restart() {
+    let fx = Fixture::new(64 * 1024, &[1024 * 1024], 41);
+    let stop = Arc::new(AtomicBool::new(false));
+    let (addr, log) = holding_peer(fx.info_hash, stop.clone()).await;
+    let store = Arc::new(MemStore::default());
+
+    let first = Engine::start_with_store(config(), store.clone()).await;
+    first
+        .add(
+            fx.meta(),
+            AddOptions {
+                peers: vec![addr],
+                ..AddOptions::default()
+            },
+        )
+        .unwrap();
+    // Long enough to count as known (10 s), then a clean stop saves it.
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    first.shutdown().await;
+    let key = format!("peers/{}", fx.info_hash.as_string());
+    let saved = store.get_value(&key).unwrap().expect("known peers are saved on stop");
+    assert!(!saved.is_empty());
+    let before = log.lock().unwrap().len();
+
+    // Same torrent, no peers given and no DHT: only the saved peer can be dialled.
+    let second = Engine::start_with_store(config(), store.clone()).await;
+    let torrent = second.add(fx.meta(), AddOptions::default()).unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while torrent.counters().peers.load(Ordering::Relaxed) == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the saved peer is dialled at start");
+    assert!(log.lock().unwrap().len() > before);
+
+    // Removing the torrent forgets its peers.
+    second.remove(&fx.info_hash).await.unwrap();
+    let left = store.get_value(&key).unwrap();
+    assert!(left.as_ref().is_none_or(|v| v.is_empty()), "left {left:?}");
+    stop.store(true, Ordering::Release);
+    second.shutdown().await;
+}

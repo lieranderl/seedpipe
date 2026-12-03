@@ -1,0 +1,21 @@
+# Seedpipe for Lampa
+
+`seedpipe.js` is a [Lampa](https://github.com/yumata/lampa) plugin that plays
+torrents from Lampa's search results through a seedpipe server, using only
+seedpipe's own `/api/v1`. Setup and behaviour are in
+[docs/lampa.md](../../docs/lampa.md); seedpipe serves this file at
+`/seedpipe.js` (cargo feature `lampa`, on by default, and in the TV app).
+
+It is plain ES5 with the jQuery Lampa provides, so it runs on the old browser
+engines in TVs: edit it here and rebuild, and the server serves the new
+version. The build embeds it gzipped and replaces `'@SEEDPIPE_VERSION@'` with
+the server's version, so that placeholder must appear exactly once.
+
+What it hooks in Lampa: `Lampa.Torrent.start`, `.opened` and `.back` (search
+results), the `torrent` listener's long-press menu, `Lampa.Component` and
+`Lampa.Menu` (the library, as Lampa's Torrents page or its own Seedpipe page),
+`Lampa.SettingsApi` (its settings), `Lampa.Loading` (buffer progress),
+`Lampa.Player.play` and `.playlist` (with `torrent_hash`, so the player chosen
+for torrents is used), `Lampa.Timeline` (progress, kept in step with
+seedpipe's resume marks) and `Lampa.Plugins` (keeps a loopback plugin address
+on `http`).

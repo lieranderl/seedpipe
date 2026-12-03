@@ -1,0 +1,25 @@
+THIRD-PARTY SOFTWARE NOTICES AND LICENSES
+
+seedpipe is licensed under the Apache License, Version 2.0 (LICENSE) and
+carries the notices in NOTICE. Its binaries also include the Rust crates
+below, under the licenses that follow, and the web console and TV app assets
+listed at the end of this file.
+
+Licenses used:
+{{#each overview}}
+  {{{name}}} ({{{id}}}), crates: {{count}}
+{{/each}}
+
+{{#each licenses}}
+================================================================================
+{{{name}}} ({{{id}}})
+
+Used by:
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}} <{{{crate.repository}}}>{{/if}}
+{{/each}}
+--------------------------------------------------------------------------------
+
+{{{text}}}
+
+{{/each}}

@@ -1,0 +1,76 @@
+# Changelog
+
+Every user-visible change to seedpipe: the binary and daemon, the REST API,
+the web console, the Android TV app and the Lampa plugin. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html) as described in
+[docs/release.md](docs/release.md#versioning). Before 1.0, a minor version may
+change the CLI, configuration, API or storage format; a patch version only
+fixes.
+
+A release's notes on GitHub are its section below, so add an entry under
+**Unreleased** with each change, and rename the section to the version and
+date when cutting the release.
+
+## [Unreleased]
+
+The first public release, 0.1.0.
+
+### Added
+
+- `seedpipe stream`: play a magnet, `.torrent` file or info hash in VLC, mpv,
+  IINA or any player that opens HTTP, with seeking while pieces arrive.
+- `seedpipe serve`: a daemon with a CLI, a REST API under `/api/v1`
+  ([docs/openapi.yaml](docs/openapi.yaml)) and a browser console.
+- A capped RAM piece cache (64 MiB on desktop, 32 MiB with the TV profile);
+  media is never written to disk.
+- Playback health: buffering shows the rate the file needs against the rate it
+  gets, and each stream is reported as `ok`, `marginal` or `too slow`.
+- Byte-range HTTP, M3U playlists and sidecar subtitles (SRT, WebVTT, ASS/SSA).
+- Resume positions, watched state and next episode, shared by the CLI, the web
+  console, the TV app and the Lampa plugin.
+- A control plane safe to leave running: loopback-only management unless LAN
+  control is turned on with a token or HTTPS, signed expiring playback links,
+  DNS-rebinding and cross-site guards, and phone pairing with a one-time code
+  or QR.
+- Wrong token guesses are limited to about one a second per client, both from
+  other devices and from browser pages on the same machine (cross-site
+  requests, counted per page origin).
+- `.torrent` links added by a client are fetched only from public addresses;
+  `serve --fetch-private` allows loopback and LAN hosts such as a Jackett or
+  Prowlarr on the LAN.
+- `--cors-origin` for web apps such as Lampa, HTTPS with your own certificate
+  or a self-signed one (`--tls-self-signed`), `seedpipe service` (a systemd
+  user unit or a launchd agent) and `seedpipe doctor`.
+- Optional build features, off in the release archives, Homebrew, Scoop and
+  the Docker image: `proxy` (`--proxy`, `--bind-interface`, `--bind-address`),
+  `mse` (`--encryption`), `blocklist` (`--blocklist`), `mdns` (`--mdns`, Unix
+  only) and `dlna` (below; the TV app includes it).
+- Prometheus `/metrics` with peer, scheduler, cache, stream-health and HTTP
+  families.
+- The Android TV app, with the same engine inside, and the Lampa plugin.
+- Release archives for Linux (x86_64, aarch64, armv7, i686, riscv64), FreeBSD
+  (x86_64), macOS (universal) and Windows (x86_64, ARM64), the Android
+  command-line binary, the TV APK, and Homebrew and Scoop manifests
+  (`brew install lieranderl/seedpipe/seedpipe`, the `lieranderl/scoop-seedpipe`
+  bucket), with `SHA256SUMS` and build provenance attestations. Every archive,
+  the TV APK and the OCI image carry `THIRD-PARTY-LICENSES.txt`, the licenses of
+  the crates and assets built in; the TV app shows it under Settings > About >
+  Open-source licenses.
+- The OCI image `ghcr.io/lieranderl/seedpipe` for `linux/amd64`,
+  `linux/arm64` and `linux/arm/v7`, a Docker Compose file
+  (`packaging/docker/compose.yaml`) and `make image` to build it locally. The
+  image needs a management token to start.
+- One default port, 7373, for the desktop daemon and the TV app (the TV app
+  falls back to 7374-7380 when another app holds it).
+- `serve --dlna` (the `dlna` build feature): a read-only DLNA / UPnP AV media
+  server, so smart TVs (Samsung, LG, Sony), Kodi and VLC on the LAN can browse
+  the library (Continue watching, then each torrent's files in episode order)
+  and play it with nothing installed, with SRT subtitles for Samsung TVs. It has
+  no authentication, as DLNA has none, and shows Continue watching (viewing
+  history) to the whole LAN: see SECURITY.md and PRIVACY.md. It answers only
+  other devices on the LAN (never loopback or the machine's own address), only
+  at the address it advertises, and follows the LAN address as it changes. Release binaries and the Docker image are built without it; the
+  TV app has it behind **DLNA for smart TVs**, off by default.
+- [PRIVACY.md](PRIVACY.md), [SECURITY.md](SECURITY.md) and
+  [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).

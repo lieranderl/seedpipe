@@ -1,0 +1,4 @@
+<resources>
+    <!-- The dark base of the banner and launcher icon, as in the web console's dark theme. -->
+    <color name="brand_background">#191e24</color>
+</resources>

@@ -1,0 +1,40 @@
+name: Feature request
+description: Something seedpipe does not do yet.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The README's "What it is not" list names the non-goals (a built-in player, transcoding, search or catalogs); a request for one of those needs a strong case.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do, and where seedpipe gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: The behaviour, command, setting or screen you have in mind.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - CLI
+        - Daemon and REST API
+        - Web console
+        - Android TV app
+        - Lampa plugin
+        - Packaging and releases
+        - Other
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Workarounds you use now, or other tools that do it.

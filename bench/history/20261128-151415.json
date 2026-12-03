@@ -1,0 +1,4 @@
+[
+{"engine":"sp","round":1,"status":"ok","meta_s":5.30,"seq400_MBs":5.2,"seq_ttfb_s":0.001030,"seq300_MBs":4.6,"parallel_MBs":18.0,"seek5_p50_s":0.175,"seek5_max_s":0.258,"seek1_p50_s":0.274,"seek1_p90_s":0.393,"seek1_max_s":0.536,"seek10_p50_s":0,"seek10_p90_s":0,"seek10_max_s":0,"peak_rss_MB":89,"peak_fp_MB":79,"idle_rss_MB":90,"idle_fp_MB":75,"cpu_s":15.9,"errors":0,"alive":"yes"},
+{"engine":"proto","round":1,"status":"ok","meta_s":1.85,"seq400_MBs":18.1,"seq_ttfb_s":0.001183,"seq300_MBs":14.2,"parallel_MBs":13.0,"seek5_p50_s":1.514,"seek5_max_s":2.087,"seek1_p50_s":0.466,"seek1_p90_s":0.561,"seek1_max_s":0.853,"seek10_p50_s":0,"seek10_p90_s":0,"seek10_max_s":0,"peak_rss_MB":223,"peak_fp_MB":218,"idle_rss_MB":189,"idle_fp_MB":184,"cpu_s":53.9,"errors":0,"alive":"yes"}
+]

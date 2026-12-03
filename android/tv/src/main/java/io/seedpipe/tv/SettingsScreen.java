@@ -1,0 +1,700 @@
+package io.seedpipe.tv;
+
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import java.io.ByteArrayOutputStream;
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.ConnectException;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import org.json.JSONObject;
+
+/**
+ * The Settings screen: one focusable row per engine setting. Rows open a choice dialog or
+ * toggle in place; nothing is saved until "Save and restart". A missing key means "default".
+ */
+final class SettingsScreen {
+    /** Ends every Settings note for a value the engine runs only after a restart. */
+    private static final String RESTART_NOTE = " · " + I18n.t("restart to apply");
+    /** Engine settings that are only read when the engine starts. */
+    static final String[] SETTING_KEYS = {"cache_mib", "peers", "bt_port", "stall_timeout_secs", "dht", "upnp", "natpmp"};
+    private final LibraryActivity app;
+    final JSONObject saved;
+    final JSONObject defaults;
+    final JSONObject running;
+    final JSONObject draft;
+    /** Why the BitTorrent port could not be bound, or null. The engine then listens on running.bt_port, or on none (0). */
+    final String btPortError;
+    /** The BitTorrent port the engine could not bind, or 0. */
+    final int btPortFailed;
+
+    SettingsScreen(LibraryActivity app, JSONObject state, JSONObject carried) {
+        this.app = app;
+        saved = LibraryActivity.orEmpty(state.optJSONObject("saved"));
+        defaults = LibraryActivity.orEmpty(state.optJSONObject("defaults"));
+        running = LibraryActivity.orEmpty(state.optJSONObject("running"));
+        btPortError = state.isNull("bt_port_error") ? null : state.optString("bt_port_error");
+        btPortFailed = state.optInt("bt_port_failed", 0);
+        if (carried != null) {
+            // Reopened after a restart that did not save these (Web console, Control
+            // from network): the edits made before it stay unsaved, not lost.
+            draft = carried;
+        } else {
+            draft = new JSONObject();
+            for (String key : SETTING_KEYS) if (!saved.isNull(key) && saved.has(key)) LibraryActivity.copy(saved, draft, key);
+        }
+    }
+
+    /** Rebuild the screen; focus the row for `focusKey`, or the first row. */
+    void render(String focusKey) {
+        app.settings.removeAllViews();
+        ScrollView scroll = new ScrollView(app);
+        scroll.setFocusable(false);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setClipToPadding(false);
+        scroll.setVerticalFadingEdgeEnabled(true);
+        scroll.setFadingEdgeLength(app.dp(40));
+        LinearLayout page = app.column();
+        page.setClipChildren(false);
+        page.setPadding(app.dp(56), app.dp(27), app.dp(56), app.dp(36));
+        page.addView(LibraryActivity.caps(app.label(I18n.t("Settings"), 15, LibraryActivity.ACCENT_SOFT)));
+        page.addView(LibraryActivity.bold(app.label(I18n.t("Playback"), 32, LibraryActivity.TEXT)), LibraryActivity.margins(-1, -2, 0, app.dp(6), 0, app.dp(14)));
+        String current = app.preferredPlayerName();
+        View player = actionRow(I18n.t("Video player"), I18n.t("Which app opens videos. Ask every time shows a list when you press Play."),
+                current, this::choosePreferredPlayer);
+        page.addView(player, LibraryActivity.margins(-1, app.dp(76), 0, 0, 0, 0));
+        int seconds = app.prebufferSeconds();
+        View prebuffer = actionRow(I18n.t("Buffer before play"),
+                I18n.t("How much video to load before the player opens. Off starts at once but may pause early."),
+                seconds == 0 ? I18n.t("Off") : seconds + " s", this::choosePrebuffer);
+        page.addView(prebuffer, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
+        page.addView(LibraryActivity.bold(app.label(I18n.t("Streaming engine"), 32, LibraryActivity.TEXT)), LibraryActivity.margins(-1, -2, 0, app.dp(28), 0, 0));
+        TextView intro = app.label(I18n.t("These apply when the engine restarts. Playback stops for a few seconds while it does."), 17, LibraryActivity.SOFT);
+        page.addView(intro, LibraryActivity.margins(-1, -2, 0, app.dp(6), 0, app.dp(14)));
+
+        View first = player, last = null;
+        View focus = "player".equals(focusKey) ? player : "prebuffer".equals(focusKey) ? prebuffer : null;
+        for (String key : SETTING_KEYS) {
+            View row = row(key);
+            last = row;
+            page.addView(row, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
+            if (key.equals(focusKey)) focus = row;
+            if (key.equals("bt_port") && btPortError != null) {
+                page.addView(app.label(notListening(), 15, LibraryActivity.WARNING_SOFT), LibraryActivity.margins(-1, -2, app.dp(20), app.dp(6), app.dp(20), app.dp(4)));
+            }
+        }
+
+        LinearLayout actions = new LinearLayout(app);
+        actions.setClipChildren(false);
+        actions.setPadding(0, app.dp(4), 0, app.dp(4));
+        Button save = app.button(I18n.t("Save and restart"), LibraryActivity.PRIMARY, this::save);
+        actions.addView(save, LibraryActivity.margins(-2, app.dp(48), 0, 0, app.dp(12), 0));
+        actions.addView(app.button(I18n.t("Reset to defaults"), LibraryActivity.SECONDARY, this::reset), LibraryActivity.margins(-2, app.dp(48), 0, 0, app.dp(12), 0));
+        actions.addView(app.button(I18n.t("Cancel"), LibraryActivity.SECONDARY, app::showHome), new LinearLayout.LayoutParams(-2, app.dp(48)));
+        page.addView(actions, LibraryActivity.margins(-1, -2, 0, app.dp(18), 0, 0));
+        // Down from the last row lands on the primary action, not the button nearest its centre.
+        LibraryActivity.linkVertically(last, save, actions);
+
+        page.addView(LibraryActivity.bold(app.label(I18n.t("Phone and service"), 32, LibraryActivity.TEXT)), LibraryActivity.margins(-1, -2, 0, app.dp(28), 0, app.dp(14)));
+        var engine = app.getSharedPreferences("engine", Context.MODE_PRIVATE);
+        boolean webConsole = engine.getBoolean(SeedpipeService.WEB_CONSOLE, true);
+        View console = actionRow(I18n.t("Web console"),
+                I18n.t("The phone and browser console the Phone button opens. Off leaves the API and playback."),
+                I18n.t(webConsole ? "On" : "Off"), () -> confirmSurface(SeedpipeService.WEB_CONSOLE, !webConsole));
+        page.addView(console, LibraryActivity.margins(-1, app.dp(76), 0, 0, 0, 0));
+        boolean lanControl = engine.getBoolean(SeedpipeService.LAN_CONTROL, false);
+        View network = actionRow(I18n.t("Control from network"),
+                I18n.t("Other devices may use the Seedpipe API with the sign-in code, sent unencrypted."),
+                I18n.t(lanControl ? "On" : "Off"), () -> confirmSurface(SeedpipeService.LAN_CONTROL, !lanControl));
+        page.addView(network, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
+        boolean webApps = engine.getBoolean(SeedpipeService.WEB_APPS, false);
+        View apps = actionRow(I18n.t("Web apps"),
+                I18n.t("Apps such as Lampa may use the Seedpipe API with the sign-in code."),
+                I18n.t(webApps ? "On" : "Off"), () -> confirmSurface(SeedpipeService.WEB_APPS, !webApps));
+        page.addView(apps, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
+        boolean dlna = engine.getBoolean(SeedpipeService.DLNA, false);
+        View tvs = actionRow(I18n.t("DLNA for smart TVs"),
+                I18n.t("Smart TVs and players on this network can browse and play the library, without a sign-in."),
+                I18n.t(dlna ? "On" : "Off"), () -> confirmSurface(SeedpipeService.DLNA, !dlna));
+        page.addView(tvs, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
+        if (SeedpipeService.WEB_CONSOLE.equals(focusKey)) focus = console;
+        if (SeedpipeService.LAN_CONTROL.equals(focusKey)) focus = network;
+        if (SeedpipeService.WEB_APPS.equals(focusKey)) focus = apps;
+        if (SeedpipeService.DLNA.equals(focusKey)) focus = tvs;
+        boolean onBoot = engine.getBoolean(SeedpipeService.START_ON_BOOT, false);
+        View boot = actionRow(I18n.t("Start with the TV"),
+                I18n.t("Start Seedpipe when the TV turns on, so phones reach it without opening the app first."),
+                I18n.t(onBoot ? "On" : "Off"), () -> {
+                    // Read at the next boot only: no restart.
+                    engine.edit().putBoolean(SeedpipeService.START_ON_BOOT, !onBoot).apply();
+                    render(SeedpipeService.START_ON_BOOT);
+                });
+        page.addView(boot, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
+        if (SeedpipeService.START_ON_BOOT.equals(focusKey)) focus = boot;
+        View code = actionRow(I18n.t("New sign-in code"),
+                I18n.t("Replaces the management token. Phones and browsers signed in now must sign in again."),
+                "", this::confirmNewSignInCode);
+        page.addView(code, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
+        View stop = actionRow(I18n.t("Stop Seedpipe"),
+                I18n.t("Stops the engine and the phone console on this TV and closes the app. Opening Seedpipe starts it again."),
+                "", this::confirmStop);
+        page.addView(stop, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
+        if ("token".equals(focusKey)) focus = code;
+
+        page.addView(LibraryActivity.bold(app.label(I18n.t("About"), 32, LibraryActivity.TEXT)), LibraryActivity.margins(-1, -2, 0, app.dp(28), 0, app.dp(14)));
+        // Focusable though it does nothing, so the D-pad reaches it and TalkBack reads it.
+        page.addView(actionRow(I18n.t("Version"), I18n.t("Include it when you report a problem."), version(), () -> {}),
+                LibraryActivity.margins(-1, app.dp(76), 0, 0, 0, 0));
+        page.addView(actionRow(I18n.t("Open-source licenses"), I18n.t("Seedpipe's license and the notices for the code it includes."), "", this::showLicenses),
+                LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
+        page.addView(actionRow(I18n.t("Privacy"), I18n.t("What stays on this TV and what others can see."), "", this::showPrivacy),
+                LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
+
+        scroll.addView(page, new FrameLayout.LayoutParams(-1, -2));
+        app.settings.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        View target = focus != null ? focus : "actions".equals(focusKey) ? save : first;
+        if (target != null) target.requestFocus();
+    }
+
+    private View row(String key) {
+        LinearLayout row = new LinearLayout(app);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(app.dp(20), 0, app.dp(20), 0);
+        row.setFocusable(true);
+        row.setClickable(true);
+        row.setBackground(app.states(LibraryActivity.SURFACE, LibraryActivity.SURFACE_FOCUSED, 12, false));
+        LinearLayout texts = app.column();
+        texts.addView(LibraryActivity.bold(app.label(title(key), 18, LibraryActivity.TEXT)));
+        TextView hint = app.label(hint(key), 15, LibraryActivity.MUTED);
+        hint.setSingleLine(true);
+        hint.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(hint, LibraryActivity.margins(-1, -2, 0, app.dp(2), 0, 0));
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout values = app.column();
+        values.setGravity(Gravity.END);
+        TextView value = LibraryActivity.bold(app.label(valueText(key), 18, LibraryActivity.TEXT));
+        value.setGravity(Gravity.END);
+        values.addView(value);
+        String pending = pendingText(key);
+        if (pending != null) {
+            TextView note = app.label(pending, 14, LibraryActivity.WARNING_SOFT);
+            note.setGravity(Gravity.END);
+            values.addView(note, LibraryActivity.margins(-2, -2, 0, app.dp(2), 0, 0));
+        }
+        row.addView(values, LibraryActivity.margins(-2, -2, app.dp(16), 0, 0, 0));
+        row.setContentDescription(title(key) + ", " + valueText(key) + (pending == null ? "" : ", " + pending));
+        row.setOnFocusChangeListener((view, focused) -> app.lift(view, focused, 1f));
+        row.setOnClickListener(view -> { if (!app.busy) edit(key); });
+        return row;
+    }
+
+    /** A row that applies at once (no engine restart): a title, a hint and the current value. */
+    private View actionRow(String name, String hintText, String current, Runnable action) {
+        LinearLayout row = new LinearLayout(app);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(app.dp(20), 0, app.dp(20), 0);
+        row.setFocusable(true);
+        row.setClickable(true);
+        row.setBackground(app.states(LibraryActivity.SURFACE, LibraryActivity.SURFACE_FOCUSED, 12, false));
+        LinearLayout texts = app.column();
+        texts.addView(LibraryActivity.bold(app.label(name, 18, LibraryActivity.TEXT)));
+        TextView hint = app.label(hintText, 15, LibraryActivity.MUTED);
+        hint.setSingleLine(true);
+        hint.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(hint, LibraryActivity.margins(-1, -2, 0, app.dp(2), 0, 0));
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+        if (!current.isEmpty()) row.addView(LibraryActivity.bold(app.label(current, 18, LibraryActivity.TEXT)), LibraryActivity.margins(-2, -2, app.dp(16), 0, 0, 0));
+        row.setContentDescription(current.isEmpty() ? name + ". " + hintText : name + ", " + current);
+        row.setOnFocusChangeListener((view, focused) -> app.lift(view, focused, 1f));
+        row.setOnClickListener(view -> { if (!app.busy) action.run(); });
+        return row;
+    }
+
+    /** Seconds buffered before the player opens: applies to the next Play, no restart. */
+    private void choosePrebuffer() {
+        String[] items = new String[LibraryActivity.PREBUFFER_CHOICES.length];
+        int current = app.prebufferSeconds(), checked = -1;
+        for (int i = 0; i < items.length; i++) {
+            int seconds = LibraryActivity.PREBUFFER_CHOICES[i];
+            items[i] = seconds == 0 ? I18n.t("Off · start at once") : seconds + " s" + (seconds == LibraryActivity.PREBUFFER_SECONDS ? " " + I18n.t("(default)") : "");
+            if (seconds == current) checked = i;
+        }
+        new AlertDialog.Builder(app).setTitle(I18n.t("Buffer before play"))
+                .setSingleChoiceItems(items, checked, (dialog, which) -> {
+                    app.getSharedPreferences("player", Context.MODE_PRIVATE).edit()
+                            .putInt("prebuffer_secs", LibraryActivity.PREBUFFER_CHOICES[which]).apply();
+                    dialog.dismiss();
+                    render("prebuffer");
+                })
+                .setNegativeButton(I18n.t("Cancel"), null).show();
+    }
+
+    /**
+     * Web console, Control from network, Web apps or DLNA for smart TVs: saved in the "engine" preferences, then the service
+     * stops and starts the engine (as for a new sign-in code), since the engine reads them only
+     * at a fresh start; an in-place restart from Save and restart keeps them.
+     */
+    private void confirmSurface(String key, boolean on) {
+        boolean console = SeedpipeService.WEB_CONSOLE.equals(key);
+        boolean webApps = SeedpipeService.WEB_APPS.equals(key);
+        boolean dlna = SeedpipeService.DLNA.equals(key);
+        String title = I18n.t(console ? (on ? "Turn on the web console?" : "Turn off the web console?")
+                : webApps ? (on ? "Allow web apps?" : "Turn off web apps?")
+                : dlna ? (on ? "Turn on DLNA for smart TVs?" : "Turn off DLNA?")
+                : (on ? "Allow control from the network?" : "Turn off control from the network?"));
+        String message;
+        if (dlna) {
+            message = on ? "Smart TVs, Kodi and VLC on this network list Seedpipe as a media server and can browse"
+                    + " and play every torrent in the library, without the sign-in code, and see Continue watching:"
+                    + " what you are in the middle of. They cannot add, remove or change anything."
+                    + " Turn this on only on a network you trust."
+                    : "TVs on this network no longer see Seedpipe. This TV and the phone console keep working.";
+        } else if (webApps) {
+            message = on ? "Web apps such as Lampa, on this TV or (with Control from network) another device,"
+                    + " can use Seedpipe through its API. The Phone screen then shows the address and the"
+                    + " management token to enter in the app."
+                    : "Web apps can no longer read Seedpipe's answers. Players keep working.";
+        } else if (console) {
+            message = on ? "Phones and browsers can open the console again with the Phone code."
+                    : "Phones and browsers can no longer open the console. This TV, the API and playback keep working.";
+        } else {
+            message = on ? "Other devices on this network can manage Seedpipe through its API with the sign-in code,"
+                    + " for example: seedpipe ls --server http://ADDRESS:PORT --token CODE --allow-http."
+                    + " The code travels unencrypted, so turn this on only on a network you trust."
+                    : "Only this TV and the web console can manage Seedpipe again.";
+        }
+        new AlertDialog.Builder(app).setTitle(title)
+                .setMessage(I18n.t(message) + " " + I18n.t("Seedpipe restarts, so playback stops for a few seconds."))
+                .setNegativeButton(I18n.t("Cancel"), null)
+                .setPositiveButton(I18n.t(on ? "Turn on" : "Turn off"), (dialog, which) -> applySurface(key, on))
+                .show();
+    }
+
+    private void applySurface(String key, boolean on) {
+        JSONObject unsaved = draft;
+        app.request(I18n.t("Restarting Seedpipe…"), () -> {
+            if (!app.getSharedPreferences("engine", Context.MODE_PRIVATE).edit().putBoolean(key, on).commit()) {
+                throw new IOException(I18n.t("Could not save the setting."));
+            }
+            SeedpipeApi old = SeedpipeService.api;
+            app.restartService();
+            long deadline = System.currentTimeMillis() + LibraryActivity.RESTART_WAIT_MS;
+            while (true) {
+                SeedpipeApi client = SeedpipeService.api;
+                if (client != null && client != old) {
+                    try {
+                        client.torrents();
+                        return client;
+                    } catch (ConnectException starting) {
+                        // Listening any moment now.
+                    }
+                } else if (SeedpipeService.failure != null) {
+                    throw new IOException(SeedpipeService.failure);
+                }
+                if (System.currentTimeMillis() > deadline) {
+                    throw new IOException(I18n.t("Seedpipe did not come back. Select Retry on Home."));
+                }
+                Thread.sleep(250);
+            }
+        }, client -> app.openSettings(key, unsaved), text -> {
+            // The engine may be gone: Home offers Retry.
+            app.showHome();
+            app.showError(text);
+        });
+    }
+
+    /**
+     * A new management token: the engine restarts with it, so every phone and browser signed
+     * in with the old one (or holding its QR code) is signed out. Shows the new code after.
+     */
+    private void confirmNewSignInCode() {
+        new AlertDialog.Builder(app).setTitle(I18n.t("Make a new sign-in code?"))
+                .setMessage(I18n.t("Phones and browsers signed in now are signed out and must sign in again with a code"
+                        + " from the Phone button. Other devices using the API need the new token.")
+                        + " " + I18n.t("Seedpipe restarts, so playback stops for a few seconds."))
+                .setNegativeButton(I18n.t("Cancel"), null)
+                .setPositiveButton(I18n.t("New code"), (dialog, which) -> newSignInCode())
+                .show();
+    }
+
+    private void newSignInCode() {
+        app.request(I18n.t("Making a new sign-in code…"), () -> {
+            String token = SeedpipeService.rotateToken(app);
+            app.restartService();
+            long deadline = System.currentTimeMillis() + LibraryActivity.RESTART_WAIT_MS;
+            while (true) {
+                SeedpipeApi client = SeedpipeService.api;
+                if (client != null && token.equals(client.managementToken())) {
+                    try {
+                        return client.torrents();
+                    } catch (ConnectException starting) {
+                        // Listening any moment now.
+                    }
+                } else if (SeedpipeService.failure != null) {
+                    throw new IOException(SeedpipeService.failure);
+                }
+                if (System.currentTimeMillis() > deadline) {
+                    throw new IOException(I18n.t("Seedpipe did not come back. Select Retry on Home."));
+                }
+                Thread.sleep(250);
+            }
+        }, list -> {
+            app.showHome();
+            app.showLibrary(list);
+            app.showWebConsole();
+        }, text -> {
+            // The engine may be gone: Home offers Retry.
+            app.showHome();
+            app.showError(text);
+        });
+    }
+
+    /** Stop Seedpipe: the only way off on a TV, which has no notification shade. */
+    private void confirmStop() {
+        new AlertDialog.Builder(app).setTitle(I18n.t("Stop Seedpipe?"))
+                .setMessage(I18n.t("Playback on this TV and on other devices stops, and phones cannot reach the console"
+                        + " until you open Seedpipe again."))
+                .setNegativeButton(I18n.t("Cancel"), null)
+                .setPositiveButton(I18n.t("Stop"), (dialog, which) -> {
+                    try {
+                        app.startService(new Intent(app, SeedpipeService.class).setAction(SeedpipeService.STOP));
+                    } catch (IllegalStateException error) {
+                        app.showError(I18n.t("Could not stop the Seedpipe service."));
+                        return;
+                    }
+                    app.finishAndRemoveTask();
+                })
+                .show();
+    }
+
+    /**
+     * "seedpipe 0.1.0 (3f2a9c1d0b7e 2027-01-15)": the version and commit the library was built
+     * from (the APK and the engine are one build). The APK's versionName, without the commit,
+     * while the library is not loaded.
+     */
+    private String version() {
+        try {
+            return "seedpipe " + SeedpipeService.versionNative();
+        } catch (UnsatisfiedLinkError notLoaded) {
+            try {
+                return "seedpipe " + app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName;
+            } catch (PackageManager.NameNotFoundException impossible) {
+                return "seedpipe";
+            }
+        }
+    }
+
+    /** The files build.sh packages into assets/, in the order shown; the last is optional. */
+    private static final String[] LICENSE_FILES = {"NOTICE", "LICENSE", "THIRD-PARTY-LICENSES.txt"};
+
+    private void showLicenses() {
+        app.request(I18n.t("Loading licenses…"), this::licenses, text -> app.showText(I18n.t("About"), I18n.t("Open-source licenses"), text));
+    }
+
+    /** The license files, one after another; read on the worker, as the third-party list may be long. */
+    private String licenses() throws IOException {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < LICENSE_FILES.length; i++) {
+            byte[] bytes;
+            try (InputStream input = app.getAssets().open(LICENSE_FILES[i])) {
+                // InputStream.readAllBytes needs API 33; the app runs from 26.
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buffer = new byte[8192];
+                for (int read; (read = input.read(buffer)) != -1; ) out.write(buffer, 0, read);
+                bytes = out.toByteArray();
+            } catch (FileNotFoundException missing) {
+                if (i == LICENSE_FILES.length - 1) continue;
+                throw new IOException(I18n.t("The licenses are missing from this build."));
+            }
+            if (text.length() > 0) text.append("\n\n\n");
+            text.append(new String(bytes, StandardCharsets.UTF_8).trim());
+        }
+        return text.toString();
+    }
+
+    private void showPrivacy() {
+        new AlertDialog.Builder(app).setTitle(I18n.t("Privacy"))
+                .setMessage(I18n.t("Seedpipe's developers collect nothing: no accounts, analytics or crash reports."
+                        + " Your library, settings and where you stopped stay on this TV."
+                        + " BitTorrent peers and trackers see your IP address and the torrents you download and share."
+                        + " Posters load straight from the sites that host them, which see this TV's address."
+                        + " To delete everything, clear the app's storage in Android Settings."))
+                .setPositiveButton(I18n.t("Done"), null)
+                .show();
+    }
+
+    private void choosePreferredPlayer() {
+        // Any video URL lists the same players as real streams.
+        Intent probe = new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("http://127.0.0.1/video.mkv"), "video/*");
+        List<LibraryActivity.Player> players = app.players(probe);
+        String[] items = new String[players.size() + 1];
+        items[0] = I18n.t("Ask every time");
+        int checked = 0;
+        String preferred = app.preferredPlayer();
+        for (int i = 0; i < players.size(); i++) {
+            items[i + 1] = players.get(i).name;
+            if (players.get(i).component.flattenToString().equals(preferred)) checked = i + 1;
+        }
+        new AlertDialog.Builder(app).setTitle(I18n.t("Video player"))
+                .setSingleChoiceItems(items, checked, (dialog, which) -> {
+                    app.setPreferredPlayer(which == 0 ? null : players.get(which - 1));
+                    dialog.dismiss();
+                    render("player");
+                })
+                .setNegativeButton(I18n.t("Cancel"), null).show();
+    }
+
+    private String title(String key) {
+        return I18n.t(switch (key) {
+            case "cache_mib" -> "Memory cache for video";
+            case "peers" -> "Peers per torrent";
+            case "bt_port" -> "BitTorrent port";
+            case "stall_timeout_secs" -> "Stall timeout";
+            case "dht" -> "DHT peer discovery";
+            case "natpmp" -> "NAT-PMP and PCP port mapping";
+            default -> "UPnP port mapping";
+        });
+    }
+
+    private String hint(String key) {
+        return I18n.t(switch (key) {
+            case "cache_mib" -> "How far ahead to buffer. Larger values smooth fast connections but can slow startup on slow ones.";
+            case "peers" -> "How many peers to keep connected for each torrent.";
+            case "bt_port" -> "The port other peers connect to. Automatic picks a free port and keeps it while it stays free.";
+            case "stall_timeout_secs" -> "A stream stops after waiting this long for data.";
+            case "dht" -> "Find peers without trackers.";
+            case "natpmp" -> "Forward the BitTorrent port with one small router message an hour.";
+            default -> "Ask the router to forward the BitTorrent port so more peers can reach this TV.";
+        });
+    }
+
+    /** The value the next start uses, as shown in the row. */
+    private String valueText(String key) {
+        boolean set = draft.has(key);
+        JSONObject source = set ? draft : defaults;
+        return switch (key) {
+            case "cache_mib" -> (set ? "" : I18n.t("Auto") + " · ") + source.optInt(key) + " MiB";
+            case "peers" -> (set ? "" : I18n.t("Default") + " · ") + source.optInt(key);
+            case "bt_port" -> !set || draft.optInt(key) == 0 ? I18n.t("Automatic") : String.valueOf(draft.optInt(key));
+            case "stall_timeout_secs" -> (set ? "" : I18n.t("Default") + " · ") + source.optInt(key) + " s";
+            default -> I18n.t(source.optBoolean(key) ? "On" : "Off");
+        };
+    }
+
+    /** Under the BitTorrent port row while the engine could not bind it: on a free port instead, or outbound only. */
+    private String notListening() {
+        int fallback = running.optInt("bt_port");
+        if (fallback != 0) {
+            return I18n.f("BitTorrent port %1$d could not be bound (%2$s),"
+                    + " so this TV listens on port %3$d until the engine restarts."
+                    + " Peers can still connect, but a router forward for port %1$d does not reach it.", btPortFailed, btPortError, fallback)
+                    + " " + I18n.t("Choose another port or Automatic, then Save and restart.");
+        }
+        return I18n.f("Not listening for peers: BitTorrent port %d could not be bound (%s), nor any other."
+                + " Other peers cannot connect to this TV.", btPortFailed, btPortError)
+                + " " + I18n.t(running.optBoolean("dht") ? "Seedpipe still connects out and asks trackers and the DHT for peers."
+                        : "Seedpipe still connects out and asks trackers for peers.")
+                + " " + I18n.t("Choose another port or Automatic, then Save and restart.");
+    }
+
+    /** "Running: …" when the engine runs with something else than the next start would use. */
+    private String pendingText(String key) {
+        JSONObject next = draft.has(key) ? draft : defaults;
+        if (key.equals("bt_port")) {
+            int port = next.optInt(key);
+            // Restarting on the port that just failed would fail the same way, so,
+            // as in the web console, that port alone is not a change to apply.
+            if (btPortError != null) {
+                int fallback = running.optInt(key);
+                String now = fallback != 0 ? I18n.f("Running on %d", fallback) : I18n.t("Not listening");
+                return port != 0 && port != btPortFailed ? now + RESTART_NOTE : now;
+            }
+            return port != 0 && port != running.optInt(key) ? I18n.f("Running on %d", running.optInt(key)) + RESTART_NOTE : null;
+        }
+        if (key.equals("dht") || key.equals("upnp") || key.equals("natpmp")) {
+            boolean now = running.optBoolean(key);
+            return next.optBoolean(key) != now ? I18n.t(now ? "Running on" : "Running off") + RESTART_NOTE : null;
+        }
+        int now = running.optInt(key);
+        if (next.optInt(key) == now) return null;
+        String unit = key.equals("cache_mib") ? " MiB" : key.equals("stall_timeout_secs") ? " s" : "";
+        return I18n.f("Running %s", now + unit) + RESTART_NOTE;
+    }
+
+    /** Whether the next start would run with something else than the engine does now. */
+    private boolean pending(String key) {
+        String text = pendingText(key);
+        return text != null && text.endsWith(RESTART_NOTE);
+    }
+
+    private void edit(String key) {
+        switch (key) {
+            case "dht", "upnp", "natpmp" -> {
+                put(key, !(draft.has(key) ? draft : defaults).optBoolean(key));
+                render(key);
+            }
+            case "cache_mib" -> choose(key, I18n.t("Memory cache for video"), "MiB", new int[]{32, 48, 64, 96, 128, 192, 256}, I18n.t("Auto"));
+            case "peers" -> choose(key, I18n.t("Peers per torrent"), "", new int[]{20, 30, 40, 60, 80, 120}, I18n.t("Default"));
+            case "stall_timeout_secs" -> choose(key, I18n.t("Stall timeout"), "s", new int[]{15, 20, 30, 45, 60, 120}, I18n.t("Default"));
+            default -> choosePort();
+        }
+    }
+
+    /** A list dialog: the default first, then fixed values; the current one is checked. */
+    private void choose(String key, String heading, String unit, int[] values, String defaultWord) {
+        String suffix = unit.isEmpty() ? "" : " " + unit;
+        values = java.util.Arrays.stream(values).filter(v -> v != defaults.optInt(key)).toArray();
+        String[] items = new String[values.length + 1];
+        items[0] = defaultWord + " (" + defaults.optInt(key) + suffix + ")";
+        int checked = draft.has(key) ? -1 : 0;
+        for (int i = 0; i < values.length; i++) {
+            items[i + 1] = values[i] + suffix;
+            if (draft.has(key) && draft.optInt(key) == values[i]) checked = i + 1;
+        }
+        int[] choices = values;
+        new AlertDialog.Builder(app).setTitle(heading)
+                .setSingleChoiceItems(items, checked, (dialog, which) -> {
+                    if (which == 0) draft.remove(key);
+                    else put(key, choices[which - 1]);
+                    dialog.dismiss();
+                    render(key);
+                })
+                .setNegativeButton(I18n.t("Cancel"), null).show();
+    }
+
+    private void choosePort() {
+        EditText input = app.field(I18n.t("1024 to 65535, or 0 for automatic"));
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        if (draft.has("bt_port") && draft.optInt("bt_port") != 0) input.setText(String.valueOf(draft.optInt("bt_port")));
+        AlertDialog dialog = new AlertDialog.Builder(app).setTitle(I18n.t("BitTorrent port")).setView(input)
+                .setNegativeButton(I18n.t("Cancel"), null)
+                .setNeutralButton(I18n.t("Automatic"), (ignored, which) -> {
+                    draft.remove("bt_port");
+                    render("bt_port");
+                })
+                .setPositiveButton(I18n.t("Set"), null).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            int port;
+            try {
+                port = Integer.parseInt(input.getText().toString().trim());
+            } catch (NumberFormatException error) {
+                port = -1;
+            }
+            if (port != 0 && (port < 1024 || port > 65535)) {
+                input.setError(I18n.t("Enter 1024 to 65535, or 0 for automatic"));
+                return;
+            }
+            if (port == 0) draft.remove("bt_port");
+            else put("bt_port", port);
+            dialog.dismiss();
+            render("bt_port");
+        }));
+        dialog.show();
+    }
+
+    private void reset() {
+        for (String key : SETTING_KEYS) draft.remove(key);
+        render("actions");
+    }
+
+    /** Whether a restart would change anything: an edit, or a saved value the engine does not run yet. */
+    private boolean changed() {
+        for (String key : SETTING_KEYS) {
+            boolean inDraft = draft.has(key), inSaved = saved.has(key) && !saved.isNull(key);
+            if (inDraft != inSaved) return true;
+            if (inDraft && !String.valueOf(draft.opt(key)).equals(String.valueOf(saved.opt(key)))) return true;
+            if (pending(key)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Save and restart: nothing to do when nothing changed; while streams play (here or on
+     * another device through the console), ask first, since the restart cuts them off.
+     */
+    private void save() {
+        if (!changed()) {
+            app.showHome();
+            app.showError(I18n.t("Nothing changed, so the engine kept running."));
+            return;
+        }
+        String json = draft.toString();
+        app.request(I18n.t("Checking for playback…"), () -> LibraryActivity.api().activeStreams(), streams -> {
+            if (streams == 0) {
+                restart(json);
+                return;
+            }
+            new AlertDialog.Builder(app).setTitle(I18n.t("Restart while playing?"))
+                    .setMessage(I18n.plural(streams, "%d video is playing on this TV or another device.",
+                            "%d videos are playing on this TV or another device.")
+                            + " " + I18n.t("The restart stops playback for a few seconds."))
+                    .setNegativeButton(I18n.t("Cancel"), null)
+                    .setPositiveButton(I18n.t("Restart"), (dialog, which) -> restart(json))
+                    .show();
+        });
+    }
+
+    /** Save, restart the engine, wait for it to answer again, then return Home. */
+    private void restart(String json) {
+        app.request(I18n.t("Restarting the engine…"), () -> {
+            try {
+                SeedpipeService.saveSettingsNative(json);
+            } catch (IllegalArgumentException | IllegalStateException error) {
+                throw new IOException(error.getMessage());
+            }
+            SeedpipeService.restartNative();
+            // "restarting" from now until the new engine runs or the restart gives up (the old
+            // one keeps answering for half a second meanwhile).
+            long deadline = System.currentTimeMillis() + LibraryActivity.RESTART_WAIT_MS;
+            JSONObject state;
+            while ("restarting".equals((state = SeedpipeService.restartState()).optString("state"))) {
+                if (System.currentTimeMillis() > deadline) throw new IOException(I18n.t("The engine did not come back. Select Retry on Home."));
+                Thread.sleep(250);
+            }
+            if ("failed".equals(state.optString("state"))) {
+                throw new IOException(I18n.f("The engine did not come back (%s). Select Retry on Home.", state.optString("error")));
+            }
+            while (true) {
+                try {
+                    return LibraryActivity.api().torrents();
+                } catch (Exception error) {
+                    Log.d(LibraryActivity.TAG, "Waiting for the engine after a restart", error);
+                    if (System.currentTimeMillis() > deadline) throw new IOException(I18n.t("The engine did not come back. Select Retry on Home."));
+                    Thread.sleep(500);
+                }
+            }
+        }, list -> {
+            app.showHome();
+            app.showLibrary(list);
+            JSONObject state = SeedpipeService.restartState();
+            app.showError("defaults".equals(state.optString("state"))
+                    ? I18n.f("These settings kept the engine from starting (%s). It runs with the defaults; change the settings and try again.",
+                            state.optString("error"))
+                    : I18n.t("Settings saved. The engine restarted with them."));
+        });
+    }
+
+    private void put(String key, Object value) {
+        try {
+            draft.put(key, value);
+        } catch (org.json.JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+}

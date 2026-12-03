@@ -1,0 +1,453 @@
+//! The release workflow's helper scripts (.github/scripts): the version and
+//! Android versionCode every artefact carries, and the binary-size gate.
+#![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::{
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn script(name: &str, args: &[&str], envs: &[(&str, &str)]) -> Output {
+    let mut command = Command::new("bash");
+    command
+        .arg(root().join(".github/scripts").join(name))
+        .args(args)
+        .env_remove("GITHUB_STEP_SUMMARY")
+        .env_remove("SIZE_GATE_PERCENT");
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    command.output().unwrap()
+}
+
+fn stdout(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// `version.sh` on a manifest with this workspace version: (version, code).
+fn versions_of(version: &str) -> Option<(String, u64)> {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("Cargo.toml");
+    std::fs::write(
+        &manifest,
+        format!("[package]\nversion = \"9.9.9\"\n\n[workspace.package]\nversion = \"{version}\"\n"),
+    )
+    .unwrap();
+    let out = script("version.sh", &[manifest.to_str().unwrap()], &[]);
+    out.status.success().then(|| parse_versions(&stdout(&out)))
+}
+
+fn parse_versions(text: &str) -> (String, u64) {
+    let field = |key: &str| {
+        text.lines()
+            .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+            .unwrap_or_else(|| panic!("no {key} in {text:?}"))
+            .to_owned()
+    };
+    (
+        field("version"),
+        field("android_version_code").parse().unwrap(),
+    )
+}
+
+#[test]
+fn version_script_reads_the_workspace_version() {
+    let out = script("version.sh", &[], &[]);
+    assert!(out.status.success(), "{out:?}");
+    let (version, code) = parse_versions(&stdout(&out));
+    assert_eq!(version, env!("CARGO_PKG_VERSION"));
+    // The AndroidManifest carries no version of its own: build.sh injects this
+    // code and name, so the workspace version is the only one to bump.
+    assert_eq!(versions_of(&version).unwrap().1, code);
+}
+
+#[test]
+fn android_version_codes_increase_with_every_release() {
+    let ordered = [
+        "0.1.0",
+        "0.1.1",
+        "0.2.0-rc.1",
+        "0.2.0-rc.2",
+        "0.2.0",
+        "0.10.0",
+        "1.0.0-rc.1",
+        "1.0.0",
+        "1.0.99",
+        "1.999.0",
+        "2.0.0",
+        "209.999.99",
+    ];
+    let codes: Vec<u64> = ordered
+        .iter()
+        .map(|v| versions_of(v).unwrap_or_else(|| panic!("{v} rejected")).1)
+        .collect();
+    assert_eq!(codes[0], 10_099);
+    assert!(codes.windows(2).all(|w| w[0] < w[1]), "{codes:?}");
+    // Play's ceiling.
+    assert!(*codes.last().unwrap() <= 2_100_000_000);
+    for unsupported in [
+        "1.2",
+        "01.2.3",
+        "1.2.3-beta.1",
+        "1.2.3-rc.0",
+        "1.2.3-rc.99",
+        "1.1000.0",
+        "1.0.100",
+        "210.0.0",
+    ] {
+        assert!(versions_of(unsupported).is_none(), "{unsupported} accepted");
+    }
+}
+
+fn gate(dir: &Path, bytes: usize, baseline: &str, envs: &[(&str, &str)]) -> Output {
+    let file = dir.join("seedpipe");
+    std::fs::write(&file, vec![0u8; bytes]).unwrap();
+    let base = dir.join("size-baseline");
+    std::fs::write(&base, baseline).unwrap();
+    script(
+        "size-gate.sh",
+        &[
+            "x86_64-unknown-linux-musl",
+            file.to_str().unwrap(),
+            base.to_str().unwrap(),
+        ],
+        envs,
+    )
+}
+
+#[test]
+fn size_gate_fails_on_growth_over_the_threshold() {
+    let dir = tempfile::tempdir().unwrap();
+    let baseline = "# comment\naarch64-linux-android 5\nx86_64-unknown-linux-musl 1000\n";
+    assert!(gate(dir.path(), 1000, baseline, &[]).status.success());
+    assert!(
+        gate(dir.path(), 1030, baseline, &[]).status.success(),
+        "3% is allowed"
+    );
+    let over = gate(dir.path(), 1031, baseline, &[]);
+    assert!(!over.status.success());
+    assert!(
+        stdout(&over).contains("::error::x86_64-unknown-linux-musl grew to 1031 bytes"),
+        "{over:?}"
+    );
+    assert!(
+        gate(dir.path(), 1031, baseline, &[("SIZE_GATE_PERCENT", "5")])
+            .status
+            .success()
+    );
+    let shrunk = gate(dir.path(), 900, baseline, &[]);
+    assert!(shrunk.status.success());
+    assert!(stdout(&shrunk).contains("::notice::"), "{shrunk:?}");
+
+    let summary = dir.path().join("summary.md");
+    let summary_env = [("GITHUB_STEP_SUMMARY", summary.to_str().unwrap())];
+    assert!(
+        !gate(dir.path(), 2000, baseline, &summary_env)
+            .status
+            .success()
+    );
+    assert!(
+        gate(dir.path(), 1000, baseline, &summary_env)
+            .status
+            .success()
+    );
+    let table = std::fs::read_to_string(&summary).unwrap();
+    assert_eq!(table.matches("| Artefact |").count(), 1, "{table}");
+    assert!(table.contains("over the +3% limit"), "{table}");
+}
+
+#[test]
+fn size_gate_warns_without_a_baseline_and_records_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = gate(dir.path(), 1234, "aarch64-linux-android 5\n", &[]);
+    assert!(missing.status.success(), "{missing:?}");
+    assert!(
+        stdout(&missing).contains("Add \"x86_64-unknown-linux-musl 1234\""),
+        "{missing:?}"
+    );
+    assert!(
+        !gate(dir.path(), 10, "x86_64-unknown-linux-musl 1MB\n", &[])
+            .status
+            .success()
+    );
+
+    let file = dir.path().join("seedpipe");
+    let base = dir.path().join("size-baseline");
+    std::fs::write(
+        &base,
+        "# sizes\naarch64-linux-android 5\nx86_64-unknown-linux-musl 1\n",
+    )
+    .unwrap();
+    let record = |bytes: usize| {
+        std::fs::write(&file, vec![0u8; bytes]).unwrap();
+        let out = script(
+            "size-gate.sh",
+            &[
+                "--record",
+                "x86_64-unknown-linux-musl",
+                file.to_str().unwrap(),
+                base.to_str().unwrap(),
+            ],
+            &[],
+        );
+        assert!(out.status.success(), "{out:?}");
+    };
+    record(4321);
+    assert_eq!(
+        std::fs::read_to_string(&base).unwrap(),
+        "# sizes\naarch64-linux-android 5\nx86_64-unknown-linux-musl 4321\n"
+    );
+    std::fs::write(&base, "# sizes\n").unwrap();
+    record(77);
+    assert_eq!(
+        std::fs::read_to_string(&base).unwrap(),
+        "# sizes\nx86_64-unknown-linux-musl 77\n"
+    );
+}
+
+#[test]
+fn size_gate_with_require_fails_without_a_baseline() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("seedpipe");
+    std::fs::write(&file, vec![0u8; 1234]).unwrap();
+    let base = dir.path().join("size-baseline");
+    let check = |baseline: &str| {
+        std::fs::write(&base, baseline).unwrap();
+        script(
+            "size-gate.sh",
+            &[
+                "--require",
+                "x86_64-unknown-linux-musl",
+                file.to_str().unwrap(),
+                base.to_str().unwrap(),
+            ],
+            &[],
+        )
+    };
+    let missing = check("aarch64-linux-android 5\n");
+    assert!(!missing.status.success(), "{missing:?}");
+    assert!(
+        stdout(&missing).contains("Add \"x86_64-unknown-linux-musl 1234\""),
+        "{missing:?}"
+    );
+    assert!(check("x86_64-unknown-linux-musl 1234\n").status.success());
+    assert!(!check("x86_64-unknown-linux-musl 1000\n").status.success());
+}
+
+/// The pull-request gate is required, and every release archive and the
+/// image carry the license and the notices Apache-2.0 asks to keep.
+#[test]
+fn release_workflow_ships_the_license_and_requires_the_size_gate() {
+    let ci = std::fs::read_to_string(root().join(".github/workflows/ci.yml")).unwrap();
+    assert!(
+        ci.contains("size-gate.sh --require seedpipe/x86_64-unknown-linux-musl"),
+        "ci.yml's size job must fail without a baseline"
+    );
+
+    // The root LICENSE is the Apache-2.0 text, the same file the vendored
+    // crate ships, and the root NOTICE carries the vendored crate's notice.
+    let license = std::fs::read_to_string(root().join("LICENSE")).unwrap();
+    let vendored_license =
+        std::fs::read_to_string(root().join("vendor/librqbit-bencode/LICENSE")).unwrap();
+    assert_eq!(license, vendored_license, "LICENSE must be the Apache-2.0 text");
+    let notice = std::fs::read_to_string(root().join("NOTICE")).unwrap();
+    let vendored = std::fs::read_to_string(root().join("vendor/librqbit-bencode/NOTICE")).unwrap();
+    assert!(
+        notice.contains(vendored.trim()),
+        "NOTICE must carry vendor/librqbit-bencode/NOTICE"
+    );
+    let release = std::fs::read_to_string(root().join(".github/workflows/release.yml")).unwrap();
+    let archives =
+        release.matches(r#"README.md "dist/$dir/""#).count() + release.matches("'README.md',").count();
+    assert_eq!(archives, 4, "linux, macos, windows and android packages");
+    // Each archive carries the license, the notices and the third-party
+    // notices, generated once by the licenses job every packaging job waits for.
+    assert_eq!(
+        release
+            .matches(r#"cp LICENSE NOTICE THIRD-PARTY-LICENSES.txt "dist/$dir/""#)
+            .count()
+            + release
+                .matches("'README.md', 'LICENSE', 'NOTICE', 'THIRD-PARTY-LICENSES.txt' $dir")
+                .count(),
+        archives
+    );
+    assert!(release.contains("bash .github/scripts/third-party-licenses.sh"));
+    assert_eq!(
+        release.matches("needs: [meta, licenses]").count(),
+        5,
+        "linux, macos, windows, android and tv need the licenses job"
+    );
+    assert_eq!(
+        release.matches("name: third-party-licenses").count(),
+        6,
+        "uploaded once, downloaded by the five packaging jobs"
+    );
+    // The TV APK must carry all three as assets.
+    assert!(release.contains("for asset in LICENSE NOTICE THIRD-PARTY-LICENSES.txt; do"));
+    let dockerfile = std::fs::read_to_string(root().join("Dockerfile")).unwrap();
+    assert!(
+        dockerfile.contains("COPY LICENSE NOTICE THIRD-PARTY-LICENSES.txt /usr/share/doc/seedpipe/"),
+        "{dockerfile}"
+    );
+    let formula =
+        std::fs::read_to_string(root().join("packaging/homebrew/seedpipe.rb.in")).unwrap();
+    assert!(
+        formula.contains(r#"doc.install "README.md", "LICENSE", "NOTICE", "THIRD-PARTY-LICENSES.txt""#),
+        "{formula}"
+    );
+    // CI generates the notices too, so an unaccepted license fails a push.
+    assert!(ci.contains("bash .github/scripts/third-party-licenses.sh"));
+}
+
+/// The quoted strings of the TOML array that starts with `key = [`.
+fn toml_list(text: &str, key: &str) -> Vec<String> {
+    let start = text
+        .find(&format!("\n{key} = ["))
+        .unwrap_or_else(|| panic!("no {key} list"));
+    let body = &text[start..];
+    let body = &body[..body.find(']').unwrap()];
+    body.lines()
+        .filter_map(|line| {
+            let line = line.split('#').next()?.trim();
+            Some(line.strip_prefix('"')?.split('"').next()?.to_owned())
+        })
+        .collect()
+}
+
+/// cargo-about accepts exactly the licenses cargo-deny allows, and the one
+/// exception (option-ext's MPL-2.0) in both.
+#[test]
+fn about_accepts_what_deny_allows() {
+    let deny = std::fs::read_to_string(root().join("deny.toml")).unwrap();
+    let about = std::fs::read_to_string(root().join("about.toml")).unwrap();
+    let allowed = toml_list(&deny, "allow");
+    assert!(allowed.contains(&"MIT".to_owned()), "{allowed:?}");
+    assert_eq!(toml_list(&about, "accepted"), allowed);
+    assert!(deny.contains(r#"{ allow = ["MPL-2.0"], crate = "option-ext" }"#));
+    assert!(about.contains("[option-ext]\naccepted = [\"MPL-2.0\"]"));
+}
+
+/// oci-context.sh puts the third-party notices next to LICENSE and NOTICE,
+/// and refuses to lay out an image without them.
+#[test]
+fn oci_context_carries_the_third_party_notices() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("seedpipe");
+    std::fs::write(&binary, b"binary").unwrap();
+    let notices = dir.path().join("notices.txt");
+    std::fs::write(&notices, b"third-party notices").unwrap();
+    let out = dir.path().join("oci");
+    let pair = format!("amd64={}", binary.display());
+    let args = [out.to_str().unwrap(), pair.as_str()];
+
+    let missing = dir.path().join("missing.txt");
+    let refused = script(
+        "oci-context.sh",
+        &args,
+        &[("SEEDPIPE_THIRD_PARTY", missing.to_str().unwrap())],
+    );
+    assert!(!refused.status.success(), "{refused:?}");
+
+    let made = script(
+        "oci-context.sh",
+        &args,
+        &[("SEEDPIPE_THIRD_PARTY", notices.to_str().unwrap())],
+    );
+    assert!(made.status.success(), "{made:?}");
+    for file in ["LICENSE", "NOTICE", "amd64/seedpipe"] {
+        assert!(out.join(file).is_file(), "{file}");
+    }
+    assert_eq!(
+        std::fs::read(out.join("THIRD-PARTY-LICENSES.txt")).unwrap(),
+        b"third-party notices"
+    );
+}
+
+#[test]
+fn package_manifests_render_from_the_release_sums() {
+    let dir = tempfile::tempdir().unwrap();
+    let hash = |n: u8| format!("{n:x}").repeat(64);
+    let mut sums = String::new();
+    for (n, name) in [
+        "macos-universal.tar.gz",
+        "linux-x86_64.tar.gz",
+        "linux-aarch64.tar.gz",
+        "windows-x86_64.zip",
+        "windows-arm64.zip",
+    ]
+    .iter()
+    .enumerate()
+    {
+        sums.push_str(&format!("{}  seedpipe-1.2.3-{name}\n", hash(n as u8 + 1)));
+    }
+    let sums_file = dir.path().join("SHA256SUMS");
+    std::fs::write(&sums_file, &sums).unwrap();
+    let out = dir.path().join("out");
+    let render = || {
+        script(
+            "render-packaging.sh",
+            &[
+                "1.2.3",
+                sums_file.to_str().unwrap(),
+                "https://github.com/example/seedpipe/",
+                out.to_str().unwrap(),
+            ],
+            &[],
+        )
+    };
+    let rendered = render();
+    assert!(rendered.status.success(), "{rendered:?}");
+
+    let scoop: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("seedpipe.json")).unwrap()).unwrap();
+    assert_eq!(scoop["version"], "1.2.3");
+    let windows = &scoop["architecture"]["64bit"];
+    assert_eq!(
+        windows["url"],
+        "https://github.com/example/seedpipe/releases/download/v1.2.3/seedpipe-1.2.3-windows-x86_64.zip"
+    );
+    assert_eq!(windows["hash"], hash(4));
+    assert_eq!(windows["extract_dir"], "seedpipe-1.2.3-windows-x86_64");
+    let arm64 = &scoop["architecture"]["arm64"];
+    assert_eq!(
+        arm64["url"],
+        "https://github.com/example/seedpipe/releases/download/v1.2.3/seedpipe-1.2.3-windows-arm64.zip"
+    );
+    assert_eq!(arm64["hash"], hash(5));
+    assert_eq!(arm64["extract_dir"], "seedpipe-1.2.3-windows-arm64");
+
+    let formula = std::fs::read_to_string(out.join("seedpipe.rb")).unwrap();
+    assert!(formula.contains("version \"1.2.3\""), "{formula}");
+    assert!(
+        formula.contains(
+            "url \"https://github.com/example/seedpipe/releases/download/v1.2.3/seedpipe-1.2.3-macos-universal.tar.gz\""
+        ),
+        "{formula}"
+    );
+    for n in 1..=3 {
+        assert!(
+            formula.contains(&format!("sha256 \"{}\"", hash(n))),
+            "{formula}"
+        );
+    }
+    assert!(!formula.contains('@'), "{formula}");
+
+    // A release missing an archive the templates name renders nothing.
+    std::fs::write(
+        &sums_file,
+        sums.lines().take(3).collect::<Vec<_>>().join("\n"),
+    )
+    .unwrap();
+    std::fs::remove_dir_all(&out).unwrap();
+    let missing = render();
+    assert!(!missing.status.success());
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains("seedpipe-1.2.3-windows-x86_64.zip"),
+        "{missing:?}"
+    );
+}

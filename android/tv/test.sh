@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Run the TV app's JVM tests with only a JDK 17+: the plain-Java classes below (no android.*
+# and no org.json, so no Android runtime is needed) and src/test/java, run by its Tests class.
+# A class listed here that starts using Android fails to compile, which keeps it testable.
+set -euo pipefail
+
+app=$(cd "$(dirname "$0")" && pwd)
+main="$app/src/main/java/io/seedpipe/tv"
+plain=(Episodes Format I18n Links MediaTypes MemoryPressure PosterCache StreamWatch Subtitle Video WatchNextPlan)
+java_bin=${JAVA_HOME:+$JAVA_HOME/bin/}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+sources=()
+for name in "${plain[@]}"; do sources+=("$main/$name.java"); done
+while IFS= read -r -d '' source; do sources+=("$source"); done \
+  < <(find "$app/src/test/java" -type f -name '*.java' -print0)
+"${java_bin}javac" --release 17 -encoding UTF-8 -Xlint:all -d "$work" "${sources[@]}"
+"${java_bin}java" -ea -cp "$work" io.seedpipe.tv.Tests

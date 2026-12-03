@@ -1,0 +1,421 @@
+package io.seedpipe.tv;
+
+import android.app.ActivityManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.net.wifi.WifiManager;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.Log;
+import java.security.SecureRandom;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class SeedpipeService extends Service {
+    /** Stops the engine and the service (Settings > Stop Seedpipe, or the notification). */
+    static final String STOP = "io.seedpipe.tv.STOP";
+    /** Stops and starts the engine in the running service (or starts the service). */
+    static final String RESTART = "io.seedpipe.tv.RESTART";
+    private static final String CHANNEL = "seedpipe";
+    private static final int NOTIFICATION = 1;
+    private static final String READY_TEXT = I18n.t("Ready to stream on this TV");
+    private static final String SLOW_TEXT = I18n.t("Connection too slow for smooth playback");
+    private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
+    static volatile SeedpipeApi api;
+    static volatile String failure;
+    /** The running service, for {@link #watchStreams}; main thread only. */
+    private static SeedpipeService current;
+    private volatile boolean destroyed;
+    private boolean starting;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable healthPoll = this::pollHealth;
+    /** A status request is in flight; it schedules the next one itself. */
+    private boolean polling;
+    /** Polls in a row that found nothing streaming ({@link StreamWatch#idlePolls}). */
+    private int idlePolls = StreamWatch.IDLE_POLLS;
+    private String shownText = READY_TEXT;
+    /** When {@link #checkMemory} last trimmed (elapsedRealtime), -1 before; worker thread only. */
+    private long lastSelfTrimMs = -1;
+    /**
+     * Held while the service runs so that LSD (BEP 14) hears other peers' multicast announces on
+     * Wi-Fi, which Android otherwise filters out, and DLNA (when on) hears TVs' SSDP searches;
+     * null without Wi-Fi.
+     */
+    private WifiManager.MulticastLock multicast;
+
+    /** Settings > Web console: the phone console at /ui (SharedPreferences "engine"). */
+    static final String WEB_CONSOLE = "web_console";
+    /** Settings > Control from network: the API answers other devices that send the token. */
+    static final String LAN_CONTROL = "lan_control";
+    /** Settings > Web apps: web pages such as Lampa may call the API with the token (CORS). */
+    static final String WEB_APPS = "web_apps";
+    /** Settings > DLNA for smart TVs: TVs on the network list and play the library (off by default). */
+    static final String DLNA = "dlna";
+    /** Settings > Start with the TV: {@link BootReceiver} starts the service (off by default). */
+    static final String START_ON_BOOT = "start_on_boot";
+
+    /**
+     * Starts the engine on {@code preferredPort} if free, else on the first free port of
+     * 7373-7380; returns the port it listens on. {@code webConsole} serves the phone console;
+     * {@code lanControl} lets other devices on the network use the API with the token;
+     * {@code webApps} lets web pages of any origin read the API's answers (they still need the
+     * token); {@code dlna} runs a read-only DLNA media server that smart TVs list as
+     * {@code dlnaName}. They stay as they are across {@link #restartNative}; change them with a
+     * fresh start ({@link #RESTART}).
+     */
+    private static native String startNative(String directory, String token, int preferredPort,
+            boolean webConsole, boolean lanControl, boolean webApps, boolean dlna, String dlnaName);
+    private static native void stopNative();
+    /** "size:" then one '1' (dark) or '0' per module, row by row. */
+    static native String qrNative(String text);
+    /** Engine settings as JSON: {"saved", "defaults", "running"}; null while stopped. */
+    static native String settingsNative();
+    /** Saves settings (the "saved" shape); IllegalArgumentException for out-of-range values. */
+    static native void saveSettingsNative(String json);
+    /** Restarts the engine on the same port so saved settings apply. Returns at once. */
+    static native void restartNative();
+    /**
+     * How the last start or restart went: {"state": "idle" | "restarting" | "defaults" | "failed",
+     * "error"}. "defaults": the saved settings failed, the engine runs without them; "failed": the
+     * restart gave up and the engine is not running.
+     */
+    static native String restartStateNative();
+    /**
+     * Evicts {@code percent} (0 to 100) of the engine's cache, coldest pieces first, sparing what
+     * streams are about to read; returns the bytes released (0 while stopped).
+     */
+    private static native long trimNative(int percent);
+    /**
+     * The library's version and build, as {@code seedpipe --version} prints it without the
+     * platform: "0.1.0 (3f2a9c1d0b7e 2027-01-15)", or "0.1.0" for a build without git metadata.
+     * Works while the engine is stopped; UnsatisfiedLinkError until the library is loaded.
+     */
+    static native String versionNative();
+
+    /** Unambiguous characters: no 0/O, 1/I/L. */
+    private static final String TOKEN_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+    private static final String TOKEN_FORMAT = "[" + TOKEN_ALPHABET + "]{4}-[" + TOKEN_ALPHABET + "]{4}";
+
+    /** A short token such as AURJ-78DD, typed easily on a phone. */
+    private static String newToken() {
+        SecureRandom random = new SecureRandom();
+        StringBuilder token = new StringBuilder(9);
+        for (int i = 0; i < 8; i++) {
+            if (i == 4) token.append('-');
+            token.append(TOKEN_ALPHABET.charAt(random.nextInt(TOKEN_ALPHABET.length())));
+        }
+        return token.toString();
+    }
+
+    /**
+     * Saves a new management token, which the engine uses from its next start; the caller then
+     * restarts it with {@link #RESTART}. Browsers signed in with the old token must sign in again.
+     */
+    static String rotateToken(Context context) {
+        String token = newToken();
+        if (!context.getSharedPreferences("engine", MODE_PRIVATE).edit().putString("management_token", token).commit()) {
+            throw new IllegalStateException("Could not save the new sign-in code");
+        }
+        return token;
+    }
+
+    @Override public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        current = this;
+    }
+
+    /**
+     * Started by the app, by {@link BootReceiver}, or by Android again after it killed the
+     * process ({@link #START_STICKY}, with a null intent): the engine keeps serving the phone
+     * console and other devices until the user selects Stop Seedpipe.
+     */
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && STOP.equals(intent.getAction())) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        boolean restart = intent != null && RESTART.equals(intent.getAction());
+        if (starting && !restart) return START_STICKY;
+        failure = null;
+        if (starting) {
+            // The engine is gone or wedged (a restart gave up): stop it, then start it afresh.
+            api = null;
+            WORKER.execute(() -> {
+                try {
+                    stopNative();
+                } catch (RuntimeException | LinkageError error) {
+                    Log.w("Seedpipe", "Engine stop failed", error);
+                }
+            });
+            startEngine();
+            return START_STICKY;
+        }
+        getSystemService(NotificationManager.class).createNotificationChannel(
+                new NotificationChannel(CHANNEL, I18n.t("Seedpipe service"), NotificationManager.IMPORTANCE_LOW));
+        try {
+            // The type comes from the manifest (specialUse).
+            startForeground(NOTIFICATION, notification(shownText));
+        } catch (IllegalStateException | SecurityException refused) {
+            // Android 12+ refuses some foreground starts from the background (such as a sticky
+            // restart it does not exempt): ForegroundServiceStartNotAllowedException is an
+            // IllegalStateException. Without the foreground state the service would be stopped
+            // within a minute anyway; opening the app starts it again.
+            Log.w("Seedpipe", "Foreground start refused", refused);
+            failure = I18n.t("Android did not let Seedpipe start in the background. Select Retry.");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        starting = true;
+        holdMulticast();
+        startEngine();
+        schedulePoll(StreamWatch.delayMs(idlePolls));
+        return START_STICKY;
+    }
+
+    /**
+     * A player is about to stream from this TV: poll the status closely now
+     * ({@link StreamWatch#STREAM_POLL_MS}) rather than at the next idle poll, up to
+     * {@link StreamWatch#IDLE_POLL_MS} away. Streams started elsewhere are noticed by that idle
+     * poll. Main thread.
+     */
+    static void watchStreams() {
+        SeedpipeService service = current;
+        if (service == null || service.destroyed) return;
+        boolean idle = !StreamWatch.watching(service.idlePolls);
+        service.idlePolls = 0;
+        // An answer in flight schedules the next poll itself, closely now.
+        if (idle && !service.polling) service.schedulePoll(StreamWatch.STREAM_POLL_MS);
+    }
+
+    /**
+     * Android asks for memory back: give it the engine's cold cache ({@link MemoryPressure}).
+     * The cache keeps streams smooth, so only real pressure trims it, never the activity merely
+     * leaving the screen for the player (TRIM_MEMORY_UI_HIDDEN). Up to Android 13 only: from
+     * Android 14 the levels that trim are no longer delivered here, and {@link #checkMemory}
+     * reads the system's memory itself with each status poll.
+     */
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        trim(MemoryPressure.trimPercent(level));
+    }
+
+    @Override public void onLowMemory() {
+        super.onLowMemory();
+        trim(MemoryPressure.trimPercent(MemoryPressure.COMPLETE));
+    }
+
+    /** {@link #trimNative} on the worker, once the engine runs. */
+    private void trim(int percent) {
+        if (percent <= 0 || api == null) return;
+        WORKER.execute(() -> {
+            try {
+                long freed = trimNative(percent);
+                Log.i("Seedpipe", "Memory pressure: released " + freed + " bytes of cache");
+            } catch (RuntimeException | LinkageError error) {
+                Log.w("Seedpipe", "Cache trim failed", error);
+            }
+        });
+    }
+
+    /**
+     * With each status poll ({@link StreamWatch}), on the worker: trims the cache when the
+     * system's available memory nears its low-memory threshold
+     * ({@link MemoryPressure#lowMemoryPercent}), at most once per
+     * {@link MemoryPressure#SELF_TRIM_INTERVAL_MS}. This is the only trim signal on Android 14+
+     * (API 34), which no longer sends this process the trim levels that free memory; it runs on
+     * older versions too, where it adds nothing but an occasional early trim.
+     */
+    private void checkMemory() {
+        try {
+            ActivityManager manager = getSystemService(ActivityManager.class);
+            if (manager == null) return;
+            ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+            manager.getMemoryInfo(info);
+            int percent = MemoryPressure.lowMemoryPercent(info.availMem, info.threshold);
+            long now = SystemClock.elapsedRealtime();
+            if (percent <= 0 || !MemoryPressure.selfTrimDue(now, lastSelfTrimMs)) return;
+            lastSelfTrimMs = now;
+            trim(percent);
+        } catch (RuntimeException error) {
+            Log.d("Seedpipe", "Memory check failed", error);
+        }
+    }
+
+    /** Acquires {@link #multicast}; without it LSD still announces but hears nothing on Wi-Fi. */
+    private void holdMulticast() {
+        WifiManager wifi = getApplicationContext().getSystemService(WifiManager.class);
+        if (wifi == null || multicast != null) return;
+        try {
+            WifiManager.MulticastLock lock = wifi.createMulticastLock("seedpipe-lsd");
+            lock.setReferenceCounted(false);
+            lock.acquire();
+            multicast = lock;
+        } catch (RuntimeException error) {
+            Log.w("Seedpipe", "No multicast lock; LSD hears no announces on Wi-Fi", error);
+        }
+    }
+
+    /**
+     * What TVs on the network call this one: the name set in the TV's settings (About > Device
+     * name) when there is one, else its model.
+     */
+    private String deviceName() {
+        String name = null;
+        try {
+            name = android.provider.Settings.Global.getString(getContentResolver(),
+                    android.provider.Settings.Global.DEVICE_NAME);
+        } catch (RuntimeException error) {
+            Log.w("Seedpipe", "No device name", error);
+        }
+        if (name == null || name.trim().isEmpty()) name = android.os.Build.MODEL;
+        return name == null || name.trim().isEmpty() ? "Android TV" : name.trim();
+    }
+
+    /** Loads the library and starts the engine on the worker; sets {@link #api} or {@link #failure}. */
+    private void startEngine() {
+        WORKER.execute(() -> {
+            try {
+                System.loadLibrary("seedpipe");
+                var preferences = getSharedPreferences("engine", MODE_PRIVATE);
+                String token = preferences.getString("management_token", null);
+                if (token == null || !token.matches(TOKEN_FORMAT)) {
+                    token = newToken();
+                    if (!preferences.edit().putString("management_token", token).commit()) {
+                        throw new IllegalStateException("Could not save the management token");
+                    }
+                }
+                // The last port first, so a console address saved on a phone keeps working
+                // when another app took 7373 and Seedpipe moved to a fallback port.
+                boolean webConsole = preferences.getBoolean(WEB_CONSOLE, true);
+                boolean lanControl = preferences.getBoolean(LAN_CONTROL, false);
+                boolean webApps = preferences.getBoolean(WEB_APPS, false);
+                boolean dlna = preferences.getBoolean(DLNA, false);
+                String port = startNative(getFilesDir().getAbsolutePath(), token, preferences.getInt("http_port", 0),
+                        webConsole, lanControl, webApps, dlna, "seedpipe on " + deviceName());
+                try {
+                    preferences.edit().putInt("http_port", Integer.parseInt(port)).apply();
+                } catch (NumberFormatException error) {
+                    Log.w("Seedpipe", "Engine port not saved", error);
+                    // Only a preference; the next start tries 7373 first.
+                }
+                if (!destroyed) api = new SeedpipeApi("http://127.0.0.1:" + port, token, webConsole, lanControl, webApps);
+            } catch (RuntimeException | LinkageError error) {
+                Log.e("Seedpipe", "Engine start failed", error);
+                if (!destroyed) {
+                    failure = error.getMessage() == null ? I18n.t("Could not start Seedpipe") : error.getMessage();
+                    stopSelf();
+                }
+            }
+        });
+    }
+
+    /** The parsed {@link #restartStateNative}; an empty object (idle) before the library loads. */
+    static org.json.JSONObject restartState() {
+        try {
+            return new org.json.JSONObject(restartStateNative());
+        } catch (LinkageError notLoaded) {
+            return new org.json.JSONObject();
+        } catch (org.json.JSONException | RuntimeException error) {
+            Log.w("Seedpipe", "Engine restart state unreadable", error);
+            return new org.json.JSONObject();
+        }
+    }
+
+    private Notification notification(String text) {
+        // An action, so the intent matches the activity's MAIN filter (Android 15+ matches explicit
+        // intents against the target's filters).
+        PendingIntent open = PendingIntent.getActivity(this, 0,
+                new Intent(this, LibraryActivity.class).setAction(Intent.ACTION_MAIN), PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent stop = PendingIntent.getService(this, 1,
+                new Intent(this, SeedpipeService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_notification).setContentTitle("Seedpipe")
+                .setContentText(text).setContentIntent(open)
+                .setOngoing(true).setOnlyAlertOnce(true)
+                .addAction(new Notification.Action.Builder(null, I18n.t("Stop"), stop).build())
+                .build();
+    }
+
+    /** Runs {@link #pollHealth} in {@code delayMs}, in place of a poll already scheduled. */
+    private void schedulePoll(long delayMs) {
+        main.removeCallbacks(healthPoll);
+        main.postDelayed(healthPoll, delayMs);
+    }
+
+    /**
+     * While the service runs, on the main looper at the cadence of {@link StreamWatch}: asks the
+     * engine (on the worker), with one small {@code GET /api/v1/status}, whether anything
+     * streams, whoever started it, and whether any stream is too slow ({@code streams.slow > 0}),
+     * reflects that in the foreground notification, and checks the system's memory
+     * ({@link #checkMemory}). The next poll is scheduled only after this one answers, so slow
+     * replies never pile up.
+     */
+    private void pollHealth() {
+        SeedpipeApi client = api;
+        if (destroyed || polling) return;
+        if (client == null) {
+            schedulePoll(StreamWatch.delayMs(idlePolls));
+            return;
+        }
+        polling = true;
+        WORKER.execute(() -> {
+            org.json.JSONObject status = null;
+            try {
+                status = client.status();
+            } catch (Exception error) {
+                Log.d("Seedpipe", "Health poll failed", error);
+                // Keep the last verdict; the engine may be busy or stopping.
+            }
+            checkMemory();
+            int active = status == null ? -1 : SeedpipeApi.streamsActive(status);
+            String verdict = status == null ? null
+                    : active > 0 && SeedpipeApi.slowStreams(status) > 0 ? SLOW_TEXT : READY_TEXT;
+            main.post(() -> {
+                polling = false;
+                if (destroyed) return;
+                if (verdict != null && !verdict.equals(shownText)) {
+                    shownText = verdict;
+                    getSystemService(NotificationManager.class).notify(NOTIFICATION, notification(verdict));
+                }
+                idlePolls = StreamWatch.idlePolls(idlePolls, active);
+                // Failed polls keep the last verdict; once nothing is watched closely, a
+                // "too slow" from a stream that has ended must not stay up.
+                if (!StreamWatch.watching(idlePolls) && !READY_TEXT.equals(shownText)) {
+                    shownText = READY_TEXT;
+                    getSystemService(NotificationManager.class).notify(NOTIFICATION, notification(READY_TEXT));
+                }
+                schedulePoll(StreamWatch.delayMs(idlePolls));
+            });
+        });
+    }
+
+    @Override public void onDestroy() {
+        destroyed = true;
+        if (current == this) current = null;
+        main.removeCallbacks(healthPoll);
+        if (multicast != null && multicast.isHeld()) multicast.release();
+        multicast = null;
+        api = null;
+        WORKER.execute(() -> {
+            // A start may already be queued or may have failed before loading JNI.
+            api = null;
+            try {
+                stopNative();
+            } catch (RuntimeException | LinkageError error) {
+                Log.w("Seedpipe", "Engine stop failed", error);
+            }
+        });
+        super.onDestroy();
+    }
+}

@@ -1,0 +1,513 @@
+//! Preset scenarios from DESIGN §13.3, shared by the scenario tests and benches.
+//! Every random choice (seek offsets, holdings, peer mixes) is drawn from the seed
+//! when the scenario is built, so it does not depend on the scheduler's behaviour.
+
+use rand::rngs::SmallRng;
+use rand::{RngExt, SeedableRng};
+use seedpipe_types::{Tick, ticks};
+
+use crate::sim::mix_seed;
+use crate::spec::{
+    Action, Flap, Holdings, Jitter, KIB, MIB, PeerSpec, PlaySpec, Scenario, SeekStyle,
+};
+
+const GIB: u64 = 1024 * MIB;
+
+fn rng(seed: u64, stream: u64) -> SmallRng {
+    SmallRng::seed_from_u64(mix_seed(seed, stream))
+}
+
+/// The §12 sim reference swarm: `n` have-all seeders at 5 MB/s with 50 ms RTT.
+pub fn reference_seeders(s: Scenario, n: u64) -> Scenario {
+    let mut s = s;
+    for i in 0..n {
+        let p = PeerSpec::seeder(5_000_000, ticks::ms(50))
+            .jitter(Jitter::Exp {
+                mean: ticks::ms(2),
+                cap: ticks::ms(20),
+            })
+            .join_at(ticks::ms(10 * i));
+        s = s.peer(p);
+    }
+    s
+}
+
+/// Seeks at random offsets in `0..max_off`: `fast` of them 1 s apart, then `slow`
+/// of them `slow_gap` apart, starting at `start`. Returns the end time.
+fn add_seeks(
+    mut s: Scenario,
+    seed: u64,
+    start: Tick,
+    max_off: u64,
+    fast: u32,
+    slow: u32,
+    slow_gap: Tick,
+) -> (Scenario, Tick) {
+    let mut r = rng(seed, 7);
+    let mut t = start;
+    for k in 0..fast + slow {
+        let off = r.random_range(0..max_off);
+        s = s.at(t, Action::Seek { player: 0, off });
+        t += if k < fast { ticks::secs(1) } else { slow_gap };
+    }
+    (s, t)
+}
+
+/// `sim_seek_storm`: 8 seeders × 5 MB/s, 50 ms RTT, 2 MiB pieces, 64 MiB cap,
+/// one 8 Mbit/s player, 24 seeks (12 at 1 s spacing, 12 at 4 s).
+pub fn seek_storm(seed: u64) -> Scenario {
+    let file = 2 * GIB;
+    let s = Scenario::new("sim_seek_storm", seed, 2 * MIB as u32, &[file]).cap(64 * MIB);
+    let s = reference_seeders(s, 8)
+        .player(PlaySpec::player(1_000_000))
+        .at(
+            ticks::secs(1),
+            Action::Open {
+                player: 0,
+                file: 0,
+                off: 0,
+            },
+        );
+    let (s, end) = add_seeks(
+        s,
+        seed,
+        ticks::secs(5),
+        file - 4 * MIB,
+        12,
+        12,
+        ticks::secs(4),
+    );
+    s.duration(end + ticks::secs(3))
+}
+
+/// `sim_dup_pct`: a heterogeneous swarm (rates 0.3–8 MB/s, RTT 20–200 ms, heavy
+/// jitter, two peers that choke on and off): sequential playback, then seeks.
+pub fn dup_mixed(seed: u64) -> Scenario {
+    let file = 2 * GIB;
+    let mut r = rng(seed, 11);
+    let mut s = Scenario::new("sim_dup_pct", seed, 2 * MIB as u32, &[file]).cap(64 * MIB);
+    for i in 0..10u64 {
+        let rate = r.random_range(300_000..8_000_000);
+        let rtt = ticks::ms(r.random_range(20..200));
+        let mut p = PeerSpec::seeder(rate, rtt)
+            .jitter(Jitter::Exp {
+                mean: ticks::ms(10),
+                cap: ticks::ms(200),
+            })
+            .join_at(ticks::ms(50 * i));
+        if i < 2 {
+            p = p.flap(Flap {
+                mean_unchoked: ticks::secs(8),
+                mean_choked: ticks::secs(2),
+            });
+        }
+        s = s.peer(p);
+    }
+    s = s.player(PlaySpec::player(1_000_000)).at(
+        ticks::secs(1),
+        Action::Open {
+            player: 0,
+            file: 0,
+            off: 0,
+        },
+    );
+    let (s, end) = add_seeks(
+        s,
+        seed,
+        ticks::secs(30),
+        file - 4 * MIB,
+        0,
+        8,
+        ticks::secs(6),
+    );
+    s.duration(end + ticks::secs(5))
+}
+
+/// `sim_large_pieces_small_cap`: 16 MiB pieces with a 32 MiB cap.
+pub fn large_pieces_small_cap(seed: u64) -> Scenario {
+    let file = GIB;
+    let s =
+        Scenario::new("sim_large_pieces_small_cap", seed, 16 * MIB as u32, &[file]).cap(32 * MIB);
+    let s = reference_seeders(s, 8)
+        .player(PlaySpec::player(2_000_000))
+        .at(
+            ticks::secs(1),
+            Action::Open {
+                player: 0,
+                file: 0,
+                off: 0,
+            },
+        );
+    let (s, end) = add_seeks(
+        s,
+        seed,
+        ticks::secs(20),
+        file - 32 * MIB,
+        0,
+        6,
+        ticks::secs(8),
+    );
+    s.duration(end + ticks::secs(5))
+}
+
+/// `sim_fifo_peers_ignore_cancel`: the seek storm against peers that serve FIFO and
+/// ignore Cancel (no BEP 6, so no Reject either).
+pub fn fifo_ignore_cancel(seed: u64) -> Scenario {
+    let file = 2 * GIB;
+    let mut s = Scenario::new(
+        "sim_fifo_peers_ignore_cancel",
+        seed,
+        2 * MIB as u32,
+        &[file],
+    )
+    .cap(64 * MIB);
+    for i in 0..8u64 {
+        s = s.peer(
+            PeerSpec::seeder(5_000_000, ticks::ms(50))
+                .jitter(Jitter::Exp {
+                    mean: ticks::ms(2),
+                    cap: ticks::ms(20),
+                })
+                .ignores_cancel()
+                .join_at(ticks::ms(10 * i)),
+        );
+    }
+    s = s.player(PlaySpec::player(1_000_000)).at(
+        ticks::secs(1),
+        Action::Open {
+            player: 0,
+            file: 0,
+            off: 0,
+        },
+    );
+    let (s, end) = add_seeks(
+        s,
+        seed,
+        ticks::secs(5),
+        file - 4 * MIB,
+        8,
+        8,
+        ticks::secs(3),
+    );
+    s.duration(end + ticks::secs(3))
+}
+
+/// Pieces nobody (or only a dead peer) has in [`zero_holders`] / [`dead_holder`].
+pub const HOLE: std::ops::Range<u32> = 300..320;
+/// When the player seeks into [`HOLE`].
+pub const HOLE_SEEK_AT: Tick = ticks::secs(10);
+
+fn hole_scenario(name: &str, seed: u64) -> Scenario {
+    let file = GIB;
+    let mut s = Scenario::new(name, seed, 2 * MIB as u32, &[file]).cap(64 * MIB);
+    for i in 0..6u64 {
+        s = s.peer(
+            PeerSpec::seeder(5_000_000, ticks::ms(50))
+                .holdings(Holdings::AllExcept(vec![HOLE]))
+                .join_at(ticks::ms(10 * i)),
+        );
+    }
+    let off = HOLE.start as u64 * 2 * MIB + 300 * KIB;
+    let dur = HOLE_SEEK_AT + s.stall_timeout() + ticks::secs(5);
+    s.player(PlaySpec::player(1_000_000))
+        .at(
+            ticks::secs(1),
+            Action::Open {
+                player: 0,
+                file: 0,
+                off: 0,
+            },
+        )
+        .at(HOLE_SEEK_AT, Action::Seek { player: 0, off })
+        .duration(dur)
+}
+
+/// `sim_zero_holders_fails_in_bound`: the player seeks into pieces no peer has.
+pub fn zero_holders(seed: u64) -> Scenario {
+    hole_scenario("sim_zero_holders_fails_in_bound", seed)
+}
+
+/// Like [`zero_holders`], but one connected, unchoking peer has the pieces and never
+/// sends a byte.
+pub fn dead_holder(seed: u64) -> Scenario {
+    hole_scenario("sim_dead_holder_fails_in_bound", seed).peer(
+        PeerSpec::seeder(5_000_000, ticks::ms(50))
+            .holdings(Holdings::Pieces(vec![HOLE]))
+            .dead(),
+    )
+}
+
+/// Randomized mix for multi-seed runs: piece sizes 256 KiB–16 MiB, 1–3 files,
+/// 3–12 peers of every kind (slow, jittery, partial, flapping, leaving, FIFO,
+/// corrupt, dead, found by discovery), 1–3 players seeking, pausing and closing, and
+/// cross-torrent memory pressure. Peer 0 is always an honest, fast seeder that never
+/// leaves, so every piece always has a working holder.
+pub fn random_mix(seed: u64) -> Scenario {
+    let mut r = rng(seed, 42);
+    let piece_len = [
+        256 * KIB,
+        512 * KIB,
+        MIB,
+        2 * MIB,
+        4 * MIB,
+        8 * MIB,
+        16 * MIB,
+    ][r.random_range(0..7)];
+    let nfiles = r.random_range(1..=3);
+    let files: Vec<u64> = (0..nfiles)
+        .map(|_| r.random_range(40 * MIB..600 * MIB) + r.random_range(0..piece_len))
+        .collect();
+    let total: u64 = files.iter().sum();
+    let npieces = total.div_ceil(piece_len) as u32;
+    // R3: the engine raises the cap to at least 4 pieces.
+    let cap = [16 * MIB, 32 * MIB, 64 * MIB, 96 * MIB][r.random_range(0..4)].max(4 * piece_len);
+    let duration = ticks::secs(20);
+    let mut s = Scenario::new("sim_random_mix", seed, piece_len as u32, &files)
+        .cap(cap)
+        .duration(duration);
+
+    let peer0_rate = r.random_range(4_000_000..8_000_000);
+    s = s.peer(
+        PeerSpec::seeder(peer0_rate, ticks::ms(r.random_range(10..120))).fast(r.random_bool(0.7)),
+    );
+    let npeers = r.random_range(2..12);
+    for _ in 0..npeers {
+        let rate = if r.random_bool(0.05) {
+            0
+        } else {
+            r.random_range(100_000..8_000_000)
+        };
+        let rtt = ticks::ms(r.random_range(10..300));
+        let jitter = match r.random_range(0..4) {
+            0 => Jitter::None,
+            1 => Jitter::Uniform {
+                max: ticks::ms(r.random_range(1..30)),
+            },
+            2 => Jitter::Exp {
+                mean: ticks::ms(r.random_range(1..40)),
+                cap: ticks::ms(500),
+            },
+            _ => Jitter::Histogram(vec![
+                (ticks::ms(5), 70),
+                (ticks::ms(30), 25),
+                (ticks::ms(300), 5),
+            ]),
+        };
+        let holdings = match r.random_range(0..4) {
+            0 | 1 => Holdings::All,
+            2 => Holdings::Fraction(r.random_range(0.3..0.95)),
+            _ => {
+                let a = r.random_range(0..npieces);
+                let b = (a + r.random_range(1..npieces.max(2))).min(npieces);
+                Holdings::AllExcept(vec![a..b])
+            }
+        };
+        let mut p = PeerSpec::seeder(rate, rtt)
+            .jitter(jitter)
+            .fast(r.random_bool(0.6))
+            .holdings(holdings)
+            .reqq(r.random_range(16..=250))
+            .join_at(ticks::ms(r.random_range(0..5000)));
+        if r.random_bool(0.2) {
+            p = p.leave_at(ticks::ms(r.random_range(3000..18_000)));
+            if r.random_bool(0.5) {
+                p = p.rejoin_after(ticks::ms(r.random_range(500..5000)));
+            }
+        }
+        if r.random_bool(0.2) {
+            let up = ticks::ms(r.random_range(1000..10_000));
+            let down = ticks::ms(r.random_range(200..4000));
+            p = p.flap(Flap {
+                mean_unchoked: up,
+                mean_choked: down,
+            });
+        }
+        if r.random_bool(0.15) {
+            p = p.ignores_cancel();
+        }
+        if r.random_bool(0.1) {
+            p = p.corrupt(r.random_range(0.05..=1.0));
+        }
+        if r.random_bool(0.1) {
+            p = p.join_on_discover();
+        }
+        s = s.peer(p);
+    }
+    // Partial peers complete a few pieces along the way.
+    for _ in 0..r.random_range(0..10) {
+        let peer = r.random_range(1..=npeers) as u32;
+        let piece = r.random_range(0..npieces);
+        s = s.at(
+            ticks::ms(r.random_range(0..duration / 1000)),
+            Action::Have { peer, piece },
+        );
+    }
+
+    let nplayers = r.random_range(1..=3u32);
+    for pl in 0..nplayers {
+        let spec = if r.random_bool(0.1) {
+            PlaySpec::download()
+        } else {
+            let bitrate = r.random_range(300_000..(peer0_rate / 2 / nplayers as u64).max(400_000));
+            let mut p = PlaySpec::player(bitrate);
+            if r.random_bool(0.3) {
+                p = p.seek_style(SeekStyle::OpenThenClose);
+            }
+            if r.random_bool(0.5) {
+                p = p.announce_bitrate();
+            }
+            p
+        };
+        s = s.player(spec);
+        let file = r.random_range(0..nfiles) as u32;
+        let flen = files[file as usize];
+        let mut t = ticks::ms(r.random_range(200..3000));
+        s = s.at(
+            t,
+            Action::Open {
+                player: pl,
+                file,
+                off: r.random_range(0..flen) / 4,
+            },
+        );
+        for _ in 0..r.random_range(0..8) {
+            t += ticks::ms(r.random_range(300..4000));
+            if t >= duration {
+                break;
+            }
+            let a = match r.random_range(0..10) {
+                0..=5 => Action::Seek {
+                    player: pl,
+                    off: r.random_range(0..flen),
+                },
+                6 => Action::Pause { player: pl },
+                7 => Action::Resume { player: pl },
+                8 => Action::Close { player: pl },
+                _ => Action::Open {
+                    player: pl,
+                    file: r.random_range(0..nfiles) as u32,
+                    off: 0,
+                },
+            };
+            s = s.at(t, a);
+        }
+    }
+    for _ in 0..r.random_range(0..4) {
+        let slabs = r.random_range(16..256);
+        s = s.at(
+            ticks::ms(r.random_range(2000..duration / 1000)),
+            Action::Pressure { slabs },
+        );
+    }
+    s
+}
+
+/// The real-swarm mix behind the download scenarios: 2 GiB, 256 KiB pieces,
+/// 64 MiB cap, one 25 MB/s peer, one 7 MB/s, thirteen slow ones with long RTTs.
+fn small_piece_swarm(name: &str, seed: u64) -> Scenario {
+    let file = 2 * GIB;
+    let mut r = rng(seed, 13);
+    let mut s = Scenario::new(name, seed, 256 * KIB as u32, &[file]).cap(64 * MIB);
+    let fast = [25_000_000u64, 7_000_000];
+    for i in 0..15u64 {
+        let rate = fast
+            .get(i as usize)
+            .copied()
+            .unwrap_or_else(|| r.random_range(100_000..800_000));
+        let rtt = ticks::ms(r.random_range(30..600));
+        let p = PeerSpec::seeder(rate, rtt)
+            .jitter(Jitter::Exp {
+                mean: ticks::ms(10),
+                cap: ticks::ms(200),
+            })
+            .join_at(ticks::ms(100 * i));
+        s = s.peer(p);
+    }
+    s
+}
+
+/// `sim_seq_download`: a download that reads flat out (the bench's sequential
+/// read) on the real-swarm mix.
+pub fn seq_download_small_pieces(seed: u64) -> Scenario {
+    small_piece_swarm("sim_seq_download", seed)
+        .player(PlaySpec::download())
+        .at(
+            ticks::secs(1),
+            Action::Open {
+                player: 0,
+                file: 0,
+                off: 0,
+            },
+        )
+        .duration(ticks::secs(60))
+}
+
+/// `sim_parallel_download`: the bench's two parallel flat-out reads, at 20% and
+/// 45% of the file, on the same swarm.
+pub fn parallel_download_small_pieces(seed: u64) -> Scenario {
+    let file = 2 * GIB;
+    small_piece_swarm("sim_parallel_download", seed)
+        .player(PlaySpec::download())
+        .player(PlaySpec::download())
+        .at(
+            ticks::secs(1),
+            Action::Open {
+                player: 0,
+                file: 0,
+                off: file / 100 * 20,
+            },
+        )
+        .at(
+            ticks::secs(1),
+            Action::Open {
+                player: 1,
+                file: 0,
+                off: file / 100 * 45,
+            },
+        )
+        .duration(ticks::secs(60))
+}
+
+/// `sim_slow_swarm`: the Android TV case. A 4K stream (2.5 MB/s) from a swarm that
+/// barely keeps up (about 3.2 MB/s): two moderate peers and eight slow ones, some
+/// flapping. With download close to the bitrate, a larger cache must not starve
+/// the bytes the player needs next.
+pub fn slow_swarm(seed: u64, cap: u64) -> Scenario {
+    let file = 4 * GIB;
+    let mut r = rng(seed, 21);
+    let mut s = Scenario::new("sim_slow_swarm", seed, 4 * MIB as u32, &[file]).cap(cap);
+    // About 2.8 MB/s in all against a 2.5 MB/s stream, as measured on the TV: a few
+    // moderate peers, many slow ones, half of them choking now and then, and long
+    // latency spikes (the TV saw hundreds of request timeouts).
+    for i in 0..12u64 {
+        let (rate, rtt) = if i < 2 {
+            (r.random_range(500_000..700_000), r.random_range(40..80))
+        } else {
+            (r.random_range(150_000..260_000), r.random_range(80..300))
+        };
+        let mut p = PeerSpec::seeder(rate, ticks::ms(rtt))
+            .jitter(Jitter::Histogram(vec![
+                (ticks::ms(20), 90),
+                (ticks::ms(150), 9),
+                (ticks::ms(800), 1),
+            ]))
+            .join_at(ticks::ms(100 * i));
+        if i % 2 == 1 {
+            p = p.flap(Flap {
+                mean_unchoked: ticks::secs(15),
+                mean_choked: ticks::secs(5),
+            });
+        }
+        s = s.peer(p);
+    }
+    s.player(PlaySpec::player(2_500_000))
+        .at(
+            ticks::secs(1),
+            Action::Open {
+                player: 0,
+                file: 0,
+                off: 0,
+            },
+        )
+        .duration(ticks::secs(180))
+}

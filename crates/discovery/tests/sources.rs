@@ -1,0 +1,877 @@
+#![allow(clippy::unwrap_used)]
+
+use std::{
+    net::SocketAddr,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use futures::StreamExt;
+use seedpipe_discovery::{ManualSource, PeerBook, PeerSource, PexSource, SourceCtx, discover};
+use seedpipe_wire::Id20;
+
+fn peer(port: u16) -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, 1], port))
+}
+
+#[tokio::test]
+async fn merged_sources_deduplicate_and_filter_invalid_candidates() {
+    let expected = peer(5555);
+    let manual = ManualSource::new(vec![expected, peer(0)]);
+    let pex = PexSource::new();
+    let sources: Vec<Arc<dyn PeerSource>> = vec![Arc::new(manual), Arc::new(pex.clone())];
+    let info = Id20::new([12; 20]);
+    let mut candidates = discover(
+        info,
+        SourceCtx {
+            peer_id: Id20::new([3; 20]),
+            port: 6881,
+            stats: None,
+        },
+        &sources,
+    );
+    let public = SocketAddr::from(([198, 51, 100, 7], 3333));
+    pex.submit(info, public);
+    pex.submit(Id20::new([8; 20]), peer(4444));
+    pex.submit(info, public);
+    let mut seen = vec![
+        candidates.next().await.unwrap(),
+        candidates.next().await.unwrap(),
+    ];
+    seen.sort_unstable();
+    assert_eq!(seen, [peer(5555), public]);
+}
+
+/// CORE-24: loopback and link-local candidates are dialled only from configured
+/// sources (manual peers, a tracker on this host or link), never from PEX, the
+/// DHT or a remote tracker.
+#[tokio::test]
+async fn local_candidates_come_only_from_configured_sources() {
+    let manual_local = peer(5555);
+    let pex = PexSource::new();
+    let sources: Vec<Arc<dyn PeerSource>> = vec![
+        Arc::new(ManualSource::new(vec![manual_local])),
+        Arc::new(pex.clone()),
+    ];
+    let info = Id20::new([13; 20]);
+    let mut candidates = discover(
+        info,
+        SourceCtx {
+            peer_id: Id20::new([3; 20]),
+            port: 6881,
+            stats: None,
+        },
+        &sources,
+    );
+    for local in [
+        "127.0.0.1:80",
+        "127.8.0.1:80",
+        "169.254.10.20:80",
+        "[::1]:80",
+        "[fe80::1]:80",
+        "[::ffff:127.0.0.1]:80",
+        "[::ffff:169.254.0.1]:80",
+    ] {
+        pex.submit(info, local.parse().unwrap());
+    }
+    let lan = SocketAddr::from(([192, 168, 1, 20], 6881));
+    pex.submit(info, lan);
+    let mut seen = vec![
+        candidates.next().await.unwrap(),
+        candidates.next().await.unwrap(),
+    ];
+    seen.sort_unstable();
+    assert_eq!(
+        seen,
+        [manual_local, lan],
+        "LAN peers are kept, local ones dropped"
+    );
+
+    use seedpipe_discovery::TrackerSource;
+    let remote = TrackerSource::new(["http://tracker.example/announce".parse().unwrap()]);
+    assert!(!remote.await.unwrap().local());
+    let on_host = TrackerSource::new(["udp://127.0.0.1:6969".parse().unwrap()]);
+    assert!(on_host.await.unwrap().local());
+}
+
+#[test]
+fn peer_book_backs_off_and_prioritizes_last_good() {
+    let now = Instant::now();
+    let mut book = PeerBook::new(2);
+    assert!(book.add(peer(1)));
+    assert!(book.add(peer(2)));
+    book.record_failure(peer(1), now);
+    assert_eq!(book.candidates(now), [peer(2)]);
+    book.record_success(peer(1), now);
+    assert_eq!(
+        book.candidates(now + Duration::from_secs(5)),
+        [peer(1), peer(2)]
+    );
+    book.ban(peer(1));
+    assert_eq!(book.candidates(now), [peer(2)]);
+}
+
+#[tokio::test]
+async fn tracker_candidates_drive_verified_magnet_retrieval() {
+    use seedpipe_discovery::{TrackerSource, resolve_metadata};
+    use seedpipe_wire::extended::{
+        ExtendedMessage,
+        handshake::ExtendedHandshake,
+        ut_metadata::{UtMetadata, UtMetadataData},
+    };
+    use seedpipe_wire::{
+        Capabilities, Control, Dialer, Frame, Handshake, Message, PeerConnection, Role,
+        TcpTransport,
+    };
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        time::timeout,
+    };
+
+    // SHA-1 of the exact bencoded info dictionary below.
+    let info = "5b8d48378a10377e5face74072e03ac1c519c838".parse().unwrap();
+    let payload = b"d4:name7:fixturee";
+    let tracker = TcpListener::bind(peer(0)).await.unwrap();
+    let seeder = TcpListener::bind(peer(0)).await.unwrap();
+    let seeder_port = seeder.local_addr().unwrap().port();
+
+    let urls = [
+        format!("http://{}/announce", tracker.local_addr().unwrap())
+            .parse()
+            .unwrap(),
+        "http://127.0.0.1:1/announce".parse().unwrap(),
+    ];
+    let sources: Vec<Arc<dyn PeerSource>> = vec![Arc::new(TrackerSource::new(urls).await.unwrap())];
+    let context = SourceCtx {
+        peer_id: Id20::new([1; 20]),
+        port: 6881,
+        stats: None,
+    };
+    let dialer = Dialer::desktop(Arc::new(TcpTransport), None);
+
+    let announce = async {
+        let (mut socket, _) = tracker.accept().await.unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(socket.read_u8().await.unwrap());
+        }
+        assert!(String::from_utf8_lossy(&request).contains("left=1"));
+        let mut body = b"d8:intervali1800e5:peers6:".to_vec();
+        body.extend_from_slice(&[127, 0, 0, 1]);
+        body.extend_from_slice(&seeder_port.to_be_bytes());
+        body.push(b'e');
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        socket.write_all(response.as_bytes()).await.unwrap();
+        socket.write_all(&body).await.unwrap();
+    };
+    let seed = async {
+        let (socket, _) = seeder.accept().await.unwrap();
+        let caps = Capabilities {
+            extended: true,
+            ..Capabilities::default()
+        };
+        let local = Handshake::new(info, Id20::new([2; 20]), caps);
+        let mut peer = PeerConnection::open(socket, &local, Role::Inbound)
+            .await
+            .unwrap();
+        assert!(matches!(
+            peer.receive().await.unwrap(),
+            Frame::Control(Control::Base(Message::Extended(
+                ExtendedMessage::Handshake(_)
+            )))
+        ));
+        let mut hello = ExtendedHandshake::new();
+        hello.metadata_size = Some(payload.len() as u32);
+        peer.send(&Message::Extended(ExtendedMessage::Handshake(hello)))
+            .await
+            .unwrap();
+        assert!(matches!(
+            peer.receive().await.unwrap(),
+            Frame::Control(Control::Base(Message::Extended(
+                ExtendedMessage::UtMetadata(UtMetadata::Request(0))
+            )))
+        ));
+        let data = UtMetadataData::from_bytes(0, payload.len() as u32, (&payload[..]).into());
+        peer.send(&Message::Extended(ExtendedMessage::UtMetadata(
+            UtMetadata::Data(data),
+        )))
+        .await
+        .unwrap();
+    };
+
+    let ((), (), metadata) = timeout(Duration::from_secs(4), async {
+        tokio::join!(
+            announce,
+            seed,
+            resolve_metadata(info, context, &sources, &dialer, Duration::from_secs(3))
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(metadata.unwrap(), payload);
+}
+
+#[test]
+fn full_peer_book_replaces_failing_entries_but_keeps_healthy_ones() {
+    let now = Instant::now();
+    let mut book = PeerBook::new(2);
+    assert!(book.add(peer(1)));
+    assert!(book.add(peer(2)));
+    assert!(!book.add(peer(3)), "untried entries are not evicted");
+    book.record_failure(peer(1), now);
+    assert!(book.add(peer(3)), "a failing entry makes room");
+    let mut all = book.candidates(now + Duration::from_secs(120));
+    all.sort_unstable();
+    assert_eq!(all, [peer(2), peer(3)]);
+    book.ban(peer(2));
+    assert!(!book.add(peer(2)), "banned peers stay out");
+    assert!(book.add(peer(4)), "a ban frees its slot");
+}
+
+#[test]
+fn peer_book_treats_mapped_ipv6_as_ipv4() {
+    let mut book = PeerBook::new(4);
+    let mapped: SocketAddr = "[::ffff:127.0.0.1]:7".parse().unwrap();
+    assert!(book.add(mapped));
+    assert!(!book.add(peer(7)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn resolve_reports_no_peers_once_manual_sources_are_exhausted() {
+    use seedpipe_discovery::resolve_metadata;
+    use seedpipe_wire::{Dialer, MetadataError, TcpTransport};
+    // Port 1 on loopback refuses connections immediately.
+    let sources: Vec<Arc<dyn PeerSource>> = vec![Arc::new(ManualSource::new(vec![peer(1)]))];
+    let dialer = Dialer::desktop(Arc::new(TcpTransport), None);
+    let result = resolve_metadata(
+        Id20::new([5; 20]),
+        SourceCtx {
+            peer_id: Id20::new([6; 20]),
+            port: 6881,
+            stats: None,
+        },
+        &sources,
+        &dialer,
+        Duration::from_secs(60),
+    )
+    .await;
+    assert!(matches!(result, Err(MetadataError::NoPeers)), "{result:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn resolve_reports_its_progress_and_the_last_dial_error() {
+    use seedpipe_discovery::{MetadataProgress, resolve_metadata_with_progress};
+    use seedpipe_wire::{Dialer, TcpTransport};
+    let sources: Vec<Arc<dyn PeerSource>> = vec![Arc::new(ManualSource::new(vec![peer(1)]))];
+    let dialer = Dialer::desktop(Arc::new(TcpTransport), None);
+    let progress = MetadataProgress::default();
+    assert_eq!(progress.last_error(), None);
+    let result = resolve_metadata_with_progress(
+        Id20::new([5; 20]),
+        SourceCtx {
+            peer_id: Id20::new([6; 20]),
+            port: 6881,
+            stats: None,
+        },
+        &sources,
+        &dialer,
+        Duration::from_secs(60),
+        &progress,
+    )
+    .await;
+    assert!(result.is_err());
+    assert_eq!(progress.connected(), 0);
+    let error = progress.last_error().expect("the refused dial is reported");
+    assert!(error.starts_with(&peer(1).to_string()), "{error}");
+}
+
+/// Peer A has no metadata but reports peer B over PEX; B serves the metadata.
+#[tokio::test]
+async fn resolve_dials_peers_learned_over_pex_from_a_manual_peer() {
+    use librqbit_sha1_wrapper::{ISha1, Sha1};
+    use seedpipe_discovery::resolve_metadata;
+    use seedpipe_wire::{
+        Capabilities, Control, Dialer, Frame, Handshake, Message, PeerConnection, Role,
+        TcpTransport,
+        extended::{
+            ExtendedMessage,
+            handshake::ExtendedHandshake,
+            ut_metadata::{UtMetadata, UtMetadataData},
+            ut_pex::UtPex,
+        },
+    };
+    use tokio::net::TcpListener;
+
+    let metadata = b"d4:name4:teste".to_vec();
+    let mut sha1 = Sha1::new();
+    sha1.update(&metadata);
+    let info_hash = Id20::new(sha1.finish());
+    let caps = Capabilities {
+        extended: true,
+        ..Capabilities::default()
+    };
+    let seeder = Handshake::new(info_hash, Id20::new([9; 20]), caps);
+    let a = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let b = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a_addr = a.local_addr().unwrap();
+    let b_addr = b.local_addr().unwrap();
+
+    tokio::spawn(async move {
+        let (io, _) = a.accept().await.unwrap();
+        let mut peer = PeerConnection::open(io, &seeder, Role::Inbound)
+            .await
+            .unwrap();
+        while !matches!(
+            peer.receive().await.unwrap(),
+            Frame::Control(Control::Base(Message::Extended(
+                ExtendedMessage::Handshake(_)
+            )))
+        ) {}
+        let hello = ExtendedHandshake::new();
+        peer.send(&Message::Extended(ExtendedMessage::Handshake(hello)))
+            .await
+            .unwrap();
+        let pex = UtPex::from_addrs(std::iter::once(b_addr), std::iter::empty());
+        peer.send(&Message::Extended(ExtendedMessage::UtPex(
+            pex.as_borrowed(),
+        )))
+        .await
+        .unwrap();
+        // Close without ever offering metadata.
+    });
+    let served = metadata.clone();
+    tokio::spawn(async move {
+        let (io, _) = b.accept().await.unwrap();
+        let mut peer = PeerConnection::open(io, &seeder, Role::Inbound)
+            .await
+            .unwrap();
+        loop {
+            match peer.receive().await {
+                Ok(Frame::Control(Control::Base(Message::Extended(
+                    ExtendedMessage::Handshake(_),
+                )))) => {
+                    let mut hello = ExtendedHandshake::new();
+                    hello.metadata_size = Some(served.len() as u32);
+                    peer.send(&Message::Extended(ExtendedMessage::Handshake(hello)))
+                        .await
+                        .unwrap();
+                }
+                Ok(Frame::Control(Control::Base(Message::Extended(
+                    ExtendedMessage::UtMetadata(UtMetadata::Request(0)),
+                )))) => {
+                    let data =
+                        UtMetadataData::from_bytes(0, served.len() as u32, (&served[..]).into());
+                    peer.send(&Message::Extended(ExtendedMessage::UtMetadata(
+                        UtMetadata::Data(data),
+                    )))
+                    .await
+                    .unwrap();
+                }
+                Ok(_) => {}
+                Err(_) => return,
+            }
+        }
+    });
+
+    let sources: Vec<Arc<dyn PeerSource>> = vec![Arc::new(ManualSource::new(vec![a_addr]))];
+    let dialer = Dialer::desktop(Arc::new(TcpTransport), None);
+    let result = resolve_metadata(
+        info_hash,
+        SourceCtx {
+            peer_id: Id20::new([6; 20]),
+            port: 6881,
+            stats: None,
+        },
+        &sources,
+        &dialer,
+        Duration::from_secs(10),
+    )
+    .await;
+    assert_eq!(result.unwrap(), metadata);
+}
+
+#[test]
+fn ban_overflow_forgets_only_the_oldest_ban() {
+    let mut book = PeerBook::new(2);
+    book.ban(peer(1));
+    book.ban(peer(2));
+    book.ban(peer(3));
+    assert!(book.add(peer(1)), "the oldest ban expired");
+    assert!(!book.add(peer(2)));
+    assert!(!book.add(peer(3)));
+}
+
+/// CORE-6, CDX-7: trackers hear the torrent's real transfer, once per interval
+/// however often discovery restarts, also without a listening port (port 0),
+/// and `stopped` when the torrent leaves.
+#[tokio::test]
+async fn trackers_get_honest_stats_once_per_interval_and_a_stopped() {
+    use seedpipe_discovery::{TrackerSource, Transfer, TransferStats};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        time::timeout,
+    };
+
+    struct Fixed;
+    impl TransferStats for Fixed {
+        fn transfer(&self) -> Transfer {
+            Transfer {
+                uploaded: 5,
+                downloaded: 7,
+                left: 11,
+            }
+        }
+    }
+
+    let tracker = TcpListener::bind(peer(0)).await.unwrap();
+    let url = format!("http://{}/announce", tracker.local_addr().unwrap());
+    let (heard, mut requests) = tokio::sync::mpsc::unbounded_channel::<String>();
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = tracker.accept().await.unwrap();
+            let heard = heard.clone();
+            tokio::spawn(async move {
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let Ok(byte) = socket.read_u8().await else {
+                        return;
+                    };
+                    request.push(byte);
+                }
+                let text = String::from_utf8_lossy(&request);
+                let _ = heard.send(text.lines().next().unwrap_or_default().to_owned());
+                let mut body = b"d8:intervali1800e5:peers6:".to_vec();
+                body.extend_from_slice(&[198, 51, 100, 9, 0x1a, 0xe1]);
+                body.push(b'e');
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(head.as_bytes()).await;
+                let _ = socket.write_all(&body).await;
+            });
+        }
+    });
+
+    let source = TrackerSource::new([url.parse().unwrap()]).await.unwrap();
+    let context = SourceCtx {
+        peer_id: Id20::new([4; 20]),
+        port: 0,
+        stats: Some(Arc::new(Fixed)),
+    };
+    let info = Id20::new([14; 20]);
+    let mut first = source.start(info, context.clone());
+    let found = timeout(Duration::from_secs(5), first.next()).await.unwrap();
+    assert_eq!(found, Some("198.51.100.9:6881".parse().unwrap()));
+    let started = requests.recv().await.unwrap();
+    for field in [
+        "uploaded=5",
+        "downloaded=7",
+        "left=11",
+        "port=0",
+        "event=started",
+    ] {
+        assert!(started.contains(field), "{field} missing: {started}");
+    }
+
+    // A restart of discovery (a stalled stream pokes it) joins the announcer.
+    let _second = source.start(info, context);
+    drop(first);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        requests.try_recv().is_err(),
+        "re-announced within the interval"
+    );
+
+    source.stop().await;
+    let stopped = timeout(Duration::from_secs(5), requests.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    for field in ["event=stopped", "uploaded=5", "downloaded=7", "left=11"] {
+        assert!(stopped.contains(field), "{field} missing: {stopped}");
+    }
+}
+
+/// A tracker that answers every announce with `peers` (compact IPv4).
+async fn compact_tracker(peers: Vec<SocketAddr>) -> String {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+    let tracker = TcpListener::bind(peer(0)).await.unwrap();
+    let url = format!("http://{}/announce", tracker.local_addr().unwrap());
+    let mut list = Vec::new();
+    for p in &peers {
+        let SocketAddr::V4(p) = p else { unreachable!() };
+        list.extend_from_slice(&p.ip().octets());
+        list.extend_from_slice(&p.port().to_be_bytes());
+    }
+    let mut body = format!("d8:intervali1800e5:peers{}:", list.len()).into_bytes();
+    body.extend_from_slice(&list);
+    body.push(b'e');
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = tracker.accept().await.unwrap();
+            let body = body.clone();
+            tokio::spawn(async move {
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let Ok(byte) = socket.read_u8().await else {
+                        return;
+                    };
+                    request.push(byte);
+                }
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(head.as_bytes()).await;
+                let _ = socket.write_all(&body).await;
+            });
+        }
+    });
+    url
+}
+
+/// A listener that reads late (its dials are pending) still gets every peer a
+/// tracker returned, and one that joins the running announcer starts with them.
+#[tokio::test]
+async fn a_slow_listener_gets_every_tracker_peer() {
+    use seedpipe_discovery::TrackerSource;
+    use std::collections::HashSet;
+    use tokio::time::timeout;
+
+    let peers: Vec<SocketAddr> = (0..200u16)
+        .map(|i| SocketAddr::from(([198, 51, 100, (i % 250) as u8], 7000 + i)))
+        .collect();
+    let url = compact_tracker(peers.clone()).await;
+    let source = TrackerSource::new([url.parse().unwrap()]).await.unwrap();
+    let context = SourceCtx {
+        peer_id: Id20::new([6; 20]),
+        port: 6881,
+        stats: None,
+    };
+    let info = Id20::new([16; 20]);
+    let want: HashSet<SocketAddr> = peers.into_iter().collect();
+    let read_all = |mut stream: futures::stream::BoxStream<'static, SocketAddr>| async move {
+        let mut seen = HashSet::new();
+        while seen.len() < 200 {
+            let Ok(Some(addr)) = timeout(Duration::from_secs(5), stream.next()).await else {
+                break;
+            };
+            seen.insert(addr);
+        }
+        seen
+    };
+
+    let first = source.start(info, context.clone());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(read_all(first).await, want);
+    let joined = source.start(info, context);
+    assert_eq!(read_all(joined).await, want);
+}
+
+/// Trackers of no supported scheme give no peers at once, instead of a stream
+/// that never ends (discovery would wait out its timeout).
+#[tokio::test]
+async fn unsupported_trackers_end_at_once() {
+    use seedpipe_discovery::TrackerSource;
+    let source = TrackerSource::new(["wss://tracker.example/announce".parse().unwrap()])
+        .await
+        .unwrap();
+    let mut peers = source.start(
+        Id20::new([17; 20]),
+        SourceCtx {
+            peer_id: Id20::new([7; 20]),
+            port: 6881,
+            stats: None,
+        },
+    );
+    let next = tokio::time::timeout(Duration::from_secs(1), peers.next()).await;
+    assert_eq!(next.ok(), Some(None));
+}
+
+/// Every first announce to a UDP tracker says `started`, over IPv4 and IPv6 alike,
+/// whatever the torrent's other trackers do.
+#[tokio::test]
+async fn each_udp_announce_of_the_first_round_says_started() {
+    use seedpipe_discovery::TrackerSource;
+    use tokio::net::UdpSocket;
+
+    let v4 = UdpSocket::bind(peer(0)).await.unwrap();
+    let port = v4.local_addr().unwrap().port();
+    let v6 = UdpSocket::bind(SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port)))
+        .await
+        .ok();
+    let (heard, mut events) = tokio::sync::mpsc::unbounded_channel::<(bool, u32)>();
+    for socket in std::iter::once(v4).chain(v6) {
+        let heard = heard.clone();
+        tokio::spawn(async move {
+            let ipv6 = socket.local_addr().unwrap().is_ipv6();
+            let mut buf = [0u8; 1500];
+            loop {
+                let (n, from) = socket.recv_from(&mut buf).await.unwrap();
+                let action = u32::from_be_bytes(buf[8..12].try_into().unwrap());
+                let mut answer = Vec::new();
+                answer.extend_from_slice(&action.to_be_bytes());
+                answer.extend_from_slice(&buf[12..16]);
+                match action {
+                    0 => answer.extend_from_slice(&42u64.to_be_bytes()),
+                    1 if n >= 98 => {
+                        let event = u32::from_be_bytes(buf[80..84].try_into().unwrap());
+                        let _ = heard.send((ipv6, event));
+                        for field in [1800u32, 0, 0] {
+                            answer.extend_from_slice(&field.to_be_bytes());
+                        }
+                    }
+                    _ => continue,
+                }
+                let _ = socket.send_to(&answer, from).await;
+            }
+        });
+    }
+    drop(heard);
+    let urls = [
+        format!("udp://localhost:{port}").parse().unwrap(),
+        // Fails and retries: its requests must not use up the UDP tracker's `started`.
+        "http://127.0.0.1:1/announce".parse().unwrap(),
+    ];
+    let source = TrackerSource::new(urls).await.unwrap();
+    let _peers = source.start(
+        Id20::new([18; 20]),
+        SourceCtx {
+            peer_id: Id20::new([8; 20]),
+            port: 6881,
+            stats: None,
+        },
+    );
+    let mut first_round = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+    while let Ok(Some(event)) = tokio::time::timeout_at(deadline, events.recv()).await {
+        first_round.push(event);
+    }
+    assert!(!first_round.is_empty(), "the UDP tracker heard nothing");
+    assert!(
+        first_round.iter().all(|&(_, event)| event == 2),
+        "an announce of the first round lacks started: {first_round:?}"
+    );
+}
+
+/// PARITY-15: after a network change the next start announces afresh (the
+/// swarm learns the new address) rather than joining the running announcer.
+#[tokio::test]
+async fn a_network_change_makes_the_next_start_announce_afresh() {
+    use seedpipe_discovery::TrackerSource;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        time::timeout,
+    };
+
+    let tracker = TcpListener::bind(peer(0)).await.unwrap();
+    let url = format!("http://{}/announce", tracker.local_addr().unwrap());
+    let (heard, mut requests) = tokio::sync::mpsc::unbounded_channel::<String>();
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = tracker.accept().await.unwrap();
+            let heard = heard.clone();
+            tokio::spawn(async move {
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let Ok(byte) = socket.read_u8().await else {
+                        return;
+                    };
+                    request.push(byte);
+                }
+                let text = String::from_utf8_lossy(&request);
+                let _ = heard.send(text.lines().next().unwrap_or_default().to_owned());
+                let body = b"d8:intervali1800e5:peers0:e";
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(head.as_bytes()).await;
+                let _ = socket.write_all(body).await;
+            });
+        }
+    });
+
+    let source = TrackerSource::new([url.parse().unwrap()]).await.unwrap();
+    let context = SourceCtx {
+        peer_id: Id20::new([4; 20]),
+        port: 6881,
+        stats: None,
+    };
+    let info = Id20::new([15; 20]);
+    let _first = source.start(info, context.clone());
+    let first = timeout(Duration::from_secs(5), requests.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(first.contains("event=started"), "{first}");
+    let _joined = source.start(info, context.clone());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        requests.try_recv().is_err(),
+        "a restart joins the announcer"
+    );
+
+    source.network_changed();
+    let _fresh = source.start(info, context);
+    let again = timeout(Duration::from_secs(5), requests.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(again.contains("info_hash="), "{again}");
+    assert!(!again.contains("event=stopped"), "left the swarm: {again}");
+}
+
+/// CORE-18: with a SOCKS5 proxy, HTTP trackers are asked through it, UDP
+/// trackers not at all, and a proxy that is down means no announce rather
+/// than a direct one.
+#[cfg(feature = "proxy")]
+#[tokio::test]
+async fn trackers_go_through_the_proxy_or_nowhere() {
+    use seedpipe_discovery::{TrackerEgress, TrackerSource};
+    use seedpipe_wire::{Egress, Socks5Proxy};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::{TcpListener, TcpStream, UdpSocket},
+        time::timeout,
+    };
+
+    let tracker = TcpListener::bind(peer(0)).await.unwrap();
+    let tracker_addr = tracker.local_addr().unwrap();
+    let (heard, mut requests) = tokio::sync::mpsc::unbounded_channel::<String>();
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = tracker.accept().await.unwrap();
+            let heard = heard.clone();
+            tokio::spawn(async move {
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let Ok(byte) = socket.read_u8().await else {
+                        return;
+                    };
+                    request.push(byte);
+                }
+                let _ = heard.send(String::from_utf8_lossy(&request).into_owned());
+                let mut body = b"d8:intervali1800e5:peers6:".to_vec();
+                body.extend_from_slice(&[198, 51, 100, 9, 0x1a, 0xe1]);
+                body.push(b'e');
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(head.as_bytes()).await;
+                let _ = socket.write_all(&body).await;
+            });
+        }
+    });
+    // A UDP tracker that must never hear from us.
+    let udp_tracker = UdpSocket::bind(peer(0)).await.unwrap();
+    let udp_url = format!("udp://{}", udp_tracker.local_addr().unwrap());
+
+    // A SOCKS5 proxy without authentication that relays to the tracker and
+    // reports each connection it carried.
+    let proxy = TcpListener::bind(peer(0)).await.unwrap();
+    let proxy_addr = proxy.local_addr().unwrap();
+    let (carried, mut via_proxy) = tokio::sync::mpsc::unbounded_channel::<()>();
+    tokio::spawn(async move {
+        loop {
+            let (mut client, _) = proxy.accept().await.unwrap();
+            let carried = carried.clone();
+            tokio::spawn(async move {
+                let mut greeting = [0; 2];
+                client.read_exact(&mut greeting).await.unwrap();
+                let mut methods = vec![0; usize::from(greeting[1])];
+                client.read_exact(&mut methods).await.unwrap();
+                client.write_all(&[5, 0]).await.unwrap();
+                let mut head = [0; 4];
+                client.read_exact(&mut head).await.unwrap();
+                let target = match head[3] {
+                    1 => {
+                        let mut ip = [0; 4];
+                        client.read_exact(&mut ip).await.unwrap();
+                        let port = client.read_u16().await.unwrap();
+                        SocketAddr::from((ip, port))
+                    }
+                    3 => {
+                        let len = client.read_u8().await.unwrap();
+                        let mut name = vec![0; usize::from(len)];
+                        client.read_exact(&mut name).await.unwrap();
+                        let port = client.read_u16().await.unwrap();
+                        let name = String::from_utf8(name).unwrap();
+                        SocketAddr::new(name.parse().unwrap(), port)
+                    }
+                    other => panic!("address type {other}"),
+                };
+                assert_eq!(target, tracker_addr);
+                let _ = carried.send(());
+                let mut upstream = TcpStream::connect(target).await.unwrap();
+                client
+                    .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 1])
+                    .await
+                    .unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+            });
+        }
+    });
+
+    let urls = || {
+        [
+            format!("http://{tracker_addr}/announce").parse().unwrap(),
+            udp_url.parse().unwrap(),
+        ]
+    };
+    let via = |addr: SocketAddr| TrackerEgress {
+        egress: Egress::Socks5(Socks5Proxy::parse(&format!("socks5://{addr}")).unwrap()),
+        udp_device: None,
+    };
+    let context = SourceCtx {
+        peer_id: Id20::new([4; 20]),
+        port: 0,
+        stats: None,
+    };
+    let info = Id20::new([15; 20]);
+    let source = TrackerSource::new_via(urls(), &via(proxy_addr))
+        .await
+        .unwrap();
+    let mut peers = source.start(info, context.clone());
+    let found = timeout(Duration::from_secs(5), peers.next()).await.unwrap();
+    assert_eq!(found, Some("198.51.100.9:6881".parse().unwrap()));
+    assert!(
+        via_proxy.recv().await.is_some(),
+        "announced through the proxy"
+    );
+    assert!(requests.recv().await.unwrap().contains("info_hash="));
+    let mut buf = [0; 64];
+    let udp_heard = timeout(Duration::from_millis(300), udp_tracker.recv_from(&mut buf)).await;
+    assert!(udp_heard.is_err(), "the UDP tracker heard nothing");
+    drop(peers);
+    drop(source);
+    while requests.try_recv().is_ok() {}
+
+    // The proxy is down: nothing reaches the tracker directly.
+    let down = TcpListener::bind(peer(0)).await.unwrap();
+    let down_addr = down.local_addr().unwrap();
+    drop(down);
+    let source = TrackerSource::new_via(urls(), &via(down_addr))
+        .await
+        .unwrap();
+    let mut peers = source.start(info, context);
+    let found = timeout(Duration::from_secs(3), peers.next()).await;
+    assert!(!matches!(found, Ok(Some(_))), "no peers without the proxy");
+    assert!(
+        timeout(Duration::from_millis(300), requests.recv())
+            .await
+            .is_err(),
+        "the tracker heard nothing"
+    );
+}

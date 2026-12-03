@@ -1,0 +1,224 @@
+name: Nightly
+
+# Checks too slow for every push (DESIGN §13, level N): loom models, Miri, the
+# randomized simulation in release mode over fresh seeds, the release-mode
+# gates with the perf history, fuzzing, and the advisory scan.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      accept_perf:
+        description: "Save this run's benchmark numbers as the perf baseline even when slower"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One run at a time; a manual run waits for the scheduled one, not cancels it.
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RUST_VERSION: "1.100.1"
+  # Miri and cargo-fuzz need a nightly; pinned by date, because the miri
+  # component is missing from some nightlies and the run would fail for
+  # nothing. Move it forward by hand (2026-12-01 has miri on x86_64 Linux).
+  NIGHTLY: nightly-2026-12-01
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  loom:
+    name: loom (store)
+    # Private repositories pay for minutes: there it runs only when started by hand.
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+      - name: Loom models
+        env:
+          RUSTFLAGS: --cfg loom
+        run: cargo test --locked -p seedpipe-store --test loom --release
+
+  miri:
+    name: Miri (store)
+    # Private repositories pay for minutes: there it runs only when started by hand.
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install nightly Rust with Miri
+        run: |
+          rustup toolchain install "$NIGHTLY" --profile minimal --component miri,rust-src
+          cargo +"$NIGHTLY" miri setup
+      # The store holds the workspace's unsafe code (slab memory, block claims,
+      # zero-copy slices). Its arena backend under Miri is the heap model of the
+      # mmap and VirtualAlloc backends.
+      # Only tests sized for Miri: the rest of the store suite hashes and copies
+      # whole pieces, which takes many minutes per test under Miri (a local run of
+      # store.rs did not finish in 25 minutes). Locally these took about 2 s
+      # (pool unit tests), 95 s (miri_store_unsafe) and 270 s (stolen credit).
+      # Isolation off: proptest reads the working directory for its failure
+      # persistence.
+      - name: Store unsafe paths under Miri
+        env:
+          MIRIFLAGS: -Zmiri-disable-isolation
+        run: cargo +"$NIGHTLY" miri test --locked -p seedpipe-store --lib --test store -- miri_store_unsafe 'pool::'
+      - name: Stolen-credit regression under Miri
+        env:
+          MIRIFLAGS: -Zmiri-disable-isolation
+        run: cargo +"$NIGHTLY" miri test --locked -p seedpipe-store --test regression_stolen_credit
+
+  sim:
+    name: simulation (release, fresh seeds)
+    # Private repositories pay for minutes: there it runs only when started by hand.
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+      # A different block of 300 seeds every night (about 30 CPU seconds a seed
+      # in release mode, so roughly 40 minutes on four cores); CI runs seeds
+      # 0..50 on every push. A failure prints the seed to reproduce.
+      - name: Randomized simulation
+        env:
+          SEEDPIPE_SIM_SEEDS: "300"
+          SEEDPIPE_SIM_SEED_BASE: ${{ github.run_number }}000
+        run: cargo test --locked --release -p seedpipe-testkit --test sim --test sim_seeds -- --nocapture
+
+  perf:
+    name: release gates and perf history
+    # Private repositories pay for minutes: there it runs only when started by hand.
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+      - name: Restore the perf baseline and history
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: perf
+          key: perf-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: perf-${{ runner.os }}-
+      # The ignored release gates (DESIGN §12) and the scheduler benchmark;
+      # each appends its numbers to SEEDPIPE_BENCH_OUT.
+      - name: Release gates and benchmarks
+        id: bench
+        env:
+          SEEDPIPE_BENCH_OUT: ${{ runner.temp }}/bench.tsv
+        run: |
+          cargo test --locked --release -p seedpipe-sched bench_fill -- --ignored --nocapture
+          cargo test --locked --release -p seedpipe-engine --test swarm it_loopback_throughput -- --ignored --nocapture
+          cargo test --locked --release -p seedpipe-httpd --test http it_cache_hit_ttfb -- --ignored --nocapture
+      # The baseline moves only on the first run or when accepted by hand, so a
+      # slow creep of small regressions still trips the gate.
+      - name: Perf gate (fails when a median is 1.5x the baseline)
+        id: gate
+        continue-on-error: ${{ inputs.accept_perf == true }}
+        run: |
+          mkdir -p perf
+          python3 .github/scripts/perf-gate.py perf/baseline.tsv "$RUNNER_TEMP/bench.tsv" perf/history.tsv
+      - name: Keep these numbers as the baseline
+        if: ${{ steps.bench.outcome == 'success' && (hashFiles('perf/baseline.tsv') == '' || inputs.accept_perf == true) }}
+        run: cp "$RUNNER_TEMP/bench.tsv" perf/baseline.tsv
+      - name: Save the perf baseline and history
+        if: ${{ steps.bench.outcome == 'success' && (steps.gate.outcome == 'success' || inputs.accept_perf == true) }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: perf
+          key: perf-${{ runner.os }}-${{ github.run_id }}
+      - name: Upload the perf history
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: perf-${{ github.run_id }}
+          path: |
+            perf/
+            ${{ runner.temp }}/bench.tsv
+          retention-days: 90
+
+  fuzz:
+    name: fuzz (${{ matrix.target }})
+    # Private repositories pay for minutes: there it runs only when started by hand.
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [frame, metadata, metainfo, container, range]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install nightly Rust and cargo-fuzz
+        run: |
+          rustup toolchain install "$NIGHTLY" --profile minimal
+          cargo +"$NIGHTLY" install cargo-fuzz --version 0.13.2 --locked
+      - name: Restore the corpus
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-${{ matrix.target }}-
+      - name: Fuzz for 15 minutes
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p "fuzz/corpus/$TARGET"
+          seeds=()
+          if [ -d "fuzz/seeds/$TARGET" ]; then seeds=("fuzz/seeds/$TARGET"); fi
+          cargo +"$NIGHTLY" fuzz run -O "$TARGET" "fuzz/corpus/$TARGET" "${seeds[@]}" -- \
+            -max_total_time=900 -rss_limit_mb=2048
+      - name: Save the corpus
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-${{ matrix.target }}-${{ github.run_id }}
+      - name: Upload crashes
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crash-${{ matrix.target }}-${{ github.run_id }}
+          path: fuzz/artifacts/${{ matrix.target }}/
+
+  advisories:
+    name: cargo-deny advisories
+    # Private repositories pay for minutes: there it runs only when started by hand.
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check advisories

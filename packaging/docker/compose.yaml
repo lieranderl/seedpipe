@@ -1,0 +1,36 @@
+# seedpipe with Docker Compose.
+#
+# Put this file in a directory with a .env file holding the management token:
+#   SEEDPIPE_TOKEN=<a long random string, e.g. from `openssl rand -hex 16`>
+# then run `docker compose up -d` and open http://<this host>:7373/ui.
+# The daemon refuses to start without a token: management from outside the
+# container is network control.
+services:
+  seedpipe:
+    # Pin a version (e.g. :0.1.0) to upgrade on your own schedule.
+    image: ghcr.io/lieranderl/seedpipe:latest
+    container_name: seedpipe
+    restart: unless-stopped
+    # The web console on /ui. Drop --web-ui for the API and playback only.
+    # UPnP is off: a container's network is not the router's LAN, so forward
+    # the BitTorrent port on your router yourself for inbound peers.
+    command: ["serve", "--no-upnp", "--web-ui"]
+    environment:
+      SEEDPIPE_TOKEN: ${SEEDPIPE_TOKEN:?set SEEDPIPE_TOKEN in .env}
+      # Optional: RAM for pieces (default 64MiB) and peers per torrent
+      # (default 80). `seedpipe serve --help` lists the other variables.
+      # SEEDPIPE_CACHE: 128MiB
+      # SEEDPIPE_PEERS: "60"
+    # The image is built without the `dlna` feature, so it has no --dlna; a
+    # DLNA build in a container also needs `network_mode: host` (Linux only)
+    # for discovery. See docs/guide.md, "DLNA for smart TVs".
+    ports:
+      - "7373:7373"       # HTTP: API, playback links, web console, /metrics
+      - "6881:6881"       # BitTorrent peers (TCP)
+      - "6881:6881/udp"   # BitTorrent peers (uTP) and DHT
+    volumes:
+      # Library, resume marks and settings. Media is never written to disk.
+      - seedpipe:/data
+
+volumes:
+  seedpipe:
