@@ -193,8 +193,15 @@ pub fn free_space(dir: &Path) -> Option<u64> {
     Some(stat.f_bavail.saturating_mul(stat.f_frsize))
 }
 
+/// Free bytes the caller may use on the volume holding `dir`
+/// (`GetDiskFreeSpaceExW`, which honours disk quotas).
+#[cfg(windows)]
+pub fn free_space(dir: &Path) -> Option<u64> {
+    windows::free_space(dir)
+}
+
 /// Free bytes on `dir`'s file system: not read on this platform.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub fn free_space(_: &Path) -> Option<u64> {
     None
 }
@@ -304,6 +311,28 @@ mod windows {
             Threading::{GetCurrentProcess, GetProcessHandleCount, GetProcessTimes},
         },
     };
+
+    pub(super) fn free_space(dir: &std::path::Path) -> Option<u64> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        // As statvfs on Unix: nothing for a path that is not a directory.
+        if !dir.is_dir() {
+            return None;
+        }
+        let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut available = 0u64;
+        // SAFETY: `wide` is a NUL-terminated UTF-16 path that outlives the
+        // call; `available` is a writable u64; the other outputs may be null.
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                wide.as_ptr(),
+                &mut available,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        (ok != 0).then_some(available)
+    }
 
     pub(super) fn sample(mut sample: HostSample) -> HostSample {
         // SAFETY: returns a pseudo-handle that needs no closing.
@@ -460,7 +489,7 @@ mod tests {
     fn the_sampler_reports_state_directory_space() {
         let dir = tempfile::tempdir().expect("temporary directory");
         let free = sampler(Some(dir.path().to_owned()))().state_free_bytes;
-        assert_eq!(free.is_some(), cfg!(unix), "{free:?}");
+        assert_eq!(free.is_some(), cfg!(any(unix, windows)), "{free:?}");
         assert_eq!(sampler(None)().state_free_bytes, None);
         let gone = dir.path().join("missing");
         assert_eq!(sampler(Some(gone))().state_free_bytes, None);
