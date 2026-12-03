@@ -400,7 +400,7 @@ None of these live in files; apply them once in the repository settings.
 
 - **Rulesets.** A branch ruleset on `main`: pull request required, no force
   push or deletion, linear history, and these status checks required:
-  `test (ubuntu-24.04)`, `test (macos-14)`, `test (windows-2022)`,
+  `test (ubuntu-24.04)`, `test (macos-15)`, `test (windows-2022)`,
   `size gate (linux x86_64)`, `cross build (x86_64-unknown-freebsd)`,
   `cross build (riscv64gc-unknown-linux-musl)`,
   `cross build (i686-unknown-linux-musl)`, `lampa plugin`,
@@ -487,7 +487,7 @@ parts most likely to need a fix on the first run:
   no size line yet. If zig fails on aws-lc, `cross` 0.2.5 images are the
   fallback.
 - Whether `rustup` exists on the `ubuntu-24.04-arm` image (the gate installs
-  it when missing) and whether Rosetta is installed on `macos-14` (without it
+  it when missing) and whether Rosetta is installed on `macos-15` (without it
   the x86_64 slice is not gated, and the run says so).
 - The Windows build with `+crt-static` and signtool's path on `windows-2022`,
   and the `windows-11-arm` runner for the ARM64 build and gate.
@@ -497,7 +497,7 @@ parts most likely to need a fix on the first run:
   `cargo-about` job.
 - Notarization: a bare binary cannot be stapled, so Gatekeeper checks the
   ticket online on first run. The step reads the verdict with `jq` from
-  `notarytool --output-format json`; `jq` is assumed present on `macos-14`.
+  `notarytool --output-format json`; `jq` is assumed present on `macos-15`.
 - The OCI base image is pinned by tag, not digest. Pin
   `gcr.io/distroless/static-debian13:nonroot@sha256:...` once a run has
   pulled it.

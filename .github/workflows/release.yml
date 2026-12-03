@@ -217,7 +217,7 @@ jobs:
   macos:
     name: macos (universal)
     needs: [meta, licenses]
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 60
     # The signing secrets live in this environment, which only main and v*
     # tags may use (docs/release.md).
@@ -614,7 +614,7 @@ jobs:
             name: linux-aarch64
             archive: tar.gz
             exe: seedpipe
-          - os: macos-14
+          - os: macos-15
             name: macos-universal
             archive: tar.gz
             exe: seedpipe
