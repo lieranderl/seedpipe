@@ -254,9 +254,14 @@ async fn serve_metrics_report_process_gauges() {
         .timeout(Duration::from_secs(20))
         .build()
         .unwrap();
-    let metrics = client.get(format!("{base}/metrics")).send().await;
+    // Read the whole body before stopping the daemon: `send` returns at the
+    // headers, and on Windows a stopped server resets the unread rest.
+    let metrics = match client.get(format!("{base}/metrics")).send().await {
+        Ok(response) => response.text().await,
+        Err(e) => Err(e),
+    };
     stop(child);
-    let metrics = metrics.unwrap().text().await.unwrap();
+    let metrics = metrics.unwrap();
 
     let mut always = vec![
         "process_start_time_seconds",
