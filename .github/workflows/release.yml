@@ -4,8 +4,9 @@ name: Release
 # builds every published artefact, runs the release gate against the shipped
 # binaries on each desktop OS, writes SHA256SUMS and renders the package
 # manifests, then publishes the GitHub release, the Homebrew formula, the Scoop
-# manifest and the OCI image where they are configured. workflow_dispatch
-# rebuilds an existing tag and publishes only when asked. docs/release.md
+# manifest and the OCI image where they are configured. workflow_dispatch,
+# run from an existing tag (Use workflow from: vX.Y.Z), rebuilds it and
+# publishes only when asked. docs/release.md
 # lists the secrets and variables; every signing and publishing step is
 # skipped, and says so, when its secret is absent. CI runs on the tag first,
 # and a release that is already published is never changed.
@@ -17,12 +18,10 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Run from the tag to rebuild: the ref is the tag, as on a push, so no
+  # caller-chosen ref reaches a checkout (or the CI it calls).
   workflow_dispatch:
     inputs:
-      tag:
-        description: Existing tag to build, e.g. v0.2.0
-        required: true
-        type: string
       publish:
         description: Publish the release, packages and image (otherwise build and gate only)
         required: false
@@ -33,7 +32,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.tag || github.ref_name }}
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 env:
@@ -68,18 +67,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
       - id: meta
         shell: bash
         env:
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ github.ref_name }}
           PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            echo "::error::$TAG is not a tag"
+          if [[ "$GITHUB_REF_TYPE" != tag ]] || ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::$TAG is not a tag: run the workflow from the tag (Use workflow from)"
             exit 1
           fi
           versions=$(bash .github/scripts/version.sh)
@@ -117,8 +115,6 @@ jobs:
     needs: meta
     # The documented same-commit form; zizmor's '$/' rewrite is an unsafe fix.
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
-    with:
-      ref: ${{ needs.meta.outputs.tag }}
     permissions:
       contents: read
 

@@ -987,8 +987,10 @@ impl Engine {
             ));
         }
         if cfg.natpmp {
-            let mut nonce = [0; 12];
-            nonce.copy_from_slice(&cfg.peer_id.0[8..]);
+            // RFC 6887 §11.1: a random mapping nonce, so no other host can
+            // renew or delete the mapping. Not the peer ID: every peer and
+            // tracker sees that.
+            let nonce: [u8; 12] = rand::random();
             tokio::spawn(portmap::run(
                 port,
                 nonce,
