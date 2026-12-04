@@ -94,7 +94,12 @@ impl Scheduler {
     /// a peer that would take a whole piece is judged by its last block). Snapshot
     /// state only, so the fill and the I4 check (which runs after other peers took
     /// blocks) see the same answer. `None` for an unsampled peer.
-    fn slow_eta(&self, q: &crate::peer::Peer, p: usize, whole_piece: bool) -> Option<f64> {
+    pub(crate) fn slow_eta(
+        &self,
+        q: &crate::peer::Peer,
+        p: usize,
+        whole_piece: bool,
+    ) -> Option<f64> {
         let snap = q.eta_snap?;
         let extra = if whole_piece {
             // The snapshot already counts one block.
@@ -150,132 +155,6 @@ impl Scheduler {
             .iter()
             .enumerate()
             .any(|(i, q)| i != s && q.as_ref().is_some_and(better))
-    }
-
-    /// Parole (DESIGN §7): piece `p` failed its hash twice in a row with blocks
-    /// from several peers, so its generation is fetched from one peer, and `s`
-    /// must leave it to another.
-    ///
-    /// A peer is eligible to fetch the generation unless it is choked or
-    /// snubbed, a request of the generation timed out, or it refused one or is
-    /// barred (`Piece::barred`) while another able holder did neither. An eligible peer is
-    /// active unless an eligible holder would deliver the whole piece at least
-    /// 4x sooner and a second earlier (the slow rule's bar). A peer that is not
-    /// eligible leaves the piece to any active holder.
-    ///
-    /// The owner is an active peer with a request live for the generation;
-    /// failing that, one that sent a block of it while `s` sent none. Two
-    /// contributors with no requests live are both free: neither waits for the
-    /// other. While nobody owns it, the generation waits for the holder that
-    /// would deliver the whole piece soonest: `s` gives way to an active holder
-    /// whose whole-piece eta (snapshot, as in the slow rule) is under 2/3 of its
-    /// own, or to any sampled one if `s` is unsampled.
-    pub(crate) fn solo_blocked(&self, s: usize, p: usize) -> bool {
-        let pc = &self.pieces[p];
-        if !pc.solo() {
-            return false;
-        }
-        let generation = pc.generation;
-        let (contrib, rejected) = self
-            .aux
-            .get(pc.aux)
-            .map_or((&[][..], &[][..]), |a| (&a.contrib[..], &a.rejected[..]));
-        let mine = contrib.contains(&PeerSlot(s as u32));
-        let ours = |e: &&WireReq| e.key.piece.usize() == p && e.generation == generation;
-        // Choked, snubbed or holding a timed-out request of the generation: the
-        // peer cannot fetch all of it (I7 keeps a timed-out block off it).
-        let able = |q: &crate::peer::Peer| {
-            !q.choked
-                && !q.snubbed
-                && !q
-                    .reqs
-                    .iter()
-                    .filter(ours)
-                    .any(|e| e.state == ReqState::TimedOut)
-        };
-        let clean =
-            |q: &crate::peer::Peer| !rejected.contains(&q.slot) && !pc.barred.contains(&q.slot);
-        // A refusal or a bar counts against a peer only while a holder free of
-        // both can take the piece: when every holder has one, parole still
-        // leaves the generation to one of them rather than to all.
-        let strict = self
-            .peers
-            .iter()
-            .flatten()
-            .any(|q| able(q) && q.holds(p) && clean(q));
-        let eligible = |q: &crate::peer::Peer| able(q) && (!strict || clean(q));
-        let others = || {
-            self.peers
-                .iter()
-                .enumerate()
-                .filter(move |&(i, _)| i != s)
-                .filter_map(|(_, q)| q.as_ref())
-        };
-        let fastest = self
-            .peers
-            .iter()
-            .flatten()
-            .filter(|q| eligible(q) && q.holds(p))
-            .filter_map(|q| self.slow_eta(q, p, true))
-            .fold(f64::INFINITY, f64::min);
-        let active = |q: &crate::peer::Peer| {
-            eligible(q)
-                && self
-                    .slow_eta(q, p, true)
-                    .is_none_or(|e| fastest * 4.0 > e || e - fastest < 1.0)
-        };
-        if self
-            .peers
-            .get(s)
-            .and_then(Option::as_ref)
-            .is_some_and(|me| !eligible(me))
-            && others().any(|q| active(q) && q.holds(p))
-        {
-            return true;
-        }
-        let owned = others().any(|q| {
-            active(q)
-                && ((!mine && contrib.contains(&q.slot))
-                    || q.reqs
-                        .iter()
-                        .filter(ours)
-                        .any(|e| e.state == ReqState::Live))
-        });
-        if owned || mine {
-            return owned;
-        }
-        let my_eta = self
-            .peers
-            .get(s)
-            .and_then(Option::as_ref)
-            .and_then(|me| self.slow_eta(me, p, true));
-        others().any(|q| {
-            active(q)
-                && q.holds(p)
-                && self
-                    .slow_eta(q, p, true)
-                    .is_some_and(|e| my_eta.is_none_or(|m| e * 1.5 < m))
-        })
-    }
-
-    /// A generation of parole piece `p` failed with several senders: one peer
-    /// owned it and stopped, whatever the reason (refused, timed out, choked us,
-    /// left), and another completed it. Bar every sender but the one that sent
-    /// the last block from owning the next generation (`Piece::barred`), which
-    /// replaces the previous bar: the next failure is then a sole one and
-    /// strikes its owner.
-    pub(crate) fn bar_defectors(&mut self, p: usize) {
-        let pc = &self.pieces[p];
-        let senders: SmallVec<[PeerSlot; 8]> = self
-            .aux
-            .get(pc.aux)
-            .map(|a| a.contrib.clone())
-            .unwrap_or_default();
-        let pc = &mut self.pieces[p];
-        pc.barred.clear();
-        if let Some((_, earlier)) = senders.split_last() {
-            pc.barred.extend_from_slice(earlier);
-        }
     }
 
     /// Per-block checks shared by every scan: copy limit, I7, admission (parole
@@ -900,6 +779,7 @@ impl Scheduler {
             self.pieces[p].last_wanted = now;
             self.partials.push(p as u32);
         }
+        self.parole_claim(s, p);
         let urgent = critical || self.urgent_piece(p);
         let len = self.block_len(key);
         let generation = self.pieces[p].generation;

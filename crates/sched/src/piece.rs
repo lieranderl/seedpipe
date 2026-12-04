@@ -21,6 +21,9 @@ pub(crate) const MAX_OPEN: u8 = 6;
 /// generation). One is not enough: a single failure is usually one bad block
 /// among many honest ones, and fetching a large piece from one peer is slow.
 pub(crate) const SOLO_AFTER: u8 = 2;
+/// Parole generations a peer may take over and then lose (stop, or be taken
+/// over) before it takes over no more for that piece (`Piece::outpaced`).
+pub(crate) const TAKEOVER_LOSSES: u8 = 2;
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub(crate) enum PState {
@@ -64,13 +67,24 @@ pub(crate) struct Piece {
     /// is). From [`SOLO_AFTER`] on the piece is on parole: each generation is
     /// fetched from one peer (`Scheduler::solo_blocked`).
     pub mixed_fails: u8,
-    /// The senders of the last parole generation that failed with several of
-    /// them, but the one that completed it: they own no later generation while
-    /// another holder can. Without this a bad owner that stops before its last
-    /// block (refuses, times out, chokes us) would leave every generation mixed
-    /// (DESIGN §7). Replaced at each such failure, cleared when the piece
+    /// Parole turn order (DESIGN §7): peers that stopped while owning a
+    /// generation of this piece or were blamed for a failed one, the most
+    /// recent last. The next owner is an able holder with the earliest turn, a
+    /// peer not listed first, so every holder gets a turn whatever another does.
+    /// Cleared when the piece verifies.
+    pub passed: SmallVec<[PeerSlot; 2]>,
+    /// When the first peer joined `passed` (0: none yet). A peer that connects
+    /// later comes after every peer that was there (`Scheduler::parole_turn`).
+    pub turns_since: Tick,
+    /// The holder that took this parole piece over from a much slower owner:
+    /// the generation was restarted for it, and it is named owner at its first
+    /// request (`Scheduler::solo_blocked`).
+    pub heir: Option<PeerSlot>,
+    /// Peers that took a parole generation of this piece over and lost it
+    /// (stopped, or were taken over themselves), with how often. From
+    /// [`TAKEOVER_LOSSES`] on a peer takes over no more. Cleared when the piece
     /// verifies.
-    pub barred: SmallVec<[PeerSlot; 2]>,
+    pub outpaced: SmallVec<[(PeerSlot, u8); 2]>,
     /// Generation that was last published (invariant I2).
     #[cfg(any(test, feature = "sim"))]
     pub published: Option<Gen>,
@@ -100,7 +114,10 @@ impl Piece {
             last_access: 0,
             ever_read: false,
             mixed_fails: 0,
-            barred: SmallVec::new(),
+            passed: SmallVec::new(),
+            turns_since: 0,
+            heir: None,
+            outpaced: SmallVec::new(),
             #[cfg(any(test, feature = "sim"))]
             published: None,
         }
@@ -137,10 +154,13 @@ pub(crate) struct PieceAux {
     pub contrib: SmallVec<[PeerSlot; 8]>,
     /// A contributor's connection is gone, so its slot can no longer identify it.
     pub departed_contributor: bool,
-    /// Peers that refused a request of this generation on parole (a BEP 6 Reject
-    /// while not choking us): such a peer no longer owns the generation
-    /// (`Scheduler::solo_blocked`).
-    pub rejected: SmallVec<[PeerSlot; 2]>,
+    /// On parole: the one peer this generation is fetched from now, named by
+    /// the scheduler at its first request (`Scheduler::solo_blocked`); `None`
+    /// once it stopped, until the next owner's first request.
+    pub owner: Option<PeerSlot>,
+    /// Every owner of this generation, in the order they were named, and how
+    /// each one's ownership ended (blame on failure).
+    pub owners: SmallVec<[crate::parole::Owner; 2]>,
 }
 
 /// Pool of aux records, reused across pieces.
@@ -170,7 +190,8 @@ impl AuxPool {
             blocks: vec![BlockAux::default(); self.bpp],
             contrib: SmallVec::new(),
             departed_contributor: false,
-            rejected: SmallVec::new(),
+            owner: None,
+            owners: SmallVec::new(),
         });
         (self.items.len() - 1) as u32
     }
@@ -180,7 +201,8 @@ impl AuxPool {
             a.blocks.iter_mut().for_each(|b| *b = BlockAux::default());
             a.contrib.clear();
             a.departed_contributor = false;
-            a.rejected.clear();
+            a.owner = None;
+            a.owners.clear();
             self.free.push(i);
         }
     }

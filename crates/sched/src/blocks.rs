@@ -6,7 +6,7 @@ use seedpipe_types::{BLOCK_LEN, BitSet, BlockKey, Gen, PeerSlot, PieceIdx, Tick,
 use crate::api::Command;
 use crate::peer::{Peer, ReqState, WireReq};
 use crate::piece::{NO_AUX, PState};
-use crate::{NEVER, Scheduler};
+use crate::{NEVER, Scheduler, violation};
 
 impl Scheduler {
     pub(crate) fn on_peer_joined(
@@ -142,13 +142,19 @@ impl Scheduler {
         let Some(Some(p)) = self.peers.get_mut(s) else {
             return;
         };
-        if !p.choked {
+        let newly = !p.choked;
+        if newly {
             p.choked = true;
             p.choked_since = now;
         }
+        let fast = p.fast;
+        // A parole owner that chokes us gives its generation up (§7).
+        if newly {
+            self.give_up_all(s);
+        }
         // A non-Fast peer drops every pending request on choke (BEP 3); a Fast peer
         // keeps them until it rejects or serves them.
-        if !p.fast {
+        if !fast {
             let mut p = self.peers[s].take();
             if let Some(pr) = p.as_mut() {
                 while let Some(e) = pr.remove_at(0) {
@@ -206,17 +212,10 @@ impl Scheduler {
                 e.state != ReqState::Cancelled,
                 true,
             );
-            // On parole a peer that rejects the generation gives it up at once,
-            // rather than at its snub (DESIGN §7).
-            let pc = &self.pieces[key.piece.usize()];
-            if refused
-                && e.generation == cur
-                && pc.solo()
-                && let Some(a) = self.aux.get_mut(pc.aux)
-                && !a.rejected.contains(&peer)
-            {
-                a.rejected.push(peer);
-                self.dirty_all = true;
+            // A parole owner that refuses a block of its generation gives the
+            // generation up at once, rather than at its snub (DESIGN §7).
+            if refused && e.generation == cur {
+                self.give_up(key.piece.usize(), peer, None);
             }
         }
         self.mark_dirty(s);
@@ -250,16 +249,10 @@ impl Scheduler {
                 aux.contrib.remove(index);
                 aux.departed_contributor = true;
             }
-            // A peer that later takes the slot has rejected nothing.
-            if let Some(aux) = self.aux.get_mut(a) {
-                aux.rejected.retain(|r| *r != slot);
-            }
         }
-        for pc in &mut self.pieces {
-            if !pc.barred.is_empty() {
-                pc.barred.retain(|b| *b != slot);
-            }
-        }
+        // A departed parole owner gives its generation up; its slot keeps its
+        // place in the turn order (`Piece::passed`).
+        self.give_up_all(s);
         self.dirty_all = true;
     }
 
@@ -446,6 +439,19 @@ impl Scheduler {
             && !dup
             && slab_ok;
         if accept {
+            // On parole only owners are asked for the generation (§7), and the
+            // engine takes no block it did not ask that peer for.
+            if pc.solo()
+                && !self
+                    .aux
+                    .get(pc.aux)
+                    .is_some_and(|a| a.owners.iter().any(|o| o.peer == peer))
+            {
+                violation!(
+                    self,
+                    "parole: block {key:?} of generation {generation:?} from {peer:?}, not an owner"
+                );
+            }
             self.have.set(g, true);
             let pc = &mut self.pieces[p];
             if self.req.get(g) {
@@ -458,10 +464,7 @@ impl Scheduler {
             }
             if let Some(aux) = self.aux.get_mut(pc.aux) {
                 if self.peers.get(s).is_some_and(Option::is_some) {
-                    // Kept in order of each peer's latest block: the last is the
-                    // peer that completed the generation (`bar_defectors`).
-                    if aux.contrib.last() != Some(&peer) {
-                        aux.contrib.retain(|c| *c != peer);
+                    if !aux.contrib.contains(&peer) {
                         aux.contrib.push(peer);
                     }
                 } else {

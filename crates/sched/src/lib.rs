@@ -33,6 +33,7 @@ mod hash;
 mod invariants;
 mod ladder;
 mod peer;
+mod parole;
 mod piece;
 mod reader;
 mod score;
@@ -127,6 +128,8 @@ pub struct Scheduler {
     pub(crate) scratch_cands: Vec<fill::Cand>,
     pub(crate) scratch_late: Vec<(u32, BlockKey, Gen)>,
     pub(crate) scratch_ticks: Vec<Tick>,
+    /// Parole generations whose owner stopped this turn (`run_give_ups`).
+    pub(crate) give_ups: Vec<parole::GiveUp>,
     #[cfg(any(test, feature = "sim"))]
     pub(crate) violation: Option<String>,
     /// Slabs over the cap that predate a cap reduction (I1 grace).
@@ -194,6 +197,7 @@ impl Scheduler {
             scratch_cands: Vec::with_capacity(256),
             scratch_late: Vec::with_capacity(64),
             scratch_ticks: Vec::with_capacity(256),
+            give_ups: Vec::new(),
             #[cfg(any(test, feature = "sim"))]
             violation: None,
             #[cfg(any(test, feature = "sim"))]
@@ -274,7 +278,7 @@ impl Scheduler {
         self.lingering_may_free = false;
         self.behind_may_free = false;
         self.crit_full = false;
-        self.refresh_snapshots(now);
+        let refreshed = self.refresh_snapshots(now);
         match ev {
             Event::PeerJoined {
                 peer,
@@ -335,6 +339,7 @@ impl Scheduler {
         if now >= self.wake {
             self.run_timers(now, budget, out);
         }
+        self.run_give_ups(now, refreshed, budget, out);
         self.schedule(now, budget, out);
         if std::mem::take(&mut self.lingering_dropped) {
             self.expire_lingering(now, out);
