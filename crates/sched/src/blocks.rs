@@ -192,7 +192,6 @@ impl Scheduler {
         // the oldest entry: with the fast extension, often a request we cancelled
         // when the piece was reset. Matching the current request instead would drop
         // the live one, reopen the block and ask this peer for it a second time.
-        let _ = cur;
         if let Some(i) = p.forgotten.iter().position(|k| *k == key) {
             // The answer to a request we already stopped tracking.
             p.forgotten.remove(i);
@@ -204,6 +203,17 @@ impl Scheduler {
                 e.state != ReqState::Cancelled,
                 true,
             );
+            // On parole a peer that rejects the generation gives it up at once,
+            // rather than at its snub (DESIGN §7).
+            let pc = &self.pieces[key.piece.usize()];
+            if e.generation == cur
+                && pc.solo()
+                && let Some(a) = self.aux.get_mut(pc.aux)
+                && !a.rejected.contains(&peer)
+            {
+                a.rejected.push(peer);
+                self.dirty_all = true;
+            }
         }
         self.mark_dirty(s);
     }

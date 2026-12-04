@@ -129,6 +129,9 @@ pub(crate) struct PieceAux {
     pub contrib: SmallVec<[PeerSlot; 8]>,
     /// A contributor's connection is gone, so its slot can no longer identify it.
     pub departed_contributor: bool,
+    /// Peers that rejected a request of this generation (BEP 6): on parole such a
+    /// peer no longer owns the generation (`Scheduler::solo_blocked`).
+    pub rejected: SmallVec<[PeerSlot; 2]>,
 }
 
 /// Pool of aux records, reused across pieces.
@@ -158,6 +161,7 @@ impl AuxPool {
             blocks: vec![BlockAux::default(); self.bpp],
             contrib: SmallVec::new(),
             departed_contributor: false,
+            rejected: SmallVec::new(),
         });
         (self.items.len() - 1) as u32
     }
@@ -167,6 +171,7 @@ impl AuxPool {
             a.blocks.iter_mut().for_each(|b| *b = BlockAux::default());
             a.contrib.clear();
             a.departed_contributor = false;
+            a.rejected.clear();
             self.free.push(i);
         }
     }

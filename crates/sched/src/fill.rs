@@ -123,10 +123,12 @@ impl Scheduler {
         if mine <= dl_secs {
             return false;
         }
+        // A peer parole keeps off the piece is no better (DESIGN §7).
         let better = |q: &crate::peer::Peer| {
             !q.choked
                 && !q.snubbed
                 && q.holds(p)
+                && !self.solo_blocked(q.slot.0 as usize, p)
                 && self
                     .slow_eta(q, p, whole_piece)
                     .is_some_and(|e| e <= dl_secs || (e * 4.0 <= mine && mine - e >= 1.0))
@@ -152,33 +154,48 @@ impl Scheduler {
 
     /// Parole (DESIGN §7): piece `p` failed its hash twice in a row with blocks
     /// from several peers, so its generation is fetched from one peer, and `s`
-    /// must leave it to another. The owner is an unchoked, unsnubbed peer with a
-    /// request live for the generation; failing that, one that sent a block of it
-    /// while `s` sent none. A choked, snubbed or departed owner, or one with a
-    /// request for the generation timed out, gives way to the next peer (that
-    /// generation is mixed then, and fails or verifies as usual).
-    /// Two contributors with no requests open are both free: neither waits for
-    /// the other. While nobody owns it, the generation waits for the holder that
-    /// would deliver the whole piece soonest: `s` gives way to an active holder
-    /// whose whole-piece eta (snapshot, as in the slow rule) is under 2/3 of its
-    /// own, or to any sampled one if `s` is unsampled.
+    /// must leave it to another. The owner is an active peer with a request live
+    /// for the generation; failing that, one that sent a block of it while `s`
+    /// sent none. A peer is not active (gives the generation up) while choked or
+    /// snubbed, once a request of the generation timed out or was rejected, or
+    /// while another holder would deliver the whole piece at least 4x sooner and
+    /// a second earlier (the slow rule's bar). Two contributors with no requests
+    /// live are both free: neither waits for the other. While nobody owns it,
+    /// the generation waits for the holder that would deliver the whole piece
+    /// soonest: `s` gives way to an active holder whose whole-piece eta
+    /// (snapshot, as in the slow rule) is under 2/3 of its own, or to any sampled
+    /// one if `s` is unsampled.
     pub(crate) fn solo_blocked(&self, s: usize, p: usize) -> bool {
         let pc = &self.pieces[p];
-        if !pc.solo() || pc.aux == NO_AUX {
+        if !pc.solo() {
             return false;
         }
         let generation = pc.generation;
-        let contrib = self.aux.get(pc.aux).map(|a| &a.contrib[..]).unwrap_or(&[]);
+        let (contrib, rejected) = self
+            .aux
+            .get(pc.aux)
+            .map_or((&[][..], &[][..]), |a| (&a.contrib[..], &a.rejected[..]));
         let mine = contrib.contains(&PeerSlot(s as u32));
         let ours = |e: &&WireReq| e.key.piece.usize() == p && e.generation == generation;
+        let fastest = self
+            .peers
+            .iter()
+            .flatten()
+            .filter(|q| !q.choked && !q.snubbed && q.holds(p))
+            .filter_map(|q| self.slow_eta(q, p, true))
+            .fold(f64::INFINITY, f64::min);
         let active = |q: &crate::peer::Peer| {
             !q.choked
                 && !q.snubbed
+                && !rejected.contains(&q.slot)
                 && !q
                     .reqs
                     .iter()
                     .filter(ours)
                     .any(|e| e.state == ReqState::TimedOut)
+                && self
+                    .slow_eta(q, p, true)
+                    .is_none_or(|e| fastest * 4.0 > e || e - fastest < 1.0)
         };
         let owned = self.peers.iter().enumerate().any(|(i, q)| {
             i != s
