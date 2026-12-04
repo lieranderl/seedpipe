@@ -141,14 +141,19 @@ impl Scheduler {
     /// (`parole_turn`) that can fetch, and among those for the one that would
     /// deliver the whole piece soonest: `s` gives way to one whose whole-piece
     /// eta (snapshot, as in the slow rule) is under 2/3 of its own, or to any
-    /// sampled one if `s` is unsampled. A peer that is choked or snubbed
-    /// gives way to any holder that is neither.
+    /// sampled one if `s` is unsampled. A choked peer gives way to any holder
+    /// that is not. A snubbed one takes its turn (it is asked one block at a
+    /// time, and only a block ends a snub) but gives way to an unsnubbed holder
+    /// with the same turn: otherwise a snubbed honest peer would never be
+    /// asked, and a peer that refuses one block forever would be named owner
+    /// of every generation (`regression_mixed_failure`, `RefuseForever`).
     pub(crate) fn solo_blocked(&self, s: usize, p: usize) -> bool {
         let pc = &self.pieces[p];
         if !pc.solo() {
             return false;
         }
         let able = |q: &Peer| !q.choked && !q.snubbed && q.holds(p);
+        let turned = |q: &Peer| !q.choked && q.holds(p);
         if let Some(o) = self.aux.get(pc.aux).and_then(|a| a.owner) {
             return o.0 as usize != s;
         }
@@ -170,8 +175,8 @@ impl Scheduler {
             .enumerate()
             .filter(|&(i, _)| i != s)
             .filter_map(|(_, q)| q.as_ref())
-            .filter(|q| able(q));
-        if !able(me) {
+            .filter(|q| turned(q));
+        if !turned(me) {
             return others.next().is_some();
         }
         let turn = self.parole_turn(me, p);
@@ -180,9 +185,11 @@ impl Scheduler {
             let t = self.parole_turn(q, p);
             t < turn
                 || (t == turn
-                    && self
-                        .slow_eta(q, p, true)
-                        .is_some_and(|e| my_eta.is_none_or(|m| e * 1.5 < m)))
+                    && (me.snubbed && !q.snubbed
+                        || q.snubbed == me.snubbed
+                            && self
+                                .slow_eta(q, p, true)
+                                .is_some_and(|e| my_eta.is_none_or(|m| e * 1.5 < m))))
         })
     }
 
@@ -247,7 +254,16 @@ impl Scheduler {
                     .saturating_add(t.wiped);
                 pc.wasted = pc.wasted.saturating_add(1);
             }
-            self.pass_turn(p, owner);
+            // Only the connection that owned the generation: its slot may
+            // have been reused while the piece was hashing.
+            if self.peers[owner.0 as usize]
+                .as_ref()
+                .is_some_and(|q| q.joined_at <= t.since)
+            {
+                self.pass_turn(p, owner);
+            } else {
+                self.start_turns(p);
+            }
         }
         Some((owner, t))
     }
@@ -289,13 +305,34 @@ impl Scheduler {
 
     /// Move `peer` to the back of piece `p`'s turn order.
     pub(crate) fn pass_turn(&mut self, p: usize, peer: PeerSlot) {
-        let now = self.now;
+        self.start_turns(p);
         let pc = &mut self.pieces[p];
-        if pc.passed.is_empty() && pc.turns_since == 0 {
-            pc.turns_since = now.max(1);
+        if pc.passed.is_empty() {
+            self.turn_pieces.push(p as u32);
         }
         pc.passed.retain(|x| *x != peer);
         pc.passed.push(peer);
+    }
+
+    /// The first turn of piece `p` has ended: peers that connect from now on
+    /// come after every peer that was there.
+    fn start_turns(&mut self, p: usize) {
+        let pc = &mut self.pieces[p];
+        if pc.turns_since == 0 {
+            pc.turns_since = self.now.max(1);
+        }
+    }
+
+    /// Peer `slot` is gone: take it out of every turn order, so a peer that
+    /// reuses the slot inherits no place. It comes after every peer that was
+    /// there anyway, being new (`parole_turn`).
+    pub(crate) fn forget_turns(&mut self, slot: PeerSlot) {
+        let pieces = &mut self.pieces;
+        self.turn_pieces.retain(|&p| {
+            let pc = &mut pieces[p as usize];
+            pc.passed.retain(|x| *x != slot);
+            !pc.passed.is_empty()
+        });
     }
 
     /// Handle this turn's owner events (see the module doc). When the eta

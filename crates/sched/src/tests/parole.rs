@@ -1196,7 +1196,11 @@ fn parole_only_a_charged_takeover_passes_the_owner() {
                 charged,
             },
         );
-        r.h.tick();
+        // Without a tick: the rig's clock jump would drop the owner as idle,
+        // and a departed owner leaves the turn order.
+        let now = r.h.s.now;
+        let mut out = Vec::new();
+        r.h.s.run_give_ups(now, false, &mut r.h.b, &mut out);
         let heir = r.h.s.pieces[0].heir.unwrap();
         assert_eq!(heir.peer, c);
         // Uncharged, the taker answers for the owner time it threw away.
@@ -1295,4 +1299,166 @@ fn parole_a_snubbed_owner_of_a_critical_piece_is_asked_again() {
     let q = h.s.peers[o.0 as usize].as_ref().unwrap();
     assert!(!q.snubbed);
     assert_eq!(q.unsnubbed_at, h.now);
+}
+
+/// How the two fast-sampled attackers of `relay_silent` answer a request.
+#[derive(Clone, Copy, Debug)]
+enum Answer {
+    Silent,
+    /// Rejected at once, as a peer does for a cancelled request.
+    Cancelled,
+    /// Refused at once (BEP 6, the piece is gone from it).
+    Refused,
+}
+
+/// Honest peer 0 serves one block per 100 ms step. Peers 1 and 2 keep a high
+/// sampled rate (resampled every step) but never send a block of the parole
+/// piece, answering requests per `a`. Returns (seconds to verify, if within
+/// 400 s, generations given up).
+fn relay_silent(a: Answer) -> (Option<f64>, u64) {
+    let mut h = H::new(MIB as u32, MIB, 64 * MIB, no_dup());
+    for s in 0..3 {
+        h.join(s, None, true);
+    }
+    let resample = |h: &mut H| {
+        h.sample(0, 1.6e5, ticks::ms(30));
+        for s in [1, 2] {
+            if h.s.peers[s as usize].is_some() {
+                h.sample(s, 8e6, ticks::ms(20));
+            }
+        }
+    };
+    resample(&mut h);
+    h.s.pieces[0].mixed_fails = 2;
+    let mut c = Vec::new();
+    for s in 0..3 {
+        c.extend(h.unchoke(s));
+    }
+    c.extend(h.open(1, 0, None));
+    let mut q: [VecDeque<BlockKey>; 3] = Default::default();
+    let start = h.now;
+    for _ in 0..4000 {
+        for cmd in c.drain(..) {
+            match cmd {
+                Command::Request { peer, key, .. } => q[peer.0 as usize].push_back(key),
+                Command::Cancel { peer, key } | Command::Retract { peer, key } => {
+                    q[peer.0 as usize].retain(|k| *k != key)
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        if let Some(k) = q[0].pop_front() {
+            out.extend(h.deliver(0, k));
+        }
+        for s in [1u32, 2] {
+            let keys: Vec<_> = q[s as usize].drain(..).collect();
+            for k in keys {
+                match a {
+                    Answer::Silent => q[s as usize].push_back(k),
+                    Answer::Cancelled => out.extend(h.ev(Event::Rejected {
+                        peer: PeerSlot(s),
+                        key: k,
+                        refused: false,
+                    })),
+                    Answer::Refused => out.extend(h.reject(s, k)),
+                }
+            }
+            if matches!(a, Answer::Silent) {
+                break;
+            }
+        }
+        if out.iter().any(|c| matches!(c, Command::Hash { .. })) {
+            out.extend(h.hash_all(&out.clone(), true));
+        }
+        c.extend(out);
+        if h.s.is_verified(PieceIdx(0)) {
+            return (
+                Some(ticks::as_secs_f64(h.now - start)),
+                h.s.stats.parole_given_up,
+            );
+        }
+        resample(&mut h);
+        let t = h.now + ticks::ms(100);
+        c.extend(h.at(t).tick());
+    }
+    (None, h.s.stats.parole_given_up)
+}
+
+/// Two holders that keep a high sampled rate but send nothing of the parole
+/// piece cannot keep taking it over from each other: a takeover of an owner
+/// behind its promise is charged, and the waste budget and the doubling bound
+/// the chain, so the honest holder finishes (Codex review of c22b55d, P1).
+#[test]
+fn parole_fast_sampled_holders_cannot_relay_the_piece_forever() {
+    // 1 MiB at 160 kB/s: about 6.6 s alone.
+    for a in [Answer::Silent, Answer::Cancelled, Answer::Refused] {
+        let (t, given_up) = relay_silent(a);
+        assert!(
+            t.is_some_and(|t| t < 2.0 * 6.6 + 60.0),
+            "{a:?}: verified after {t:?} s, {given_up} give-ups"
+        );
+    }
+}
+
+/// A peer that reuses a departed peer's slot inherits neither its place in the
+/// turn order nor the blame for a generation the departed peer owned and
+/// finished before it left, whose hash fails only after the reuse (Codex review
+/// of c22b55d, P2).
+#[test]
+fn parole_a_reused_slot_inherits_no_turn() {
+    let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, no_dup());
+    for s in 0..2 {
+        h.join(s, None, true);
+        h.sample(s, 2e6, ticks::ms(30));
+    }
+    h.s.pieces[0].mixed_fails = 2;
+    // Peer 1 was at fault on piece 1, then leaves; a new peer takes slot 1.
+    h.s.pass_turn(1, PeerSlot(1));
+    h.ev(Event::PeerLeft(PeerSlot(1)));
+    assert!(h.s.pieces[1].passed.is_empty());
+    assert!(h.s.turn_pieces.is_empty());
+    assert_ne!(h.s.pieces[1].turns_since, 0, "the first turn has ended");
+    let t = h.now + ticks::secs(1);
+    h.at(t);
+    h.join(1, None, true);
+    h.sample(1, 2e6, ticks::ms(30));
+    // Peer 0 owns piece 0's generation and sends every block, then leaves
+    // before the verdict; slot 0 is reused before the hash fails.
+    let mut c = h.unchoke(0);
+    c.extend(h.open(1, 0, None));
+    let mut hashc = Vec::new();
+    for _ in 0..4 {
+        let keys: Vec<_> = requests_to(&c, 0)
+            .into_iter()
+            .filter(|k| k.piece.0 == 0)
+            .collect();
+        c.clear();
+        for k in keys {
+            hashc.extend(h.deliver(0, k));
+        }
+        c.extend(hashc.iter().cloned());
+        if hashc.iter().any(|c| matches!(c, Command::Hash { .. })) {
+            break;
+        }
+        let t = h.now + ticks::ms(100);
+        c.extend(h.at(t).tick());
+    }
+    assert!(
+        hashc.iter().any(|c| matches!(c, Command::Hash { .. })),
+        "peer 0 sent the whole piece"
+    );
+    h.ev(Event::PeerLeft(PeerSlot(0)));
+    let t = h.now + ticks::secs(1);
+    h.at(t);
+    h.join(0, None, true);
+    h.hash_all(&hashc, false);
+    assert!(
+        !h.s.pieces[0].passed.contains(&PeerSlot(0)),
+        "the new peer in slot 0 took the blame: {:?}",
+        h.s.pieces[0].passed
+    );
+    assert_ne!(h.s.pieces[0].turns_since, 0, "the first turn has ended");
+    let q = h.s.peers[0].as_ref().unwrap();
+    assert_eq!(q.strikes_sole, 0, "the new peer in slot 0 was struck");
 }

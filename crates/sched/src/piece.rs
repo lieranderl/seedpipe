@@ -68,7 +68,9 @@ pub(crate) struct Piece {
     /// generation of this piece or were blamed for a failed one, the most
     /// recent last. The next owner is an able holder with the earliest turn, a
     /// peer not listed first, so every holder gets a turn whatever another does.
-    /// Cleared when the piece verifies.
+    /// A peer leaves it when it disconnects, so a peer that reuses its slot
+    /// inherits no place (`Scheduler::turn_pieces`). Cleared when the piece
+    /// verifies.
     pub passed: SmallVec<[PeerSlot; 2]>,
     /// When the first peer joined `passed` (0: none yet). A peer that connects
     /// later comes after every peer that was there (`Scheduler::parole_turn`).

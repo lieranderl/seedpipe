@@ -549,7 +549,9 @@ impl Scheduler {
                     if !pr.holds(p) || pr.live >= c.cap || (!c.sampled && pr.crit_live >= ucap) {
                         continue;
                     }
-                    if c.snubbed && self.parole_owner(p) != Some(PeerSlot(c.slot)) {
+                    // A snubbed peer only for parole, where `solo_blocked`
+                    // decides: its own generation, or its turn.
+                    if c.snubbed && !self.pieces[p].solo() {
                         continue;
                     }
                     if pr.has_entry(key, generation)

@@ -246,9 +246,11 @@ impl Scheduler {
                 aux.departed_contributor = true;
             }
         }
-        // A departed parole owner gives its generation up; its slot keeps its
-        // place in the turn order (`Piece::passed`).
+        // A departed parole owner gives its generation up. Its slot leaves the
+        // turn orders: if it reconnects, it is new and comes after every peer
+        // that was there.
         self.give_up_all(s);
+        self.forget_turns(slot);
         self.dirty_all = true;
     }
 
