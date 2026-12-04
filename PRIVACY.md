@@ -1,12 +1,12 @@
 # Privacy policy
 
-Effective date: 2026-12-03
+Effective date: 2026-12-04
 
 This policy covers seedpipe: the `seedpipe` command line and daemon, its web console, the Seedpipe Android TV app and the Lampa plugin it serves.
 
 ## Summary
 
-The seedpipe developers collect no data about you. There are no accounts, analytics, telemetry, advertising, crash reports or update checks, and nothing is sent to the developers. What seedpipe stores stays on your own device.
+The seedpipe developers collect no data about you. There are no accounts, analytics, telemetry, advertising or crash reports, and nothing is sent to the developers. The only update check is the TV app's, and it runs only when you ask for it (see [Third parties contacted](#third-parties-contacted-and-when)). What seedpipe stores stays on your own device.
 
 seedpipe is a BitTorrent client, so it does talk to other computers: peers, trackers, the DHT, your router and, when a torrent has a poster, image hosts. That traffic goes straight from your device to those third parties, never through the developers. It is listed below so you know who can see what.
 
@@ -55,6 +55,7 @@ If you do not want your IP address visible to the swarm, use a VPN. Builds with 
 | Your local network, by mDNS | Only in builds with the `mdns` feature, with `serve --mdns` | The name `seedpipe on <hostname>`, its address and port | Off unless you turn it on |
 | The site of a `.torrent` link | When you or a client such as Lampa add an `http`/`https` link; only public addresses unless the daemon runs with `--fetch-private` (or `"fetch_private": true` in its config file; the TV app has no such switch) | Your IP address, and a User-Agent of `seedpipe/` and the version | Add magnets or files instead |
 | Poster image hosts (often TMDB or Lampa's image servers) | When a torrent has a poster address and the TV app, your browser or the TV's home screen shows it | The viewing device's IP address | Clear the torrent's poster address |
+| GitHub (`api.github.com`, `github.com` and its download host) | In the TV app, only when you select **Settings > About > Check for updates**, or once a day with **Check automatically** on (off by default); the download only when you select **Update** | The TV's IP address and a User-Agent of `seedpipe-tv/` and the installed version; GitHub's own [privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) applies | Leave **Check automatically** off and do not check |
 | Android (the system and the launcher) | In the TV app | See [Android TV app](#android-tv-app) | |
 
 seedpipe does not proxy poster images, so they are fetched directly by whatever shows them, outside any `--proxy` setting. The web console asks the browser not to send a referrer with them.
@@ -90,6 +91,7 @@ Permissions, and why the app asks for them:
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE` | To keep the streaming engine running while a player shows the video, and for the phone console, until you choose **Settings > Phone and service > Stop Seedpipe**. |
 | `RECEIVE_BOOT_COMPLETED` | To start when the TV boots, only if you turn on **Start with the TV** (off by default). |
 | `WRITE_EPG_DATA` | To put up to 10 **Continue watching** items in the home screen's Watch Next row. |
+| `REQUEST_INSTALL_PACKAGES` | To install an update you chose under **Settings > About > Check for updates**. Android also asks you to allow it once, and to confirm each install. |
 
 The Watch Next row holds the titles, posters and positions of the files you are watching. Android and the launcher (for example Google TV) show it, and handle it under their own privacy policies. **Forget where it stopped** in the app removes an item; uninstalling the app removes all of them.
 

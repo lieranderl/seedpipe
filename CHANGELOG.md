@@ -14,6 +14,17 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Added
+
+- The TV app updates itself: **Settings > About > Check for updates** finds the
+  newest stable release on GitHub, downloads its APK, checks it against the
+  release's `SHA256SUMS` and the installed app's signing key, and hands it to
+  Android's installer, which asks to confirm. **Check automatically** (off by
+  default) checks once a day and offers each new release once. The app now
+  asks for `REQUEST_INSTALL_PACKAGES`; see PRIVACY.md.
+
+## [0.1.0] - 2026-12-04
+
 The first public release, 0.1.0.
 
 ### Added

@@ -17,6 +17,10 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Continue watching in the home screen's Watch Next row (TvProvider); a normal permission. -->
     <uses-permission android:name="com.android.providers.tv.permission.WRITE_EPG_DATA" />
+    <!-- Settings > About > Check for updates: hands a downloaded, checked release APK to the
+         package installer (Updater). Android still asks the viewer to allow it once, and to
+         confirm every install. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <queries>
         <intent>
             <action android:name="android.intent.action.VIEW" />
@@ -99,7 +103,11 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Runs the streaming engine that serves the videos the user selects to a player on this device, and the library console the user opens from a phone on the local network, until the user selects Stop Seedpipe in Settings." />
         </service>
-        <!-- Exported for the system's broadcasts; it acts only when the user turned boot start on. -->
+        <!-- The package installer's answer to an update (Updater.install), through this app's own
+             PendingIntent, so it need not be exported. -->
+        <receiver android:name=".UpdateReceiver" android:exported="false" />
+        <!-- Exported for the system's broadcasts; it acts only when the user turned boot start on,
+             or (after an update) when the engine ran before it. -->
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

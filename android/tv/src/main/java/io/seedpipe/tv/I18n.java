@@ -415,11 +415,15 @@ final class I18n {
                 + " Your library, settings and where you stopped stay on this TV."
                 + " BitTorrent peers and trackers see your IP address and the torrents you download and share."
                 + " Posters load straight from the sites that host them, which see this TV's address."
+                + " Checking for updates asks GitHub for the newest release, which sees this TV's address too;"
+                + " it happens only when you select it or turn on Check automatically."
                 + " To delete everything, clear the app's storage in Android Settings.",
         "Разработчики Seedpipe ничего не собирают: ни учётных записей, ни аналитики, ни отчётов о сбоях."
                 + " Библиотека, настройки и места остановки хранятся на этом телевизоре."
                 + " Пиры и трекеры BitTorrent видят ваш IP-адрес и торренты, которые вы скачиваете и раздаёте."
                 + " Постеры загружаются прямо с сайтов, где они размещены, и эти сайты видят адрес телевизора."
+                + " Проверка обновлений запрашивает у GitHub новейший выпуск, и GitHub тоже видит адрес телевизора;"
+                + " она происходит, только когда вы её выбираете или включаете «Проверять автоматически»."
                 + " Чтобы удалить всё, очистите хранилище приложения в настройках Android.",
         "Ask every time", "Спрашивать каждый раз",
         "Memory cache for video", "Кэш видео в памяти",
@@ -477,5 +481,67 @@ final class I18n {
         "These settings kept the engine from starting (%s). It runs with the defaults; change the settings and try again.",
         "С этими настройками движок не запустился (%s). Он работает с настройками по умолчанию; измените их и попробуйте снова.",
         "Settings saved. The engine restarted with them.", "Настройки сохранены. Движок перезапущен с ними.",
+        // Updates
+        "Check for updates", "Проверить обновления",
+        "Looks for a newer Seedpipe on GitHub and installs it once you confirm.",
+        "Ищет более новую версию Seedpipe на GitHub и устанавливает её после вашего подтверждения.",
+        "%s available", "Доступна %s",
+        "Check automatically", "Проверять автоматически",
+        "Once a day, ask GitHub for a newer Seedpipe and offer it. GitHub sees this TV's address.",
+        "Раз в день спрашивать у GitHub о новой версии Seedpipe и предлагать её. GitHub видит адрес телевизора.",
+        "Checking for updates…", "Проверяем обновления…",
+        "Seedpipe %s is the newest version.", "Seedpipe %s — новейшая версия.",
+        "Seedpipe %s is available", "Доступна версия Seedpipe %s",
+        "This TV has %1$s. Update downloads the new version from GitHub%2$s, checks it,"
+                + " and Android asks you to confirm the install. Seedpipe closes while it installs, so playback"
+                + " stops for a moment; the library and settings stay.",
+        "На телевизоре установлена %1$s. «Обновить» скачает новую версию с GitHub%2$s, проверит её,"
+                + " и Android попросит подтвердить установку. На время установки Seedpipe закроется и воспроизведение"
+                + " ненадолго остановится; библиотека и настройки сохранятся.",
+        "Later", "Позже",
+        "Update", "Обновить",
+        "Downloading Seedpipe %s…", "Скачиваем Seedpipe %s…",
+        "%1$s of %2$s", "%1$s из %2$s",
+        "Allow Seedpipe to install the update?", "Разрешить Seedpipe установить обновление?",
+        "Android installs updates from an app only once you allow it. On the next screen,"
+                + " allow Seedpipe to install unknown apps, then press Back: the update continues.",
+        "Android устанавливает обновления из приложения, только когда вы это разрешите. На следующем экране"
+                + " разрешите Seedpipe устанавливать неизвестные приложения и нажмите «Назад»: обновление продолжится.",
+        "Open settings", "Открыть настройки",
+        "Seedpipe may not install apps yet, so the update did not start.",
+        "Seedpipe пока не может устанавливать приложения, поэтому обновление не началось.",
+        "Starting the install…", "Начинаем установку…",
+        "Confirm the update on the screen Android shows.", "Подтвердите обновление на экране, который покажет Android.",
+        "GitHub's answer about the release could not be read.", "Не удалось разобрать ответ GitHub о выпуске.",
+        "GitHub's newest release has no version Seedpipe can install.", "В новейшем выпуске на GitHub нет версии, которую Seedpipe может установить.",
+        "Seedpipe %s has no TV app for this updater. Get it from the Releases page.",
+        "В выпуске Seedpipe %s нет приложения для телевизора. Скачайте его со страницы Releases.",
+        "The update is larger than Seedpipe accepts.", "Обновление больше, чем допускает Seedpipe.",
+        "The release's checksums do not list the TV app.", "В контрольных суммах выпуска нет приложения для телевизора.",
+        "Not enough free space on this TV for the update.", "На телевизоре недостаточно места для обновления.",
+        "The download does not match the release's checksum. Try again.", "Скачанный файл не совпадает с контрольной суммой выпуска. Попробуйте снова.",
+        "Could not save the update.", "Не удалось сохранить обновление.",
+        "GitHub returned HTTP %d", "GitHub вернул HTTP %d",
+        "The update is not the size the release lists.", "Размер обновления не совпадает с указанным в выпуске.",
+        "The download stopped early. Try again.", "Загрузка оборвалась. Попробуйте снова.",
+        "The download is not an Android app. Try again.", "Скачанный файл не является приложением Android. Попробуйте снова.",
+        "The download is not Seedpipe %s.", "Скачанный файл не является Seedpipe %s.",
+        "This copy of Seedpipe is signed with another key (a test or self-built copy),"
+                + " so the release cannot update it. Install the release from the Releases page; uninstalling this"
+                + " copy first deletes the library.",
+        "Эта копия Seedpipe подписана другим ключом (тестовая или собранная самостоятельно),"
+                + " поэтому выпуск не может её обновить. Установите выпуск со страницы Releases; удаление этой"
+                + " копии сначала удалит библиотеку.",
+        "Android refused the update: %s", "Android отклонил обновление: %s",
+        "No Seedpipe release is published yet.", "Выпуски Seedpipe ещё не опубликованы.",
+        "GitHub is limiting requests from this network. Try again later.", "GitHub ограничивает запросы из этой сети. Попробуйте позже.",
+        "GitHub's answer is too large.", "Ответ GitHub слишком большой.",
+        "Could not reach GitHub. Check the TV's internet connection.", "Не удалось связаться с GitHub. Проверьте подключение телевизора к интернету.",
+        "Seedpipe updates only over HTTPS.", "Seedpipe обновляется только по HTTPS.",
+        "Android did not show the install screen. Install the update from the Releases page.",
+        "Android не показал экран установки. Установите обновление со страницы Releases.",
+        "The update was cancelled.", "Обновление отменено.",
+        "Android cannot install this update over this copy of Seedpipe.", "Android не может установить это обновление поверх этой копии Seedpipe.",
+        "The update was not installed (%s).", "Обновление не установлено (%s).",
     };
 }

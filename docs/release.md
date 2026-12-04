@@ -391,6 +391,9 @@ The TV app is not on Google Play yet. Before a first submission:
 - **Content policy**: the listing, screenshots and video use public-domain
   media only (Big Buck Bunny, Sintel, a Linux ISO), and name no other
   catalogue or site.
+- **Self-update**: Play does not allow an app to update itself from outside
+  Play, and restricts `REQUEST_INSTALL_PACKAGES`. A Play build must drop
+  **Check for updates**, its permission and `UpdateReceiver`.
 - **Licenses**: the app's **Settings > About > Open-source licenses** shows
   NOTICE, LICENSE and THIRD-PARTY-LICENSES.txt.
 
@@ -513,6 +516,10 @@ job and once for the image job. Still unverified:
   `microsoft/winget-pkgs`, which needs an account and review; not automated.
 - **A Windows service**: `seedpipe service install` covers systemd and
   launchd; on Windows the [user guide](guide.md#run-as-a-service) uses NSSM.
-- **An update notifier**: nothing tells a user that a newer release exists.
+- **An update notifier** for the binaries and the Docker image: nothing tells
+  a user that a newer release exists. The TV app has one (**Settings > About >
+  Check for updates**, [Android TV](android-tv.md#updating-and-uninstalling)),
+  which reads the newest stable release's `seedpipe-tv-X.Y.Z.apk` and
+  `SHA256SUMS`, so keep those names.
 - **armv7 Linux** is built but never run: no hosted runner executes 32-bit ARM.
 - **Intel macOS** runs only under Rosetta, never natively.
