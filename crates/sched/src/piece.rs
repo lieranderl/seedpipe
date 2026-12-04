@@ -64,6 +64,12 @@ pub(crate) struct Piece {
     /// is). From [`SOLO_AFTER`] on the piece is on parole: each generation is
     /// fetched from one peer (`Scheduler::solo_blocked`).
     pub mixed_fails: u8,
+    /// Peers that gave up a generation on parole that then failed (a request
+    /// refused or timed out, so another peer finished it): they own no later
+    /// generation while another holder can, until the piece verifies. Without
+    /// this a bad owner that drops the last block would leave every generation
+    /// mixed (DESIGN §7).
+    pub barred: SmallVec<[PeerSlot; 2]>,
     /// Generation that was last published (invariant I2).
     #[cfg(any(test, feature = "sim"))]
     pub published: Option<Gen>,
@@ -93,6 +99,7 @@ impl Piece {
             last_access: 0,
             ever_read: false,
             mixed_fails: 0,
+            barred: SmallVec::new(),
             #[cfg(any(test, feature = "sim"))]
             published: None,
         }
@@ -129,8 +136,10 @@ pub(crate) struct PieceAux {
     pub contrib: SmallVec<[PeerSlot; 8]>,
     /// A contributor's connection is gone, so its slot can no longer identify it.
     pub departed_contributor: bool,
-    /// Peers that rejected a request of this generation (BEP 6): on parole such a
-    /// peer no longer owns the generation (`Scheduler::solo_blocked`).
+    /// Peers that gave up a block of this generation on parole: they refused it
+    /// (a BEP 6 Reject while not choking us), or another peer asked later
+    /// delivered it first. Such a peer no longer owns the generation
+    /// (`Scheduler::solo_blocked`).
     pub rejected: SmallVec<[PeerSlot; 2]>,
 }
 

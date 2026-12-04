@@ -1126,6 +1126,79 @@ fn parole_rejecting_contributor_gives_way() {
     );
 }
 
+/// Parole: the owner (peer 0) chokes us for a moment. Its outbox is dropped
+/// (local rejects) and, being a Fast peer, it rejects what was on the wire (BEP
+/// 6). Neither is a refusal: once it unchokes us it still owns the generation,
+/// and it alone completes it.
+#[test]
+fn parole_an_owner_that_chokes_us_keeps_the_generation() {
+    let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, no_dup());
+    h.join(0, None, true);
+    h.join(1, None, true);
+    h.sample(0, 2e6, ticks::ms(30));
+    h.sample(1, 2e6, ticks::ms(30));
+    h.s.pieces[0].mixed_fails = 2;
+    h.unchoke(0);
+    let mut c = h.open(1, 0, None);
+    c.extend(h.tick());
+    let mine: Vec<_> = requests_to(&c, 0)
+        .into_iter()
+        .filter(|k| k.piece.0 == 0)
+        .collect();
+    assert!(mine.len() >= 3, "{} requests to peer 0", mine.len());
+    c = h.deliver(0, mine[0]);
+    c.extend(h.unchoke(1));
+    let (sent, unsent) = mine[1..].split_at(mine.len() / 2);
+    for &key in sent {
+        h.ev(Event::Sent {
+            peer: PeerSlot(0),
+            key,
+        });
+    }
+    // The engine drops the outbox before it reports the choke, then the peer's
+    // own rejects arrive.
+    for &key in unsent {
+        c.extend(h.ev(Event::Rejected {
+            peer: PeerSlot(0),
+            key,
+            refused: false,
+        }));
+    }
+    c.extend(h.ev(Event::Choked(PeerSlot(0))));
+    for &key in sent {
+        c.extend(h.reject(0, key));
+    }
+    c.extend(h.unchoke(0));
+    let aux = h.s.pieces[0].aux;
+    assert!(
+        !h.s.aux.get(aux).unwrap().rejected.contains(&PeerSlot(0)),
+        "a choke counted as a refusal"
+    );
+    assert!(!h.s.solo_blocked(0, 0), "the owner lost the generation");
+    let mut from_1 = 0;
+    for _ in 0..600 {
+        let t = h.now + ticks::ms(100);
+        c.extend(h.at(t).tick());
+        let mut next = Vec::new();
+        for slot in [0u32, 1] {
+            for k in requests_to(&c, slot) {
+                if slot == 1 && k.piece.0 == 0 {
+                    from_1 += 1;
+                }
+                next.extend(h.deliver(slot, k));
+            }
+        }
+        let nn = next.clone();
+        next.extend(h.hash_all(&nn, true));
+        c = next;
+        if h.s.is_verified(PieceIdx(0)) {
+            break;
+        }
+    }
+    assert!(h.s.is_verified(PieceIdx(0)), "piece 0 never verified");
+    assert_eq!(from_1, 0, "peer 1 fetched {from_1} blocks of the generation");
+}
+
 /// Parole: the fastest holder (peer 0) evicted the piece and rejects it. It must
 /// not set the bar that makes the slower holders inactive: one of them owns the
 /// generation instead of both fetching it (a mixed generation again).

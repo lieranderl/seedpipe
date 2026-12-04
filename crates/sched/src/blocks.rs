@@ -179,7 +179,7 @@ impl Scheduler {
         self.mark_dirty(s);
     }
 
-    pub(crate) fn on_rejected(&mut self, peer: PeerSlot, key: BlockKey) {
+    pub(crate) fn on_rejected(&mut self, peer: PeerSlot, key: BlockKey, refused: bool) {
         let s = peer.0 as usize;
         let cur = match self.pieces.get(key.piece.usize()) {
             Some(pc) => pc.generation,
@@ -192,14 +192,9 @@ impl Scheduler {
         // the oldest entry: with the fast extension, often a request we cancelled
         // when the piece was reset. Matching the current request instead would drop
         // the live one, reopen the block and ask this peer for it a second time.
-        // Only a request that went out can be refused: one still in the outbox
-        // when the peer chokes us, or dropped while it chokes, is "rejected"
-        // locally (before `find` below marks it sent).
-        let sent = p
-            .reqs
-            .iter()
-            .find(|e| e.key == key)
-            .is_some_and(|e| e.on_wire);
+        // Only the peer's own refusal counts against it, and not the rejects a
+        // Fast peer sends for what was pending when it chokes us (BEP 6).
+        let refused = refused && !p.choked;
         if let Some(i) = p.forgotten.iter().position(|k| *k == key) {
             // The answer to a request we already stopped tracking.
             p.forgotten.remove(i);
@@ -214,7 +209,7 @@ impl Scheduler {
             // On parole a peer that rejects the generation gives it up at once,
             // rather than at its snub (DESIGN §7).
             let pc = &self.pieces[key.piece.usize()];
-            if sent
+            if refused
                 && e.generation == cur
                 && pc.solo()
                 && let Some(a) = self.aux.get_mut(pc.aux)
@@ -258,6 +253,11 @@ impl Scheduler {
             // A peer that later takes the slot has rejected nothing.
             if let Some(aux) = self.aux.get_mut(a) {
                 aux.rejected.retain(|r| *r != slot);
+            }
+        }
+        for pc in &mut self.pieces {
+            if !pc.barred.is_empty() {
+                pc.barred.retain(|b| *b != slot);
             }
         }
         self.dirty_all = true;
@@ -344,15 +344,23 @@ impl Scheduler {
         self.mark_dirty(s);
     }
 
-    /// The block arrived from `except`: drop every other copy still open.
+    /// The block arrived from `except`, asked for at `since`: drop every other
+    /// copy still open. On parole a peer asked for it earlier gave the block up
+    /// to a later copy: it leaves the generation, as if it had refused the block
+    /// (DESIGN §7). This catches a peer that silently withholds a block before
+    /// its request times out.
     pub(crate) fn cancel_others(
         &mut self,
         key: BlockKey,
         generation: Gen,
         except: usize,
+        since: Tick,
         now: Tick,
         out: &mut Vec<Command>,
     ) {
+        let pc = &self.pieces[key.piece.usize()];
+        let parole = pc.solo() && pc.generation == generation;
+        let aux = pc.aux;
         for s in 0..self.peers.len() {
             if s == except {
                 continue;
@@ -364,6 +372,15 @@ impl Scheduler {
                 None => None,
             };
             if let Some(i) = i {
+                if parole
+                    && let Some(Some(q)) = self.peers.get(s)
+                    && q.reqs[i].sent_at < since
+                    && let Some(a) = self.aux.get_mut(aux)
+                    && !a.rejected.contains(&q.slot)
+                {
+                    a.rejected.push(q.slot);
+                    self.dirty_all = true;
+                }
                 self.drop_request(s, i, now, out);
             }
         }
@@ -488,7 +505,8 @@ impl Scheduler {
                     .is_some_and(|b| b.open > 0)
             };
             if other_open {
-                self.cancel_others(key, generation, s, now, out);
+                let since = entry.as_ref().map_or(now, |e| e.sent_at);
+                self.cancel_others(key, generation, s, since, now, out);
             }
             self.sync_popen(p);
             self.maybe_hash(p, out);

@@ -128,10 +128,10 @@ impl Scheduler {
             !q.choked
                 && !q.snubbed
                 && q.holds(p)
-                && !self.solo_blocked(q.slot.0 as usize, p)
                 && self
                     .slow_eta(q, p, whole_piece)
                     .is_some_and(|e| e <= dl_secs || (e * 4.0 <= mine && mine - e >= 1.0))
+                && !self.solo_blocked(q.slot.0 as usize, p)
         };
         // Usually one of the two fastest peers settles it; scan only otherwise.
         for (_, slot) in self.fast2.iter().flatten() {
@@ -157,10 +157,11 @@ impl Scheduler {
     /// must leave it to another.
     ///
     /// A peer is eligible to fetch the generation unless it is choked or
-    /// snubbed, or a request of the generation timed out or was rejected. A
-    /// peer that is not eligible leaves the piece to any eligible holder. An
-    /// eligible peer is active unless an eligible holder would deliver the whole
-    /// piece at least 4x sooner and a second earlier (the slow rule's bar).
+    /// snubbed, a request of the generation timed out or was refused, or it gave
+    /// up an earlier failed generation (`Piece::barred`). An eligible peer is
+    /// active unless an eligible holder would deliver the whole piece at least
+    /// 4x sooner and a second earlier (the slow rule's bar). A peer that is not
+    /// eligible leaves the piece to any active holder.
     ///
     /// The owner is an active peer with a request live for the generation;
     /// failing that, one that sent a block of it while `s` sent none. Two
@@ -185,6 +186,7 @@ impl Scheduler {
             !q.choked
                 && !q.snubbed
                 && !rejected.contains(&q.slot)
+                && !pc.barred.contains(&q.slot)
                 && !q
                     .reqs
                     .iter()
@@ -198,15 +200,6 @@ impl Scheduler {
                 .filter(move |&(i, _)| i != s)
                 .filter_map(|(_, q)| q.as_ref())
         };
-        if self
-            .peers
-            .get(s)
-            .and_then(Option::as_ref)
-            .is_some_and(|me| !eligible(me))
-            && others().any(|q| eligible(q) && q.holds(p))
-        {
-            return true;
-        }
         let fastest = self
             .peers
             .iter()
@@ -220,6 +213,15 @@ impl Scheduler {
                     .slow_eta(q, p, true)
                     .is_none_or(|e| fastest * 4.0 > e || e - fastest < 1.0)
         };
+        if self
+            .peers
+            .get(s)
+            .and_then(Option::as_ref)
+            .is_some_and(|me| !eligible(me))
+            && others().any(|q| active(q) && q.holds(p))
+        {
+            return true;
+        }
         let owned = others().any(|q| {
             active(q)
                 && ((!mine && contrib.contains(&q.slot))
@@ -243,6 +245,34 @@ impl Scheduler {
                     .slow_eta(q, p, true)
                     .is_some_and(|e| my_eta.is_none_or(|m| e * 1.5 < m))
         })
+    }
+
+    /// A generation of parole piece `p` failed: bar the peers that gave it up
+    /// (refused or timed out) from owning the next ones (`Piece::barred`).
+    pub(crate) fn bar_defectors(&mut self, p: usize) {
+        let pc = &self.pieces[p];
+        let generation = pc.generation;
+        let mut gave_up: SmallVec<[PeerSlot; 2]> = self
+            .aux
+            .get(pc.aux)
+            .map(|a| a.rejected.clone())
+            .unwrap_or_default();
+        for q in self.peers.iter().flatten() {
+            if q.reqs.iter().any(|e| {
+                e.key.piece.usize() == p
+                    && e.generation == generation
+                    && e.state == ReqState::TimedOut
+            }) && !gave_up.contains(&q.slot)
+            {
+                gave_up.push(q.slot);
+            }
+        }
+        let pc = &mut self.pieces[p];
+        for q in gave_up {
+            if !pc.barred.contains(&q) {
+                pc.barred.push(q);
+            }
+        }
     }
 
     /// Per-block checks shared by every scan: copy limit, I7, admission (parole

@@ -3,6 +3,9 @@
 //! critical push alternates blocks between them, so without parole every
 //! generation mixes good and bad blocks and fails: no sole-contributor strike, no
 //! verified copy for smart-ban, a livelock (one CI trace: 2,814 resets in 20 s).
+//! The later cases have the bad peer own a parole generation and give up its
+//! last block (a Reject, or no answer until the request times out), so the good
+//! peer completes it and the generation fails mixed again.
 #![allow(clippy::unwrap_used)]
 
 use std::collections::{HashMap, VecDeque};
@@ -16,8 +19,27 @@ use seedpipe_types::{
 
 const KIB: u64 = 1024;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Defect {
+    /// The bad peer answers every request.
+    None,
+    /// From generation 1 it rejects (BEP 6) the last block of piece 3.
+    Reject,
+    /// From generation 1 it never answers the last block of piece 3.
+    Silent,
+}
+
+struct Case {
+    /// The bad peer takes slot 0, so it is scanned first.
+    bad_first: bool,
+    /// The good peer answers a request only once it is 30 ms old, so the bad
+    /// peer wins the first block of each generation and owns it.
+    good_lags: bool,
+    defect: Defect,
+}
+
 /// Returns (hash failures, every piece published, bad peer disconnected).
-fn run() -> (u32, bool, bool) {
+fn run(case: &Case) -> (u32, bool, bool) {
     let pl = 64 * KIB;
     let geom = Arc::new(Geometry::new(pl as u32, &[4 * pl]).unwrap());
     let np = geom.num_pieces() as usize;
@@ -25,9 +47,17 @@ fn run() -> (u32, bool, bool) {
     let mut b = CountingBudget::new(1024, 64);
     let mut out = Vec::new();
     let mut now = ticks::secs(100);
-    let good = PeerSlot(0);
-    let bad = PeerSlot(1);
-    for p in [good, bad] {
+    let (good, bad) = if case.bad_first {
+        (PeerSlot(1), PeerSlot(0))
+    } else {
+        (PeerSlot(0), PeerSlot(1))
+    };
+    let tick = if case.good_lags {
+        ticks::ms(10)
+    } else {
+        ticks::ms(100)
+    };
+    for p in [PeerSlot(0), PeerSlot(1)] {
         let mut has = BitSet::full(np);
         if p == good {
             has.set(3, false);
@@ -56,12 +86,13 @@ fn run() -> (u32, bool, bool) {
         &mut b,
         &mut out,
     );
-    let mut queues: HashMap<u32, VecDeque<(BlockKey, Gen)>> = HashMap::new();
+    // Requests a peer has yet to answer, with the time they were made.
+    let mut queues: HashMap<u32, VecDeque<(BlockKey, Gen, u64)>> = HashMap::new();
     let mut owner: HashMap<(u32, u32, u16), u32> = HashMap::new();
     let mut alive = [true, true];
     let mut failures = 0u32;
     let mut published = [false; 4];
-    for _round in 0..20_000 {
+    for _round in 0..200_000 {
         let cmds = std::mem::take(&mut out);
         for c in cmds {
             match c {
@@ -74,11 +105,11 @@ fn run() -> (u32, bool, bool) {
                     queues
                         .entry(peer.0)
                         .or_default()
-                        .push_back((key, generation));
+                        .push_back((key, generation, now));
                 }
                 Command::Retract { peer, key } | Command::Cancel { peer, key } => {
                     if let Some(q) = queues.get_mut(&peer.0) {
-                        q.retain(|(k, _)| *k != key);
+                        q.retain(|(k, _, _)| *k != key);
                     }
                 }
                 Command::Hash {
@@ -144,9 +175,9 @@ fn run() -> (u32, bool, bool) {
         if published.iter().all(|&x| x) || failures > 50 {
             break;
         }
-        // Both peers serve one request each per round, good peer first (equal speed).
+        // Both peers serve one request each per round, in slot order (equal speed).
         let mut any = false;
-        for p in [good, bad] {
+        for p in [PeerSlot(0), PeerSlot(1)] {
             if !alive[p.0 as usize] {
                 continue;
             }
@@ -156,15 +187,45 @@ fn run() -> (u32, bool, bool) {
                 && others_pending
                 && let Some(q) = queues.get_mut(&p.0)
             {
-                if let Some(i) = q.iter().position(|(k, g)| !(k.piece.0 == 3 && g.0 == 0)) {
+                if let Some(i) = q.iter().position(|(k, g, _)| !(k.piece.0 == 3 && g.0 == 0)) {
                     let x = q.remove(i).unwrap();
                     q.push_front(x);
                 } else if !q.is_empty() {
                     continue;
                 }
             }
-            if let Some((key, generation)) = queues.get_mut(&p.0).and_then(VecDeque::pop_front) {
+            if case.good_lags
+                && p == good
+                && queues
+                    .get(&p.0)
+                    .and_then(|q| q.front())
+                    .is_some_and(|x| now - x.2 < ticks::ms(30))
+            {
+                continue;
+            }
+            if let Some((key, generation, _)) = queues.get_mut(&p.0).and_then(VecDeque::pop_front) {
                 any = true;
+                if p == bad
+                    && case.defect != Defect::None
+                    && key.piece.0 == 3
+                    && key.block == 3
+                    && generation.0 >= 1
+                {
+                    now += ticks::ms(1);
+                    if case.defect == Defect::Reject {
+                        s.on(
+                            Event::Rejected {
+                                peer: p,
+                                key,
+                                refused: true,
+                            },
+                            now,
+                            &mut b,
+                            &mut out,
+                        );
+                    }
+                    continue;
+                }
                 let k = (key.piece.0, generation.0, key.block);
                 let dup = owner.contains_key(&k);
                 if !dup {
@@ -185,21 +246,55 @@ fn run() -> (u32, bool, bool) {
                 );
             }
         }
-        if !any && queues.values().all(VecDeque::is_empty) {
-            now += ticks::ms(100);
+        if !any && (case.good_lags || queues.values().all(VecDeque::is_empty)) {
+            now += tick;
             s.on(Event::Tick, now, &mut b, &mut out);
         }
     }
-    (failures, published.iter().all(|&x| x), !alive[1])
+    (
+        failures,
+        published.iter().all(|&x| x),
+        !alive[bad.0 as usize],
+    )
 }
 
-#[test]
-fn a_bad_peer_mixed_into_a_waited_piece_does_not_livelock() {
-    let (failures, done, banned) = run();
+fn check(case: &Case, max_failures: u32) {
+    let (failures, done, banned) = run(case);
     assert!(
         done,
         "livelock: {failures} hash failures, bad peer banned: {banned}"
     );
+    assert!(failures <= max_failures, "{failures} hash failures");
+}
+
+#[test]
+fn a_bad_peer_mixed_into_a_waited_piece_does_not_livelock() {
+    let case = Case {
+        bad_first: false,
+        good_lags: false,
+        defect: Defect::None,
+    };
     // The bad peer's sole copy, two mixed generations, then parole.
-    assert!(failures <= 4, "{failures} hash failures");
+    check(&case, 4);
+}
+
+#[test]
+fn a_bad_owner_that_rejects_its_last_block_gives_way() {
+    let case = Case {
+        bad_first: true,
+        good_lags: true,
+        defect: Defect::Reject,
+    };
+    // As above, plus the parole generation the bad owner gave up.
+    check(&case, 5);
+}
+
+#[test]
+fn a_bad_owner_that_never_sends_its_last_block_gives_way() {
+    let case = Case {
+        bad_first: true,
+        good_lags: true,
+        defect: Defect::Silent,
+    };
+    check(&case, 5);
 }

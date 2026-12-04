@@ -1506,7 +1506,11 @@ impl Actor {
                 tracing::debug!(slot = slot.0, "peer unchoked us");
                 Event::Unchoked(slot)
             }
-            PeerEv::Rejected(key) => Event::Rejected { peer: slot, key },
+            PeerEv::Rejected(key, refused) => Event::Rejected {
+                peer: slot,
+                key,
+                refused,
+            },
             PeerEv::Block {
                 key,
                 generation,

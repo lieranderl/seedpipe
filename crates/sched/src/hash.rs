@@ -95,6 +95,7 @@ impl Scheduler {
         }
         pc.st = PState::Verified;
         pc.mixed_fails = 0;
+        pc.barred.clear();
         pc.verified_at = now;
         pc.last_access = now;
         pc.ever_read = false;
@@ -166,6 +167,9 @@ impl Scheduler {
                 }
                 strike.push(*c);
             }
+        }
+        if self.pieces[p].solo() {
+            self.bar_defectors(p);
         }
         self.drop_piece(p, now, budget, out);
         if !sole {
