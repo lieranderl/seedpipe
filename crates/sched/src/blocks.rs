@@ -452,6 +452,9 @@ impl Scheduler {
                     "parole: block {key:?} of generation {generation:?} from {peer:?}, not an owner"
                 );
             }
+            if pc.solo() {
+                self.parole_got(p, peer);
+            }
             self.have.set(g, true);
             let pc = &mut self.pieces[p];
             if self.req.get(g) {

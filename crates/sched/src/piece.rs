@@ -21,9 +21,6 @@ pub(crate) const MAX_OPEN: u8 = 6;
 /// generation). One is not enough: a single failure is usually one bad block
 /// among many honest ones, and fetching a large piece from one peer is slow.
 pub(crate) const SOLO_AFTER: u8 = 2;
-/// Parole generations a peer may take over and then lose (stop, or be taken
-/// over) before it takes over no more for that piece (`Piece::outpaced`).
-pub(crate) const TAKEOVER_LOSSES: u8 = 2;
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub(crate) enum PState {
@@ -76,15 +73,16 @@ pub(crate) struct Piece {
     /// When the first peer joined `passed` (0: none yet). A peer that connects
     /// later comes after every peer that was there (`Scheduler::parole_turn`).
     pub turns_since: Tick,
-    /// The holder that took this parole piece over from a much slower owner:
-    /// the generation was restarted for it, and it is named owner at its first
-    /// request (`Scheduler::solo_blocked`).
-    pub heir: Option<PeerSlot>,
-    /// Peers that took a parole generation of this piece over and lost it
-    /// (stopped, or were taken over themselves), with how often. From
-    /// [`TAKEOVER_LOSSES`] on a peer takes over no more. Cleared when the piece
-    /// verifies.
-    pub outpaced: SmallVec<[(PeerSlot, u8); 2]>,
+    /// The holder taking this parole piece's generation over from a much
+    /// slower owner: it is named owner at its first request
+    /// (`Scheduler::solo_blocked`).
+    pub heir: Option<crate::parole::Heir>,
+    /// Peers this parole piece holds something against: tainted, or sealed
+    /// generations lost (`crate::parole`). Cleared when the piece verifies.
+    pub marks: SmallVec<[crate::parole::Mark; 2]>,
+    /// Failed generations that a peer which connected after the first turn
+    /// took over. Cleared when the piece verifies.
+    pub newcomer_fails: u8,
     /// Generation that was last published (invariant I2).
     #[cfg(any(test, feature = "sim"))]
     pub published: Option<Gen>,
@@ -117,7 +115,8 @@ impl Piece {
             passed: SmallVec::new(),
             turns_since: 0,
             heir: None,
-            outpaced: SmallVec::new(),
+            marks: SmallVec::new(),
+            newcomer_fails: 0,
             #[cfg(any(test, feature = "sim"))]
             published: None,
         }
@@ -161,6 +160,8 @@ pub(crate) struct PieceAux {
     /// Every owner of this generation, in the order they were named, and how
     /// each one's ownership ended (blame on failure).
     pub owners: SmallVec<[crate::parole::Owner; 2]>,
+    /// On parole: restarted for a tainted taker, which fetches it alone.
+    pub sealed: bool,
 }
 
 /// Pool of aux records, reused across pieces.
@@ -192,6 +193,7 @@ impl AuxPool {
             departed_contributor: false,
             owner: None,
             owners: SmallVec::new(),
+            sealed: false,
         });
         (self.items.len() - 1) as u32
     }
@@ -203,6 +205,7 @@ impl AuxPool {
             a.departed_contributor = false;
             a.owner = None;
             a.owners.clear();
+            a.sealed = false;
             self.free.push(i);
         }
     }

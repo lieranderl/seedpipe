@@ -5,6 +5,7 @@
 
 mod bench;
 mod parole;
+mod parole_adv;
 mod prop;
 mod unit;
 
