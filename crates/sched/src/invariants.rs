@@ -335,8 +335,21 @@ impl Scheduler {
         if !crit_route && !class_route {
             return Ok(());
         }
-        let no_victim = budget.headroom() == 0 && self.choose_victim(p, self.now).is_none();
-        let crit_full = self.critical_full_for(p);
+        // A critical piece may also take a last-resort victim (see
+        // `last_resort_victim`), so memory holds it back only when none is left.
+        // A piece only paused readers want takes free memory only while a player
+        // plays (`reserve_slab`), and never the emergency space.
+        let paused_only = self.paused_only(p);
+        let no_victim = budget.headroom() == 0
+            && (if paused_only {
+                self.playing()
+                    || (self.choose_victim(p, self.now).is_none()
+                        && self.lingering_freeable().is_empty())
+            } else {
+                self.choose_victim(p, self.now).is_none()
+                    && !(self.critical_piece(p) && self.last_resort_victim(p).is_some())
+            });
+        let crit_full = paused_only || self.critical_full_for(p);
         for g in self.lay.blocks_of(p, pc.nblocks) {
             if self.have.get(g) || self.req.get(g) {
                 continue;

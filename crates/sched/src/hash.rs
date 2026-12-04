@@ -127,6 +127,15 @@ impl Scheduler {
             self.clear_boosts();
         }
         self.sync_evictable_piece(p, out);
+        // A protected piece that verified can still be a critical piece's last-resort
+        // victim: offer peers whose last fill ran out of memory again.
+        if self.mem_blocked
+            && !self.dirty_all
+            && !self.pieces[p].evictable
+            && self.last_resort_rank(p as u32, true).is_some()
+        {
+            self.dirty_all = true;
+        }
     }
 
     fn hash_failed(

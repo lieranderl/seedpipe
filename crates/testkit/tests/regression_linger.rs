@@ -35,7 +35,7 @@ fn lingering_reader_dropped_even_though_nothing_is_freed() {
         );
         s.on(Event::Unchoked(PeerSlot(p)), now, &mut b, &mut out);
     }
-    // Reader 1 fills the cap with its own partials.
+    // Reader 1 fills the cap with its own partials, all but one piece.
     now += ticks::ms(1);
     s.on(
         Event::ReaderOpen {
@@ -48,7 +48,20 @@ fn lingering_reader_dropped_even_though_nothing_is_freed() {
         &mut b,
         &mut out,
     );
-    assert_eq!(b.held(), b.cap(), "reader 1 fills the cap");
+    // One reader leaves a piece of the cap to make progress with; reader 3, inside
+    // reader 1's range, takes it.
+    s.on(
+        Event::ReaderOpen {
+            id: ReaderId(3),
+            file: FileIdx(0),
+            pos: 2 * pl,
+            hints: MediaHints::default(),
+        },
+        now,
+        &mut b,
+        &mut out,
+    );
+    assert_eq!(b.held(), b.cap(), "readers 1 and 3 fill the cap");
     // Reader 2 opens on the other file: its critical piece cannot get memory.
     now += ticks::ms(1);
     s.on(

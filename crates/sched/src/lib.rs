@@ -100,10 +100,19 @@ pub struct Scheduler {
     pub(crate) dirty: Vec<u32>,
     /// A Normal (resp. Critical) reservation failed with nothing left to evict.
     pub(crate) normal_full: bool,
+    /// A slab for a piece only paused readers want was refused this turn
+    /// (`reserve_slab`): skip their unreserved blocks until memory changes.
+    pub(crate) paused_full: bool,
     /// Lingering readers were ended early this turn; replan at the end of it.
     pub(crate) lingering_dropped: bool,
     /// A non-urgent reservation failed while lingering readers hold freeable pieces.
     pub(crate) lingering_may_free: bool,
+    /// A Normal reservation failed this turn, but a critical piece may still take a
+    /// last-resort victim (`reserve_slab`); cleared once one finds none.
+    pub(crate) behind_may_free: bool,
+    /// A reservation failed for memory since memory was last freed (sticky across
+    /// turns, unlike `normal_full`): peers may be idle for want of a victim.
+    pub(crate) mem_blocked: bool,
     pub(crate) crit_full: bool,
     /// Piece using emergency slabs above the normal cap.
     pub(crate) critical_reservation: Option<usize>,
@@ -170,8 +179,11 @@ impl Scheduler {
             dirty_all: false,
             dirty: Vec::with_capacity(64),
             normal_full: false,
+            paused_full: false,
             lingering_dropped: false,
             lingering_may_free: false,
+            behind_may_free: false,
+            mem_blocked: false,
             crit_full: false,
             critical_reservation: None,
             eta_refresh_at: 0,
@@ -258,7 +270,9 @@ impl Scheduler {
             self.critical_reservation = None;
         }
         self.normal_full = false;
+        self.paused_full = false;
         self.lingering_may_free = false;
+        self.behind_may_free = false;
         self.crit_full = false;
         self.refresh_snapshots(now);
         match ev {

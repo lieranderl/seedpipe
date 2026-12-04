@@ -249,17 +249,33 @@ fn pick<T: Clone>(v: &[T], i: u16) -> Option<T> {
     }
 }
 
-fn run(piece_len: u32, files: Vec<u64>, cap_pieces: u8, ops: Vec<Op>) -> Result<(), TestCaseError> {
+/// `defaults`: the real critical span, keep-behind, window and pins, which dwarf
+/// these caps (one reader's protection must still leave room to make progress);
+/// otherwise all of them scaled down to the small pieces.
+fn run(
+    piece_len: u32,
+    files: Vec<u64>,
+    cap_pieces: u8,
+    ops: Vec<Op>,
+    defaults: bool,
+) -> Result<(), TestCaseError> {
     let g = Arc::new(
         Geometry::new(piece_len, &files).map_err(|e| TestCaseError::reject(e.to_string()))?,
     );
+    let base = if defaults {
+        SchedConfig::default()
+    } else {
+        SchedConfig {
+            critical_bytes: 64 * KIB,
+            min_window: 128 * KIB,
+            keep_behind: 64 * KIB,
+            head_pin_bytes: 64 * KIB,
+            tail_pin_bytes: 32 * KIB,
+            dup_burst_bytes: 128 * KIB,
+            ..SchedConfig::default()
+        }
+    };
     let cfg = SchedConfig {
-        critical_bytes: 64 * KIB,
-        min_window: 128 * KIB,
-        keep_behind: 64 * KIB,
-        head_pin_bytes: 64 * KIB,
-        tail_pin_bytes: 32 * KIB,
-        dup_burst_bytes: 128 * KIB,
         cap_bytes: cap_pieces as u64 * piece_len as u64,
         stall_ladder: [
             ticks::secs(1),
@@ -267,7 +283,7 @@ fn run(piece_len: u32, files: Vec<u64>, cap_pieces: u8, ops: Vec<Op>) -> Result<
             ticks::secs(10),
             ticks::secs(30),
         ],
-        ..SchedConfig::default()
+        ..base
     };
     let mut s = Scheduler::new(g.clone(), cfg);
     let mut b = Budget::new(s.cap_bytes(), piece_len as u64);
@@ -497,7 +513,9 @@ fn run(piece_len: u32, files: Vec<u64>, cap_pieces: u8, ops: Vec<Op>) -> Result<
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 64, max_shrink_iters: 0, ..ProptestConfig::default() })]
+    // A run of many cases (PROPTEST_CASES) must not stop at the default 1024
+    // rejects of the all-empty-files filter below.
+    #![proptest_config(ProptestConfig { cases: 64, max_shrink_iters: 0, max_global_rejects: 1 << 20, ..ProptestConfig::default() })]
 
     #[test]
     fn prop_sched_store_model(
@@ -507,6 +525,17 @@ proptest! {
         ops in prop::collection::vec(op(), 20..250),
     ) {
         prop_assume!(files.iter().sum::<u64>() > 0);
-        run(piece_len, files, cap_pieces, ops)?;
+        run(piece_len, files, cap_pieces, ops, false)?;
+    }
+
+    #[test]
+    fn prop_sched_store_model_default_config(
+        piece_len in prop_oneof![Just(16 * 1024u32), Just(64 * 1024), Just(48 * 1024)],
+        files in prop::collection::vec(prop_oneof![Just(0u64), 1u64..3_000_000], 1..3),
+        cap_pieces in 4u8..20,
+        ops in prop::collection::vec(op(), 20..250),
+    ) {
+        prop_assume!(files.iter().sum::<u64>() > 0);
+        run(piece_len, files, cap_pieces, ops, true)?;
     }
 }

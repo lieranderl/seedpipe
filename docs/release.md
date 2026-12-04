@@ -476,37 +476,32 @@ Then, in the public repository:
 
 ## Not verified yet
 
-None of the workflows has run on GitHub-hosted runners yet. These are the
-parts most likely to need a fix on the first run:
+`v0.1.0-rc.1` ran in the private test repository on 2026-12-04. On
+GitHub-hosted runners these worked: CI called from the release on the tag;
+cargo-about in the `licenses` job; every build (the musl targets with zig and
+cargo-zigbuild, FreeBSD, the macOS universal binary, Windows x86_64 with
+`+crt-static` and Windows ARM64 on `windows-11-arm`, the Android binaries and
+the TV APK with the pinned NDK, build-tools and platform, debug-signed);
+`SHA256SUMS` and the rendered manifests; and the release gate on Linux x86_64,
+macOS (both slices: Rosetta is on `macos-15`) and Windows x86_64 and ARM64.
+The account's free Actions minutes ran out before the Linux aarch64 gate, so
+the run stopped there. Still unverified:
 
-- The musl builds with cargo-zigbuild 0.24.1 and zig 0.17.1 from PyPI on the
-  Linux runner, including the C code in aws-lc-sys and ring. The x86_64,
-  aarch64 and armv7 targets built with them on a macOS host (2026-12-02), and
-  the x86_64 binary was 0.16% larger than with zig 0.13.0 and
-  cargo-zigbuild 0.19.8; i686, riscv64 and FreeBSD were added later and have
-  no size line yet. If zig fails on aws-lc, `cross` 0.2.5 images are the
-  fallback.
-- Whether `rustup` exists on the `ubuntu-24.04-arm` image (the gate installs
-  it when missing) and whether Rosetta is installed on `macos-15` (without it
-  the x86_64 slice is not gated, and the run says so).
-- The Windows build with `+crt-static` and signtool's path on `windows-2022`,
-  and the `windows-11-arm` runner for the ARM64 build and gate.
-- The TV APK build on the Linux runner with the pinned NDK, build-tools and
-  platform, and the release-key check against `TV_RELEASE_CERT_SHA256`.
-- `cargo install` of cargo-about 0.9.3 in the `licenses` job and CI's
-  `cargo-about` job.
-- Notarization: a bare binary cannot be stapled, so Gatekeeper checks the
-  ticket online on first run. The step reads the verdict with `jq` from
-  `notarytool --output-format json`; `jq` is assumed present on `macos-15`.
+- The Linux aarch64 gate on `ubuntu-24.04-arm` (whether `rustup` is on the
+  image; the gate installs it when missing).
+- Signing: none of the Apple, Windows or TV release-key secrets were set, so
+  signtool's path on `windows-2022`, notarization (`jq` reading
+  `notarytool --output-format json`; a bare binary cannot be stapled, so
+  Gatekeeper checks the ticket online on first run) and the release-key check
+  against `TV_RELEASE_CERT_SHA256` have not run.
+- Everything after the gate: the draft-then-publish step, the provenance
+  attestation, the image push (an `image` job on a build-only run has no
+  environment, by an expression that yields an empty name), and the tap and
+  bucket pushes.
 - The OCI base image is pinned by tag, not digest. Pin
   `gcr.io/distroless/static-debian13:nonroot@sha256:...` once a run has
   pulled it.
-- The PyPI packages are pinned by version, not hash.
-- The release plumbing added with the public repository: CI called from the
-  release (`workflow_call` with the tag as `ref`), the environments (an
-  `image` job on a build-only run has no environment, by an expression that
-  yields an empty name), the draft-then-publish step, and the provenance
-  attestation.
+- The PyPI packages (zig, cargo-zigbuild) are pinned by version, not hash.
 
 ## Not done
 
