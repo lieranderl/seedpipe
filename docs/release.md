@@ -476,31 +476,30 @@ Then, in the public repository:
 
 ## Not verified yet
 
-`v0.1.0-rc.1` ran in the private test repository on 2026-12-04. On
-GitHub-hosted runners these worked: CI called from the release on the tag;
-cargo-about in the `licenses` job; every build (the musl targets with zig and
-cargo-zigbuild, FreeBSD, the macOS universal binary, Windows x86_64 with
-`+crt-static` and Windows ARM64 on `windows-11-arm`, the Android binaries and
-the TV APK with the pinned NDK, build-tools and platform, debug-signed);
-`SHA256SUMS` and the rendered manifests; and the release gate on Linux x86_64,
-macOS (both slices: Rosetta is on `macos-15`) and Windows x86_64 and ARM64.
-The account's free Actions minutes ran out before the Linux aarch64 gate, so
-the run stopped there. Still unverified:
+`v0.1.0-rc.1` ran in the private test repository and `v0.1.0-rc.2` in the
+public one, both on 2026-12-04. On GitHub-hosted runners these worked: CI
+called from the release on the tag; cargo-about in the `licenses` job; every
+build (the musl targets with zig and cargo-zigbuild, FreeBSD, the macOS
+universal binary, Windows x86_64 with `+crt-static` and Windows ARM64 on
+`windows-11-arm`, the Android binaries and the TV APK with the pinned NDK,
+build-tools and platform, debug-signed); `SHA256SUMS` and the rendered
+manifests; the release gate on all five platforms (Linux x86_64 and aarch64,
+macOS with both slices, Windows x86_64 and ARM64); and, for rc.2, the
+draft-then-publish step (a pre-release with every archive, the APK, the
+notices and `SHA256SUMS`), the provenance attestation (`gh attestation
+verify` passes for a downloaded archive) and the multi-arch image push
+(`ghcr.io/lieranderl/seedpipe:0.1.0-rc.2`, pullable anonymously). The
+`release` environment asks for approval twice per run: once for the publish
+job and once for the image job. Still unverified:
 
-- The Linux aarch64 gate on `ubuntu-24.04-arm` (whether `rustup` is on the
-  image; the gate installs it when missing).
-- Signing: none of the Apple, Windows or TV release-key secrets were set, so
+- Signing: none of the Apple, Windows or TV release-key secrets are set, so
   signtool's path on `windows-2022`, notarization (`jq` reading
   `notarytool --output-format json`; a bare binary cannot be stapled, so
   Gatekeeper checks the ticket online on first run) and the release-key check
-  against `TV_RELEASE_CERT_SHA256` have not run.
-- Everything after the gate: the draft-then-publish step, the provenance
-  attestation, the image push (an `image` job on a build-only run has no
-  environment, by an expression that yields an empty name), and the tap and
-  bucket pushes.
-- The OCI base image is pinned by tag, not digest. Pin
-  `gcr.io/distroless/static-debian13:nonroot@sha256:...` once a run has
-  pulled it.
+  against `TV_RELEASE_CERT_SHA256` have not run. A stable release fails
+  without the TV release key.
+- The tap and bucket pushes: pre-releases skip them, so they first run at
+  the first stable release.
 - The PyPI packages (zig, cargo-zigbuild) are pinned by version, not hash.
 
 ## Not done
