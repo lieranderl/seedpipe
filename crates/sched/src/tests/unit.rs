@@ -657,6 +657,8 @@ fn critical_uses_emergency_headroom_only() {
     }
     // Reader A fills the cap with partial pieces it still wants (nothing evictable).
     h.open_file(1, 0, 0, Some(4 * MIB));
+    // One reader leaves room to make progress; a second inside its range takes it.
+    h.open_file(7, 0, 2 * MIB, Some(4 * MIB));
     assert_eq!(h.b.used, h.b.cap, "readahead fills the cap exactly");
     assert!(
         h.b.log
@@ -694,7 +696,8 @@ fn evict_order_and_protection() {
     h.unchoke(0);
     let keys = requests_to(&h.open(1, 0, None), 0);
     let pieces: BTreeSet<u32> = keys.iter().map(|k| k.piece.0).collect();
-    assert_eq!(pieces, (0..10).collect(), "the cap holds 10 pieces");
+    // The cap holds 10 pieces: one is pinned (the head) and one left for progress.
+    assert_eq!(pieces, (0..8).collect(), "one reader wants 8 pieces");
     // Pieces 0..=6 complete, piece 7 a quarter.
     let mut hashes = BTreeMap::new();
     for p in 0..7 {
@@ -742,12 +745,14 @@ fn evict_order_and_protection() {
         })
         .collect();
     assert_eq!(evicted, vec![3, 4, 5, 1, 2]);
-    // Later the abandoned partials (7, 8, 9) go too; 0 and 6 never. (The instant
-    // deliveries above pulled the peer's latency estimate to 0; restore a deep peer.)
+    // Later, when the reader moves on and needs memory, the abandoned partials (7,
+    // and 8 the window reached while the player read) go too; 0 and 6 never. (The
+    // instant deliveries above pulled the peer's latency estimate to 0; restore a
+    // deep peer.)
     let t = h.now + ticks::ms(1500);
     h.at(t);
     h.sample(0, 50e6, ticks::ms(10));
-    let c = h.tick();
+    let c = h.moved(1, 40 * MIB + 512 * KIB);
     let reset: BTreeSet<u32> = c
         .iter()
         .filter_map(|c| {
@@ -758,7 +763,7 @@ fn evict_order_and_protection() {
             }
         })
         .collect();
-    assert_eq!(reset, BTreeSet::from([7, 8, 9]));
+    assert_eq!(reset, BTreeSet::from([7, 8]));
     for (_, c) in &h.log {
         match c {
             Command::Evict(p) | Command::Reset { piece: p, .. } => {
@@ -2074,6 +2079,8 @@ fn a_slab_reserved_for_critical_work_is_offered_to_idle_peers() {
     }
     // Reader 1 fills the cap with partial pieces it still wants (nothing evictable).
     h.open_file(1, 0, 0, Some(4 * MIB));
+    // One reader leaves room to make progress; a second inside its range takes it.
+    h.open_file(7, 0, 2 * MIB, Some(4 * MIB));
     assert_eq!(h.b.used, h.b.cap, "readahead fills the cap exactly");
     let p = 256u32;
     // Peer 2 is fast but queues 4 requests: the critical push gives it one slab.
@@ -2091,7 +2098,7 @@ fn a_slab_reserved_for_critical_work_is_offered_to_idle_peers() {
     // Reader 2 opens at the start of file 1: piece 256 is critical for it and in its
     // head index range.
     let c = h.open_file(2, 1, 64 * MIB, None);
-    let r = &h.s.readers[1];
+    let r = &h.s.readers[2];
     assert!(
         r.ranges[0].contains(&p) && r.index.iter().any(|x| x.contains(&p)),
         "{:?} {:?}",
@@ -2141,6 +2148,8 @@ fn memory_and_slow_rule_hold_a_block_back_for_different_readers() {
     }
     // Reader 1 fills the cap with partial pieces it still wants (nothing evictable).
     h.open_file(1, 0, 0, Some(4 * MIB));
+    // One reader leaves room to make progress; a second inside its range takes it.
+    h.open_file(7, 0, 2 * MIB, Some(4 * MIB));
     assert_eq!(h.b.used, h.b.cap, "readahead fills the cap exactly");
     let p = 264u32;
     // A fast peer that queues 4 requests and a slow one, both holding only piece p.
@@ -2170,10 +2179,10 @@ fn memory_and_slow_rule_hold_a_block_back_for_different_readers() {
             index,
         },
     });
-    h.s.readers[1].adv_rate = 2e6;
+    h.s.readers[2].adv_rate = 2e6;
     // Reader 3 seeks to piece p: critical for it, at 8 ms a block.
     let c = h.open_file(3, 1, 66 * MIB, None);
-    let (idx, crit) = (&h.s.readers[1], &h.s.readers[2]);
+    let (idx, crit) = (&h.s.readers[2], &h.s.readers[3]);
     assert!(
         crit.ranges[0].contains(&p)
             && !idx.ranges[0].contains(&p)
@@ -2195,4 +2204,535 @@ fn memory_and_slow_rule_hold_a_block_back_for_different_readers() {
         to_slow.iter().all(|k| !(4..8).contains(&k.block)),
         "{to_slow:?}"
     );
+}
+
+/// Read `pos..end` as a player would: move on as pieces verify, waiting in 5 ms
+/// steps. Fails when the reader cannot move for 10 s.
+fn read_to(sim: &mut Sim, id: ReaderId, mut pos: u64, end: u64) -> Result<(), String> {
+    let pl = sim.h.s.geometry().piece_len() as u64;
+    let mut last = sim.h.now;
+    while pos < end {
+        let from = pos;
+        while pos < end && sim.h.s.is_verified(PieceIdx((pos / pl) as u32)) {
+            pos = ((pos / pl + 1) * pl).min(end);
+        }
+        if pos != from {
+            sim.feed(Event::ReaderMoved { id, pos });
+            last = sim.h.now;
+            continue;
+        }
+        let t = sim.h.now + ticks::ms(5);
+        sim.run_until(t);
+        if sim.h.now - last > ticks::secs(10) {
+            return Err(format!("stalled at {pos}: {}", sim.h.s.stall_debug(id)));
+        }
+    }
+    Ok(())
+}
+
+fn open_at(sim: &mut Sim, id: u64, file: u32, pos: u64) -> ReaderId {
+    sim.feed(Event::ReaderOpen {
+        id: ReaderId(id),
+        file: seedpipe_types::FileIdx(file),
+        pos,
+        hints: Default::default(),
+    });
+    ReaderId(id)
+}
+
+/// A cap below keep-behind + critical span (1 MiB < 2 MiB + 1 MiB). The player reads
+/// 0..1.5 MiB, then seeks back to 0.75 MiB, into what it kept behind. The pieces it
+/// kept fill the cap, all protected; the one emergency slab went to a critical piece
+/// that verified and stayed protected behind the reader, so nothing was ever admitted
+/// again and the reader stalled. One reader's protection now leaves room in the cap,
+/// and a critical piece may evict a piece only kept behind a reader.
+#[test]
+fn backward_seek_in_a_small_cache_keeps_reading() {
+    let h = H::new(64 * KIB as u32, 4 * MIB, MIB, SchedConfig::default());
+    let mut sim = Sim::new(h);
+    for s in 0..2 {
+        sim.add_peer(s, Link::new(ticks::ms(2), 20e6));
+    }
+    let a = open_at(&mut sim, 1, 0, 0);
+    read_to(&mut sim, a, 0, 3 * MIB / 2).unwrap();
+    let b = open_at(&mut sim, 2, 0, 3 * MIB / 4);
+    sim.feed(Event::ReaderClosed(a));
+    read_to(&mut sim, b, 3 * MIB / 4, 3 * MIB).unwrap();
+    assert!(sim.h.b.max_used <= sim.h.b.cap + sim.h.b.extra);
+}
+
+/// Two readers in a small cache: one idles with its window fetched, the other
+/// reads. Each reader's protection fits in the cap, but together they fill it: the
+/// reader's own critical piece takes the emergency slab, verifies and is kept behind
+/// it. Only evicting such a piece (the last resort of a critical reservation) lets it
+/// move on.
+#[test]
+fn a_reader_moves_on_while_another_fills_the_cap() {
+    let h = H::files(
+        64 * KIB as u32,
+        &[4 * MIB, 4 * MIB],
+        MIB,
+        SchedConfig::default(),
+    );
+    let mut sim = Sim::new(h);
+    for s in 0..2 {
+        sim.add_peer(s, Link::new(ticks::ms(2), 20e6));
+    }
+    open_at(&mut sim, 1, 0, 0);
+    let t = sim.h.now + ticks::secs(1);
+    sim.run_until(t);
+    let b = open_at(&mut sim, 2, 1, 4 * MIB);
+    read_to(&mut sim, b, 4 * MIB, 6 * MIB).unwrap();
+}
+
+/// The fake-swarm test's random ranges (crates/engine/tests/swarm.rs) against the
+/// simulated swarm, down to the smallest cap R3 allows (4 pieces).
+#[test]
+fn random_ranges_never_stall_in_small_caches() {
+    let files = [700_000u64, 0, 3 * MIB + 7, 1, 2 * MIB];
+    for cap in [2 * MIB, MIB, 512 * KIB, 384 * KIB, 256 * KIB] {
+        let h = H::files(64 * KIB as u32, &files, cap, SchedConfig::default());
+        let mut sim = Sim::new(h);
+        for s in 0..3 {
+            sim.add_peer(s, Link::new(ticks::ms(2), 20e6));
+        }
+        let mut x = 0x1234_5678_u64;
+        for i in 0..60u64 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let f = (x % files.len() as u64) as usize;
+            let len = files[f];
+            let start = if len == 0 { 0 } else { (x >> 8) % len };
+            let end = (start + 1 + (x >> 24) % 600_000).min(len);
+            let file = seedpipe_types::FileIdx(f as u32);
+            let base = sim.h.s.geometry().file_span(file).unwrap().start;
+            let id = open_at(&mut sim, i + 1, f as u32, base + start);
+            read_to(&mut sim, id, base + start, base + end)
+                .unwrap_or_else(|e| panic!("cap {cap}, range {i}: {e}"));
+            sim.feed(Event::ReaderClosed(id));
+        }
+    }
+}
+
+/// Several players read at once, as the engine reports them: a move only every
+/// `every` pieces (the engine throttles `ReaderMoved`), and `ReaderWaiting` for the
+/// piece a player blocks on. Fails when some reader cannot move for 10 s.
+fn read_together(
+    sim: &mut Sim,
+    readers: &[(ReaderId, u64, u64)],
+    every: u64,
+) -> Result<(), String> {
+    let pl = sim.h.s.geometry().piece_len() as u64;
+    let mut pos: Vec<u64> = readers.iter().map(|r| r.1).collect();
+    let mut sent: Vec<u64> = pos.clone();
+    let mut waiting: Vec<Option<u32>> = vec![None; readers.len()];
+    let mut last = vec![sim.h.now; readers.len()];
+    loop {
+        let mut done = true;
+        for (i, &(id, _, end)) in readers.iter().enumerate() {
+            if pos[i] >= end {
+                continue;
+            }
+            done = false;
+            let from = pos[i];
+            while pos[i] < end && sim.h.s.is_verified(PieceIdx((pos[i] / pl) as u32)) {
+                pos[i] = ((pos[i] / pl + 1) * pl).min(end);
+            }
+            if pos[i] != from {
+                last[i] = sim.h.now;
+                waiting[i] = None;
+                if pos[i] >= end || (pos[i] - sent[i]) / pl >= every {
+                    sent[i] = pos[i];
+                    sim.feed(Event::ReaderMoved { id, pos: pos[i] });
+                }
+            } else {
+                let piece = (pos[i] / pl) as u32;
+                if waiting[i] != Some(piece) {
+                    waiting[i] = Some(piece);
+                    sim.feed(Event::ReaderWaiting {
+                        id,
+                        piece: PieceIdx(piece),
+                    });
+                }
+                if sim.h.now - last[i] > ticks::secs(10) {
+                    return Err(format!(
+                        "reader {} stalled at {}: {}",
+                        id.0,
+                        pos[i],
+                        sim.h.s.stall_debug(id)
+                    ));
+                }
+            }
+        }
+        if done {
+            return Ok(());
+        }
+        let t = sim.h.now + ticks::ms(5);
+        sim.run_until(t);
+    }
+}
+
+/// Two and three players read whole files at once in small caches, with throttled
+/// moves: the scheduler's position lags the player's. A player that blocks on a
+/// piece ahead of the position it knows has read the pieces before it, so they are
+/// kept behind it (evictable by the last resort), not wanted ahead of it.
+#[test]
+fn concurrent_readers_with_lagging_moves_never_stall() {
+    for n in [2u64, 3] {
+        for cap in [384 * KIB, 512 * KIB, MIB, 2 * MIB] {
+            let files = [4 * MIB, 4 * MIB, 4 * MIB];
+            let h = H::files(64 * KIB as u32, &files, cap, SchedConfig::default());
+            let mut sim = Sim::new(h);
+            for s in 0..3 {
+                sim.add_peer(s, Link::new(ticks::ms(2), 20e6));
+            }
+            let rs: Vec<_> = (0..n)
+                .map(|f| {
+                    (
+                        open_at(&mut sim, f + 1, f as u32, f * 4 * MIB),
+                        f * 4 * MIB,
+                        (f + 1) * 4 * MIB,
+                    )
+                })
+                .collect();
+            read_together(&mut sim, &rs, 4)
+                .unwrap_or_else(|e| panic!("{n} readers, cap {cap}: {e}"));
+        }
+    }
+}
+
+/// An idle or paused reader keeps its window (bounded per reader) while two others
+/// read: together with their pinned head pieces, the readers protect the whole cap,
+/// and the emergency slab stays with a verified pinned piece. A critical piece may
+/// then evict a verified piece no active reader needs critically.
+#[test]
+fn an_idle_reader_and_pins_never_stall_two_readers() {
+    for (pause, every) in [(false, 1), (true, 1), (false, 4), (true, 4)] {
+        for cap in [512 * KIB, 768 * KIB, MIB] {
+            let files = [4 * MIB, 4 * MIB, 4 * MIB];
+            let h = H::files(64 * KIB as u32, &files, cap, SchedConfig::default());
+            let mut sim = Sim::new(h);
+            for s in 0..3 {
+                sim.add_peer(s, Link::new(ticks::ms(2), 20e6));
+            }
+            let a = open_at(&mut sim, 1, 0, 0);
+            let t = sim.h.now + ticks::secs(1);
+            sim.run_until(t);
+            if pause {
+                sim.feed(Event::ReaderPaused(a));
+            }
+            let rs: Vec<_> = (1..3u64)
+                .map(|f| {
+                    (
+                        open_at(&mut sim, f + 1, f as u32, f * 4 * MIB),
+                        f * 4 * MIB,
+                        (f + 1) * 4 * MIB,
+                    )
+                })
+                .collect();
+            read_together(&mut sim, &rs, every)
+                .unwrap_or_else(|e| panic!("pause {pause}, every {every}, cap {cap}: {e}"));
+        }
+    }
+}
+
+/// As the engine behaves: each player polls every `step`, sends
+/// `ReaderWaiting` once per piece it misses (until a hit), and the actor sees
+/// it `delay` later, by when the piece may have verified. Moves are sent every
+/// `every` pieces. A finished reader closes.
+fn read_together_engine_like(
+    sim: &mut Sim,
+    readers: &[(ReaderId, u64, u64)],
+    every: u64,
+    delay: seedpipe_types::Tick,
+    step: seedpipe_types::Tick,
+) -> Result<(), String> {
+    let pl = sim.h.s.geometry().piece_len() as u64;
+    let mut pos: Vec<u64> = readers.iter().map(|r| r.1).collect();
+    let mut sent = pos.clone();
+    let mut waiting: Vec<Option<u32>> = vec![None; readers.len()];
+    let mut last = vec![sim.h.now; readers.len()];
+    let mut inbox: Vec<(seedpipe_types::Tick, ReaderId, u32)> = Vec::new();
+    loop {
+        let now = sim.h.now;
+        let due: Vec<_> = inbox.iter().filter(|e| e.0 <= now).copied().collect();
+        inbox.retain(|e| e.0 > now);
+        for (_, id, piece) in due {
+            sim.feed(Event::ReaderWaiting {
+                id,
+                piece: PieceIdx(piece),
+            });
+        }
+        let mut done = true;
+        for (i, &(id, _, end)) in readers.iter().enumerate() {
+            if pos[i] >= end {
+                continue;
+            }
+            done = false;
+            let from = pos[i];
+            while pos[i] < end && sim.h.s.is_verified(PieceIdx((pos[i] / pl) as u32)) {
+                pos[i] = ((pos[i] / pl + 1) * pl).min(end);
+            }
+            if pos[i] != from {
+                last[i] = sim.h.now;
+                waiting[i] = None;
+                if pos[i] >= end || (pos[i] - sent[i]) / pl >= every {
+                    sent[i] = pos[i];
+                    sim.feed(Event::ReaderMoved { id, pos: pos[i] });
+                }
+                if pos[i] >= end {
+                    sim.feed(Event::ReaderClosed(id));
+                }
+                continue;
+            }
+            let piece = (pos[i] / pl) as u32;
+            if waiting[i] != Some(piece) {
+                waiting[i] = Some(piece);
+                inbox.push((sim.h.now + delay, id, piece));
+            }
+            if sim.h.now - last[i] > ticks::secs(10) {
+                return Err(format!(
+                    "reader {} stalled at {} (piece {piece}): {}",
+                    id.0,
+                    pos[i],
+                    sim.h.s.stall_debug(id)
+                ));
+            }
+        }
+        if done {
+            return Ok(());
+        }
+        let t = sim.h.now + step;
+        sim.run_until(t);
+    }
+}
+
+/// A wait the actor handles after its piece verified still moves the reader:
+/// otherwise the scheduler keeps it pieces behind the player, the piece can be
+/// evicted before the player reads it, and nobody wants it again.
+#[test]
+fn a_late_wait_on_a_verified_piece_still_moves_the_reader() {
+    let h = H::files(
+        64 * KIB as u32,
+        &[8 * MIB, 8 * MIB, 8 * MIB],
+        384 * KIB,
+        SchedConfig::default(),
+    );
+    let mut sim = Sim::new(h);
+    for s in 0..3 {
+        sim.add_peer(s, Link::new(ticks::ms(2), 20e6));
+    }
+    let rs: Vec<_> = (0..3u64)
+        .map(|f| {
+            let start = f * 300 * KIB;
+            (open_at(&mut sim, f + 1, 0, start), start, start + 5 * MIB)
+        })
+        .collect();
+    read_together_engine_like(&mut sim, &rs, 4, ticks::ms(1), ticks::ms(7)).unwrap();
+}
+
+/// Slow players, late waits and throttled moves, in small caches.
+#[test]
+fn slow_players_with_late_waits_never_stall() {
+    let mut fails = Vec::new();
+    for step_ms in [2u64, 7] {
+        for delay_ms in [1u64, 6, 15] {
+            for every in [1u64, 4, 16] {
+                for cap in [256 * KIB, 384 * KIB, 512 * KIB] {
+                    for (n, same) in [(2u64, false), (3, true)] {
+                        let files = [8 * MIB, 8 * MIB, 8 * MIB];
+                        let h = H::files(64 * KIB as u32, &files, cap, SchedConfig::default());
+                        let mut sim = Sim::new(h);
+                        for s in 0..3 {
+                            sim.add_peer(s, Link::new(ticks::ms(2), 20e6));
+                        }
+                        let rs: Vec<_> = (0..n)
+                            .map(|f| {
+                                let start = if same { f * 300 * KIB } else { f * 8 * MIB };
+                                let file = if same { 0 } else { f as u32 };
+                                let id = open_at(&mut sim, f + 1, file, start);
+                                (id, start, start + 3 * MIB)
+                            })
+                            .collect();
+                        let r = read_together_engine_like(
+                            &mut sim,
+                            &rs,
+                            every,
+                            ticks::ms(delay_ms),
+                            ticks::ms(step_ms),
+                        );
+                        if let Err(e) = r {
+                            fails.push(format!(
+                                "step {step_ms} delay {delay_ms} every {every} cap {cap} n {n} same {same}: {e}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}
+
+/// A paused reader's window may be evicted for a playing reader, but must not
+/// take a last-resort victim back: the two would evict each other's pieces
+/// for as long as it stays paused.
+#[test]
+fn a_paused_window_and_a_player_do_not_churn() {
+    for cap in [256 * KIB, 512 * KIB, MIB, 4 * MIB] {
+        let h = H::files(
+            64 * KIB as u32,
+            &[16 * MIB, 16 * MIB],
+            cap,
+            SchedConfig::default(),
+        );
+        let mut sim = Sim::new(h);
+        for s in 0..2 {
+            sim.add_peer(s, Link::new(ticks::ms(2), 20e6));
+        }
+        let a = open_at(&mut sim, 1, 0, 0);
+        let t = sim.h.now + ticks::ms(300);
+        sim.run_until(t);
+        sim.feed(Event::ReaderPaused(a));
+        let b = open_at(&mut sim, 2, 1, 16 * MIB);
+        read_to(&mut sim, b, 16 * MIB, 32 * MIB).unwrap();
+        let n = (cap / (64 * KIB)) as usize;
+        let gens: Vec<_> = (0..n).map(|p| sim.h.s.pieces[p].generation.0).collect();
+        assert!(
+            gens.iter().all(|&g| g <= 2),
+            "cap {cap}: paused window refetched: {gens:?}"
+        );
+    }
+}
+
+/// A wait that a backed-up inbox delivers after a newer move, for a piece the
+/// player has since read, must not seek the reader back.
+#[test]
+fn a_stale_wait_behind_the_position_is_not_a_backward_seek() {
+    let h = H::files(64 * KIB as u32, &[64 * MIB], 16 * MIB, SchedConfig::default());
+    let mut sim = Sim::new(h);
+    sim.add_peer(0, Link::new(ticks::ms(2), 20e6));
+    let id = open_at(&mut sim, 1, 0, 0);
+    let t = sim.h.now + ticks::secs(2);
+    sim.run_until(t);
+    assert!(sim.h.s.is_verified(PieceIdx(3)));
+    sim.feed(Event::ReaderMoved { id, pos: 2 * MIB });
+    let before = (sim.h.s.readers[0].pos, sim.h.s.readers[0].ranges.clone());
+    sim.feed(Event::ReaderWaiting {
+        id,
+        piece: PieceIdx(3),
+    });
+    let after = (sim.h.s.readers[0].pos, sim.h.s.readers[0].ranges.clone());
+    assert_eq!(before, after);
+}
+
+/// Paused readers whose current pieces fill a 4-piece cache must not stall
+/// two players: their current pieces are the very last resort.
+#[test]
+fn paused_readers_filling_the_cache_never_stall_players() {
+    for cap in [MIB, 1536 * KIB] {
+        let files = [8 * MIB, 8 * MIB, 8 * MIB, 8 * MIB, 8 * MIB];
+        let h = H::files(256 * KIB as u32, &files, cap, SchedConfig::default());
+        let mut sim = Sim::new(h);
+        for s in 0..3 {
+            sim.add_peer(s, Link::new(ticks::ms(2), 20e6));
+        }
+        for f in 2..5u64 {
+            let r = open_at(&mut sim, f + 1, f as u32, f * 8 * MIB);
+            let t = sim.h.now + ticks::ms(300);
+            sim.run_until(t);
+            sim.feed(Event::ReaderPaused(r));
+        }
+        let rs: Vec<_> = (0..2u64)
+            .map(|f| {
+                let start = f * 8 * MIB;
+                (open_at(&mut sim, f + 1, f as u32, start), start, start + 4 * MIB)
+            })
+            .collect();
+        read_together(&mut sim, &rs, 1).unwrap_or_else(|e| panic!("cap {cap}: {e}"));
+    }
+}
+
+/// Several paused readers beside one or two players in a 4-piece cache: their
+/// windows may be taken for the players, but are not fetched back while a
+/// player plays, so no piece is downloaded over and over.
+#[test]
+fn paused_windows_beside_players_do_not_churn() {
+    for (open, paused) in [(1u64, 3u64), (2, 3), (3, 1)] {
+        let files = [4 * MIB; 7];
+        let h = H::files(64 * KIB as u32, &files, 256 * KIB, SchedConfig::default());
+        let mut sim = Sim::new(h);
+        for s in 0..3 {
+            sim.add_peer(s, Link::new(ticks::ms(2), 20e6));
+        }
+        for f in 0..paused {
+            let file = 3 + f;
+            let r = open_at(&mut sim, 10 + f, file as u32, file * 4 * MIB);
+            let t = sim.h.now + ticks::ms(300);
+            sim.run_until(t);
+            sim.feed(Event::ReaderPaused(r));
+        }
+        let rs: Vec<_> = (0..open)
+            .map(|f| {
+                let start = f * 4 * MIB;
+                (open_at(&mut sim, f + 1, f as u32, start), start, start + 2 * MIB)
+            })
+            .collect();
+        read_together(&mut sim, &rs, 1)
+            .unwrap_or_else(|e| panic!("{open} open, {paused} paused: {e}"));
+        // The players' own pieces may churn among themselves in so small a
+        // cache; the paused readers' (files 3 and up) must not.
+        let hot: Vec<_> = (3 * 64..sim.h.s.pieces.len())
+            .filter(|&i| sim.h.s.pieces[i].generation.0 > 1)
+            .map(|i| (i, sim.h.s.pieces[i].generation.0))
+            .collect();
+        assert!(hot.is_empty(), "{open} open, {paused} paused: refetched {hot:?}");
+    }
+}
+
+/// When the last player closes, paused readers whose current pieces were taken
+/// for it get them back at once, not when its linger ends: the torrent may
+/// sleep by then (keep_warm 0), and sleep keeps only what is resident.
+#[test]
+fn paused_heads_return_when_the_players_close() {
+    for (open, paused) in [(1u64, 3u64), (2, 3), (3, 1)] {
+        let files = [4 * MIB; 7];
+        let h = H::files(64 * KIB as u32, &files, 256 * KIB, SchedConfig::default());
+        let mut sim = Sim::new(h);
+        for s in 0..3 {
+            sim.add_peer(s, Link::new(ticks::ms(2), 20e6));
+        }
+        let mut ids = Vec::new();
+        for f in 0..paused {
+            let file = 3 + f;
+            let r = open_at(&mut sim, 10 + f, file as u32, file * 4 * MIB);
+            let t = sim.h.now + ticks::ms(300);
+            sim.run_until(t);
+            sim.feed(Event::ReaderPaused(r));
+            ids.push(r);
+        }
+        let rs: Vec<_> = (0..open)
+            .map(|f| {
+                let start = f * 4 * MIB;
+                (open_at(&mut sim, f + 1, f as u32, start), start, start + 2 * MIB)
+            })
+            .collect();
+        read_together(&mut sim, &rs, 1)
+            .unwrap_or_else(|e| panic!("{open} open, {paused} paused: {e}"));
+        for &(id, _, _) in &rs {
+            sim.feed(Event::ReaderClosed(id));
+        }
+        let t = sim.h.now + ticks::secs(1);
+        sim.run_until(t);
+        for id in ids {
+            let r = sim.h.s.readers.iter().find(|r| r.id == id).unwrap();
+            let head = r.ranges[crate::reader::CRIT].start;
+            assert!(
+                sim.h.s.is_verified(PieceIdx(head)),
+                "{open} open, {paused} paused: reader {} lacks piece {head} 1 s after close",
+                id.0
+            );
+        }
+    }
 }

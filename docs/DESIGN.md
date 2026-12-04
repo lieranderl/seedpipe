@@ -291,16 +291,18 @@ Absent{gen} → Partial{gen} → Hashing{gen} → Verified{gen} → (Evictable) 
   1. never-read prefetched pieces outside every window, oldest first;
   2. LRU among Verified pieces outside protection;
   3. abandoned partials (no reader has wanted them for 5 s): Cancel their requests, gen + 1.
+  4. last resort, only for a critical piece when nothing above is left and the emergency slabs are taken: a verified protected piece, LRU within the first rank that has one: (a) kept behind readers only (wholly behind pos, not pinned, not wanted); (b) outside every active reader's critical range (other readers' urgent, readahead or pinned pieces); (c) only for the piece an open reader is at, any other, a paused reader's window included; (d) likewise, a paused reader's current piece, last of all, so paused readers together cannot hold every slab while a player waits. A piece only paused readers want is fetched only into free memory while any reader is open (it evicts nothing and never takes the emergency space; one refusal skips the rest of the turn), so a window taken for a player is not fetched back at the player's expense until its reader resumes. Once no reader is open it evicts and ends lingering readers like any critical piece, so it is back before the torrent sleeps. The piece an open reader is at is never taken, so each such eviction moves a reader on. Only an open reader's critical piece takes a last-resort victim: a paused window that took one back would evict the player's pieces, and the two would churn for as long as it stays paused. Each reader's protection fits in the cap (below), but readers together can still protect all of it.
 - Protected ranges:
-  - for each reader, [pos − 2 MiB, pos + window];
+  - for each reader, [pos − keep-behind, pos + window], keep-behind = min(2 MiB, 0.2 × cap);
   - pinned head and index ranges of files that have readers. The head is min(4 MiB, 2 pieces), the index ranges come from the prober, and the generic tail is max(1 MiB, 1 piece). The total pinned amount is capped at 15% of the cap.
+  - One reader's position range spans at most cap − its pinned pieces − 1 piece, so one piece is always left to make progress with. Keep-behind gives way first, down to the current piece; then the critical, urgent and readahead ranges end there. At the default 64 MiB it can bind only with pieces of 8 MiB or more.
 - **Cross-torrent eviction.** The owning actor marks a verified piece Evictable and links it into `TorrentShared.lru`. When a reservation does not fit, `try_reserve` calls `SlabPool::evict_coldest`. It takes the coldest evictable pieces across torrents, oldest `lru_head` first, and stops when the caller's own torrent holds the coldest piece; the caller's scheduler evicts its own pieces in its own order.
 - **Turns.** The actor brackets each scheduler call and the execution of its commands with `begin_turn`/`end_turn` (one atomic word per torrent). The pool steals only from torrents that are between turns. A steal returns the piece's reservation to the pool at once, records the piece, and wakes the owner. The owner's next `begin_turn` returns the stolen pieces; the actor feeds them to its scheduler as `Evicted`, and the scheduler's release of each is absorbed by a credit instead of becoming reusable. So a steal can never race a release, or a reserve that reuses one, and no actor ever waits on another.
 - **Pinned I/O.** HTTP and upload `Bytes` that still reference evicted slabs count as held until they drop. A frame is at most one 64 KiB slab and pins only that slab, not its whole piece. Each stream pins at most 2 frames.
 
 **Budget rules**
 
-- R1: payload is always ≤ cap + 1 piece. Only one critical piece can draw on the emergency space at a time so it can finish under memory pressure.
+- R1: payload is always ≤ cap + 1 piece. Only one critical piece can draw on the emergency space at a time so it can finish under memory pressure. That piece keeps the space until it is dropped or the budget has headroom again, so a critical piece that finds no victim and no emergency space takes a last-resort victim (victim 4 above).
 - R2: the sum of readahead windows ≤ 0.8 × cap − pinned − critical reservations. It is recomputed whenever readers change.
 - R3: the effective cap is max(--cache, 4 × the largest registered piece_len), with a warning when raised. It is recomputed on every add and remove, so it drops back when a large-piece torrent goes. Raising stops at max(--cache, 256 MiB): a torrent needing more is refused with 422 `piece-too-large`.
 - R4: memory outside the payload is bounded:
@@ -415,7 +417,7 @@ Absent{gen} → Partial{gen} → Hashing{gen} → Verified{gen} → (Evictable) 
 
 - Load `slots[piece]` (ArcSwap). On a hit, yield `VerifiedPiece::slice` frames of up to 64 KiB (one slab each, so a frame never pins more than its slab), several per poll and chained across ready pieces, and advance `pos` with an atomic store. hyper writevs the frames; TLS makes one copy into rustls.
 - `ReaderMoved` is sent only on a piece boundary, at most every 50 ms, or on a discontinuity.
-- **Miss:** register the waker in the `WaiterMap` shard, re-check the slot (this avoids a lost wakeup and is loom-checked), set `waiting_since`, send `ReaderWaiting` once, and return Pending.
+- **Miss:** register the waker in the `WaiterMap` shard, re-check the slot (this avoids a lost wakeup and is loom-checked), set `waiting_since`, send `ReaderWaiting` once, and return Pending. A publish's wake removes the registration, so every miss registers again; a miss that finds its own earlier registration gone (the piece was published, then evicted before the poll) sends `ReaderWaiting` again, because the scheduler forgot the wait when the piece verified. `ReaderMoved` is throttled, so the scheduler takes a wait on a piece ahead of the position it knows as a move to that piece's start: the player has read everything before it. It does so even when the piece verified before the wait arrived, unless that piece is behind the position it knows: such a wait is stale (a backed-up inbox delivered it after a newer move) and is dropped, rather than seeking the reader back.
 
 **Pause and close**
 
@@ -437,7 +439,7 @@ Removing (terminal, from any state)
 | Resolving | add | Fetching metadata |
 | Active | A reader that is not Paused exists | Normal scheduling |
 | Quiet | The last active reader closes or pauses | Keep connections and cached pieces for `sleep_after` (3 s by default). While every reader is Paused this is the warm phase: `keep_warm` (5 min by default, 0 = no warm phase), with only the 8 best-scoring peers kept connected and no dials beyond them |
-| Asleep | `sleep_after` or `keep_warm` expires | Close peers, cancel dials and release cached payload, except the verified pieces Paused readers protect (their critical piece and the bytes just behind it, and pinned file ends). Partial pieces are dropped, a partial critical piece included. Keep metadata, paused reader positions and the peer book. A paused reader that closes while asleep releases its pieces |
+| Asleep | `sleep_after` or `keep_warm` expires | Close peers, cancel dials and release cached payload, except the verified pieces Paused readers protect (their critical piece and the bytes just behind it, and pinned file ends). A paused reader's critical piece taken for a player (§6 victim 4) is fetched again once no reader is open; it is kept only if it is verified when the torrent sleeps. Partial pieces are dropped, a partial critical piece included. Keep metadata, paused reader positions and the peer book. A paused reader that closes while asleep releases its pieces |
 | Removing | remove | Abort streams, close peers within 3 s, then remove the handle from the registry |
 
 - Waking is a message to an actor that already exists, so a concurrent `get` cannot start a torrent twice.
@@ -702,6 +704,13 @@ Failing random seeds are saved as regression cases.
 | `admission_reserves_per_slab` | One reservation per new 64 KiB slab |
 | `critical_uses_emergency_headroom_only` | Only Critical exceeds the cap |
 | `evict_order_and_protection` | Victim order and protected ranges as in §6 |
+| `backward_seek_in_a_small_cache_keeps_reading`, `a_reader_moves_on_while_another_fills_the_cap`, `random_ranges_never_stall_in_small_caches`, `concurrent_readers_with_lagging_moves_never_stall`, `an_idle_reader_and_pins_never_stall_two_readers` | No reader waits 10 s at caps below keep-behind + critical span, down to 4 pieces: one reader, several at once with throttled moves, and beside an idle or paused reader with pinned heads |
+| `a_late_wait_on_a_verified_piece_still_moves_the_reader`, `slow_players_with_late_waits_never_stall` | As the engine behaves (slow polls, one `ReaderWaiting` per piece, delivered late, throttled moves): a wait handled after its piece verified still moves the reader, and no reader waits 10 s |
+| `a_paused_window_and_a_player_do_not_churn` | A paused reader's window, at caps down to 4 pieces, is not refetched over and over while another reader plays |
+| `paused_windows_beside_players_do_not_churn` | One to three players beside one to three paused readers in a 4-piece cache: no paused reader's piece is downloaded more than twice |
+| `paused_heads_return_when_the_players_close` | Paused readers' current pieces taken for players are verified again within 1 s of the last player closing, before its linger ends |
+| `paused_readers_filling_the_cache_never_stall_players` | Three paused readers' current pieces fill a 4-piece cache; two players still read to the end |
+| `a_stale_wait_behind_the_position_is_not_a_backward_seek` | A wait delivered after a newer move, for a piece already read, leaves the reader's position and ranges alone |
 | `stale_gen_dropped` | Mismatched generation is ignored |
 | `hash_fail_strikes_and_bans` | Ban after 2 sole-source failures. Mixed-source failures only record contributors |
 | `snub_and_timeout_rules` | Snub and disconnect timings as in §8 |
@@ -751,8 +760,8 @@ Failing random seeds are saved as regression cases.
 |---|---|
 | I1 | payload ≤ cap, plus 1 piece only for Critical |
 | I2 | Only verified pieces are published |
-| I3 | Hashing pieces and protected ranges are never evicted |
-| I4 | Liveness: a wanted block held by an unchoked peer that has slots is requested in the same turn |
+| I3 | Hashing pieces and protected ranges are never evicted, except a verified last-resort victim (§6 victim 4) for a critical piece |
+| I4 | Liveness: a wanted block held by an unchoked peer that has slots is requested in the same turn (memory full counts only when no victim is left, a last-resort one included for a critical piece; for a piece only paused readers want, memory with no headroom is full while any reader is open) |
 | I5 | Per-peer bytes on the wire ≤ depth + 8 critical blocks |
 | I6 | Generation is monotonic per piece |
 | I7 | No Request to a peer that lacks the piece; never the same block twice to one peer |
@@ -792,6 +801,8 @@ Loopback TCP and uTP seeders are built on our own `wire`, with faults injected t
 | Test | Pass criteria |
 |---|---|
 | `it_bytes_exact_random_ranges` (500 ranges, multi-file, 16 KiB–16 MiB pieces) | SHA256 equal to the source |
+| `it_bytes_exact_random_ranges_small_caches` (1 MiB, 512 KiB and 256 KiB caches) | Bytes exact, no stream stalls |
+| `it_concurrent_readers_in_small_caches` (2 and 3 whole-file streams at once, 512 KiB to 2 MiB caches) | Bytes exact, no stream stalls |
 | `it_seq_90pct_capacity` | ≥ 90% of link capacity |
 | `it_4_readers_fair` | Each within 15% of its fair share |
 | `it_corrupt_peer_banned` | Peer banned, bytes still correct |

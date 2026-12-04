@@ -301,15 +301,25 @@ impl Stream for FileReader {
             }
             if attempt == 0 {
                 // Register, then re-check (the publisher stores, then wakes).
-                if this
-                    .registered
-                    .as_ref()
-                    .is_none_or(|(p, w)| *p != piece || !w.will_wake(cx.waker()))
-                {
-                    this.unregister();
-                    this.shared.waiters().register(piece, cx.waker());
-                    this.registered = Some((piece, cx.waker().clone()));
+                // Always register: a wake removes the entry, so `registered`
+                // only says what to unregister later. If the piece was woken
+                // for and then evicted before this poll, the entry is gone and
+                // the scheduler forgot the wait: send ReaderWaiting again.
+                // (The waker may differ from the last poll's, so ask the map.)
+                let mut consumed = false;
+                if let Some((p, w)) = this.registered.take() {
+                    if p == piece && w.will_wake(cx.waker()) {
+                        this.registered = Some((p, w));
+                    } else {
+                        let removed = this.shared.waiters().unregister(p, &w);
+                        consumed = p == piece && !removed;
+                    }
                 }
+                let inserted = this.shared.waiters().register(piece, cx.waker());
+                if consumed || (inserted && this.registered.is_some()) {
+                    this.waiting = None;
+                }
+                this.registered = Some((piece, cx.waker().clone()));
                 *ReaderState::lock(&this.state.waker) = Some(cx.waker().clone());
                 if let Some(err) = this.state.failure() {
                     return Poll::Ready(Some(Err(err)));
@@ -348,5 +358,122 @@ impl Drop for FileReader {
         if !self.send(ActorMsg::ReaderClosed(self.id)) {
             self.state.closed.store(true, Ordering::Release);
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use librqbit_sha1_wrapper::{ISha1, Sha1};
+    use seedpipe_store::{PoolConfig, SlabPool, TorrentStore};
+    use seedpipe_types::{Admit, BLOCK_LEN, Gen, ManualClock, PeerSlot, SlabBudget};
+
+    use super::*;
+
+    struct Flag(AtomicBool);
+    impl std::task::Wake for Flag {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    const P0: PieceIdx = PieceIdx(0);
+
+    /// Reserve, fill, hash and publish `p`, as the actor would.
+    fn download(store: &mut TorrentStore, p: PieceIdx, generation: Gen, data: &[u8]) {
+        let piece = store.begin(p, generation).unwrap();
+        store
+            .budget()
+            .try_reserve(piece.num_slabs(), Admit::Normal)
+            .unwrap();
+        for b in 0..piece.num_blocks() {
+            let mut claim = piece.claim(b, piece.generation()).unwrap();
+            let start = b as usize * BLOCK_LEN as usize;
+            let len = claim.buf().len();
+            claim.buf().copy_from_slice(&data[start..start + len]);
+            assert!(claim.commit(PeerSlot(1)));
+        }
+        let mut h = Sha1::new();
+        h.update(data);
+        assert!(piece.finish_hash(&h.finish()).unwrap());
+        store.publish(p, generation).unwrap();
+    }
+
+    fn waits(rx: &mut mpsc::Receiver<ActorMsg>) -> Vec<PieceIdx> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|m| match m {
+                ActorMsg::ReaderWaiting { piece, .. } => Some(piece),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A wake consumes the reader's registration. If the piece is evicted
+    /// before the reader polls again, that poll must register again and tell
+    /// the scheduler again, or the next publish wakes nobody.
+    #[test]
+    fn a_piece_evicted_between_wake_and_poll_still_wakes_the_reader() {
+        evicted_between_wake_and_poll(false);
+    }
+
+    /// As above, polled with a new waker after the eviction (another task or
+    /// a combinator): the wait must be sent again all the same.
+    #[test]
+    fn a_new_waker_after_the_eviction_still_resends_the_wait() {
+        evicted_between_wake_and_poll(true);
+    }
+
+    fn evicted_between_wake_and_poll(new_waker: bool) {
+        let cfg = PoolConfig {
+            cap_bytes: 8 << 20,
+            hot_bytes: 1 << 20,
+            ..PoolConfig::default()
+        };
+        let pool = SlabPool::new(cfg, Arc::new(ManualClock::new(0)));
+        let len = SLAB_LEN;
+        let geom = Arc::new(Geometry::new(len, &[u64::from(len)]).unwrap());
+        let mut store = TorrentStore::new(&pool, &geom, Box::new(|_, _| {}));
+        store.begin_turn();
+        let (tx, mut rx) = mpsc::channel(16);
+        let mut reader = FileReader::new(
+            ReaderId(1),
+            store.shared().clone(),
+            geom,
+            tx,
+            Arc::new(ReaderState::new(FileIdx(0), u64::from(len), 1, false)),
+            Arc::new(MonoClock::new()),
+            Arc::new(EngineMetrics::default()),
+            0,
+            u64::from(len),
+        );
+        let flag = Arc::new(Flag(AtomicBool::new(false)));
+        let waker = Waker::from(flag.clone());
+        let mut cx = Context::from_waker(&waker);
+        let data: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+
+        assert!(Pin::new(&mut reader).poll_next(&mut cx).is_pending());
+        assert_eq!(waits(&mut rx), [P0]);
+
+        download(&mut store, P0, Gen(0), &data);
+        assert!(flag.0.swap(false, Ordering::SeqCst), "publish wakes");
+        assert!(store.shared().evict(P0));
+
+        let flag2 = Arc::new(Flag(AtomicBool::new(false)));
+        let waker2 = Waker::from(flag2.clone());
+        let (flag, waker) = if new_waker { (flag2, waker2) } else { (flag, waker) };
+        let mut cx = Context::from_waker(&waker);
+        assert!(Pin::new(&mut reader).poll_next(&mut cx).is_pending());
+        assert_eq!(waits(&mut rx), [P0], "the scheduler hears of the wait again");
+        assert!(Pin::new(&mut reader).poll_next(&mut cx).is_pending());
+        assert!(waits(&mut rx).is_empty(), "a spurious poll sends nothing");
+
+        download(&mut store, P0, Gen(1), &data);
+        assert!(flag.0.load(Ordering::SeqCst), "the second publish wakes too");
+        let Poll::Ready(Some(Ok(frame))) = Pin::new(&mut reader).poll_next(&mut cx) else {
+            panic!("the piece is readable");
+        };
+        assert_eq!(frame[..], data[..frame.len()]);
     }
 }

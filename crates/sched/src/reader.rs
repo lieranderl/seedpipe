@@ -255,6 +255,13 @@ impl Reader {
         self.prot.iter().any(|r| r.contains(&p))
     }
 
+    /// Whether this reader protects piece `p` (ending at byte `end`) only to keep it
+    /// behind its position: `p` lies wholly behind `pos` and outside the pinned
+    /// ranges. The position range comes first in `prot` (see `set_ranges`).
+    pub fn keeps_behind_only(&self, p: u32, end: u64) -> bool {
+        end <= self.pos && !self.prot.iter().skip(1).any(|r| r.contains(&p))
+    }
+
     /// EWMA (tau = 10 s) of position advance, only while the player is the bottleneck.
     /// Use the same supply limit as the advance rate. A reader draining cached data
     /// can inflate the playback estimate and make distant pieces look urgent.
@@ -381,6 +388,16 @@ impl Scheduler {
     ) {
         let Some(i) = self.reader_idx(id) else { return };
         let limit = (2.0 * self.supply_rate(now)).max(self.cfg.min_rate as f64);
+        // The end of the reader's critical range: in a small cache readahead can
+        // be shorter, and a move within that range is still playback.
+        let crit_end = {
+            let c = &self.readers[i].ranges[CRIT];
+            if c.is_empty() {
+                0
+            } else {
+                self.lay.piece_start(c.end as usize)
+            }
+        };
         let cfg = &self.cfg;
         let r = &mut self.readers[i];
         let pos = pos.clamp(r.span.start, r.span.end);
@@ -391,7 +408,8 @@ impl Scheduler {
         // readahead and restart its consumption estimate. For a player the two are
         // the same. A prebuffer's move is the caller re-aiming it, not playback: a
         // seek, so it never yields a rate sample a player would inherit.
-        let continuation = !r.prebuffer && pos >= r.pos && pos <= r.pos + r.readahead;
+        let continuation =
+            !r.prebuffer && pos >= r.pos && pos <= (r.pos + r.readahead).max(crit_end);
         if continuation {
             r.sample_rate(now, pos, cfg, limit);
             r.sample_advance(now, pos, limit);
@@ -444,14 +462,33 @@ impl Scheduler {
         out: &mut Vec<Command>,
     ) {
         let Some(i) = self.reader_idx(id) else { return };
-        if piece.0 as usize >= self.lay.num_pieces || self.pver.get(piece.usize()) {
+        if piece.0 as usize >= self.lay.num_pieces {
             return;
         }
         let r = &self.readers[i];
+        let off = self.lay.piece_start(piece.usize()).max(r.span.start);
+        let verified = self.pver.get(piece.usize());
+        // A wait for a verified piece behind the known position is stale (a
+        // backed-up inbox delivered it after a newer move): the player has read
+        // that piece. Taking it as a move would seek the reader backwards.
+        if verified && off < r.pos {
+            return;
+        }
         if !r.ranges[CRIT].contains(&piece.0) {
             // The player is somewhere our plan does not know about: treat as a move.
-            let off = self.lay.piece_start(piece.usize()).max(r.span.start);
             self.on_reader_moved(id, off, now, out);
+        } else if off > r.pos {
+            // Moves are throttled: a player that drained verified pieces ahead of the
+            // position we know reports waiting before (or instead of) its move. It
+            // has read every piece before this one, so move there: otherwise they
+            // stay wanted ahead of it and, in a full cache, nothing can make room for
+            // the piece it waits on.
+            self.on_reader_moved(id, off, now, out);
+        }
+        // A piece that verified before this message arrived: the player is past
+        // its wait, but the wait still says where it is (the move above).
+        if verified {
+            return;
         }
         let Some(i) = self.reader_idx(id) else { return };
         let r = &mut self.readers[i];
@@ -566,6 +603,13 @@ impl Scheduler {
             r.pinned_bytes = bytes;
         }
         let avail = (cap * cfg.readahead_share - pinned_total as f64 - crit_total as f64).max(0.0);
+        // What is kept behind a reader comes out of the share R2 leaves outside
+        // readahead (2 MiB of 64 MiB is well inside it), so in a small cache it does
+        // not crowd out the pieces the reader needs next.
+        let keep_behind = cfg
+            .keep_behind
+            .min(((1.0 - cfg.readahead_share).max(0.0) * cap) as u64);
+        let cap_pieces = self.cap_bytes / pl;
 
         for r in &mut self.readers {
             if r.st == RState::Open {
@@ -593,7 +637,10 @@ impl Scheduler {
                 let urgent_floor = cfg.min_window.min((cap * fraction) as u64);
                 r.urgent_limit = window.max(urgent_floor);
             }
-            set_ranges(r, cfg, lay);
+            // The position range, the pins and one more piece to make progress with
+            // fit in the cap, so this reader alone never protects all of it.
+            let room = cap_pieces.saturating_sub(r.pinned_bytes / pl + 1).max(1) as u32;
+            set_ranges(r, cfg, lay, keep_behind, room);
         }
         self.touch_wanted_partials(now);
         self.sync_evictable(out);
@@ -764,44 +811,53 @@ fn pinned_ranges(r: &Reader, cfg: &SchedConfig, pl: u64, cap: u64) -> SmallVec<[
 }
 
 /// Want ranges (rounded out to whole pieces: a piece is only useful once verified)
-/// and protected ranges from the current position and window.
-fn set_ranges(r: &mut Reader, cfg: &SchedConfig, lay: &crate::piece::Layout) {
+/// and protected ranges from the current position and window: the position range
+/// first (`keep_behind` bytes behind `pos` to the readahead end), then the pins.
+/// The position range spans at most `room` pieces: keep-behind gives way first,
+/// down to the current piece, then the wanted ranges end where the room does.
+fn set_ranges(
+    r: &mut Reader,
+    cfg: &SchedConfig,
+    lay: &crate::piece::Layout,
+    keep_behind: u64,
+    room: u32,
+) {
     let span = r.span;
     // The urgent horizon is time to deadline: use the real consumption rate, as
     // measured by this reader (not a seek's inherited seed, see `adv_own`).
     let rate = r.rate_eff(cfg).max(r.adv_own);
     let pos = r.pos;
-    let prot_lo = pos.saturating_sub(cfg.keep_behind).max(span.start);
+    let prot_lo = pos.saturating_sub(keep_behind).max(span.start);
     let mut prot: SmallVec<[Range<u32>; 8]> = SmallVec::new();
     if span.is_empty() || pos >= span.end {
         r.ranges = [0..0, 0..0, 0..0];
     } else {
         let p0 = (pos / lay.piece_len) as u32;
+        let lo = ((prot_lo / lay.piece_len) as u32).max((p0 + 1).saturating_sub(room));
+        let limit = lo + room;
         let crit_end = lay
             .piece_end_for((pos + cfg.critical_bytes).min(span.end))
+            .min(limit)
             .max(p0 + 1);
         // Capping the urgent span keeps distant partial pieces from crowding out
         // critical work.
         let urg_bytes = (rate * ticks::as_secs_f64(cfg.urgent_horizon)) as u64;
         let urg_off = pos.saturating_add(urg_bytes.min(r.urgent_limit));
-        let urg_end = lay.piece_end_for(urg_off.min(span.end)).max(crit_end);
+        let urg_end = lay
+            .piece_end_for(urg_off.min(span.end))
+            .min(limit)
+            .max(crit_end);
         let ra_end = lay
             .piece_end_for((pos + r.readahead).min(span.end))
+            .min(limit)
             .max(urg_end);
         r.ranges = [p0..crit_end, crit_end..urg_end, urg_end..ra_end];
-        match r.st {
-            RState::Open | RState::Lingering(_) => {
-                prot.push(
-                    lay.pieces_in(
-                        prot_lo,
-                        (pos + r.readahead)
-                            .min(span.end)
-                            .max(lay.piece_start(ra_end as usize)),
-                    ),
-                );
-            }
-            RState::Paused => prot.push(lay.pieces_in(prot_lo, lay.piece_start(crit_end as usize))),
-        }
+        let end = match r.st {
+            RState::Open | RState::Lingering(_) => ra_end,
+            RState::Paused => crit_end,
+        };
+        prot.push(lay.pieces_in(prot_lo, lay.piece_start(end as usize)));
+        prot[0].start = prot[0].start.max(lo);
     }
     if prot.is_empty() && !span.is_empty() {
         prot.push(lay.pieces_in(prot_lo, (pos + 1).min(span.end).max(prot_lo + 1)));

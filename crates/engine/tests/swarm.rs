@@ -12,10 +12,17 @@ use support::{Faults, Fixture, seeder, stalling_seeder};
 
 async fn read_all(mut r: FileReader) -> Vec<u8> {
     let mut out = Vec::new();
-    while let Some(frame) = tokio::time::timeout(Duration::from_secs(20), r.next())
-        .await
-        .expect("stream stalled")
-    {
+    loop {
+        let asked = std::time::Instant::now();
+        let next = tokio::time::timeout(Duration::from_secs(20), r.next())
+            .await
+            .expect("stream stalled");
+        // The timeout polls the stream once more when it fires, which can
+        // rescue a reader whose wakeup was lost: a frame that took this long
+        // is a stall all the same.
+        let waited = asked.elapsed();
+        assert!(waited < Duration::from_secs(15), "stream stalled for {waited:?}");
+        let Some(frame) = next else { break };
         out.extend_from_slice(&frame.expect("stream error"));
     }
     out
@@ -61,17 +68,30 @@ async fn it_reads_one_file_exactly() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn it_bytes_exact_random_ranges() {
+    // A small cache forces eviction while ranges jump around.
+    let cache = std::env::var("SEEDPIPE_TEST_CACHE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2u64 << 20);
+    bytes_exact_random_ranges(cache).await;
+}
+
+/// Caches below keep-behind + critical span (2 MiB + 1 MiB), down to the 4 pieces R3
+/// allows: a backward seek into kept pieces once stalled the reader for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn it_bytes_exact_random_ranges_small_caches() {
+    for cache in [1u64 << 20, 512 << 10, 256 << 10] {
+        bytes_exact_random_ranges(cache).await;
+    }
+}
+
+async fn bytes_exact_random_ranges(cache: u64) {
     let files = [700_000u64, 0, 3 * 1024 * 1024 + 7, 1, 2 * 1024 * 1024];
     let fx = Fixture::new(64 * 1024, &files, 2);
     let mut peers = Vec::new();
     for _ in 0..3 {
         peers.push(seeder(&fx, Faults::default()).await);
     }
-    // A small cache forces eviction while ranges jump around.
-    let cache = std::env::var("SEEDPIPE_TEST_CACHE")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(2u64 << 20);
     let eng = engine(cache).await;
     let t = eng
         .add(
@@ -101,7 +121,7 @@ async fn it_bytes_exact_random_ranges() {
         assert_eq!(
             got,
             fx.data[base + start as usize..base + end as usize],
-            "range {i}: file {f} {start}..{end}"
+            "cache {cache}, range {i}: file {f} {start}..{end}"
         );
     }
     let s = eng.pool().stats();
@@ -113,6 +133,48 @@ async fn it_bytes_exact_random_ranges() {
         (0, 0),
         "everything returned after shutdown"
     );
+}
+
+/// Two and three players stream whole files at once in small caches. Each reader's
+/// protection fits in the cap, but together (with throttled moves leaving the
+/// scheduler's positions behind the players') they once filled it and stalled.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn it_concurrent_readers_in_small_caches() {
+    let files = [4u64 << 20, 4 << 20, 4 << 20];
+    let fx = Fixture::new(64 * 1024, &files, 2);
+    for n in [2usize, 3] {
+        for cache in [512u64 << 10, 1 << 20, 2 << 20] {
+            let mut peers = Vec::new();
+            for _ in 0..3 {
+                peers.push(seeder(&fx, Faults::default()).await);
+            }
+            let eng = engine(cache).await;
+            let t = eng
+                .add(
+                    fx.meta(),
+                    AddOptions {
+                        peers,
+                        ..AddOptions::default()
+                    },
+                )
+                .unwrap();
+            let reads: Vec<_> = (0..n)
+                .map(|f| {
+                    let r = t.open_range(FileIdx(f as u32), 0, files[f]).unwrap();
+                    tokio::spawn(read_all(r))
+                })
+                .collect();
+            for (f, h) in reads.into_iter().enumerate() {
+                let got = h.await.unwrap();
+                let base = fx.file_offset(f) as usize;
+                assert!(
+                    got == fx.data[base..base + files[f] as usize],
+                    "{n} readers, cache {cache}: file {f} differs"
+                );
+            }
+            eng.shutdown().await;
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

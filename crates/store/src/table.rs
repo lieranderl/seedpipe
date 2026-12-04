@@ -464,21 +464,34 @@ impl WaiterMap {
         &self.shards[p.usize() % SHARDS]
     }
 
-    pub fn register(&self, p: PieceIdx, waker: &Waker) {
+    /// Register `waker` for `p`. Returns true when this added a new entry:
+    /// for a body that had registered for `p` before, a wake consumed that
+    /// entry (the piece was published and, since the body missed it again,
+    /// evicted).
+    pub fn register(&self, p: PieceIdx, waker: &Waker) -> bool {
         let mut shard = lock(self.shard(p));
         if let Some(entry) = shard
             .iter_mut()
             .find(|(q, w)| *q == p.get() && w.will_wake(waker))
         {
             entry.1 = waker.clone();
-            return;
+            return false;
         }
         shard.push((p.get(), waker.clone()));
+        true
     }
 
     /// Forget a body's registration for `p` (it was dropped or moved on).
-    pub fn unregister(&self, p: PieceIdx, waker: &Waker) {
-        lock(self.shard(p)).retain(|(q, w)| !(*q == p.get() && w.will_wake(waker)));
+    /// Returns false if there was none: a wake consumed it.
+    ///
+    /// Entries are keyed by piece and waker, so bodies polled by one task
+    /// (one waker) share an entry for the same piece: poll each body from its
+    /// own task, as the HTTP server does.
+    pub fn unregister(&self, p: PieceIdx, waker: &Waker) -> bool {
+        let mut shard = lock(self.shard(p));
+        let before = shard.len();
+        shard.retain(|(q, w)| !(*q == p.get() && w.will_wake(waker)));
+        shard.len() != before
     }
 
     pub fn wake(&self, p: PieceIdx) {

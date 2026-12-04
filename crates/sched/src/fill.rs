@@ -18,7 +18,7 @@ use smallvec::SmallVec;
 use crate::api::Command;
 use crate::peer::{ReqState, WireReq};
 use crate::piece::{MAX_OPEN, NO_AUX, PState};
-use crate::reader::{CRIT, RA, URG};
+use crate::reader::{CRIT, RA, RState, URG};
 use crate::{NEVER, Scheduler, violation};
 
 /// Candidate peer for the critical push.
@@ -200,7 +200,10 @@ impl Scheduler {
             // Memory full and nothing evictable: only pieces with slabs already
             // reserved can yield a request. Walk those (a few dozen) instead of
             // every open piece in the window, so an empty fill stays cheap.
-            let p = if self.normal_full && !self.lingering_may_free {
+            let p = if self.normal_full
+                && !self.lingering_may_free
+                && !(self.behind_may_free && self.critical_in(&range))
+            {
                 self.partials
                     .iter()
                     .map(|&q| q as usize)
@@ -436,6 +439,8 @@ impl Scheduler {
                 blocks.start
             };
             g = (p + 1) * bpp;
+            // Memory refused this paused reader's piece earlier in the turn.
+            let paused_blocked = self.paused_full && self.paused_only(p);
             let (hw, rw) = (self.have.words(), self.req.words());
             let mut b = start;
             while let Some(c) = self.have.first_in(b..blocks.end, |wi| !(hw[wi] | rw[wi])) {
@@ -445,8 +450,8 @@ impl Scheduler {
                     .get(pc.aux)
                     .and_then(|a| a.blocks.get(key.block as usize))
                     .is_some_and(|x| x.open >= MAX_OPEN);
-                let unreservable = self.full_for(p)
-                    && self.critical_full_for(p)
+                let unreservable = (paused_blocked
+                    || (self.full_for(p) && self.critical_full_for(p)))
                     && !self.slab_res.get(self.lay.gslab(key));
                 if !capped && !unreservable {
                     return Some(c);
@@ -581,9 +586,12 @@ impl Scheduler {
     }
 
     /// Normal reservations are known to fail this turn for piece `p`. An urgent
-    /// piece may still succeed by ending lingering readers.
+    /// piece may still succeed by ending lingering readers, a critical one by the
+    /// last resort (`last_resort_victim`).
     pub(crate) fn full_for(&self, p: usize) -> bool {
-        self.normal_full && !(self.lingering_may_free && self.urgent_piece(p))
+        self.normal_full
+            && !(self.lingering_may_free && self.urgent_piece(p))
+            && !(self.behind_may_free && self.critical_piece(p))
     }
 
     pub(crate) fn critical_full_for(&self, p: usize) -> bool {
@@ -600,42 +608,121 @@ impl Scheduler {
         budget: &mut dyn SlabBudget,
         out: &mut Vec<Command>,
     ) -> bool {
-        if !self.full_for(p) {
+        if self.paused_only(p) {
+            // Only paused readers want `p`: free memory only while someone plays.
+            // Evicting for it would take a player's pieces, and the player would
+            // take this one back as a last resort, over and over. With nobody
+            // playing, it may evict and end lingering readers like any piece.
             loop {
-                if budget.try_reserve(1, Admit::Normal).is_ok() {
+                if !self.paused_full && budget.try_reserve(1, Admit::Normal).is_ok() {
                     return true;
                 }
-                if !self.evict_one(p, now, budget, out) {
-                    // Closed readers that linger must not starve an active one.
-                    let urgent = self.urgent_piece(p);
-                    if urgent && self.drop_lingering(now) {
-                        continue;
-                    }
-                    // A readahead piece failing must not stop a later urgent piece in
-                    // this turn from ending lingering readers that hold the memory.
-                    if !urgent && !self.lingering_freeable().is_empty() {
-                        self.lingering_may_free = true;
-                    }
-                    self.normal_full = true;
-                    break;
+                if self.paused_full || self.playing() {
+                    self.paused_full = true;
+                    return false;
+                }
+                if !self.evict_one(p, now, budget, out) && !self.drop_lingering(now) {
+                    self.paused_full = true;
+                    return false;
                 }
             }
         }
-        if critical && !self.critical_full_for(p) {
-            if budget.try_reserve(1, Admit::Critical).is_ok() {
-                self.critical_reservation = Some(p);
-                return true;
+        loop {
+            if !self.full_for(p) {
+                loop {
+                    if budget.try_reserve(1, Admit::Normal).is_ok() {
+                        return true;
+                    }
+                    if !self.evict_one(p, now, budget, out) {
+                        // Closed readers that linger must not starve an active one.
+                        let urgent = self.urgent_piece(p);
+                        if urgent && self.drop_lingering(now) {
+                            continue;
+                        }
+                        // A readahead piece failing must not stop a later urgent piece in
+                        // this turn from ending lingering readers that hold the memory,
+                        // and no failure here may stop a later critical piece from
+                        // taking a last-resort victim.
+                        if !urgent && !self.lingering_freeable().is_empty() {
+                            self.lingering_may_free = true;
+                        }
+                        // Cheap: the first critical piece that finds no last-resort
+                        // victim clears it.
+                        self.behind_may_free = true;
+                        self.normal_full = true;
+                        break;
+                    }
+                }
             }
-            self.crit_full = true;
+            if critical && !self.critical_full_for(p) {
+                if budget.try_reserve(1, Admit::Critical).is_ok() {
+                    self.critical_reservation = Some(p);
+                    return true;
+                }
+                self.crit_full = true;
+            }
+            self.mem_blocked = true;
+            if !self.critical_piece(p) {
+                return false;
+            }
+            // Last resort: every resident piece is protected and the emergency slabs
+            // are taken, typically by a critical piece that verified and is still
+            // protected (kept behind its reader, pinned, in another reader's window).
+            // Nothing else clears that reservation while the budget stays full, so
+            // without this the reader never moves on.
+            match self.last_resort_victim(p) {
+                Some(v) => self.evict_last_resort(v, p, now, budget, out),
+                None => {
+                    if self.last_resort_exhausted(p) {
+                        self.behind_may_free = false;
+                    }
+                    return false;
+                }
+            }
         }
-        false
+    }
+
+    /// Whether `p` is wanted, and only by paused readers.
+    pub(crate) fn paused_only(&self, p: usize) -> bool {
+        let mut paused = false;
+        for r in self.readers.iter().filter(|r| r.wants(p as u32)) {
+            if r.st != RState::Paused {
+                return false;
+            }
+            paused = true;
+        }
+        paused
+    }
+
+    /// Whether some reader is open (a player pulls from it).
+    pub(crate) fn playing(&self) -> bool {
+        self.readers.iter().any(|r| r.st == RState::Open)
     }
 
     /// Whether some active reader has piece `p` in its critical or urgent range.
-    fn urgent_piece(&self, p: usize) -> bool {
+    pub(crate) fn urgent_piece(&self, p: usize) -> bool {
         self.readers
             .iter()
             .any(|r| r.active() && r.wants_urgent(p as u32))
+    }
+
+    /// Whether some open reader's critical range overlaps `range`.
+    fn critical_in(&self, range: &std::ops::Range<u32>) -> bool {
+        self.readers.iter().any(|r| {
+            let c = &r.ranges[CRIT];
+            r.st == RState::Open && c.start < range.end && range.start < c.end
+        })
+    }
+
+    /// Whether some open reader has piece `p` in its critical range: only these
+    /// may take a last-resort victim. A paused reader's window is itself a
+    /// last-resort victim (`last_resort_rank`); letting it take one back would
+    /// have it and a playing reader evict each other's pieces for as long as it
+    /// stays paused.
+    pub(crate) fn critical_piece(&self, p: usize) -> bool {
+        self.readers
+            .iter()
+            .any(|r| r.st == RState::Open && r.ranges[CRIT].contains(&(p as u32)))
     }
 
     /// Emit one Request (after admission). `dup` marks an extra copy of a block that

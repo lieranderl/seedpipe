@@ -6,7 +6,10 @@
 //! 3. abandoned partials (no reader wanted them for `abandon_after`): cancel their
 //!    requests and reset them (gen + 1).
 //!
-//! Hashing pieces and protected pieces are never victims (I3).
+//! Hashing pieces and protected pieces are never victims (I3), with one exception:
+//! when nothing above is left and the emergency slabs are taken, a critical piece of
+//! an active reader evicts a verified protected piece no reader is at, ranked by
+//! how little it costs (`last_resort_victim`), so a full budget cannot stop a reader.
 
 use seedpipe_types::{PieceIdx, SlabBudget, Tick};
 use smallvec::SmallVec;
@@ -14,6 +17,7 @@ use smallvec::SmallVec;
 use crate::api::Command;
 use crate::peer::ReqState;
 use crate::piece::{NO_AUX, PState};
+use crate::reader::{CRIT, RState};
 use crate::{NEVER, Scheduler, violation};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -120,6 +124,120 @@ impl Scheduler {
         out.push(Command::Evict(PieceIdx(p as u32)));
     }
 
+    /// Last-resort victim for critical piece `p` (memory full, nothing above left,
+    /// emergency slabs taken): the best-ranked verified piece, least recently used
+    /// first. Never `p` or the piece an open reader is at.
+    /// 0. pieces only kept behind readers (not wanted, not pinned, wholly behind
+    ///    every reader that protects them);
+    /// 1. pieces outside every active reader's critical range (other readers'
+    ///    urgent, readahead or pinned pieces);
+    /// 2. only when `p` is the piece an open reader is at: anything else, such as
+    ///    a paused reader's window;
+    /// 3. likewise, a paused reader's current piece, so paused readers together
+    ///    cannot hold every slab while a player waits.
+    ///
+    /// Only open readers take victims (`critical_piece`): a paused window
+    /// refetched by evicting the player's pieces would churn for as long as it
+    /// stays paused.
+    ///
+    /// Protection is per reader and only one reader's fits in the cap, so readers
+    /// together (pins, idle or paused windows) can protect all of it while the
+    /// emergency slab sits with a piece that verified and stays protected. Taking
+    /// one of these then is the only way to make room; the ranks keep the cost low,
+    /// and a reader's current piece is never taken, so each eviction moves a reader.
+    pub(crate) fn last_resort_victim(&self, p: usize) -> Option<usize> {
+        self.last_resort_victim_as(p, self.head_piece(p))
+    }
+
+    fn last_resort_victim_as(&self, p: usize, head: bool) -> Option<usize> {
+        let mut best: Option<(u8, Tick, u32)> = None;
+        for &q in &self.resident {
+            if q as usize == p {
+                continue;
+            }
+            let Some(rank) = self.last_resort_rank(q, head) else {
+                continue;
+            };
+            let t = self.pieces[q as usize].last_access;
+            if best.is_none_or(|(r, bt, _)| (rank, t) < (r, bt)) {
+                best = Some((rank, t, q));
+            }
+        }
+        best.map(|(_, _, q)| q as usize)
+    }
+
+    /// See `last_resort_victim`: `None` if `q` is never a last-resort victim.
+    pub(crate) fn last_resort_rank(&self, q: u32, head: bool) -> Option<u8> {
+        if self.pieces[q as usize].st != PState::Verified {
+            return None;
+        }
+        let active = || self.readers.iter().filter(|r| r.active());
+        let at = |r: &crate::reader::Reader| {
+            r.ranges[CRIT].start == q && !r.ranges[CRIT].is_empty()
+        };
+        if self.readers.iter().any(|r| r.st == RState::Open && at(r)) {
+            return None;
+        }
+        if active().any(at) {
+            // A paused reader's current piece: last of all, so paused readers
+            // together cannot hold every slab while a player waits.
+            return head.then_some(3);
+        }
+        if self.kept_behind_only(q) {
+            Some(0)
+        } else if !active().any(|r| r.ranges[CRIT].contains(&q)) {
+            Some(1)
+        } else {
+            head.then_some(2)
+        }
+    }
+
+    /// Whether `p` is the piece some open reader is at.
+    fn head_piece(&self, p: usize) -> bool {
+        self.readers.iter().any(|r| {
+            r.st == RState::Open && !r.ranges[CRIT].is_empty() && r.ranges[CRIT].start as usize == p
+        })
+    }
+
+    fn kept_behind_only(&self, p: u32) -> bool {
+        let end = self.lay.piece_start(p as usize + 1).min(self.lay.total_len);
+        !self.wanted(p)
+            && self
+                .readers
+                .iter()
+                .all(|r| !r.protects(p) || r.keeps_behind_only(p, end))
+    }
+
+    /// Evict last-resort victim `v` for critical piece `p` (see `reserve_slab`).
+    pub(crate) fn evict_last_resort(
+        &mut self,
+        v: usize,
+        p: usize,
+        now: Tick,
+        budget: &mut dyn SlabBudget,
+        out: &mut Vec<Command>,
+    ) {
+        if v == p
+            || self
+                .last_resort_rank(v as u32, self.head_piece(p))
+                .is_none()
+        {
+            violation!(
+                self,
+                "I3: last resort for {p} evicting hashing piece {v} or one a reader is at"
+            );
+        }
+        self.drop_piece(v, now, budget, out);
+        self.stats.evictions += 1;
+        out.push(Command::Evict(PieceIdx(v as u32)));
+    }
+
+    /// Whether no critical piece could take a last-resort victim: `p` was refused
+    /// one, and neither could the piece an active reader is at.
+    pub(crate) fn last_resort_exhausted(&self, p: usize) -> bool {
+        self.head_piece(p) || self.last_resort_victim_as(p, true).is_none()
+    }
+
     /// The store evicted a piece on its own (cross-torrent pressure).
     pub(crate) fn on_evicted(&mut self, piece: PieceIdx, budget: &mut dyn SlabBudget) {
         let p = piece.usize();
@@ -207,7 +325,10 @@ impl Scheduler {
             self.critical_reservation = None;
         }
         self.normal_full = false;
+        self.paused_full = false;
         self.lingering_may_free = false;
+        self.behind_may_free = false;
+        self.mem_blocked = false;
         self.crit_full = false;
         self.drops += 1;
         #[cfg(any(test, feature = "sim"))]
