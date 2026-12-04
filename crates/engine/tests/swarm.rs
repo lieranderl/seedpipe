@@ -1309,9 +1309,12 @@ async fn it_parallel_streams_share() {
     assert!(a == fx.data[50 * mb as usize..98 * mb as usize]);
     assert!(b == fx.data[120 * mb as usize..168 * mb as usize]);
     println!("one stream 48 MiB in {single:?}; two streams 2x48 MiB in {both:?}");
-    // Twice the bytes should not take much more than twice as long.
+    // Twice the bytes should not take much more than twice as long. The
+    // single read takes about 0.1 s, so a second of slack absorbs scheduler
+    // noise on two-core runners; starving shows as seconds (and read_all
+    // fails any frame that takes 15 s).
     assert!(
-        both < single * 4,
+        both < single * 4 + Duration::from_secs(1),
         "parallel streams starve: {both:?} vs {single:?}"
     );
     eng.shutdown().await;
