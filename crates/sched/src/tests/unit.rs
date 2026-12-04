@@ -913,6 +913,65 @@ fn mixed_failure_with_departed_contributor_is_not_solo() {
 }
 
 #[test]
+fn parole_after_two_mixed_failures_fetches_from_one_peer() {
+    // DESIGN §7 parole: two equally fast peers share piece 0 until it has failed
+    // twice with both contributing; then one peer owns each generation, and a
+    // choked owner hands it over.
+    // One 256 KiB piece, so piece 0 is all the peers are asked for. Not Fast
+    // peers: a choke drops their requests.
+    let mut h = H::new(256 * KIB as u32, 256 * KIB, 64 * MIB, no_dup());
+    for s in 0..2 {
+        h.join(s, None, false);
+        h.sample(s, 10.0 * MIB as f64, ticks::ms(20));
+        h.unchoke(s);
+    }
+    h.open(1, 0, None);
+    let takers = |c: &[Command]| -> BTreeSet<u32> {
+        requests(c)
+            .into_iter()
+            .filter(|r| r.1.piece.0 == 0)
+            .map(|r| r.0)
+            .collect()
+    };
+    let mut refill = Vec::new();
+    for round in 0..2 {
+        let mut hash = Vec::new();
+        for b in 0..16u16 {
+            hash.extend(h.deliver(u32::from(b % 2), BlockKey::new(0, b)));
+        }
+        refill = h.hash_all(&hash, false);
+        refill.extend(h.tick());
+        if round == 0 {
+            assert_eq!(takers(&refill).len(), 2, "one mixed failure: no parole");
+        }
+    }
+    let owner = *takers(&refill).iter().next().expect("piece 0 refetched");
+    assert_eq!(
+        takers(&refill).len(),
+        1,
+        "on parole one peer owns the generation"
+    );
+    assert_eq!(h.s.stats().bans, 0);
+    let mut c = h.ev(Event::Choked(PeerSlot(owner)));
+    c.extend(h.tick());
+    assert_eq!(
+        takers(&c).into_iter().collect::<Vec<_>>(),
+        vec![1 - owner],
+        "a choked owner gives way"
+    );
+    // The new owner sends a block and leaves: the first takes the rest.
+    let k = requests_to(&c, 1 - owner)[0];
+    h.deliver(1 - owner, k);
+    h.ev(Event::PeerLeft(PeerSlot(1 - owner)));
+    let mut c = h.unchoke(owner);
+    c.extend(h.tick());
+    assert!(
+        requests_to(&c, owner).iter().any(|r| r.piece.0 == 0),
+        "a departed contributor does not hold the piece back"
+    );
+}
+
+#[test]
 fn snub_and_timeout_rules() {
     // Timeout = clamp(4 x RTT, 2 s, 15 s); the block is reassigned and the old
     // request stays open.

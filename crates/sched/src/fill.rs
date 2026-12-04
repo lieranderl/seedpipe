@@ -150,9 +150,73 @@ impl Scheduler {
             .any(|(i, q)| i != s && q.as_ref().is_some_and(better))
     }
 
+    /// Parole (DESIGN §7): piece `p` failed its hash twice in a row with blocks
+    /// from several peers, so its generation is fetched from one peer, and `s`
+    /// must leave it to another. The owner is an unchoked, unsnubbed peer with a
+    /// request live for the generation; failing that, one that sent a block of it
+    /// while `s` sent none. A choked, snubbed or departed owner, or one with a
+    /// request for the generation timed out, gives way to the next peer (that
+    /// generation is mixed then, and fails or verifies as usual).
+    /// Two contributors with no requests open are both free: neither waits for
+    /// the other. While nobody owns it, the generation waits for the holder that
+    /// would deliver the whole piece soonest: `s` gives way to an active holder
+    /// whose whole-piece eta (snapshot, as in the slow rule) is under 2/3 of its
+    /// own, or to any sampled one if `s` is unsampled.
+    pub(crate) fn solo_blocked(&self, s: usize, p: usize) -> bool {
+        let pc = &self.pieces[p];
+        if !pc.solo() || pc.aux == NO_AUX {
+            return false;
+        }
+        let generation = pc.generation;
+        let contrib = self.aux.get(pc.aux).map(|a| &a.contrib[..]).unwrap_or(&[]);
+        let mine = contrib.contains(&PeerSlot(s as u32));
+        let ours = |e: &&WireReq| e.key.piece.usize() == p && e.generation == generation;
+        let active = |q: &crate::peer::Peer| {
+            !q.choked
+                && !q.snubbed
+                && !q
+                    .reqs
+                    .iter()
+                    .filter(ours)
+                    .any(|e| e.state == ReqState::TimedOut)
+        };
+        let owned = self.peers.iter().enumerate().any(|(i, q)| {
+            i != s
+                && q.as_ref().is_some_and(|q| {
+                    active(q)
+                        && ((!mine && contrib.contains(&q.slot))
+                            || q.reqs
+                                .iter()
+                                .filter(ours)
+                                .any(|e| e.state == ReqState::Live))
+                })
+        });
+        if owned || mine {
+            return owned;
+        }
+        let my_eta = self
+            .peers
+            .get(s)
+            .and_then(Option::as_ref)
+            .and_then(|me| self.slow_eta(me, p, true));
+        self.peers.iter().enumerate().any(|(i, q)| {
+            i != s
+                && q.as_ref().is_some_and(|q| {
+                    active(q)
+                        && q.holds(p)
+                        && self
+                            .slow_eta(q, p, true)
+                            .is_some_and(|e| my_eta.is_none_or(|m| e * 1.5 < m))
+                })
+        })
+    }
+
     /// Per-block checks shared by every scan: copy limit, I7, admission.
     pub(crate) fn block_ok(&self, s: usize, g: usize, critical: bool) -> bool {
         let key = self.lay.key(g);
+        if self.solo_blocked(s, key.piece.usize()) {
+            return false;
+        }
         let pc = &self.pieces[key.piece.usize()];
         if pc.aux != NO_AUX
             && let Some(b) = self
@@ -534,6 +598,7 @@ impl Scheduler {
                         continue;
                     }
                     if pr.has_entry(key, generation)
+                        || self.solo_blocked(c.slot as usize, p)
                         || self.slow_skip(c.slot as usize, p, h.dl, false)
                     {
                         continue;

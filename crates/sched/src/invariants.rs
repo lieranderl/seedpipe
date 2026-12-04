@@ -306,7 +306,7 @@ impl Scheduler {
             return Ok(());
         };
         let pc = &self.pieces[p];
-        if !pc.downloadable() || !pr.holds(p) {
+        if !pc.downloadable() || !pr.holds(p) || self.solo_blocked(s, p) {
             return Ok(());
         }
         let pu = p as u32;

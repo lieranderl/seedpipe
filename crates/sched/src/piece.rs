@@ -17,6 +17,10 @@ pub(crate) const NO_AUX: u32 = u32::MAX;
 /// Most requests (live or timed out) one block may have open at once, across peers.
 /// Bounds duplicates and timeout reassignments; the counters are u8.
 pub(crate) const MAX_OPEN: u8 = 6;
+/// Mixed hash failures in a row after which a piece is on parole (one sender per
+/// generation). One is not enough: a single failure is usually one bad block
+/// among many honest ones, and fetching a large piece from one peer is slow.
+pub(crate) const SOLO_AFTER: u8 = 2;
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub(crate) enum PState {
@@ -55,12 +59,22 @@ pub(crate) struct Piece {
     /// Last time a reader's position passed through it (LRU).
     pub last_access: Tick,
     pub ever_read: bool,
+    /// Hash failures in a row of generations several peers sent blocks of
+    /// (counted until the piece verifies; a sole sender's failure leaves it as
+    /// is). From [`SOLO_AFTER`] on the piece is on parole: each generation is
+    /// fetched from one peer (`Scheduler::solo_blocked`).
+    pub mixed_fails: u8,
     /// Generation that was last published (invariant I2).
     #[cfg(any(test, feature = "sim"))]
     pub published: Option<Gen>,
 }
 
 impl Piece {
+    /// On parole: each generation comes from one peer (see `mixed_fails`).
+    pub fn solo(&self) -> bool {
+        self.mixed_fails >= SOLO_AFTER
+    }
+
     pub fn new(nblocks: u16) -> Self {
         Self {
             generation: Gen(0),
@@ -78,6 +92,7 @@ impl Piece {
             verified_at: 0,
             last_access: 0,
             ever_read: false,
+            mixed_fails: 0,
             #[cfg(any(test, feature = "sim"))]
             published: None,
         }
