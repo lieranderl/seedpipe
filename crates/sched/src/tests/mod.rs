@@ -77,6 +77,8 @@ pub(crate) struct H {
     pub now: Tick,
     /// Every command so far, with the time it was emitted.
     pub log: Vec<(Tick, Command)>,
+    /// The generation each peer was last asked each block for.
+    pub asked: std::collections::HashMap<(u32, BlockKey), Gen>,
 }
 
 impl H {
@@ -97,6 +99,7 @@ impl H {
             b,
             now: T0,
             log: Vec::new(),
+            asked: Default::default(),
         }
     }
 
@@ -107,6 +110,17 @@ impl H {
     pub fn ev(&mut self, e: Event) -> Vec<Command> {
         let mut out = Vec::new();
         self.s.on(e, self.now, &mut self.b, &mut out);
+        for c in &out {
+            if let Command::Request {
+                peer,
+                key,
+                generation,
+                ..
+            } = c
+            {
+                self.asked.insert((peer.0, *key), *generation);
+            }
+        }
         self.log.extend(out.iter().cloned().map(|c| (self.now, c)));
         self.s
             .check_invariants(&self.b)
@@ -191,6 +205,15 @@ impl H {
 
     pub fn generation(&self, piece: u32) -> Gen {
         self.s.piece_generation(PieceIdx(piece)).unwrap()
+    }
+
+    /// The generation peer `slot` was last asked block `key` for (the
+    /// piece's current one if never).
+    pub fn req_gen(&self, slot: u32, key: BlockKey) -> Gen {
+        self.asked
+            .get(&(slot, key))
+            .copied()
+            .unwrap_or_else(|| self.generation(key.piece.0))
     }
 
     pub fn deliver(&mut self, slot: u32, key: BlockKey) -> Vec<Command> {

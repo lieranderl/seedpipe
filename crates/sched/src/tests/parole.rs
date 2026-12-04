@@ -72,7 +72,7 @@ fn snatch(v: Snatch) -> (bool, u32) {
         absorb(&mut c, &mut q);
         let aux = h.s.pieces[0].aux;
         let owner = h.s.aux.get(aux).and_then(|a| a.owner);
-        let named = h.s.aux.get(aux).is_some_and(|a| !a.owners.is_empty());
+        let named = owner.is_some();
         if owner.is_none() && !named && !m_choked {
             c.extend(h.ev(Event::Choked(PeerSlot(1))));
             m_choked = true;
@@ -335,7 +335,7 @@ fn honest_joining(
                 }
                 pr.q.pop_front();
                 pr.busy_until = done;
-                let generation = h.generation(key.piece.0);
+                let generation = h.req_gen(s as u32, key);
                 c.extend(h.ev(Event::BlockDone {
                     peer: PeerSlot(s as u32),
                     key,
@@ -574,7 +574,7 @@ fn trickle(v: Trickle) -> (Option<f64>, u32) {
                 }
                 pr.q.pop_front();
                 pr.busy_until = done;
-                let generation = h.generation(key.piece.0);
+                let generation = h.req_gen(s as u32, key);
                 if key.piece.0 == 0 && s == 1 {
                     m_sent += 1;
                     if failures == 0 && (m_sent <= 4 || v.route2) {
@@ -628,59 +628,6 @@ fn parole_a_malicious_owner_cannot_keep_the_piece_at_a_trickle() {
     }
 }
 
-/// A holder whose own timed-out requests cover every block still missing
-/// cannot be asked for any of them (I7), so it does not hold the generation
-/// back from one that can (Codex review of PR #6). Fast peer 0 times out on
-/// the last block and hands it to slow peer 1; peer 1 chokes us for a moment,
-/// which puts peer 0's turn first again, yet peer 1 gets the block back once
-/// it unchokes rather than after peer 0's entry expires (60 s).
-#[test]
-fn parole_a_holder_stuck_on_its_own_timed_out_blocks_gives_way() {
-    let mut h = H::new(256 * KIB as u32, 256 * KIB, 64 * MIB, no_dup());
-    h.join(0, None, true);
-    h.join(1, None, true);
-    h.sample(0, 4e6, ticks::ms(20));
-    h.sample(1, 1e5, ticks::ms(20));
-    h.s.pieces[0].mixed_fails = 2;
-    h.unchoke(0);
-    let mut c = h.open(1, 0, Some(4_000_000));
-    c.extend(h.tick());
-    let to0: Vec<BlockKey> = super::requests_to(&c, 0)
-        .into_iter()
-        .filter(|k| k.piece.0 == 0)
-        .collect();
-    assert_eq!(to0.len(), 16);
-    h.unchoke(1);
-    for k in &to0[..15] {
-        h.deliver(0, *k);
-    }
-    let last = to0[15];
-    let mut asked = false;
-    for _ in 0..100 {
-        let t = h.now + ticks::ms(100);
-        if super::requests_to(&h.at(t).tick(), 1).contains(&last) {
-            asked = true;
-            break;
-        }
-    }
-    assert!(asked, "the timed-out block never went to peer 1");
-    // A routine rechoke by peer 1: it stops owning and passes its turn.
-    h.ev(Event::Choked(PeerSlot(1)));
-    let t = h.now + ticks::ms(200);
-    h.at(t).tick();
-    let mut c = h.unchoke(1);
-    for i in 0..50 {
-        c.extend(h.tick());
-        if super::requests_to(&c, 1).contains(&last) {
-            return;
-        }
-        c.clear();
-        assert!(i < 49, "peer 1 was not asked again within 5 s");
-        let t = h.now + ticks::ms(100);
-        h.at(t);
-    }
-}
-
 /// Honest fast F (slot 0) that now and then chokes us for a moment or loses a
 /// request, beside an honest slow holder S (slot 1): F gets the piece back each
 /// time with the blocks already in, so the piece takes about as long as F
@@ -719,105 +666,44 @@ fn parole_an_honest_fast_peer_that_stops_now_and_then_is_not_shut_out() {
     }
 }
 
-/// An owner whose own timed-out request covers a block still missing cannot
-/// be asked for it again, so once it has every other block it hands the
-/// generation on rather than holding every other holder off until its entry
-/// expires (review of PR #6, round 3: 60 s).
+/// Honest fast owner F (4 MB/s) loses the request of block A; it is asked A
+/// again as soon as the request times out, rather than holding the piece until
+/// its entry expires (60 s) or handing it to slow S (review of PR #6, round 3:
+/// 60 s; round 4: a fast holder that lost one request could not take the piece
+/// back, 8-12 s where main took 2.4 s). S is choked or, `newcomer`, not yet
+/// connected; with `stall`, F also answers nothing from 0.1 to 2.5 s.
 #[test]
-fn parole_an_owner_stuck_on_its_own_timed_out_block_hands_it_on() {
-    let mut h = H::new(4 * MIB as u32, 4 * MIB, 64 * MIB, no_dup());
-    h.join(0, None, true);
-    h.join(1, None, true);
-    h.sample(0, 4e6, ticks::ms(20));
-    h.sample(1, 1e5, ticks::ms(20));
-    h.s.pieces[0].mixed_fails = 2;
-    h.unchoke(0);
-    let t0 = h.now;
-    let mut c = h.open(1, 0, Some(4_000_000));
-    c.extend(h.tick());
-    let x: Vec<BlockKey> = super::requests_to(&c, 0)
-        .into_iter()
-        .filter(|k| k.piece.0 == 0)
-        .collect();
-    let a = x[0];
-    let t = h.now + ticks::ms(100);
-    h.at(t);
-    let mut pending: Vec<BlockKey> = Vec::new();
-    for k in &x[1..] {
-        let cc = h.deliver(0, *k);
-        pending.extend(
-            super::requests_to(&cc, 0)
-                .into_iter()
-                .filter(|k| k.piece.0 == 0),
-        );
-    }
-    pending.extend(
-        super::requests_to(&h.tick(), 0)
-            .into_iter()
-            .filter(|k| k.piece.0 == 0),
-    );
-    // F answers every request but A's, from 2.5 s on (A times out meanwhile,
-    // while S is choked); S unchokes at 4 s.
-    let mut asked_s = None;
-    let mut s_unchoked = false;
-    while h.now < t0 + ticks::secs(70) && asked_s.is_none() {
-        let t = h.now + ticks::ms(50);
-        h.at(t);
-        let el = (h.now - t0) as f64 / 1e6;
-        let mut cc = Vec::new();
-        if el >= 4.0 && !s_unchoked {
-            s_unchoked = true;
-            cc.extend(h.unchoke(1));
-        }
-        cc.extend(h.tick());
-        pending.extend(
-            super::requests_to(&cc, 0)
-                .into_iter()
-                .filter(|k| k.piece.0 == 0),
-        );
-        if super::requests_to(&cc, 1).contains(&a) {
-            asked_s = Some(el);
-        }
-        if el >= 2.5 {
-            for k in std::mem::take(&mut pending) {
-                if k == a {
-                    continue;
-                }
-                let r = h.deliver(0, k);
-                pending.extend(super::requests_to(&r, 0).into_iter().filter(|k| k.piece.0 == 0));
-                if super::requests_to(&r, 1).contains(&a) {
-                    asked_s = Some(el);
-                }
-            }
-        }
-    }
-    assert!(
-        asked_s.is_some_and(|t| t < 10.0),
-        "A waited for F's timed-out entry: asked S at {asked_s:?} s"
-    );
-}
-
-/// As above, with S choked or not yet connected when A times out, and F
-/// stalling or not before it: the piece verifies within seconds of S being
-/// available (review of PR #6, round 3, verifier cases).
-#[test]
-fn parole_a_block_only_the_owner_timed_out_on_goes_to_the_next_holder() {
+fn parole_an_owner_that_lost_a_request_is_asked_again() {
     for newcomer in [false, true] {
         for stall in [false, true] {
-            let done = owner_times_out_on_one_block(newcomer, stall);
+            let done = lost_block(newcomer, stall, false);
             assert!(
-                done.is_some_and(|t| t < 15.0),
+                done.is_some_and(|t| t < 6.0),
                 "S newcomer {newcomer}, F stalls {stall}: verified at {done:?} s"
             );
         }
     }
 }
 
-/// F owns a 4 MiB parole piece and answers all but block A; A times out
-/// while S is choked (or, `newcomer`, not connected); S becomes available 1 s
-/// later. With `stall`, F answers nothing from 0.1 to 2.5 s. Returns when the
-/// piece was complete, in seconds.
-fn owner_times_out_on_one_block(newcomer: bool, stall: bool) -> Option<f64> {
+/// As above, but F never sends A: it is snubbed, and once it has sent nothing
+/// for [`crate::parole::PAUSE_MAX`] the generation restarts for S. The piece
+/// takes that long plus S's whole fetch (42 s), never forever.
+#[test]
+fn parole_an_owner_that_never_sends_a_block_loses_the_piece() {
+    for newcomer in [false, true] {
+        let done = lost_block(newcomer, false, true);
+        assert!(
+            done.is_some_and(|t| t < 75.0),
+            "S newcomer {newcomer}: verified at {done:?} s"
+        );
+    }
+}
+
+/// F (4 MB/s) owns a 4 MiB parole piece and drops the request of block A
+/// (every one of them if `forever`); S (100 KB/s) becomes available at 1 s
+/// (joins then if `newcomer`). With `stall`, F answers nothing from 0.1 to
+/// 2.5 s. Returns when the piece verified, in seconds.
+fn lost_block(newcomer: bool, stall: bool, forever: bool) -> Option<f64> {
     let mut h = H::new(4 * MIB as u32, 4 * MIB, 64 * MIB, no_dup());
     h.join(0, None, true);
     if !newcomer {
@@ -830,123 +716,310 @@ fn owner_times_out_on_one_block(newcomer: bool, stall: bool) -> Option<f64> {
     let t0 = h.now;
     let mut c = h.open(1, 0, Some(4_000_000));
     c.extend(h.tick());
-    let mut pending: VecDeque<BlockKey> = super::requests_to(&c, 0)
-        .into_iter()
-        .filter(|k| k.piece.0 == 0)
-        .collect();
-    let a = pending[0];
-    let mut gave_up: Option<f64> = None;
+    let mut f: VecDeque<BlockKey> = VecDeque::new();
+    let mut s: VecDeque<BlockKey> = VecDeque::new();
+    let mut a: Option<BlockKey> = None;
+    let mut dropped = false;
+    let mut s_next = t0;
     let mut s_ready = false;
-    let mut asked_s = false;
-    while h.now < t0 + ticks::secs(90) {
+    while h.now < t0 + ticks::secs(120) {
+        for cmd in std::mem::take(&mut c) {
+            match cmd {
+                Command::Request { peer, key, .. } if key.piece.0 == 0 => {
+                    if peer.0 == 0 {
+                        let a = *a.get_or_insert(key);
+                        if key == a && (forever || !dropped) {
+                            dropped = true;
+                        } else {
+                            f.push_back(key);
+                        }
+                    } else {
+                        s.push_back(key);
+                    }
+                }
+                Command::Cancel { peer, key } | Command::Retract { peer, key } => {
+                    if peer.0 == 0 {
+                        f.retain(|k| *k != key);
+                    } else {
+                        s.retain(|k| *k != key);
+                    }
+                }
+                cmd @ Command::Hash { .. } => {
+                    c.extend(h.hash_all(&[cmd], true));
+                    if h.s.is_verified(PieceIdx(0)) {
+                        return Some((h.now - t0) as f64 / 1e6);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !c.is_empty() {
+            continue;
+        }
         let t = h.now + ticks::ms(20);
         h.at(t);
         let el = (h.now - t0) as f64 / 1e6;
-        let mut cc = h.tick();
-        if gave_up.is_none() && h.s.pieces[0].passed.contains(&PeerSlot(0)) {
-            gave_up = Some(el);
-        }
-        if let Some(x) = gave_up
-            && !s_ready
-            && el >= x + 1.0
-        {
+        if el >= 1.0 && !s_ready {
             s_ready = true;
             if newcomer {
-                h.join(1, None, true);
+                c.extend(h.join(1, None, true));
                 h.sample(1, 1e5, ticks::ms(20));
             }
-            cc.extend(h.unchoke(1));
+            c.extend(h.unchoke(1));
         }
-        pending.extend(super::requests_to(&cc, 0).into_iter().filter(|k| k.piece.0 == 0));
-        asked_s |= super::requests_to(&cc, 1).contains(&a);
         let n = if stall && el > 0.1 && el < 2.5 { 0 } else { 5 };
         for _ in 0..n {
-            let Some(k) = pending.pop_front() else { break };
-            if k == a {
-                continue;
-            }
-            let r = h.deliver(0, k);
-            pending.extend(super::requests_to(&r, 0).into_iter().filter(|k| k.piece.0 == 0));
-            asked_s |= super::requests_to(&r, 1).contains(&a);
-            if r.iter().any(|c| matches!(c, Command::Hash { .. })) {
-                return Some(el);
-            }
+            let Some(k) = f.pop_front() else { break };
+            let generation = h.req_gen(0, k);
+            c.extend(h.ev(Event::BlockDone {
+                peer: PeerSlot(0),
+                key: k,
+                generation,
+                dup: false,
+            }));
         }
-        if asked_s {
-            let r = h.deliver(1, a);
-            if r.iter().any(|c| matches!(c, Command::Hash { .. })) {
-                return Some(el);
-            }
+        // S: one block per 160 ms (100 KB/s).
+        if h.now >= s_next
+            && let Some(k) = s.pop_front()
+        {
+            s_next = h.now + ticks::ms(160);
+            let generation = h.req_gen(1, k);
+            c.extend(h.ev(Event::BlockDone {
+                peer: PeerSlot(1),
+                key: k,
+                generation,
+                dup: false,
+            }));
         }
+        c.extend(h.tick());
     }
     None
 }
 
-/// A tainted peer that takes a generation over from a tainted owner fetches
-/// it alone (it is sealed): if it stops partway, its blocks are dropped and
-/// the generation restarts rather than passing on with them, and it lost the
-/// takeover. Otherwise it could take over, send bad blocks, stop, and leave
-/// the next owner a mixed generation that fails with nobody struck (review of
-/// PR #6, round 3: no sched test covered this).
-#[test]
-fn parole_a_tainted_taker_that_stops_leaves_nothing_behind() {
-    let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, no_dup());
-    h.join(0, None, true);
-    h.join(1, None, true);
-    h.sample(0, 1e5, ticks::ms(30));
-    h.sample(1, 8e6, ticks::ms(20));
-    h.s.pieces[0].mixed_fails = 2;
-    // Both owned a failed generation of the piece.
-    for s in [0, 1] {
-        h.s.pieces[0].marks.push(crate::parole::Mark {
-            peer: PeerSlot(s),
-            since: h.now,
-            tainted: true,
-            losses: 0,
-        });
+/// The takeover rules one at a time, on hand-set peer state. Piece 0 (64
+/// blocks) is on parole, owned by `o`; holder `c` holds it too. Rates are
+/// huge, so an eta is its snapshot alone; the owner has no request queued
+/// and has owned the piece for 10 s of the 42 s it promised (it is steady).
+struct Rig {
+    h: H,
+    o: u32,
+    c: u32,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let mut h = H::new(MIB as u32, 8 * MIB, 64 * MIB, SchedConfig::default());
+        for s in 0..2 {
+            h.join(s, None, true);
+            h.sample(s, 1e6, ticks::ms(20));
+        }
+        h.s.pieces[0].mixed_fails = 2;
+        h.unchoke(0);
+        h.unchoke(1);
+        h.open(1, 0, None);
+        let o = h.s.parole_owner(0).expect("an owner is named").0;
+        let c = 1 - o;
+        let t = h.now + ticks::secs(100);
+        h.at(t);
+        h.s.now = t;
+        let mut r = Rig { h, o, c };
+        r.h.s.peers[o as usize].as_mut().unwrap().reqs.clear();
+        r.tenure(ticks::secs(10), 1e5, false);
+        r.eta(1000, 1000);
+        r
     }
-    h.unchoke(0);
-    let mut c = h.open(1, 0, Some(4_000_000));
-    c.extend(h.tick());
-    let to0: Vec<BlockKey> = super::requests_to(&c, 0)
-        .into_iter()
-        .filter(|k| k.piece.0 == 0)
-        .collect();
-    assert!(!to0.is_empty(), "slow peer 0 owns the first generation");
-    for k in &to0[..2] {
-        h.deliver(0, *k);
+
+    /// The owner's tenure began `ago`, at `rate`.
+    fn tenure(&mut self, ago: Tick, rate: f64, took_over: bool) {
+        let now = self.h.s.now;
+        let aux = self.h.s.pieces[0].aux;
+        let a = self.h.s.aux.get_mut(aux).unwrap();
+        a.tenure.since = now - ago;
+        a.tenure.rate = rate;
+        a.tenure.took_over = took_over;
     }
-    let g0 = h.generation(0);
-    h.unchoke(1);
-    let mut to1 = Vec::new();
-    for _ in 0..20 {
-        let t = h.now + ticks::ms(100);
-        to1.extend(
-            super::requests_to(&h.at(t).tick(), 1)
-                .into_iter()
-                .filter(|k| k.piece.0 == 0),
-        );
-        if !to1.is_empty() {
-            break;
+
+    /// Eta snapshots of the owner and the holder, in ms.
+    fn eta(&mut self, owner_ms: u64, holder_ms: u64) {
+        let now = self.h.s.now;
+        for (s, ms) in [(self.o, owner_ms), (self.c, holder_ms)] {
+            let q = self.h.s.peers[s as usize].as_mut().unwrap();
+            q.eta_snap = Some(ticks::ms(ms));
+            q.rate.force(1e12, now);
+            q.snap_rate = 1e12;
+            q.unchoked_since = 0;
         }
     }
-    assert!(!to1.is_empty(), "fast peer 1 never took the piece over");
-    let g1 = h.generation(0);
-    assert_ne!(g1, g0, "a tainted taker restarts the generation");
-    assert_eq!(h.s.pieces[0].nrecv, 0);
-    for k in &to1[..3] {
-        h.deliver(1, *k);
+
+    fn owner(&mut self) -> &mut crate::peer::Peer {
+        self.h.s.peers[self.o as usize].as_mut().unwrap()
     }
-    assert_eq!(h.s.pieces[0].nrecv, 3);
-    h.ev(Event::Choked(PeerSlot(1)));
-    let t = h.now + ticks::ms(10);
-    h.at(t).tick();
-    assert_ne!(h.generation(0), g1, "the taker's blocks stayed in");
-    assert_eq!(h.s.pieces[0].nrecv, 0);
-    let losses = h.s.pieces[0]
-        .marks
-        .iter()
-        .find(|m| m.peer == PeerSlot(1))
-        .map_or(0, |m| m.losses);
-    assert_eq!(losses, 1, "the taker lost its takeover");
+
+    fn taker(&self) -> Option<crate::parole::Why> {
+        self.h.s.parole_taker(PeerSlot(self.o), 0)
+    }
+
+    fn taken(&self, charged: bool) -> Option<crate::parole::Why> {
+        Some(crate::parole::Why::Taken {
+            taker: PeerSlot(self.c),
+            charged,
+        })
+    }
+}
+
+#[test]
+fn parole_a_takeover_needs_4x_and_a_second() {
+    let mut r = Rig::new();
+    r.eta(1000, 200);
+    assert_eq!(r.taker(), None, "4x sooner but under a second earlier");
+    r.eta(2000, 200);
+    assert_eq!(r.taker(), r.taken(false));
+    r.eta(2000, 600);
+    assert_eq!(r.taker(), None, "a second earlier but under 4x sooner");
+}
+
+#[test]
+fn parole_a_barred_holder_takes_over_only_a_paused_owner() {
+    let mut r = Rig::new();
+    r.eta(20_000, 200);
+    let now = r.h.s.now;
+    r.h.s.pieces[0].records.push(crate::parole::Record {
+        peer: PeerSlot(r.c),
+        since: now,
+        barred: true,
+    });
+    assert_eq!(r.taker(), None, "a barred holder took a steady owner over");
+    let o = r.owner();
+    o.choked = true;
+    o.choked_since = now - ticks::secs(16);
+    assert_eq!(r.taker(), r.taken(true), "nobody took a paused owner over");
+}
+
+#[test]
+fn parole_a_choked_owner_is_left_alone_for_the_grace() {
+    let mut r = Rig::new();
+    r.eta(20_000, 200);
+    let now = r.h.s.now;
+    let o = r.owner();
+    o.choked = true;
+    o.choked_since = now - ticks::ms(100);
+    assert_eq!(r.taker(), None, "taken over within PAUSE_GRACE");
+    r.owner().choked_since = now - ticks::ms(600);
+    assert_eq!(
+        r.taker(),
+        r.taken(false),
+        "stopped, not yet paused: not charged"
+    );
+}
+
+#[test]
+fn parole_an_overdue_owner_is_taken_over_within_4x_its_rest() {
+    let mut r = Rig::new();
+    r.eta(2000, 3000);
+    assert_eq!(
+        r.taker(),
+        None,
+        "a steady owner taken over by a slower holder"
+    );
+    r.tenure(ticks::secs(60), 1e5, false);
+    assert_eq!(r.taker(), r.taken(true), "an overdue owner kept the piece");
+    r.eta(2000, 9000);
+    assert_eq!(r.taker(), None, "a holder over 4x the owner's rest");
+}
+
+#[test]
+fn parole_a_new_owner_is_judged_at_the_rate_it_was_named_at() {
+    let mut r = Rig::new();
+    r.eta(100, 10);
+    // Its rate now shows the time nobody asked it anything.
+    let now = r.h.s.now;
+    let o = r.owner();
+    o.rate.force(1e3, now);
+    o.snap_rate = 1e3;
+    // Named at 4 MB/s: the rest takes it 0.36 s, and it is due in 3.05 s.
+    r.tenure(ticks::secs(1), 4e6, false);
+    assert_eq!(r.taker(), None, "a fresh owner judged at its idle rate");
+    r.tenure(ticks::ms(2500), 4e6, false);
+    assert_eq!(
+        r.taker(),
+        r.taken(false),
+        "past OWNER_GRACE its real rate counts"
+    );
+}
+
+#[test]
+fn parole_the_heir_is_valid_only_for_the_peer_connected_then() {
+    let mut r = Rig::new();
+    let (c, now) = (r.c, r.h.s.now);
+    let aux = r.h.s.pieces[0].aux;
+    for (since, took) in [(now - 1, false), (now, true)] {
+        r.h.s.aux.get_mut(aux).unwrap().owner = None;
+        r.h.s.peers[c as usize].as_mut().unwrap().joined_at = now;
+        r.h.s.pieces[0].heir = Some(crate::parole::Heir {
+            peer: PeerSlot(c),
+            since,
+        });
+        r.h.s.parole_claim(c as usize, 0);
+        let a = r.h.s.aux.get(aux).unwrap();
+        assert_eq!(a.owner, Some(PeerSlot(c)));
+        assert_eq!(a.tenure.took_over, took, "heir since {since}, joined {now}");
+    }
+}
+
+#[test]
+fn parole_a_taker_that_refuses_a_block_is_barred() {
+    let mut h = H::new(MIB as u32, 8 * MIB, 64 * MIB, SchedConfig::default());
+    for s in 0..2 {
+        h.join(s, None, true);
+        h.sample(s, 1e6, ticks::ms(20));
+    }
+    h.s.pieces[0].mixed_fails = 2;
+    h.unchoke(0);
+    h.unchoke(1);
+    let c = h.open(1, 0, None);
+    let o = h.s.parole_owner(0).unwrap();
+    let aux = h.s.pieces[0].aux;
+    h.s.aux.get_mut(aux).unwrap().tenure.took_over = true;
+    let key = super::requests_to(&c, o.0)[0];
+    h.reject(o.0, key);
+    assert_ne!(h.s.parole_owner(0), Some(o));
+    assert_eq!(h.s.pieces[0].wasted, 1);
+    let q = h.s.peers[o.0 as usize].clone().unwrap();
+    assert!(h.s.parole_record(&q, 0).is_some_and(|r| r.barred));
+    assert_eq!(h.s.pieces[0].passed.last(), Some(&o));
+}
+
+#[test]
+fn parole_only_a_charged_takeover_passes_the_owner() {
+    for charged in [false, true] {
+        let mut r = Rig::new();
+        let (o, c) = (PeerSlot(r.o), PeerSlot(r.c));
+        r.h.s
+            .give_up(0, o, crate::parole::Why::Taken { taker: c, charged });
+        r.h.tick();
+        assert_eq!(r.h.s.pieces[0].heir.map(|h| h.peer), Some(c));
+        assert_eq!(
+            r.h.s.pieces[0].passed.contains(&o),
+            charged,
+            "charged {charged}"
+        );
+    }
+}
+
+#[test]
+fn parole_an_unsampled_holder_takes_over_only_a_paused_owner() {
+    let mut r = Rig::new();
+    r.eta(20_000, 200);
+    let c = r.c as usize;
+    r.h.s.peers[c].as_mut().unwrap().eta_snap = None;
+    assert_eq!(
+        r.taker(),
+        None,
+        "an unsampled holder took a steady owner over"
+    );
+    let now = r.h.s.now;
+    let o = r.owner();
+    o.choked = true;
+    o.choked_since = now - ticks::secs(16);
+    assert_eq!(r.taker(), r.taken(true), "a paused owner kept the piece");
 }

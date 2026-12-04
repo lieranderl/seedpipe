@@ -77,12 +77,12 @@ pub(crate) struct Piece {
     /// slower owner: it is named owner at its first request
     /// (`Scheduler::solo_blocked`).
     pub heir: Option<crate::parole::Heir>,
-    /// Peers this parole piece holds something against: tainted, or sealed
-    /// generations lost (`crate::parole`). Cleared when the piece verifies.
-    pub marks: SmallVec<[crate::parole::Mark; 2]>,
-    /// Failed generations that a peer which connected after the first turn
-    /// took over. Cleared when the piece verifies.
-    pub newcomer_fails: u8,
+    /// What this parole piece knows of the peers that owned it
+    /// (`crate::parole::Record`). Cleared when the piece verifies.
+    pub records: SmallVec<[crate::parole::Record; 2]>,
+    /// Takeovers whose taker then lost the generation
+    /// (`crate::parole::WASTE_MAX`). Cleared when the piece verifies.
+    pub wasted: u8,
     /// Generation that was last published (invariant I2).
     #[cfg(any(test, feature = "sim"))]
     pub published: Option<Gen>,
@@ -115,8 +115,8 @@ impl Piece {
             passed: SmallVec::new(),
             turns_since: 0,
             heir: None,
-            marks: SmallVec::new(),
-            newcomer_fails: 0,
+            records: SmallVec::new(),
+            wasted: 0,
             #[cfg(any(test, feature = "sim"))]
             published: None,
         }
@@ -157,11 +157,8 @@ pub(crate) struct PieceAux {
     /// the scheduler at its first request (`Scheduler::solo_blocked`); `None`
     /// once it stopped, until the next owner's first request.
     pub owner: Option<PeerSlot>,
-    /// Every owner of this generation, in the order they were named, and how
-    /// each one's ownership ended (blame on failure).
-    pub owners: SmallVec<[crate::parole::Owner; 2]>,
-    /// On parole: restarted for a tainted taker, which fetches it alone.
-    pub sealed: bool,
+    /// On parole: the owner's tenure (`crate::parole`).
+    pub tenure: crate::parole::Tenure,
 }
 
 /// Pool of aux records, reused across pieces.
@@ -192,8 +189,7 @@ impl AuxPool {
             contrib: SmallVec::new(),
             departed_contributor: false,
             owner: None,
-            owners: SmallVec::new(),
-            sealed: false,
+            tenure: Default::default(),
         });
         (self.items.len() - 1) as u32
     }
@@ -204,8 +200,7 @@ impl AuxPool {
             a.contrib.clear();
             a.departed_contributor = false;
             a.owner = None;
-            a.owners.clear();
-            a.sealed = false;
+            a.tenure = Default::default();
             self.free.push(i);
         }
     }
