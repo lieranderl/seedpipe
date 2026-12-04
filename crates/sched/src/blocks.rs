@@ -215,7 +215,7 @@ impl Scheduler {
             // A parole owner that refuses a block of its generation gives the
             // generation up at once, rather than at its snub (DESIGN §7).
             if refused && e.generation == cur {
-                self.give_up(key.piece.usize(), peer, true);
+                self.give_up(key.piece.usize(), peer, None);
             }
         }
         self.mark_dirty(s);
@@ -445,7 +445,7 @@ impl Scheduler {
                 && !self
                     .aux
                     .get(pc.aux)
-                    .is_some_and(|a| a.owners.contains(&peer))
+                    .is_some_and(|a| a.owners.iter().any(|o| o.peer == peer))
             {
                 violation!(
                     self,

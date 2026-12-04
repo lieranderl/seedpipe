@@ -62,7 +62,7 @@ impl Scheduler {
                     // generation up: a late answer must not complete it (§7).
                     let p = e.key.piece.usize();
                     if e.generation == self.pieces[p].generation {
-                        self.give_up(p, pr.slot, true);
+                        self.give_up(p, pr.slot, None);
                     }
                 }
                 ReqState::Live => {
