@@ -32,7 +32,9 @@ pub use metadata::{
 };
 pub use peer::{PeerConnection, PeerReader, PeerWriter};
 pub use supervisor::{InboundConnection, SocketSupervisor, TransportKind};
-pub use transport::{BoxConn, ConnectFuture, Dialer, TcpTransport, Transport, UtpTransport};
+pub use transport::{
+    BoxConn, ConnectFuture, Dialer, Patience, TcpTransport, Transport, UtpTransport,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum WireError {

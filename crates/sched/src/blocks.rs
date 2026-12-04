@@ -148,10 +148,6 @@ impl Scheduler {
             p.choked_since = now;
         }
         let fast = p.fast;
-        // A parole owner that chokes us gives its generation up (§7).
-        if newly {
-            self.give_up_all(s);
-        }
         // A non-Fast peer drops every pending request on choke (BEP 3); a Fast peer
         // keeps them until it rejects or serves them.
         if !fast {
@@ -215,7 +211,7 @@ impl Scheduler {
             // A parole owner that refuses a block of its generation gives the
             // generation up at once, rather than at its snub (DESIGN §7).
             if refused && e.generation == cur {
-                self.give_up(key.piece.usize(), peer, None);
+                self.give_up(key.piece.usize(), peer, crate::parole::Why::Gone);
             }
         }
         self.mark_dirty(s);
@@ -250,9 +246,11 @@ impl Scheduler {
                 aux.departed_contributor = true;
             }
         }
-        // A departed parole owner gives its generation up; its slot keeps its
-        // place in the turn order (`Piece::passed`).
+        // A departed parole owner gives its generation up. Its slot leaves the
+        // turn orders: if it reconnects, it is new and comes after every peer
+        // that was there.
         self.give_up_all(s);
+        self.forget_turns(slot);
         self.dirty_all = true;
     }
 
@@ -394,6 +392,7 @@ impl Scheduler {
             pr.timeouts_no_data = 0;
             if pr.snubbed {
                 pr.snubbed = false;
+                pr.unsnubbed_at = now;
                 // A peer whose rate is known goes back to its BDP depth; restarting
                 // slow start at depth_start_blocks would hand a 8 KB/s peer twice
                 // the depth its rate supports, every time it recovers from a snub.
@@ -441,12 +440,7 @@ impl Scheduler {
         if accept {
             // On parole only owners are asked for the generation (§7), and the
             // engine takes no block it did not ask that peer for.
-            if pc.solo()
-                && !self
-                    .aux
-                    .get(pc.aux)
-                    .is_some_and(|a| a.owners.iter().any(|o| o.peer == peer))
-            {
+            if pc.solo() && !self.aux.get(pc.aux).is_some_and(|a| a.owner == Some(peer)) {
                 violation!(
                     self,
                     "parole: block {key:?} of generation {generation:?} from {peer:?}, not an owner"

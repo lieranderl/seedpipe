@@ -170,3 +170,67 @@ async fn required_encryption_never_falls_back_to_plaintext() {
     let accepted = accept_encrypted(Box::new(ours) as BoxConn, Encryption::Require, Vec::new).await;
     assert!(accepted.is_err());
 }
+
+/// Never answers: a stale address.
+struct Silent;
+
+impl seedpipe_wire::Transport for Silent {
+    fn connect(&self, _: SocketAddr) -> seedpipe_wire::ConnectFuture<'_> {
+        Box::pin(std::future::pending())
+    }
+}
+
+/// Refuses at once: a closed port.
+struct Refusing;
+
+impl seedpipe_wire::Transport for Refusing {
+    fn connect(&self, _: SocketAddr) -> seedpipe_wire::ConnectFuture<'_> {
+        Box::pin(std::future::ready(Err(std::io::Error::from(
+            std::io::ErrorKind::ConnectionRefused,
+        ))))
+    }
+}
+
+/// How long `dialer` takes to give up on an address with `patience`, on the paused clock.
+async fn gives_up_after(dialer: &Dialer, patience: seedpipe_wire::Patience) -> std::time::Duration {
+    let start = tokio::time::Instant::now();
+    let error = dialer.connect_with(loopback(), patience).await.err().unwrap();
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    start.elapsed()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_probe_gives_up_on_a_silent_address_sooner_than_a_full_dial() {
+    use seedpipe_wire::Patience;
+    use std::time::Duration;
+    let dialer = Dialer::tv(Arc::new(Silent), Some(Arc::new(Silent)));
+    // uTP starts 300 ms after TCP, so it times out last.
+    let probe = gives_up_after(&dialer, Patience::Probe).await;
+    assert!(
+        (Duration::from_millis(1800)..Duration::from_millis(1810)).contains(&probe),
+        "{probe:?}"
+    );
+    let full = gives_up_after(&dialer, Patience::Full).await;
+    assert!(
+        (Duration::from_secs(4)..Duration::from_millis(4010)).contains(&full),
+        "{full:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_tcp_waits_only_for_utp_s_single_syn() {
+    use seedpipe_wire::Patience;
+    use std::time::Duration;
+    let dialer = Dialer::tv(Arc::new(Refusing), Some(Arc::new(Silent)));
+    // TCP fails at once; uTP was started at once in its place and gets 2 s.
+    let full = gives_up_after(&dialer, Patience::Full).await;
+    assert!(
+        (Duration::from_secs(2)..Duration::from_millis(2010)).contains(&full),
+        "{full:?}"
+    );
+    let probe = gives_up_after(&dialer, Patience::Probe).await;
+    assert!(
+        (Duration::from_millis(1500)..Duration::from_millis(1510)).contains(&probe),
+        "{probe:?}"
+    );
+}

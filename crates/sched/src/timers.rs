@@ -58,11 +58,10 @@ impl Scheduler {
                     self.stats.timeouts += 1;
                     self.stats.reassigned += 1;
                     self.aux_dec(&e, true, false, false);
-                    // A parole owner that let a request time out gives the
-                    // generation up: a late answer must not complete it (§7).
+                    // A parole owner is asked that block again at once (§7).
                     let p = e.key.piece.usize();
                     if e.generation == self.pieces[p].generation {
-                        self.give_up(p, pr.slot, None);
+                        self.give_up(p, pr.slot, crate::parole::Why::TimedOut);
                     }
                 }
                 ReqState::Live => {
@@ -107,7 +106,6 @@ impl Scheduler {
             pr.snubbed = true;
             pr.slow_start = false;
             self.dirty_all = true;
-            self.give_up_all(s);
         }
         let cfg = &self.cfg;
         let idle = pr.idle_due(cfg) <= now;
