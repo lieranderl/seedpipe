@@ -319,7 +319,8 @@ Absent{gen} → Partial{gen} → Hashing{gen} → Verified{gen} → (Evictable) 
 ## 7. Download path
 
 1. **Discovery runs in parallel.** DHT get_peers, all tracker tiers (2 s soft timeout per announce), PEX and LSD start together. LSD announces a torrent at most every 5 minutes while its discovery runs, and only with a reachable listener.
-2. **Dialing.** Half-open limit of 32 (16 on tv). TCP is tried first, and uTP starts if TCP has not connected after 300 ms. Connect timeouts are 4 s for TCP and 6 s for uTP, and the handshake timeout is 8 s.
+2. **Dialing.** Half-open limit of 32 (16 on tv). TCP is tried first, and uTP starts if TCP has not connected after 300 ms. Connect timeouts are 4 s for TCP and 2 s for uTP (librqbit-utp sends its SYN once, so a live peer answers within a round trip). A first try at an address nobody has reached yet gives up after 1.5 s on both, then the address waits behind untried ones and is retried with the full timeouts. The handshake timeout is 8 s.
+   The peers that answered the magnet metadata lookup go into the torrent's peer book as live, ahead of the known peers from the last session, so the torrent dials them first.
 3. **Metadata.** ut_metadata pieces are requested from up to 4 peers, each asked for different pieces, with a hedged duplicate request after 800 ms. The result is verified as SHA1(info) = info-hash.
 4. **Framing.** The peer task reads into a 64 KiB ring and decodes the length prefix and message id.
    - **Piece (id 7):** read the 8-byte header, then `claim(piece, block, gen)`. On success, copy whatever payload bytes are already in the ring into the slab, `read_exact` the rest from the socket straight into the slab, `commit`, and send `BlockDone`. If the claim is denied (duplicate, cancelled or stale), the payload goes into a 16 KiB scratch buffer and is counted as a duplicate.

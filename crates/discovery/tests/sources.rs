@@ -875,3 +875,71 @@ async fn trackers_go_through_the_proxy_or_nowhere() {
         "the tracker heard nothing"
     );
 }
+
+#[test]
+fn peers_that_failed_wait_behind_untried_ones() {
+    let now = Instant::now();
+    let mut book = PeerBook::new(8);
+    for port in [1, 2, 3] {
+        assert!(book.add(peer(port)));
+    }
+    assert!(book.untried(peer(1)));
+    book.record_failure(peer(1), now);
+    book.record_success(peer(3), now);
+    assert!(!book.untried(peer(1)), "a failure ends the untried state");
+    assert!(!book.untried(peer(3)), "so does an answer");
+    assert!(book.untried(peer(2)));
+    assert!(!book.untried(peer(9)), "not in the book");
+    // Once peer 1's backoff is over: the live peer, then the untried one, then the failed one.
+    let later = now + Duration::from_secs(5);
+    assert_eq!(book.candidates(later), vec![peer(3), peer(2), peer(1)]);
+}
+
+#[tokio::test]
+async fn resolve_keeps_the_addresses_that_answered() {
+    use seedpipe_discovery::{MetadataProgress, resolve_metadata_with_progress};
+    use seedpipe_wire::{Dialer, TcpTransport};
+    // Accepts and hangs up: reachable, but no metadata.
+    let listener = tokio::net::TcpListener::bind(peer(0)).await.unwrap();
+    let answering = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            drop(stream);
+        }
+    });
+    let sources: Vec<Arc<dyn PeerSource>> =
+        vec![Arc::new(ManualSource::new(vec![peer(1), answering]))];
+    let dialer = Dialer::desktop(Arc::new(TcpTransport), None);
+    let progress = MetadataProgress::default();
+    let result = resolve_metadata_with_progress(
+        Id20::new([5; 20]),
+        SourceCtx {
+            peer_id: Id20::new([6; 20]),
+            port: 6881,
+            stats: None,
+        },
+        &sources,
+        &dialer,
+        Duration::from_secs(10),
+        &progress,
+    )
+    .await;
+    assert!(result.is_err());
+    assert_eq!(progress.take_reached(), vec![answering]);
+    assert!(progress.take_reached().is_empty(), "taken once");
+}
+
+#[tokio::test]
+async fn warm_peers_are_seeds_not_discoveries() {
+    use seedpipe_discovery::WarmSource;
+    let warm = WarmSource::new(vec![peer(7), peer(8)]);
+    assert_eq!(warm.seeds(), &[peer(7), peer(8)]);
+    let ctx = SourceCtx {
+        peer_id: Id20::new([6; 20]),
+        port: 6881,
+        stats: None,
+    };
+    let found: Vec<_> = warm.start(Id20::new([5; 20]), ctx).collect().await;
+    assert!(found.is_empty(), "discovery restarts must not count them again");
+    assert!(ManualSource::new(vec![peer(7)]).seeds().is_empty());
+}
