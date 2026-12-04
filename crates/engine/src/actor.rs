@@ -3,8 +3,8 @@
 //! message; each batch of messages is one store turn.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
-    net::{IpAddr, SocketAddr},
+    collections::{HashMap, VecDeque},
+    net::SocketAddr,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -34,6 +34,7 @@ use crate::{
     peer::{self, PeerCtx, PeerEv},
     probe,
     reader::ReaderState,
+    banlist::{BanList, offender},
     smartban::{SmartBan, Suspect},
     telemetry::{SchedulerTelemetry, TransferRates},
 };
@@ -153,7 +154,8 @@ pub struct TorrentCounters {
     pub pieces_resident: AtomicUsize,
     /// Pieces partly downloaded.
     pub pieces_partial: AtomicUsize,
-    /// Addresses banned for bad data (kept while asleep).
+    /// Bans for bad data (kept while asleep): whole IPs plus single listen
+    /// addresses ([`BanList::len`]).
     pub banned_ips: AtomicUsize,
     /// Payload rates over the last sample, mirrored by the actor about once a
     /// second (zero while asleep), so listings need no actor hop.
@@ -249,7 +251,7 @@ pub(crate) struct Actor {
     pub tx: mpsc::Sender<ActorMsg>,
     pub counters: Arc<TorrentCounters>,
     pub peer_target: usize,
-    pub banned: Arc<std::sync::Mutex<HashSet<IpAddr>>>,
+    pub banned: Arc<std::sync::Mutex<BanList>>,
     pub poke: Arc<Notify>,
     pub cancel: CancellationToken,
     /// Readers idle this long (in clock ticks) are reported Paused.
@@ -316,7 +318,7 @@ impl Actor {
         tx: mpsc::Sender<ActorMsg>,
         counters: Arc<TorrentCounters>,
         peer_target: usize,
-        banned: Arc<std::sync::Mutex<HashSet<IpAddr>>>,
+        banned: Arc<std::sync::Mutex<BanList>>,
         poke: Arc<Notify>,
         cancel: CancellationToken,
         connection_activity: watch::Sender<Option<CancellationToken>>,
@@ -833,7 +835,7 @@ impl Actor {
         for peer in self.peers.drain(..).flatten() {
             peer.cancel.cancel();
             self.smart
-                .departed(SmartBan::id(peer.epoch), peer.addr.ip());
+                .departed(SmartBan::id(peer.epoch), offender(peer.addr, peer.outbound));
         }
         self.tasks.abort_all();
         self.counters.peers.store(0, Ordering::Relaxed);
@@ -1373,7 +1375,7 @@ impl Actor {
             .banned
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&addr.ip());
+            .refuses(addr, outbound);
         if banned || self.cancel.is_cancelled() || !self.room_for_peer() {
             if outbound {
                 self.tell_closed(addr);
@@ -1455,7 +1457,7 @@ impl Actor {
         };
         entry.cancel.cancel();
         self.smart
-            .departed(SmartBan::id(entry.epoch), entry.addr.ip());
+            .departed(SmartBan::id(entry.epoch), offender(entry.addr, entry.outbound));
         let was_unchoked = entry.unchoked.load(Ordering::Acquire);
         self.count_peers();
         if was_unchoked {
@@ -1759,7 +1761,7 @@ impl Actor {
                     let mut suspects = Vec::new();
                     for (block, &id) in senders.iter().enumerate() {
                         let block = block as u16;
-                        let Some(ip) = (id != 0).then(|| self.peer_ip(id)).flatten() else {
+                        let Some(who) = (id != 0).then(|| self.offender(id)).flatten() else {
                             continue;
                         };
                         if let Some(digest) =
@@ -1769,7 +1771,7 @@ impl Actor {
                                 block,
                                 digest,
                                 id,
-                                ip,
+                                who,
                             });
                         }
                     }
@@ -1832,14 +1834,7 @@ impl Actor {
                     return;
                 };
                 if why == DropReason::BadData {
-                    let mut banned = self
-                        .banned
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    banned.insert(e.addr.ip());
-                    self.counters
-                        .banned_ips
-                        .store(banned.len(), Ordering::Relaxed);
+                    add_ban(&self.banned, &self.counters.banned_ips, offender(e.addr, e.outbound));
                 }
                 tracing::debug!(addr = %e.addr, ?why, "peer dropped");
                 e.closing = true;
@@ -1880,36 +1875,27 @@ impl Actor {
             })
             .collect();
         let bad = smart.verified(piece.get(), |b| digests.get(usize::from(b)).copied());
-        for (id, ip) in bad {
-            tracing::warn!(%ip, %piece, "peer banned: it sent bad data for a piece that verified later");
-            self.ban(id, ip);
+        for (id, who) in bad {
+            tracing::warn!(%who, %piece, "peer banned: it sent bad data for a piece that verified later");
+            self.ban(id, who);
         }
     }
 
-    /// The address of the peer smart-ban knows as `id`, connected or gone lately.
-    fn peer_ip(&self, id: u32) -> Option<IpAddr> {
+    /// Whom to ban for the peer smart-ban knows as `id`, connected or gone lately.
+    fn offender(&self, id: u32) -> Option<SocketAddr> {
         self.peers
             .iter()
             .flatten()
             .find(|e| SmartBan::id(e.epoch) == id)
-            .map(|e| e.addr.ip())
-            .or_else(|| self.smart.departed_ip(id))
+            .map(|e| offender(e.addr, e.outbound))
+            .or_else(|| self.smart.departed_who(id))
     }
 
     /// Ban the peer smart-ban knows as `id` for bad data: it is dropped if still
-    /// connected, and its address `ip` may not connect again (as a strike-rule
-    /// ban: other connections from that address stay).
-    fn ban(&mut self, id: u32, ip: IpAddr) {
-        {
-            let mut banned = self
-                .banned
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            banned.insert(ip);
-            self.counters
-                .banned_ips
-                .store(banned.len(), Ordering::Relaxed);
-        }
+    /// connected, and `who` may not connect again (as a strike-rule ban: other
+    /// connections from that address stay unless the ban covers them).
+    fn ban(&mut self, id: u32, who: SocketAddr) {
+        add_ban(&self.banned, &self.counters.banned_ips, who);
         let slots: smallvec::SmallVec<[usize; 2]> = self
             .peers
             .iter()
@@ -1939,6 +1925,17 @@ impl Actor {
             }
         }
     }
+}
+
+/// Record a ban for bad data ([`BanList::ban`]) and count the entries.
+fn add_ban(banned: &std::sync::Mutex<BanList>, count: &AtomicUsize, who: SocketAddr) {
+    let mut banned = banned
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if banned.ban(who) {
+        tracing::debug!(%who, "banned for bad data (port 0: the whole IP)");
+    }
+    count.store(banned.len(), Ordering::Relaxed);
 }
 
 /// Contiguous verified bytes from torrent offset `start` toward `end`.

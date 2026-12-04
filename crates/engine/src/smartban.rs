@@ -1,7 +1,7 @@
 //! Smart-ban (DESIGN §7). When a piece fails its hash, a keyed digest of every
 //! block is remembered with the address of the peer that sent it. When the piece
 //! later verifies, a peer whose copy of a block differs from the verified bytes
-//! sent bad data and its address is banned: this works for pieces several peers
+//! sent bad data and is banned ([`crate::banlist`]): this works for pieces several peers
 //! contributed to (the scheduler's strike rule cannot tell them apart) and
 //! survives the peer reconnecting.
 //!
@@ -13,7 +13,7 @@
 use std::{
     collections::{HashMap, VecDeque, hash_map::RandomState},
     hash::{BuildHasher, Hasher},
-    net::IpAddr,
+    net::SocketAddr,
 };
 
 use smallvec::SmallVec;
@@ -36,9 +36,10 @@ const MAX_COPIES: usize = 4;
 pub(crate) struct Suspect {
     pub block: u16,
     pub digest: u64,
-    /// The sender's id ([`SmartBan::id`]) and address.
+    /// The sender's id ([`SmartBan::id`]) and whom banning it bans
+    /// ([`crate::banlist::offender`]).
     pub id: u32,
-    pub ip: IpAddr,
+    pub who: SocketAddr,
 }
 
 pub(crate) struct SmartBan {
@@ -50,7 +51,7 @@ pub(crate) struct SmartBan {
     /// Failed pieces waiting for a verified copy, oldest first.
     suspects: VecDeque<(u32, Vec<Suspect>)>,
     /// Departed peers some partial piece names (and a few more), by id.
-    departed: VecDeque<(u32, IpAddr)>,
+    departed: VecDeque<(u32, SocketAddr)>,
     /// `departed` is pruned when it reaches this length: [`MAX_DEPARTED`], or
     /// twice what survived the last prune, so pruning stays amortized.
     prune_at: usize,
@@ -94,9 +95,9 @@ impl SmartBan {
         self.senders.remove(&piece)
     }
 
-    /// A peer left: keep its address while a partial piece names it as the
+    /// A peer left: keep whom to ban for it while a partial piece names it as the
     /// sender of a block, to name it if that piece fails.
-    pub fn departed(&mut self, id: u32, ip: IpAddr) {
+    pub fn departed(&mut self, id: u32, who: SocketAddr) {
         if !self.named(id) {
             return;
         }
@@ -106,7 +107,7 @@ impl SmartBan {
                 .retain(|&(id, _)| senders.values().any(|row| row.contains(&id)));
             self.prune_at = MAX_DEPARTED.max(2 * self.departed.len());
         }
-        self.departed.push_back((id, ip));
+        self.departed.push_back((id, who));
     }
 
     /// Whether some partial piece names peer `id` as a sender.
@@ -114,13 +115,13 @@ impl SmartBan {
         self.senders.values().any(|row| row.contains(&id))
     }
 
-    /// The address of a peer that left lately.
-    pub fn departed_ip(&self, id: u32) -> Option<IpAddr> {
+    /// Whom to ban for a peer that left lately.
+    pub fn departed_who(&self, id: u32) -> Option<SocketAddr> {
         self.departed
             .iter()
             .rev()
             .find(|(i, _)| *i == id)
-            .map(|&(_, ip)| ip)
+            .map(|&(_, who)| who)
     }
 
     /// `piece` failed its hash: remember its blocks' digests and senders.
@@ -174,13 +175,13 @@ impl SmartBan {
     }
 
     /// `piece` verified; `digest_of(block)` digests the verified bytes. Returns
-    /// the senders (id, address) whose remembered copy of some block differs.
+    /// the senders (id, whom to ban) whose remembered copy of some block differs.
     pub fn verified(
         &mut self,
         piece: u32,
         digest_of: impl Fn(u16) -> Option<u64>,
-    ) -> SmallVec<[(u32, IpAddr); 2]> {
-        let mut bad: SmallVec<[(u32, IpAddr); 2]> = SmallVec::new();
+    ) -> SmallVec<[(u32, SocketAddr); 2]> {
+        let mut bad: SmallVec<[(u32, SocketAddr); 2]> = SmallVec::new();
         let Some(i) = self.suspects.iter().position(|(p, _)| *p == piece) else {
             return bad;
         };
@@ -188,7 +189,7 @@ impl SmartBan {
             return bad;
         };
         for s in blocks {
-            let sender = (s.id, s.ip);
+            let sender = (s.id, s.who);
             if !bad.contains(&sender) && digest_of(s.block).is_some_and(|d| d != s.digest) {
                 bad.push(sender);
             }
@@ -201,8 +202,8 @@ impl SmartBan {
 mod tests {
     use super::*;
 
-    fn ip(last: u8) -> IpAddr {
-        IpAddr::from([10, 0, 0, last])
+    fn ip(last: u8) -> SocketAddr {
+        SocketAddr::from(([10, 0, 0, last], 6881))
     }
 
     #[test]
@@ -222,7 +223,7 @@ mod tests {
                 block: b,
                 digest: sb.digest(&bad[usize::from(b)]),
                 id: senders[usize::from(b)],
-                ip: ip(senders[usize::from(b)] as u8),
+                who: ip(senders[usize::from(b)] as u8),
             })
             .collect();
         sb.failed(7, suspects);
@@ -252,7 +253,7 @@ mod tests {
                 block,
                 digest: 1,
                 id: 1,
-                ip: ip(1),
+                who: ip(1),
             }]
         };
         for p in 0..(MAX_SUSPECT_PIECES as u32 + 1) {
@@ -274,7 +275,7 @@ mod tests {
                 block: 1,
                 digest: 10 + n,
                 id: 2,
-                ip: ip(2),
+                who: ip(2),
             };
             sb.failed(5, vec![copy]);
         }
@@ -292,7 +293,7 @@ mod tests {
             block: 0,
             digest,
             id,
-            ip: ip(id as u8),
+            who: ip(id as u8),
         };
         // Attacker 1 poisons block 0 once; the piece then keeps failing on other
         // blocks while honest peers each send block 0's correct bytes.
@@ -315,14 +316,14 @@ mod tests {
         for id in 2..=(4 * MAX_DEPARTED as u32) {
             sb.departed(id, ip(id as u8));
         }
-        assert_eq!(sb.departed_ip(1), Some(ip(1)), "still named by piece 3");
+        assert_eq!(sb.departed_who(1), Some(ip(1)), "still named by piece 3");
         assert!(sb.departed.len() <= 1, "unnamed peers are not kept");
         // Many departed senders that are all still named are all kept.
         for id in 100..(100 + 2 * MAX_DEPARTED as u32) {
             sb.sent(id, 0, 1, id);
             sb.departed(id, ip(1));
         }
-        assert!((100..(100 + 2 * MAX_DEPARTED as u32)).all(|id| sb.departed_ip(id).is_some()));
+        assert!((100..(100 + 2 * MAX_DEPARTED as u32)).all(|id| sb.departed_who(id).is_some()));
         // Once their pieces are resolved, senders may be forgotten.
         for id in 100..(100 + 2 * MAX_DEPARTED as u32) {
             sb.take_senders(id);
@@ -333,8 +334,8 @@ mod tests {
             sb.sent(9, 0, 1, id);
             sb.departed(id, ip(5));
         }
-        assert_eq!(sb.departed_ip(1), None);
-        assert_eq!(sb.departed_ip(100), None);
+        assert_eq!(sb.departed_who(1), None);
+        assert_eq!(sb.departed_who(100), None);
         assert!(sb.departed.len() <= MAX_DEPARTED);
     }
 }

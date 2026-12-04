@@ -81,7 +81,7 @@ Where management over plain HTTP is loopback-only (`seedpipe serve` without `--l
 | `seedpipe_known_peer_dials_total` | counter | `result`: `ok`, `failed` | Dials to peers remembered from earlier sessions. |
 | `seedpipe_peers_discovered_total` | counter | | Addresses from trackers, DHT and PEX, repeats included. |
 | `seedpipe_inbound_connections_total` | counter | `transport`: `tcp`, `utp`; `result`: `accepted`, `handshake_failed`, `rejected` | Inbound connections. `accepted` means the handshake finished and the torrent was handed the peer. |
-| `seedpipe_banned_ips`, `seedpipe_peer_bans_total` | gauge, counter | | Addresses banned for bad data, and bans issued. |
+| `seedpipe_banned_ips`, `seedpipe_peer_bans_total` | gauge, counter | | Bans for bad data in force (whole IPs plus single listen addresses; 3 listen addresses of one IP fold into one IP entry), and bans issued. |
 | `seedpipe_magnets_resolving`, `seedpipe_magnet_resolutions_total` | gauge, counter | `result`: `ok`, `timeout`, `error` (counter) | Magnet metadata lookups in progress and finished. |
 | `seedpipe_torrent_wakes_total` | counter | | Sleeping torrents woken up. |
 | `seedpipe_blocked_peers_total` | counter | `direction`: `outbound`, `inbound` | Peer addresses the IP blocklist refused: candidates and dials (repeats included), and inbound connections (also counted as `rejected` inbound). |

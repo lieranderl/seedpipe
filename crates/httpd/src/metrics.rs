@@ -137,7 +137,7 @@ fn render(engine: &Engine, profile: Option<&'static str>, out: &mut Writer) {
     out.gauge("seedpipe_peers_unchoked", "Connected peers unchoking us (sampled each second).", unchoked);
     out.gauge(
         "seedpipe_banned_ips",
-        "Peer addresses banned for bad data, summed over loaded torrents.",
+        "Bans for bad data (whole IPs plus single listen addresses), summed over loaded torrents.",
         banned,
     );
     out.counter(
