@@ -394,6 +394,8 @@ pub struct SchedStats {
     pub reassigned: u64,
     pub resets: u64,
     pub bans: u64,
+    /// Parole generations dropped because their owner stopped (DESIGN §7).
+    pub parole_given_up: u64,
 }
 
 /// Snapshot of one peer's scheduling state (for tests, the simulator and metrics).

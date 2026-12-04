@@ -95,7 +95,7 @@ impl Scheduler {
         }
         pc.st = PState::Verified;
         pc.mixed_fails = 0;
-        pc.barred.clear();
+        pc.passed.clear();
         pc.verified_at = now;
         pc.last_access = now;
         pc.ever_read = false;
@@ -168,9 +168,7 @@ impl Scheduler {
                 strike.push(*c);
             }
         }
-        if self.pieces[p].solo() && !sole {
-            self.bar_defectors(p);
-        }
+        self.parole_failed(p, if sole { contrib.first().copied() } else { None });
         self.drop_piece(p, now, budget, out);
         if !sole {
             let pc = &mut self.pieces[p];

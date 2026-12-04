@@ -64,13 +64,15 @@ pub(crate) struct Piece {
     /// is). From [`SOLO_AFTER`] on the piece is on parole: each generation is
     /// fetched from one peer (`Scheduler::solo_blocked`).
     pub mixed_fails: u8,
-    /// The senders of the last parole generation that failed with several of
-    /// them, but the one that completed it: they own no later generation while
-    /// another holder can. Without this a bad owner that stops before its last
-    /// block (refuses, times out, chokes us) would leave every generation mixed
-    /// (DESIGN §7). Replaced at each such failure, cleared when the piece
-    /// verifies.
-    pub barred: SmallVec<[PeerSlot; 2]>,
+    /// Parole turn order (DESIGN §7): peers that owned a generation of this
+    /// piece that did not verify (it failed, or the owner gave it up), the most
+    /// recent last. The next owner is an able holder with the earliest turn, a
+    /// peer not listed first, so every holder gets a turn whatever another does.
+    /// Cleared when the piece verifies.
+    pub passed: SmallVec<[PeerSlot; 2]>,
+    /// When a peer last joined `passed`: a peer that connects later counts as
+    /// having had a turn (`Scheduler::parole_turn`).
+    pub passed_at: Tick,
     /// Generation that was last published (invariant I2).
     #[cfg(any(test, feature = "sim"))]
     pub published: Option<Gen>,
@@ -100,7 +102,8 @@ impl Piece {
             last_access: 0,
             ever_read: false,
             mixed_fails: 0,
-            barred: SmallVec::new(),
+            passed: SmallVec::new(),
+            passed_at: 0,
             #[cfg(any(test, feature = "sim"))]
             published: None,
         }
@@ -137,10 +140,12 @@ pub(crate) struct PieceAux {
     pub contrib: SmallVec<[PeerSlot; 8]>,
     /// A contributor's connection is gone, so its slot can no longer identify it.
     pub departed_contributor: bool,
-    /// Peers that refused a request of this generation on parole (a BEP 6 Reject
-    /// while not choking us): such a peer no longer owns the generation
-    /// (`Scheduler::solo_blocked`).
-    pub rejected: SmallVec<[PeerSlot; 2]>,
+    /// On parole: the one peer this generation is fetched from now, named by
+    /// the scheduler at its first request (`Scheduler::solo_blocked`); `None`
+    /// once it stopped, until the next owner's first request.
+    pub owner: Option<PeerSlot>,
+    /// Every owner of this generation, in the order they were named.
+    pub owners: SmallVec<[PeerSlot; 2]>,
 }
 
 /// Pool of aux records, reused across pieces.
@@ -170,7 +175,8 @@ impl AuxPool {
             blocks: vec![BlockAux::default(); self.bpp],
             contrib: SmallVec::new(),
             departed_contributor: false,
-            rejected: SmallVec::new(),
+            owner: None,
+            owners: SmallVec::new(),
         });
         (self.items.len() - 1) as u32
     }
@@ -180,7 +186,8 @@ impl AuxPool {
             a.blocks.iter_mut().for_each(|b| *b = BlockAux::default());
             a.contrib.clear();
             a.departed_contributor = false;
-            a.rejected.clear();
+            a.owner = None;
+            a.owners.clear();
             self.free.push(i);
         }
     }

@@ -1127,11 +1127,11 @@ fn parole_rejecting_contributor_gives_way() {
 }
 
 /// Parole: the owner (peer 0) chokes us for a moment. Its outbox is dropped
-/// (local rejects) and, being a Fast peer, it rejects what was on the wire (BEP
-/// 6). Neither is a refusal: once it unchokes us it still owns the generation,
-/// and it alone completes it.
+/// (local rejects), which alone costs it nothing; the choke hands the rest of
+/// the generation to peer 1, and peer 0 is not asked again. What peer 0 still
+/// sends of what it was asked is kept.
 #[test]
-fn parole_an_owner_that_chokes_us_keeps_the_generation() {
+fn parole_an_owner_that_chokes_us_hands_the_generation_on() {
     let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, no_dup());
     h.join(0, None, true);
     h.join(1, None, true);
@@ -1157,6 +1157,7 @@ fn parole_an_owner_that_chokes_us_keeps_the_generation() {
     }
     // The engine drops the outbox before it reports the choke, then the peer's
     // own rejects arrive.
+    let g = h.generation(0);
     for &key in unsent {
         c.extend(h.ev(Event::Rejected {
             peer: PeerSlot(0),
@@ -1164,26 +1165,50 @@ fn parole_an_owner_that_chokes_us_keeps_the_generation() {
             refused: false,
         }));
     }
-    c.extend(h.ev(Event::Choked(PeerSlot(0))));
-    for &key in sent {
-        c.extend(h.reject(0, key));
-    }
-    c.extend(h.unchoke(0));
-    let aux = h.s.pieces[0].aux;
+    assert_eq!(h.generation(0), g, "a local drop gave the generation up");
     assert!(
-        !h.s.aux.get(aux).unwrap().rejected.contains(&PeerSlot(0)),
-        "a choke counted as a refusal"
+        !h.s.solo_blocked(0, 0),
+        "a local drop cost the owner the generation"
     );
-    assert!(!h.s.solo_blocked(0, 0), "the owner lost the generation");
-    let mut from_1 = 0;
+    // Peer 0 is choking us: what it was asked before goes unanswered.
+    c.retain(|cmd| {
+        !matches!(
+            cmd,
+            Command::Request {
+                peer: PeerSlot(0),
+                ..
+            }
+        )
+    });
+    c.extend(h.ev(Event::Choked(PeerSlot(0))));
+    assert_eq!(h.generation(0), g, "the choke dropped the generation");
+    assert_eq!(h.s.stats().parole_given_up, 1);
+    // A Fast peer that chokes and then serves what was on the wire anyway:
+    // it was asked for those blocks, so they count.
+    let before = h.s.stats().blocks_received;
+    for &key in sent {
+        c.extend(h.ev(Event::BlockDone {
+            peer: PeerSlot(0),
+            key,
+            generation: g,
+            dup: false,
+        }));
+    }
+    assert_eq!(
+        h.s.stats().blocks_received,
+        before + sent.len() as u64,
+        "a block peer 0 was asked for was dropped"
+    );
+    c.extend(h.unchoke(0));
+    let mut from_0 = 0;
     for _ in 0..600 {
         let t = h.now + ticks::ms(100);
         c.extend(h.at(t).tick());
         let mut next = Vec::new();
         for slot in [0u32, 1] {
             for k in requests_to(&c, slot) {
-                if slot == 1 && k.piece.0 == 0 {
-                    from_1 += 1;
+                if slot == 0 && k.piece.0 == 0 {
+                    from_0 += 1;
                 }
                 next.extend(h.deliver(slot, k));
             }
@@ -1196,22 +1221,22 @@ fn parole_an_owner_that_chokes_us_keeps_the_generation() {
         }
     }
     assert!(h.s.is_verified(PieceIdx(0)), "piece 0 never verified");
-    assert_eq!(from_1, 0, "peer 1 fetched {from_1} blocks of the generation");
+    assert_eq!(from_0, 0, "peer 0 fetched {from_0} blocks after its turn");
 }
 
-/// Parole: both holders gave up an earlier generation (barred). Being barred
-/// must not free them both: one of them still fetches the generation alone, so
-/// its failure strikes a single peer.
+/// Parole: both holders already had a turn (`Piece::passed`). That must not
+/// free them both: one of them still fetches the generation alone, so its
+/// failure strikes a single peer.
 #[test]
-fn parole_when_every_holder_is_barred_one_still_owns_the_generation() {
+fn parole_when_every_holder_had_a_turn_one_still_owns_the_generation() {
     let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, no_dup());
     h.join(0, None, true);
     h.join(1, None, true);
     h.sample(0, 2e6, ticks::ms(30));
     h.sample(1, 2e6, ticks::ms(30));
     h.s.pieces[0].mixed_fails = 2;
-    h.s.pieces[0].barred.push(PeerSlot(0));
-    h.s.pieces[0].barred.push(PeerSlot(1));
+    h.s.pieces[0].passed.push(PeerSlot(0));
+    h.s.pieces[0].passed.push(PeerSlot(1));
     h.unchoke(0);
     h.unchoke(1);
     let mut c = h.open(1, 0, None);
@@ -1243,9 +1268,9 @@ fn parole_when_every_holder_is_barred_one_still_owns_the_generation() {
 }
 
 /// Parole: both holders give up a generation (each keeps one block back until
-/// it times out and the other sends it), so both are barred in turn. Each
-/// later generation must still come from one peer, so its failure is a sole
-/// one and strikes that peer (reviewer's probe).
+/// it times out), so both go to the back of the turn order in turn. Each later
+/// generation must still come from one peer, so its failure is a sole one and
+/// strikes that peer (reviewer's probe).
 #[test]
 fn parole_when_both_holders_defected_one_still_owns_each_generation() {
     let mut h = H::new(256 * KIB as u32, 256 * KIB, 64 * MIB, no_dup());
@@ -1301,8 +1326,8 @@ fn parole_when_both_holders_defected_one_still_owns_each_generation() {
             assert_eq!(
                 takers.len(),
                 1,
-                "round {round}: generation fetched by {takers:?}, barred {:?}",
-                h.s.pieces[0].barred
+                "round {round}: generation fetched by {takers:?}, passed {:?}",
+                h.s.pieces[0].passed
             );
         }
     }
@@ -1311,12 +1336,12 @@ fn parole_when_both_holders_defected_one_still_owns_each_generation() {
             .as_ref()
             .is_none_or(|p| p.strikes_sole > 0)
     });
-    assert!(struck, "nobody struck, barred {:?}", h.s.pieces[0].barred);
+    assert!(struck, "nobody struck, passed {:?}", h.s.pieces[0].passed);
 }
 
-/// Parole: the fastest holder (peer 0) evicted the piece and rejects it. It must
-/// not set the bar that makes the slower holders inactive: one of them owns the
-/// generation instead of both fetching it (a mixed generation again).
+/// Parole: the fastest holder (peer 0) evicted the piece and rejects it. It
+/// gives the generation up, and one of the slower holders owns the next one
+/// instead of both fetching it (a mixed generation again).
 #[test]
 fn parole_a_fast_rejecting_holder_leaves_the_generation_to_one_peer() {
     let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, no_dup());
@@ -1361,10 +1386,10 @@ fn parole_a_fast_rejecting_holder_leaves_the_generation_to_one_peer() {
 }
 
 /// Parole: fast peer 0 delivered all of the generation but one block, whose
-/// request timed out. The slow rule must not keep the slow holder off that block
-/// in favour of peer 0, which parole has ruled out (it is not asked again).
+/// request timed out. Peer 0 hands the generation on, and slow peer 1 gets the
+/// lost block: neither the slow rule nor parole keeps it for peer 0.
 #[test]
-fn parole_a_timed_out_fast_holder_does_not_hold_back_a_slow_one() {
+fn parole_a_timed_out_fast_owner_hands_the_rest_to_a_slow_one() {
     // One piece, so the slow peer has room for nothing else.
     let mut h = H::new(256 * KIB as u32, 256 * KIB, 64 * MIB, no_dup());
     h.join(0, None, true);
@@ -1381,27 +1406,23 @@ fn parole_a_timed_out_fast_holder_does_not_hold_back_a_slow_one() {
         .collect();
     assert_eq!(to0.len(), 16, "the fast peer takes the whole piece");
     h.unchoke(1);
-    let lost = to0[15];
+    let g = h.generation(0);
     for k in &to0[..15] {
         h.deliver(0, *k);
     }
-    let start = h.now;
     let mut got = false;
     for _ in 0..100 {
         let t = h.now + ticks::ms(100);
         let c = h.at(t).tick();
-        if requests_to(&c, 1).contains(&lost) {
+        if requests_to(&c, 1).contains(&to0[15]) {
             got = true;
             break;
         }
-        assert!(!requests_to(&c, 0).contains(&lost));
+        assert!(requests_to(&c, 0).iter().all(|k| k.piece.0 != 0));
     }
-    assert!(
-        got,
-        "the lost block never went to peer 1 ({} s; peer 0 snubbed: {})",
-        (h.now - start) / 1_000_000,
-        h.s.peer_info(PeerSlot(0)).is_some_and(|i| i.snubbed)
-    );
+    assert!(got, "the lost block never went to peer 1");
+    assert_eq!(h.generation(0), g, "the generation was dropped");
+    assert_eq!(h.s.stats().parole_given_up, 1);
 }
 
 #[test]
