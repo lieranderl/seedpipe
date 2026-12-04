@@ -72,13 +72,15 @@ impl Scheduler {
     /// the one that would deliver the whole piece soonest: `s` gives way to one
     /// whose whole-piece eta (snapshot, as in the slow rule) is under 2/3 of
     /// its own, or to any sampled one if `s` is unsampled. A peer that is
-    /// choked or snubbed gives way to any holder that is neither.
+    /// choked or snubbed, or that cannot be asked any block still missing
+    /// (`parole_stuck`), gives way to any holder that is none of these.
     pub(crate) fn solo_blocked(&self, s: usize, p: usize) -> bool {
         let pc = &self.pieces[p];
         if !pc.solo() {
             return false;
         }
-        let able = |q: &Peer| !q.choked && !q.snubbed && q.holds(p);
+        let able =
+            |q: &Peer| !q.choked && !q.snubbed && q.holds(p) && !self.parole_stuck(q, p);
         if let Some(o) = self.aux.get(pc.aux).and_then(|a| a.owner) {
             return o.0 as usize != s;
         }
@@ -128,6 +130,25 @@ impl Scheduler {
             .position(|x| *x == q.slot)
             .map_or(0, |i| i + 1);
         (self.parole_newcomer(q, p), place)
+    }
+
+    /// Peer `q` has an open entry (a request that timed out and has yet to
+    /// expire) for every block of parole piece `p` still missing, so it cannot
+    /// be asked for any of them (I7) and must not hold the generation back.
+    fn parole_stuck(&self, q: &Peer, p: usize) -> bool {
+        let pc = &self.pieces[p];
+        let missing = pc.nblocks.saturating_sub(pc.nrecv) as usize;
+        let open = q
+            .reqs
+            .iter()
+            .filter(|e| {
+                e.key.piece.usize() == p
+                    && e.generation == pc.generation
+                    && e.state != ReqState::Cancelled
+                    && !self.have.get(self.lay.gblock(e.key))
+            })
+            .count();
+        missing > 0 && open >= missing
     }
 
     /// Peer `q` connected after piece `p`'s first parole turn ended.

@@ -606,3 +606,56 @@ fn parole_a_malicious_owner_cannot_keep_the_piece_at_a_trickle() {
         );
     }
 }
+
+/// A holder whose own timed-out requests cover every block still missing
+/// cannot be asked for any of them (I7), so it does not hold the generation
+/// back from one that can (Codex review of PR #6). Fast peer 0 times out on
+/// the last block and hands it to slow peer 1; peer 1 chokes us for a moment,
+/// which puts peer 0's turn first again, yet peer 1 gets the block back once
+/// it unchokes rather than after peer 0's entry expires (60 s).
+#[test]
+fn parole_a_holder_stuck_on_its_own_timed_out_blocks_gives_way() {
+    let mut h = H::new(256 * KIB as u32, 256 * KIB, 64 * MIB, no_dup());
+    h.join(0, None, true);
+    h.join(1, None, true);
+    h.sample(0, 4e6, ticks::ms(20));
+    h.sample(1, 1e5, ticks::ms(20));
+    h.s.pieces[0].mixed_fails = 2;
+    h.unchoke(0);
+    let mut c = h.open(1, 0, Some(4_000_000));
+    c.extend(h.tick());
+    let to0: Vec<BlockKey> = super::requests_to(&c, 0)
+        .into_iter()
+        .filter(|k| k.piece.0 == 0)
+        .collect();
+    assert_eq!(to0.len(), 16);
+    h.unchoke(1);
+    for k in &to0[..15] {
+        h.deliver(0, *k);
+    }
+    let last = to0[15];
+    let mut asked = false;
+    for _ in 0..100 {
+        let t = h.now + ticks::ms(100);
+        if super::requests_to(&h.at(t).tick(), 1).contains(&last) {
+            asked = true;
+            break;
+        }
+    }
+    assert!(asked, "the timed-out block never went to peer 1");
+    // A routine rechoke by peer 1: it stops owning and passes its turn.
+    h.ev(Event::Choked(PeerSlot(1)));
+    let t = h.now + ticks::ms(200);
+    h.at(t).tick();
+    let mut c = h.unchoke(1);
+    for i in 0..50 {
+        c.extend(h.tick());
+        if super::requests_to(&c, 1).contains(&last) {
+            return;
+        }
+        c.clear();
+        assert!(i < 49, "peer 1 was not asked again within 5 s");
+        let t = h.now + ticks::ms(100);
+        h.at(t);
+    }
+}
