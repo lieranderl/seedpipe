@@ -27,6 +27,10 @@ enum Defect {
     Reject,
     /// From generation 1 it never answers the last block of piece 3.
     Silent,
+    /// From generation 1 it chokes us instead of sending the last block of
+    /// piece 3, rejects what was pending (as a Fast peer does at a choke), and
+    /// unchokes us once the generation is hashed.
+    Choke,
 }
 
 struct Case {
@@ -92,6 +96,8 @@ fn run(case: &Case) -> (u32, bool, bool) {
     let mut alive = [true, true];
     let mut failures = 0u32;
     let mut published = [false; 4];
+    // The bad peer has choked us until piece 3's generation is hashed.
+    let mut bad_choked = false;
     for _round in 0..200_000 {
         let cmds = std::mem::take(&mut out);
         for c in cmds {
@@ -126,6 +132,10 @@ fn run(case: &Case) -> (u32, bool, bool) {
                                 .all(|bk| owner.get(&(piece.0, generation.0, bk)) == Some(&good.0));
                         if !ok {
                             failures += 1;
+                        }
+                        if piece.0 == 3 && bad_choked {
+                            bad_choked = false;
+                            s.on(Event::Unchoked(bad), now, &mut b, &mut out);
                         }
                         // The good peer gets piece 3 once the bad peer's sole copy failed.
                         if !ok && piece.0 == 3 && generation.0 == 0 {
@@ -178,7 +188,7 @@ fn run(case: &Case) -> (u32, bool, bool) {
         // Both peers serve one request each per round, in slot order (equal speed).
         let mut any = false;
         for p in [PeerSlot(0), PeerSlot(1)] {
-            if !alive[p.0 as usize] {
+            if !alive[p.0 as usize] || (p == bad && bad_choked) {
                 continue;
             }
             // The bad peer sends piece 3's first copy last, once all else verified.
@@ -212,6 +222,25 @@ fn run(case: &Case) -> (u32, bool, bool) {
                     && generation.0 >= 1
                 {
                     now += ticks::ms(1);
+                    if case.defect == Defect::Choke {
+                        let pending: Vec<_> = std::iter::once(key)
+                            .chain(queues.remove(&p.0).into_iter().flatten().map(|x| x.0))
+                            .collect();
+                        s.on(Event::Choked(p), now, &mut b, &mut out);
+                        for key in pending {
+                            s.on(
+                                Event::Rejected {
+                                    peer: p,
+                                    key,
+                                    refused: true,
+                                },
+                                now,
+                                &mut b,
+                                &mut out,
+                            );
+                        }
+                        bad_choked = true;
+                    }
                     if case.defect == Defect::Reject {
                         s.on(
                             Event::Rejected {
@@ -286,6 +315,16 @@ fn a_bad_owner_that_rejects_its_last_block_gives_way() {
         defect: Defect::Reject,
     };
     // As above, plus the parole generation the bad owner gave up.
+    check(&case, 5);
+}
+
+#[test]
+fn a_bad_owner_that_chokes_us_before_its_last_block_gives_way() {
+    let case = Case {
+        bad_first: true,
+        good_lags: true,
+        defect: Defect::Choke,
+    };
     check(&case, 5);
 }
 

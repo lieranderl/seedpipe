@@ -168,7 +168,7 @@ impl Scheduler {
                 strike.push(*c);
             }
         }
-        if self.pieces[p].solo() {
+        if self.pieces[p].solo() && !sole {
             self.bar_defectors(p);
         }
         self.drop_piece(p, now, budget, out);

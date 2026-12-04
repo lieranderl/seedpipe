@@ -157,9 +157,8 @@ impl Scheduler {
     /// must leave it to another.
     ///
     /// A peer is eligible to fetch the generation unless it is choked or
-    /// snubbed, or it gave the piece up (a request of the generation timed out,
-    /// was refused or was outrun, or it gave up an earlier failed generation,
-    /// `Piece::barred`) while another unchoked holder did not. An eligible peer is
+    /// snubbed, a request of the generation timed out, or it refused one or is
+    /// barred (`Piece::barred`) while another able holder did neither. An eligible peer is
     /// active unless an eligible holder would deliver the whole piece at least
     /// 4x sooner and a second earlier (the slow rule's bar). A peer that is not
     /// eligible leaves the piece to any active holder.
@@ -183,25 +182,28 @@ impl Scheduler {
             .map_or((&[][..], &[][..]), |a| (&a.contrib[..], &a.rejected[..]));
         let mine = contrib.contains(&PeerSlot(s as u32));
         let ours = |e: &&WireReq| e.key.piece.usize() == p && e.generation == generation;
-        let clean = |q: &crate::peer::Peer| {
-            !rejected.contains(&q.slot)
-                && !pc.barred.contains(&q.slot)
+        // Choked, snubbed or holding a timed-out request of the generation: the
+        // peer cannot fetch all of it (I7 keeps a timed-out block off it).
+        let able = |q: &crate::peer::Peer| {
+            !q.choked
+                && !q.snubbed
                 && !q
                     .reqs
                     .iter()
                     .filter(ours)
                     .any(|e| e.state == ReqState::TimedOut)
         };
-        // A peer that gave the piece up counts against it only while a holder
-        // that did not can take it: when every holder did, parole still leaves
-        // the generation to one of them rather than to all.
+        let clean =
+            |q: &crate::peer::Peer| !rejected.contains(&q.slot) && !pc.barred.contains(&q.slot);
+        // A refusal or a bar counts against a peer only while a holder free of
+        // both can take the piece: when every holder has one, parole still
+        // leaves the generation to one of them rather than to all.
         let strict = self
             .peers
             .iter()
             .flatten()
-            .any(|q| !q.choked && !q.snubbed && q.holds(p) && clean(q));
-        let eligible =
-            |q: &crate::peer::Peer| !q.choked && !q.snubbed && (!strict || clean(q));
+            .any(|q| able(q) && q.holds(p) && clean(q));
+        let eligible = |q: &crate::peer::Peer| able(q) && (!strict || clean(q));
         let others = || {
             self.peers
                 .iter()
@@ -256,31 +258,23 @@ impl Scheduler {
         })
     }
 
-    /// A generation of parole piece `p` failed: bar the peers that gave it up
-    /// (refused or timed out) from owning the next ones (`Piece::barred`).
+    /// A generation of parole piece `p` failed with several senders: one peer
+    /// owned it and stopped, whatever the reason (refused, timed out, choked us,
+    /// left), and another completed it. Bar every sender but the one that sent
+    /// the last block from owning the next generation (`Piece::barred`), which
+    /// replaces the previous bar: the next failure is then a sole one and
+    /// strikes its owner.
     pub(crate) fn bar_defectors(&mut self, p: usize) {
         let pc = &self.pieces[p];
-        let generation = pc.generation;
-        let mut gave_up: SmallVec<[PeerSlot; 2]> = self
+        let senders: SmallVec<[PeerSlot; 8]> = self
             .aux
             .get(pc.aux)
-            .map(|a| a.rejected.clone())
+            .map(|a| a.contrib.clone())
             .unwrap_or_default();
-        for q in self.peers.iter().flatten() {
-            if q.reqs.iter().any(|e| {
-                e.key.piece.usize() == p
-                    && e.generation == generation
-                    && e.state == ReqState::TimedOut
-            }) && !gave_up.contains(&q.slot)
-            {
-                gave_up.push(q.slot);
-            }
-        }
         let pc = &mut self.pieces[p];
-        for q in gave_up {
-            if !pc.barred.contains(&q) {
-                pc.barred.push(q);
-            }
+        pc.barred.clear();
+        if let Some((_, earlier)) = senders.split_last() {
+            pc.barred.extend_from_slice(earlier);
         }
     }
 

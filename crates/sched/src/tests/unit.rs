@@ -1242,6 +1242,78 @@ fn parole_when_every_holder_is_barred_one_still_owns_the_generation() {
     );
 }
 
+/// Parole: both holders give up a generation (each keeps one block back until
+/// it times out and the other sends it), so both are barred in turn. Each
+/// later generation must still come from one peer, so its failure is a sole
+/// one and strikes that peer (reviewer's probe).
+#[test]
+fn parole_when_both_holders_defected_one_still_owns_each_generation() {
+    let mut h = H::new(256 * KIB as u32, 256 * KIB, 64 * MIB, no_dup());
+    for s in 0..2 {
+        h.join(s, None, true);
+        h.sample(s, 4e6, ticks::ms(20));
+    }
+    h.s.pieces[0].mixed_fails = 2;
+    h.unchoke(0);
+    let mut c = h.open(1, 0, None);
+    c.extend(h.tick());
+    h.unchoke(1);
+    for round in 0..6 {
+        let g = h.generation(0);
+        let mut owner: Option<u32> = None;
+        let mut lost: Option<BlockKey> = None;
+        let mut takers = std::collections::BTreeSet::new();
+        let mut hashc = Vec::new();
+        let mut n = 0;
+        while h.generation(0) == g && n < 400 {
+            n += 1;
+            for (s, k, _) in requests(&c) {
+                if k.piece.0 != 0 {
+                    continue;
+                }
+                takers.insert(s);
+                // In the first two generations the owner keeps its first block.
+                if round < 2 && owner.is_none() {
+                    owner = Some(s);
+                    lost = Some(k);
+                    continue;
+                }
+                if Some(k) == lost && Some(s) == owner {
+                    continue;
+                }
+                let mut o = h.deliver(s, k);
+                hashc.append(&mut o);
+            }
+            c.clear();
+            if !hashc.is_empty() {
+                let hc = std::mem::take(&mut hashc);
+                c.extend(h.hash_all(&hc, false));
+                c.extend(hc);
+            }
+            if h.generation(0) != g {
+                break;
+            }
+            let t = h.now + ticks::ms(100);
+            c.extend(h.at(t).tick());
+        }
+        assert_ne!(h.generation(0), g, "round {round}: generation never completed");
+        if round >= 2 {
+            assert_eq!(
+                takers.len(),
+                1,
+                "round {round}: generation fetched by {takers:?}, barred {:?}",
+                h.s.pieces[0].barred
+            );
+        }
+    }
+    let struck = (0..2).any(|s| {
+        h.s.peers[s]
+            .as_ref()
+            .is_none_or(|p| p.strikes_sole > 0)
+    });
+    assert!(struck, "nobody struck, barred {:?}", h.s.pieces[0].barred);
+}
+
 /// Parole: the fastest holder (peer 0) evicted the piece and rejects it. It must
 /// not set the bar that makes the slower holders inactive: one of them owns the
 /// generation instead of both fetching it (a mixed generation again).

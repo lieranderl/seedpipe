@@ -344,23 +344,15 @@ impl Scheduler {
         self.mark_dirty(s);
     }
 
-    /// The block arrived from `except`, asked for at `since`: drop every other
-    /// copy still open. On parole a peer asked for it earlier gave the block up
-    /// to a later copy: it leaves the generation, as if it had refused the block
-    /// (DESIGN §7). This catches a peer that silently withholds a block before
-    /// its request times out.
+    /// The block arrived from `except`: drop every other copy still open.
     pub(crate) fn cancel_others(
         &mut self,
         key: BlockKey,
         generation: Gen,
         except: usize,
-        since: Tick,
         now: Tick,
         out: &mut Vec<Command>,
     ) {
-        let pc = &self.pieces[key.piece.usize()];
-        let parole = pc.solo() && pc.generation == generation;
-        let aux = pc.aux;
         for s in 0..self.peers.len() {
             if s == except {
                 continue;
@@ -372,15 +364,6 @@ impl Scheduler {
                 None => None,
             };
             if let Some(i) = i {
-                if parole
-                    && let Some(Some(q)) = self.peers.get(s)
-                    && q.reqs[i].sent_at < since
-                    && let Some(a) = self.aux.get_mut(aux)
-                    && !a.rejected.contains(&q.slot)
-                {
-                    a.rejected.push(q.slot);
-                    self.dirty_all = true;
-                }
                 self.drop_request(s, i, now, out);
             }
         }
@@ -475,7 +458,10 @@ impl Scheduler {
             }
             if let Some(aux) = self.aux.get_mut(pc.aux) {
                 if self.peers.get(s).is_some_and(Option::is_some) {
-                    if !aux.contrib.contains(&peer) {
+                    // Kept in order of each peer's latest block: the last is the
+                    // peer that completed the generation (`bar_defectors`).
+                    if aux.contrib.last() != Some(&peer) {
+                        aux.contrib.retain(|c| *c != peer);
                         aux.contrib.push(peer);
                     }
                 } else {
@@ -505,8 +491,7 @@ impl Scheduler {
                     .is_some_and(|b| b.open > 0)
             };
             if other_open {
-                let since = entry.as_ref().map_or(now, |e| e.sent_at);
-                self.cancel_others(key, generation, s, since, now, out);
+                self.cancel_others(key, generation, s, now, out);
             }
             self.sync_popen(p);
             self.maybe_hash(p, out);
