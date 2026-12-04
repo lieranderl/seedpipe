@@ -46,9 +46,22 @@ impl Dialer {
         addr: SocketAddr,
         info_hash: Id20,
     ) -> io::Result<(BoxConn, bool)> {
+        self.connect_peer_with(addr, info_hash, crate::Patience::Full)
+            .await
+    }
+
+    /// [`Dialer::connect_peer`], waiting for the first connection as `patience`
+    /// says. A plaintext redial after a refused MSE exchange waits in full: the
+    /// address has just answered.
+    pub async fn connect_peer_with(
+        &self,
+        addr: SocketAddr,
+        info_hash: Id20,
+        patience: crate::Patience,
+    ) -> io::Result<(BoxConn, bool)> {
         #[cfg(feature = "mse")]
         if self.encryption != Encryption::Off {
-            let io = self.connect(addr).await?;
+            let io = self.connect_with(addr, patience).await?;
             let exchange =
                 tokio::time::timeout(EXCHANGE_TIMEOUT, crate::mse::initiate(io, &info_hash));
             let error = match exchange.await {
@@ -65,7 +78,13 @@ impl Dialer {
         if self.encryption == Encryption::Require && !Encryption::SUPPORTED {
             return Err(unsupported());
         }
-        Ok((self.connect(addr).await?, false))
+        #[cfg(feature = "mse")]
+        let patience = if self.encryption == Encryption::Off {
+            patience
+        } else {
+            crate::Patience::Full
+        };
+        Ok((self.connect_with(addr, patience).await?, false))
     }
 }
 

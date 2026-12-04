@@ -160,14 +160,21 @@ impl Dialer {
         Self::with_limit(tcp, utp, 16)
     }
 
-    /// Race connections only. The caller handshakes the winning connection.
+    /// Race connections only, with [`Patience::Full`]. The caller handshakes the
+    /// winning connection.
     pub async fn connect(&self, addr: SocketAddr) -> io::Result<BoxConn> {
-        let tcp = self.attempt(self.tcp.as_ref(), addr, Duration::from_secs(4));
+        self.connect_with(addr, Patience::Full).await
+    }
+
+    /// [`Dialer::connect`], waiting as `patience` says.
+    pub async fn connect_with(&self, addr: SocketAddr, patience: Patience) -> io::Result<BoxConn> {
+        let (tcp_limit, utp_limit) = patience.limits();
+        let tcp = self.attempt(self.tcp.as_ref(), addr, tcp_limit);
         tokio::pin!(tcp);
         let Some(utp) = &self.utp else {
             return tcp.await;
         };
-        let utp = self.attempt(utp.as_ref(), addr, Duration::from_secs(6));
+        let utp = self.attempt(utp.as_ref(), addr, utp_limit);
         tokio::pin!(utp);
 
         tokio::select! {
@@ -176,7 +183,7 @@ impl Dialer {
                 Ok(connection) => return Ok(connection),
                 Err(_) => return utp.await,
             },
-            () = sleep(Duration::from_millis(300)) => {}
+            () = sleep(UTP_HEAD_START) => {}
         }
         tokio::select! {
             result = &mut tcp => match result {
@@ -214,6 +221,38 @@ impl Dialer {
         timeout(limit, transport.connect(addr))
             .await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "peer connection timed out"))?
+    }
+}
+
+/// TCP connect limit for an address worth waiting for.
+const TCP_CONNECT: Duration = Duration::from_secs(4);
+/// uTP connect limit. librqbit-utp sends its SYN once and never again, so a
+/// live peer answers within a round trip or not at all: waiting longer only
+/// keeps a dial slot from the next address.
+const UTP_CONNECT: Duration = Duration::from_secs(2);
+/// Both limits for a first try at an address nobody has reached yet. Most such
+/// addresses (stale DHT values) never answer; a peer that misses it is backed
+/// off for a second and then dialled with [`Patience::Full`].
+const PROBE_CONNECT: Duration = Duration::from_millis(1500);
+/// TCP's head start before the uTP attempt joins the race.
+const UTP_HEAD_START: Duration = Duration::from_millis(300);
+
+/// How long [`Dialer::connect_with`] waits for an address to answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Patience {
+    /// A first try at an address not known to be live: give up soon.
+    Probe,
+    /// An address that answered before, or a second try.
+    Full,
+}
+
+impl Patience {
+    /// The TCP and uTP connect limits.
+    const fn limits(self) -> (Duration, Duration) {
+        match self {
+            Self::Probe => (PROBE_CONNECT, PROBE_CONNECT),
+            Self::Full => (TCP_CONNECT, UTP_CONNECT),
+        }
     }
 }
 

@@ -130,6 +130,9 @@ pub struct Scheduler {
     pub(crate) scratch_ticks: Vec<Tick>,
     /// Parole generations whose owner stopped this turn (`run_give_ups`).
     pub(crate) give_ups: Vec<parole::GiveUp>,
+    /// Pieces whose parole turn order (`Piece::passed`) is not empty, so a
+    /// departing peer's slot can be taken out of each.
+    pub(crate) turn_pieces: Vec<u32>,
     #[cfg(any(test, feature = "sim"))]
     pub(crate) violation: Option<String>,
     /// Slabs over the cap that predate a cap reduction (I1 grace).
@@ -198,6 +201,7 @@ impl Scheduler {
             scratch_late: Vec::with_capacity(64),
             scratch_ticks: Vec::with_capacity(256),
             give_ups: Vec::new(),
+            turn_pieces: Vec::new(),
             #[cfg(any(test, feature = "sim"))]
             violation: None,
             #[cfg(any(test, feature = "sim"))]

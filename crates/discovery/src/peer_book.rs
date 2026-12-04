@@ -114,6 +114,13 @@ impl PeerBook {
         }
     }
 
+    /// Whether `addr` is in the book and has neither answered nor failed yet.
+    pub fn untried(&self, addr: SocketAddr) -> bool {
+        self.peers
+            .get(&normalize(addr))
+            .is_some_and(|peer| peer.failures == 0 && peer.last_good.is_none())
+    }
+
     pub fn len(&self) -> usize {
         self.peers.len()
     }
@@ -128,7 +135,11 @@ impl PeerBook {
             .iter()
             .filter(|(_, peer)| peer.retry_at.is_none_or(|retry| retry <= now))
             .collect();
-        peers.sort_unstable_by_key(|(addr, peer)| (std::cmp::Reverse(peer.last_good), **addr));
+        // Live before untried before failed: a peer that missed a short first try
+        // waits behind fresh addresses instead of taking their slots on address order.
+        peers.sort_unstable_by_key(|(addr, peer)| {
+            (std::cmp::Reverse(peer.last_good), peer.failures, **addr)
+        });
         peers.into_iter().map(|(addr, _)| *addr).collect()
     }
 }
