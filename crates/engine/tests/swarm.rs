@@ -201,6 +201,15 @@ async fn it_corrupt_peer_dropped_bytes_correct() {
             },
         )
         .unwrap();
+    // Bans are by IP and both seeders are on 127.0.0.1: a corrupt seeder struck
+    // out before the good one connects would bar it too, leaving nobody.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while t.status().peers < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("both seeders connect");
     let got = read_all(t.open(FileIdx(0), 0).unwrap()).await;
     assert!(got == *fx.data, "bytes differ");
     eng.shutdown().await;

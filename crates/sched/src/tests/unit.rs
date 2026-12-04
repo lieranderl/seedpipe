@@ -1199,6 +1199,49 @@ fn parole_an_owner_that_chokes_us_keeps_the_generation() {
     assert_eq!(from_1, 0, "peer 1 fetched {from_1} blocks of the generation");
 }
 
+/// Parole: both holders gave up an earlier generation (barred). Being barred
+/// must not free them both: one of them still fetches the generation alone, so
+/// its failure strikes a single peer.
+#[test]
+fn parole_when_every_holder_is_barred_one_still_owns_the_generation() {
+    let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, no_dup());
+    h.join(0, None, true);
+    h.join(1, None, true);
+    h.sample(0, 2e6, ticks::ms(30));
+    h.sample(1, 2e6, ticks::ms(30));
+    h.s.pieces[0].mixed_fails = 2;
+    h.s.pieces[0].barred.push(PeerSlot(0));
+    h.s.pieces[0].barred.push(PeerSlot(1));
+    h.unchoke(0);
+    h.unchoke(1);
+    let mut c = h.open(1, 0, None);
+    let mut senders = [0u32; 2];
+    for _ in 0..600 {
+        let t = h.now + ticks::ms(100);
+        c.extend(h.at(t).tick());
+        let mut next = Vec::new();
+        for slot in [0u32, 1] {
+            for k in requests_to(&c, slot) {
+                if k.piece.0 == 0 {
+                    senders[slot as usize] += 1;
+                }
+                next.extend(h.deliver(slot, k));
+            }
+        }
+        let nn = next.clone();
+        next.extend(h.hash_all(&nn, true));
+        c = next;
+        if h.s.is_verified(PieceIdx(0)) {
+            break;
+        }
+    }
+    assert!(h.s.is_verified(PieceIdx(0)), "piece 0 never verified");
+    assert!(
+        senders.contains(&0),
+        "both peers fetched the generation: {senders:?}"
+    );
+}
+
 /// Parole: the fastest holder (peer 0) evicted the piece and rejects it. It must
 /// not set the bar that makes the slower holders inactive: one of them owns the
 /// generation instead of both fetching it (a mixed generation again).

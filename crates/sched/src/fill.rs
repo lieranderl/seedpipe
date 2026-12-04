@@ -157,8 +157,9 @@ impl Scheduler {
     /// must leave it to another.
     ///
     /// A peer is eligible to fetch the generation unless it is choked or
-    /// snubbed, a request of the generation timed out or was refused, or it gave
-    /// up an earlier failed generation (`Piece::barred`). An eligible peer is
+    /// snubbed, or it gave the piece up (a request of the generation timed out,
+    /// was refused or was outrun, or it gave up an earlier failed generation,
+    /// `Piece::barred`) while another unchoked holder did not. An eligible peer is
     /// active unless an eligible holder would deliver the whole piece at least
     /// 4x sooner and a second earlier (the slow rule's bar). A peer that is not
     /// eligible leaves the piece to any active holder.
@@ -182,10 +183,8 @@ impl Scheduler {
             .map_or((&[][..], &[][..]), |a| (&a.contrib[..], &a.rejected[..]));
         let mine = contrib.contains(&PeerSlot(s as u32));
         let ours = |e: &&WireReq| e.key.piece.usize() == p && e.generation == generation;
-        let eligible = |q: &crate::peer::Peer| {
-            !q.choked
-                && !q.snubbed
-                && !rejected.contains(&q.slot)
+        let clean = |q: &crate::peer::Peer| {
+            !rejected.contains(&q.slot)
                 && !pc.barred.contains(&q.slot)
                 && !q
                     .reqs
@@ -193,6 +192,16 @@ impl Scheduler {
                     .filter(ours)
                     .any(|e| e.state == ReqState::TimedOut)
         };
+        // A peer that gave the piece up counts against it only while a holder
+        // that did not can take it: when every holder did, parole still leaves
+        // the generation to one of them rather than to all.
+        let strict = self
+            .peers
+            .iter()
+            .flatten()
+            .any(|q| !q.choked && !q.snubbed && q.holds(p) && clean(q));
+        let eligible =
+            |q: &crate::peer::Peer| !q.choked && !q.snubbed && (!strict || clean(q));
         let others = || {
             self.peers
                 .iter()
