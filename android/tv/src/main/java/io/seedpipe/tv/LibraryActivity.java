@@ -3385,6 +3385,7 @@ public final class LibraryActivity extends Activity {
         showMessage("");
         // After this request's own result has run.
         if (pendingOpen != null) main.post(this::openPending);
+        main.post(updates::requestEnded);
         return true;
     }
 
@@ -3406,6 +3407,7 @@ public final class LibraryActivity extends Activity {
         if (thread != null) SeedpipeApi.abort(thread);
         showMessage("");
         if (failure != null) failure.accept(I18n.t("Cancelled."));
+        main.post(updates::requestEnded);
     }
 
     private static String failureText(Exception error) {

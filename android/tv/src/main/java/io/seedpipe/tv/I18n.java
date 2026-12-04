@@ -508,8 +508,6 @@ final class I18n {
         "Android устанавливает обновления из приложения, только когда вы это разрешите. На следующем экране"
                 + " разрешите Seedpipe устанавливать неизвестные приложения и нажмите «Назад»: обновление продолжится.",
         "Open settings", "Открыть настройки",
-        "Seedpipe may not install apps yet, so the update did not start.",
-        "Seedpipe пока не может устанавливать приложения, поэтому обновление не началось.",
         "Starting the install…", "Начинаем установку…",
         "Confirm the update on the screen Android shows.", "Подтвердите обновление на экране, который покажет Android.",
         "GitHub's answer about the release could not be read.", "Не удалось разобрать ответ GitHub о выпуске.",

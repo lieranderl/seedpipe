@@ -32,16 +32,8 @@ final class UpdateFlow {
      * when the permission is granted), else check if due.
      */
     void started() {
+        if (resumeWaiting()) return;
         SharedPreferences prefs = Updater.prefs(app);
-        String waiting = prefs.getString(Updater.WAITING, null);
-        if (waiting != null && !app.busy) {
-            prefs.edit().remove(Updater.WAITING).apply();
-            File apk = new File(waiting);
-            if (!apk.isFile()) return;
-            if (app.getPackageManager().canRequestPackageInstalls()) commit(apk);
-            else app.showError(I18n.t("Seedpipe may not install apps yet, so the update did not start."));
-            return;
-        }
         // On the main thread while nothing runs, so it never deletes a download in progress.
         if (!app.busy) Updater.cleanUp(app);
         long now = System.currentTimeMillis();
@@ -68,6 +60,30 @@ final class UpdateFlow {
         }, "seedpipe-update-check");
         thread.setDaemon(true);
         thread.start();
+    }
+
+    /**
+     * A request ended (posted after its result ran): an install that waited because one was
+     * running continues now. When Android restarts the app as the permission is granted, the
+     * library's first request is still running at onStart.
+     */
+    void requestEnded() {
+        if (app.idle()) resumeWaiting();
+    }
+
+    /**
+     * Continues the install kept in the preferences, if any and nothing runs. It goes through
+     * {@link #install} again, so a download that ended in the background and never asked for
+     * Android's permission asks for it now. True when there was one to continue.
+     */
+    private boolean resumeWaiting() {
+        SharedPreferences prefs = Updater.prefs(app);
+        String waiting = prefs.getString(Updater.WAITING, null);
+        if (waiting == null || app.busy) return false;
+        prefs.edit().remove(Updater.WAITING).apply();
+        File apk = new File(waiting);
+        if (apk.isFile()) install(apk);
+        return true;
     }
 
     /** Settings > About > Check for updates. */
