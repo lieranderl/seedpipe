@@ -17,7 +17,9 @@
 #     -p 7373:7373 -p 6881:6881 -p 6881:6881/udp IMAGE
 # Add --web-ui after `serve --no-upnp` for the browser console, or use
 # packaging/docker/compose.yaml.
-FROM gcr.io/distroless/static-debian13:nonroot
+# Pinned by digest (the multi-arch index the v0.1.0-rc.2 build resolved);
+# Dependabot's docker updates move it.
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
 ARG TARGETARCH
 ARG TARGETVARIANT
