@@ -231,7 +231,7 @@ impl NaiveScheduler {
                     p.unchoked = true;
                 }
             }
-            Event::Rejected { peer, key } => {
+            Event::Rejected { peer, key, .. } => {
                 if let Some(p) = self.peers.get_mut(&peer) {
                     p.inflight = p.inflight.saturating_sub(1);
                 }

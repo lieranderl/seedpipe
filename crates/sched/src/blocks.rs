@@ -179,7 +179,7 @@ impl Scheduler {
         self.mark_dirty(s);
     }
 
-    pub(crate) fn on_rejected(&mut self, peer: PeerSlot, key: BlockKey) {
+    pub(crate) fn on_rejected(&mut self, peer: PeerSlot, key: BlockKey, refused: bool) {
         let s = peer.0 as usize;
         let cur = match self.pieces.get(key.piece.usize()) {
             Some(pc) => pc.generation,
@@ -192,7 +192,9 @@ impl Scheduler {
         // the oldest entry: with the fast extension, often a request we cancelled
         // when the piece was reset. Matching the current request instead would drop
         // the live one, reopen the block and ask this peer for it a second time.
-        let _ = cur;
+        // Only the peer's own refusal counts against it, and not the rejects a
+        // Fast peer sends for what was pending when it chokes us (BEP 6).
+        let refused = refused && !p.choked;
         if let Some(i) = p.forgotten.iter().position(|k| *k == key) {
             // The answer to a request we already stopped tracking.
             p.forgotten.remove(i);
@@ -204,6 +206,18 @@ impl Scheduler {
                 e.state != ReqState::Cancelled,
                 true,
             );
+            // On parole a peer that rejects the generation gives it up at once,
+            // rather than at its snub (DESIGN §7).
+            let pc = &self.pieces[key.piece.usize()];
+            if refused
+                && e.generation == cur
+                && pc.solo()
+                && let Some(a) = self.aux.get_mut(pc.aux)
+                && !a.rejected.contains(&peer)
+            {
+                a.rejected.push(peer);
+                self.dirty_all = true;
+            }
         }
         self.mark_dirty(s);
     }
@@ -235,6 +249,15 @@ impl Scheduler {
             {
                 aux.contrib.remove(index);
                 aux.departed_contributor = true;
+            }
+            // A peer that later takes the slot has rejected nothing.
+            if let Some(aux) = self.aux.get_mut(a) {
+                aux.rejected.retain(|r| *r != slot);
+            }
+        }
+        for pc in &mut self.pieces {
+            if !pc.barred.is_empty() {
+                pc.barred.retain(|b| *b != slot);
             }
         }
         self.dirty_all = true;
@@ -435,7 +458,10 @@ impl Scheduler {
             }
             if let Some(aux) = self.aux.get_mut(pc.aux) {
                 if self.peers.get(s).is_some_and(Option::is_some) {
-                    if !aux.contrib.contains(&peer) {
+                    // Kept in order of each peer's latest block: the last is the
+                    // peer that completed the generation (`bar_defectors`).
+                    if aux.contrib.last() != Some(&peer) {
+                        aux.contrib.retain(|c| *c != peer);
                         aux.contrib.push(peer);
                     }
                 } else {

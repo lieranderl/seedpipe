@@ -287,7 +287,7 @@ impl Scheduler {
             Event::HaveAll { peer } => self.on_have_all(peer, out),
             Event::Choked(peer) => self.on_choked(peer, now),
             Event::Unchoked(peer) => self.on_unchoked(peer, now),
-            Event::Rejected { peer, key } => self.on_rejected(peer, key),
+            Event::Rejected { peer, key, refused } => self.on_rejected(peer, key, refused),
             Event::PeerLeft(peer) => self.remove_peer(peer.0 as usize),
             Event::BlockDone {
                 peer,

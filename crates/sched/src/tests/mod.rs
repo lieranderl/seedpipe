@@ -201,6 +201,15 @@ impl H {
         })
     }
 
+    /// The peer refuses a request (BEP 6 Reject).
+    pub fn reject(&mut self, slot: u32, key: BlockKey) -> Vec<Command> {
+        self.ev(Event::Rejected {
+            peer: PeerSlot(slot),
+            key,
+            refused: true,
+        })
+    }
+
     /// Answer every Hash command in `cmds` (and those that follow) with `ok`.
     pub fn hash_all(&mut self, cmds: &[Command], ok: bool) -> Vec<Command> {
         let mut all = Vec::new();

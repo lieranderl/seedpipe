@@ -382,6 +382,7 @@ fn run(
                 Event::Rejected {
                     peer: PeerSlot(slot),
                     key,
+                    refused: true,
                 }
             }
             Op::Sent(i) => {

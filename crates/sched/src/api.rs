@@ -48,6 +48,9 @@ pub enum Event {
     Rejected {
         peer: PeerSlot,
         key: BlockKey,
+        /// The peer refused it (a BEP 6 Reject message). False when the request
+        /// was dropped here: unsent at a choke, or its block could not be stored.
+        refused: bool,
     },
     PeerLeft(PeerSlot),
     /// A block arrived and was committed into the piece's memory of generation `generation`.

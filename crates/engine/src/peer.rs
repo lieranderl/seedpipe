@@ -56,7 +56,9 @@ pub(crate) enum PeerEv {
     HaveAll,
     Choked,
     Unchoked,
-    Rejected(BlockKey),
+    /// A request ended unanswered; `true` when the peer refused it (BEP 6
+    /// Reject), `false` when it was dropped here.
+    Rejected(BlockKey, bool),
     Block {
         key: BlockKey,
         generation: Gen,
@@ -491,7 +493,7 @@ impl Link<'_> {
         }
         if drop_requests {
             for q in &batch.requests {
-                emit(ctx, PeerEv::Rejected(q.key)).await?;
+                emit(ctx, PeerEv::Rejected(q.key, false)).await?;
             }
         }
         if !out.is_empty() && !write_or_stop(wr, &out, &[], self.stop).await? {
@@ -689,7 +691,7 @@ impl ReadLoop<'_> {
                     // The answer to the oldest request for this key. A reject of one
                     // we cancelled only closes that request.
                     match lock(&self.inflight).pop(key) {
-                        Some(s) if !s.cancelled => vec![Incoming::Ev(PeerEv::Rejected(key))],
+                        Some(s) if !s.cancelled => vec![Incoming::Ev(PeerEv::Rejected(key, true))],
                         _ => vec![],
                     }
                 }
@@ -738,7 +740,7 @@ impl ReadLoop<'_> {
                 self.join(BitSet::new(n)).await?;
                 // Requests not written yet must not go out to a peer that chokes us.
                 for q in self.ctx.outbox.take_requests() {
-                    emit(self.ctx, PeerEv::Rejected(q.key)).await?;
+                    emit(self.ctx, PeerEv::Rejected(q.key, false)).await?;
                 }
                 if !self.fast {
                     // A non-fast peer drops every pending request on choke.
@@ -910,7 +912,7 @@ impl ReadLoop<'_> {
                     dup: false,
                 }
             }
-            Err(ClaimError::NoMemory) => PeerEv::Rejected(key),
+            Err(ClaimError::NoMemory) => PeerEv::Rejected(key, false),
             Err(_) => PeerEv::Block {
                 key,
                 generation,

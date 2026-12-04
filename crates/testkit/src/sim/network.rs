@@ -317,7 +317,11 @@ impl<D: Driver> Sim<'_, D> {
                 };
                 // A Reject answering our Cancel is only an acknowledgement.
                 if !w.cancelled {
-                    self.deliver(Event::Rejected { peer: slot, key });
+                    self.deliver(Event::Rejected {
+                        peer: slot,
+                        key,
+                        refused: true,
+                    });
                 }
             }
             Down::Choke(true) => {
@@ -338,7 +342,11 @@ impl<D: Driver> Sim<'_, D> {
                     }
                 }
                 for key in dropped {
-                    self.deliver(Event::Rejected { peer: slot, key });
+                    self.deliver(Event::Rejected {
+                        peer: slot,
+                        key,
+                        refused: false,
+                    });
                 }
             }
             Down::Choke(false) => {

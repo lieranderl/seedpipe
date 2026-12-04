@@ -127,7 +127,7 @@ impl Scheduler {
             if critical && !pr.sampled() && pr.crit_live >= self.cfg.unknown_peer_critical {
                 continue;
             }
-            if pr.has_entry(key, generation) {
+            if pr.has_entry(key, generation) || self.solo_blocked(s, p) {
                 continue;
             }
             let eta = pr.eta(now, 0).unwrap_or(unknown + pr.crit_live as Tick);

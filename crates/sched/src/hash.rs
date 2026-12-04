@@ -94,6 +94,8 @@ impl Scheduler {
             return;
         }
         pc.st = PState::Verified;
+        pc.mixed_fails = 0;
+        pc.barred.clear();
         pc.verified_at = now;
         pc.last_access = now;
         pc.ever_read = false;
@@ -166,7 +168,14 @@ impl Scheduler {
                 strike.push(*c);
             }
         }
+        if self.pieces[p].solo() && !sole {
+            self.bar_defectors(p);
+        }
         self.drop_piece(p, now, budget, out);
+        if !sole {
+            let pc = &mut self.pieces[p];
+            pc.mixed_fails = pc.mixed_fails.saturating_add(1);
+        }
         self.stats.resets += 1;
         out.push(Command::Reset {
             piece: PieceIdx(p as u32),
