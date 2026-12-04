@@ -97,7 +97,8 @@ impl Scheduler {
         pc.mixed_fails = 0;
         pc.passed.clear();
         pc.turns_since = 0;
-        pc.suspects.clear();
+        pc.heir = None;
+        pc.outpaced.clear();
         pc.verified_at = now;
         pc.last_access = now;
         pc.ever_read = false;

@@ -339,7 +339,7 @@ impl Scheduler {
         if now >= self.wake {
             self.run_timers(now, budget, out);
         }
-        self.run_give_ups(now, refreshed, out);
+        self.run_give_ups(now, refreshed, budget, out);
         self.schedule(now, budget, out);
         if std::mem::take(&mut self.lingering_dropped) {
             self.expire_lingering(now, out);

@@ -1,43 +1,44 @@
 //! Parole (DESIGN §7): a piece whose generations kept failing with blocks from
-//! several peers is fetched from one peer per generation, so a failure names
-//! the peer that sent the bad data.
+//! several peers is fetched from one peer at a time, so a failure names the
+//! peer that sent the bad data.
 //!
 //! Attribution must not depend on anything a peer controls (which block it
 //! sends last, when a late block lands, whether it refuses before or after
-//! another peer's block), nor on who happened to start a generation. So the
-//! scheduler names each owner of the generation, only owners are asked for
-//! it, and blame follows fault:
+//! another peer's block). So the scheduler names each owner of the
+//! generation, only owners are asked for it, and:
 //! - an owner that stops (a request timed out, a refusal, a choke, a snub, a
 //!   departure) hands the rest of the generation to the next owner; it is at
 //!   fault and goes to the back of the turn order (`Piece::passed`);
-//! - a holder much faster than the owner may take the generation over; the
-//!   owner it replaces is not at fault, the taker answers for the generation;
+//! - a holder much faster than the owner takes the piece over: the generation
+//!   is restarted for it alone, so whatever it fetches is its own. If the
+//!   taker stops, the generation restarts again rather than passing on with
+//!   its blocks; a peer that took over and lost the generation twice takes
+//!   over no more (`Piece::outpaced`);
 //! - when a generation with one sender fails, that sender is struck; when one
-//!   with several owners fails, the owners at fault and the takers are blamed,
-//!   never an owner that was taken over.
+//!   with several owners fails, the owners that stopped are blamed and go to
+//!   the back of the turn order. Several owners only come from a stop, so the
+//!   peer that stopped is the one that let another in.
 //!
-//! A blamed peer goes to the back of the turn order and becomes a suspect for
-//! the piece: it may own a later generation in its turn, but not take one
-//! over. So the generation after a failure goes to a peer that was not blamed,
-//! and nobody can take it from that peer by looking fast twice.
+//! The generation after a failure goes to a peer that was not blamed, and a
+//! peer that takes over answers for the whole generation by itself.
 
-use seedpipe_types::{BLOCK_LEN, Gen, PeerSlot, Tick, ticks};
+use seedpipe_types::{BLOCK_LEN, Gen, PeerSlot, PieceIdx, SlabBudget, Tick, ticks};
 use smallvec::SmallVec;
 
 use crate::Scheduler;
 use crate::api::Command;
 use crate::peer::{Peer, ReqState};
-use crate::piece::PState;
+use crate::piece::{PState, TAKEOVER_LOSSES};
 
-/// An owner that stopped or is taken over: hand its generation on at the end
-/// of the turn.
+/// An owner that stopped or is taken over: hand its generation on, or restart
+/// it for the taker, at the end of the turn.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GiveUp {
     pub piece: u32,
     pub generation: Gen,
     pub owner: PeerSlot,
-    /// The peer that takes the generation over, for speed; `None` when the
-    /// owner stopped on its own (it is then at fault).
+    /// The peer that takes the piece over, for speed (the generation restarts
+    /// for it); `None` when the owner stopped on its own (it is then at fault).
     pub heir: Option<PeerSlot>,
 }
 
@@ -45,7 +46,8 @@ pub(crate) struct GiveUp {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Owner {
     pub peer: PeerSlot,
-    /// It took the generation over from a slower owner.
+    /// It took the piece over from a slower owner (it owns the generation
+    /// from the start).
     pub took_over: bool,
     /// It stopped before the end on its own.
     pub at_fault: bool,
@@ -64,7 +66,7 @@ impl Scheduler {
     /// Parole: whether peer `s` must leave piece `p` to another peer.
     ///
     /// Once the generation has an owner, everyone else is blocked; a peer
-    /// taking it over (`PieceAux::heir`) is next while it can fetch. Otherwise
+    /// that took the piece over (`Piece::heir`) is next while it can fetch. Otherwise
     /// the generation waits for the holder with the earliest turn
     /// (`parole_turn`) that is neither choked nor snubbed, and among those for
     /// the one that would deliver the whole piece soonest: `s` gives way to one
@@ -77,19 +79,17 @@ impl Scheduler {
             return false;
         }
         let able = |q: &Peer| !q.choked && !q.snubbed && q.holds(p);
-        if let Some(a) = self.aux.get(pc.aux) {
-            if let Some(o) = a.owner {
-                return o.0 as usize != s;
-            }
-            if let Some(h) = a.heir
-                && self
-                    .peers
-                    .get(h.0 as usize)
-                    .and_then(Option::as_ref)
-                    .is_some_and(|q| q.slot == h && able(q))
-            {
-                return h.0 as usize != s;
-            }
+        if let Some(o) = self.aux.get(pc.aux).and_then(|a| a.owner) {
+            return o.0 as usize != s;
+        }
+        if let Some(h) = pc.heir
+            && self
+                .peers
+                .get(h.0 as usize)
+                .and_then(Option::as_ref)
+                .is_some_and(|q| q.slot == h && able(q))
+        {
+            return h.0 as usize != s;
         }
         let Some(me) = self.peers.get(s).and_then(Option::as_ref) else {
             return true;
@@ -138,7 +138,7 @@ impl Scheduler {
 
     /// A request of a parole generation that has no owner names its owner.
     pub(crate) fn parole_claim(&mut self, s: usize, p: usize) {
-        let pc = &self.pieces[p];
+        let pc = &mut self.pieces[p];
         if !pc.solo() {
             return;
         }
@@ -146,8 +146,8 @@ impl Scheduler {
         if let Some(a) = self.aux.get_mut(pc.aux)
             && a.owner.is_none()
         {
-            let took_over = a.heir == Some(peer);
-            a.heir = None;
+            let took_over = pc.heir == Some(peer);
+            pc.heir = None;
             a.owner = Some(peer);
             match a.owners.iter_mut().find(|o| o.peer == peer) {
                 Some(o) => o.took_over |= took_over,
@@ -162,13 +162,13 @@ impl Scheduler {
 
     /// Parole piece `p`'s generation failed its hash; `sole` is its only sender.
     /// A sole sender is blamed; with several owners, those that stopped on
-    /// their own and those that took the generation over are (see the module
-    /// doc). Each blamed peer goes to the back of the turn order, in owner
-    /// order, and becomes a suspect.
+    /// their own are (see the module doc). Each blamed peer goes to the back of
+    /// the turn order, in owner order.
     pub(crate) fn parole_failed(&mut self, p: usize, sole: Option<PeerSlot>) {
         if !self.pieces[p].solo() {
             return;
         }
+        self.pieces[p].heir = None;
         let mut blamed: SmallVec<[PeerSlot; 2]> = SmallVec::new();
         if let Some(s) = sole {
             blamed.push(s);
@@ -176,23 +176,17 @@ impl Scheduler {
             blamed.extend(
                 a.owners
                     .iter()
-                    .filter(|o| o.at_fault || o.took_over)
+                    .filter(|o| o.at_fault)
                     .map(|o| o.peer),
             );
-            // Several senders but no hand-over: only a departed sender can do
-            // that, and its slot names nobody now. Fall back to the first owner.
-            if blamed.is_empty()
-                && let Some(o) = a.owners.first()
-            {
-                blamed.push(o.peer);
+            // Several senders but no stop: only a departed sender can do that,
+            // and its slot names nobody now. Every owner goes back.
+            if blamed.is_empty() {
+                blamed.extend(a.owners.iter().map(|o| o.peer));
             }
         }
         for b in blamed {
             self.pass_turn(p, b);
-            let pc = &mut self.pieces[p];
-            if !pc.suspects.contains(&b) {
-                pc.suspects.push(b);
-            }
         }
     }
 
@@ -232,12 +226,18 @@ impl Scheduler {
         pc.passed.push(peer);
     }
 
-    /// Hand on the generations whose owners stopped this turn, and, when the
-    /// eta snapshots were refreshed, those a much faster holder takes over
-    /// (`parole_taker`). The old owner's live requests of the generation are
-    /// cancelled so the next owner can take those blocks; a block it still
-    /// sends is kept (it was asked).
-    pub(crate) fn run_give_ups(&mut self, now: Tick, slow_check: bool, out: &mut Vec<Command>) {
+    /// Hand on the generations whose owners stopped this turn: the old owner's
+    /// live requests of the generation are cancelled so the next owner can
+    /// take those blocks; a block it still sends is kept (it was asked). When
+    /// the eta snapshots were refreshed, a much faster holder takes a piece
+    /// over (`parole_taker`): the generation restarts and the taker is next.
+    pub(crate) fn run_give_ups(
+        &mut self,
+        now: Tick,
+        slow_check: bool,
+        budget: &mut dyn SlabBudget,
+        out: &mut Vec<Command>,
+    ) {
         if slow_check {
             let mut slow: SmallVec<[(usize, PeerSlot, PeerSlot); 2]> = SmallVec::new();
             for &p in &self.partials {
@@ -267,19 +267,27 @@ impl Scheduler {
             {
                 continue;
             }
+            self.stats.parole_given_up += 1;
             if g.heir.is_none() {
                 self.pass_turn(p, g.owner);
             }
+            // A generation taken over stays the taker's alone: if the taker
+            // stops, it restarts rather than passing on with its blocks.
+            let taker = self
+                .aux
+                .get(self.pieces[p].aux)
+                .and_then(|a| a.owners.iter().find(|x| x.peer == g.owner))
+                .is_some_and(|x| x.took_over);
+            if g.heir.is_some() || taker {
+                self.parole_restart(p, g.owner, g.heir, now, budget, out);
+                continue;
+            }
             if let Some(a) = self.aux.get_mut(self.pieces[p].aux) {
                 a.owner = None;
-                a.heir = g.heir;
-                if g.heir.is_none()
-                    && let Some(o) = a.owners.iter_mut().find(|o| o.peer == g.owner)
-                {
+                if let Some(o) = a.owners.iter_mut().find(|o| o.peer == g.owner) {
                     o.at_fault = true;
                 }
             }
-            self.stats.parole_given_up += 1;
             let s = g.owner.0 as usize;
             let mut i = self
                 .peers
@@ -300,9 +308,6 @@ impl Scheduler {
                     self.drop_request(s, i, now, out);
                 }
             }
-            if let Some(h) = g.heir {
-                self.forget_timed_out(h.0 as usize, p, g.generation, out);
-            }
             self.dirty_all = true;
         }
         let mut queue = queue;
@@ -312,62 +317,55 @@ impl Scheduler {
         }
     }
 
-    /// Peer `s` takes parole piece `p`'s generation over: end its timed-out
-    /// requests of the generation now rather than at their expiry, as the
-    /// timers would (Cancel, `forgotten`), so it can be asked those blocks
-    /// again (I7 keeps a block with an open entry off its peer). Its late
-    /// answer is still taken.
-    fn forget_timed_out(&mut self, s: usize, p: usize, generation: Gen, out: &mut Vec<Command>) {
-        let Some(mut pr) = self.peers.get_mut(s).and_then(Option::take) else {
-            return;
-        };
-        let mut i = pr.reqs.len();
-        while i > 0 {
-            i -= 1;
-            let e = pr.reqs[i];
-            if e.key.piece.usize() != p
-                || e.generation != generation
-                || e.state != ReqState::TimedOut
-            {
-                continue;
+    /// Restart parole piece `p`'s generation: its blocks are dropped, as on an
+    /// abandon, with no strike. `heir` takes the piece over from owner `o` and
+    /// owns the new generation, so it answers for every block; with no heir, a
+    /// taker `o` stopped and the next owner goes by turn. An `o` that had taken
+    /// the piece over lost it (`Piece::outpaced`).
+    fn parole_restart(
+        &mut self,
+        p: usize,
+        o: PeerSlot,
+        heir: Option<PeerSlot>,
+        now: Tick,
+        budget: &mut dyn SlabBudget,
+        out: &mut Vec<Command>,
+    ) {
+        let took_over = self
+            .aux
+            .get(self.pieces[p].aux)
+            .and_then(|a| a.owners.iter().find(|x| x.peer == o))
+            .is_some_and(|x| x.took_over);
+        self.drop_piece(p, now, budget, out);
+        self.stats.resets += 1;
+        out.push(Command::Reset {
+            piece: PieceIdx(p as u32),
+            new_generation: self.pieces[p].generation,
+            strike: SmallVec::new(),
+        });
+        let pc = &mut self.pieces[p];
+        pc.heir = heir;
+        if took_over {
+            match pc.outpaced.iter_mut().find(|x| x.0 == o) {
+                Some(x) => x.1 = x.1.saturating_add(1),
+                None => pc.outpaced.push((o, 1)),
             }
-            pr.remove_at(i);
-            if pr.fast && e.on_wire {
-                if pr.forgotten.len() == crate::peer::FORGOTTEN_MAX {
-                    pr.forgotten.pop_front();
-                }
-                pr.forgotten.push_back(e.key);
-            }
-            if e.on_wire {
-                self.stats.cancels += 1;
-                out.push(Command::Cancel {
-                    peer: pr.slot,
-                    key: e.key,
-                });
-            } else {
-                self.stats.retracts += 1;
-                out.push(Command::Retract {
-                    peer: pr.slot,
-                    key: e.key,
-                });
-            }
-            self.aux_dec(&e, false, true, true);
         }
-        pr.recompute_due(&self.cfg);
-        self.peers[s] = Some(pr);
+        self.dirty_all = true;
     }
 
-    /// The holder that takes parole piece `p`'s generation over from owner
-    /// `o`: the fastest one, neither choked nor snubbed, that would deliver the
-    /// rest of the piece at least 4x sooner and a second earlier (the slow
-    /// rule's bar), whatever its turn. A suspect (`Piece::suspects`) or a peer
-    /// that connected after the first turn does not take over. The owner is
-    /// judged by the blocks it has yet to be asked for, as its queue is already
-    /// in its eta snapshot.
+    /// The holder that takes parole piece `p` over from owner `o`: the fastest
+    /// one, neither choked nor snubbed, that would deliver the whole piece (the
+    /// generation restarts for it) at least 4x sooner and a second earlier than
+    /// the owner the rest (the slow rule's bar), whatever its turn. A peer
+    /// that lost [`TAKEOVER_LOSSES`] generations it took over
+    /// (`Piece::outpaced`) does not take over. The owner is judged by the blocks
+    /// it has yet to be asked for, as its queue is already in its eta snapshot.
     fn parole_taker(&self, o: PeerSlot, p: usize) -> Option<PeerSlot> {
         let owner = self.peers.get(o.0 as usize).and_then(Option::as_ref)?;
         let pc = &self.pieces[p];
         let left = pc.nblocks.saturating_sub(pc.nrecv) as u64;
+        let whole = pc.nblocks as u64;
         let generation = pc.generation;
         let queued = owner
             .reqs
@@ -393,10 +391,12 @@ impl Scheduler {
                     && !q.choked
                     && !q.snubbed
                     && q.holds(p)
-                    && !pc.suspects.contains(&q.slot)
-                    && !self.parole_newcomer(q, p)
+                    && !pc
+                        .outpaced
+                        .iter()
+                        .any(|x| x.0 == q.slot && x.1 >= TAKEOVER_LOSSES)
             })
-            .filter_map(|q| eta(q, left).map(|e| (e, q.slot)))
+            .filter_map(|q| eta(q, whole).map(|e| (e, q.slot)))
             .filter(|&(e, _)| e * 4.0 <= mine && mine - e >= 1.0)
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, slot)| slot)
