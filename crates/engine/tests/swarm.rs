@@ -208,7 +208,10 @@ async fn it_corrupt_peer_dropped_bytes_correct() {
 
 /// A ban for bad data covers the listen address of a peer we dialled, not its
 /// IP: a good seeder on the same IP as a banned corrupt one (another client on
-/// that host, a NAT, here loopback) still serves us after the ban.
+/// that host, a NAT, here loopback) still serves us after the ban. The good
+/// seeder's dial is in flight at the ban, so this covers the actor's check when
+/// the peer joins; the connector's filter on new dials uses the same
+/// `BanList::refuses` (unit-tested in `banlist.rs`) and is not exercised here.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn it_ban_spares_a_good_peer_on_the_same_ip() {
     let fx = Fixture::new(64 * 1024, &[1024 * 1024], 31);
