@@ -9,8 +9,8 @@
 //! the panic in its status until it is removed.
 
 use std::{
-    collections::{HashSet, VecDeque},
-    net::{IpAddr, SocketAddr},
+    collections::VecDeque,
+    net::SocketAddr,
     sync::{Arc, Weak, atomic::Ordering},
     time::Duration,
 };
@@ -45,7 +45,7 @@ pub(crate) struct ActorSeed {
     pub tx: mpsc::Sender<ActorMsg>,
     pub counters: Arc<TorrentCounters>,
     pub peer_target: usize,
-    pub banned: Arc<std::sync::Mutex<HashSet<IpAddr>>>,
+    pub banned: Arc<std::sync::Mutex<crate::banlist::BanList>>,
     pub poke: Arc<Notify>,
     pub cancel: CancellationToken,
     /// The connector's phase. Kept here so it outlives a dead actor: the connector

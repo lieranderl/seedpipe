@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use seedpipe_engine::{AddOptions, Engine, EngineConfig, FileReader, Link};
 use seedpipe_types::FileIdx;
-use support::{Faults, Fixture, seeder, stalling_seeder};
+use support::{Faults, Fixture, late_seeder, seeder, stalling_seeder};
 
 async fn read_all(mut r: FileReader) -> Vec<u8> {
     let mut out = Vec::new();
@@ -201,17 +201,60 @@ async fn it_corrupt_peer_dropped_bytes_correct() {
             },
         )
         .unwrap();
-    // Bans are by IP and both seeders are on 127.0.0.1: a corrupt seeder struck
-    // out before the good one connects would bar it too, leaving nobody.
+    let got = read_all(t.open(FileIdx(0), 0).unwrap()).await;
+    assert!(got == *fx.data, "bytes differ");
+    eng.shutdown().await;
+}
+
+/// A ban for bad data covers the listen address of a peer we dialled, not its
+/// IP: a good seeder on the same IP as a banned corrupt one (another client on
+/// that host, a NAT, here loopback) still serves us after the ban.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn it_ban_spares_a_good_peer_on_the_same_ip() {
+    let fx = Fixture::new(64 * 1024, &[1024 * 1024], 31);
+    let corrupt = seeder(
+        &fx,
+        Faults {
+            corrupt_piece: Some(3),
+            ..Faults::default()
+        },
+    )
+    .await;
+    // Dialled with the corrupt one, but it answers only after the ban.
+    let (good, open) = late_seeder(&fx).await;
+    assert_eq!(corrupt.ip(), good.ip());
+    let eng = engine(16 << 20).await;
+    let t = eng
+        .add(
+            fx.meta(),
+            AddOptions {
+                peers: vec![corrupt, good],
+                ..AddOptions::default()
+            },
+        )
+        .unwrap();
+    let reader = tokio::spawn(read_all(t.open(FileIdx(0), 0).unwrap()));
+    let banned = || {
+        t.counters()
+            .banned_ips
+            .load(std::sync::atomic::Ordering::Relaxed)
+    };
     tokio::time::timeout(Duration::from_secs(10), async {
-        while t.status().peers < 2 {
+        while banned() == 0 {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
     .await
-    .expect("both seeders connect");
-    let got = read_all(t.open(FileIdx(0), 0).unwrap()).await;
+    .expect("the corrupt seeder is banned");
+    assert!(
+        t.status().peers <= 1,
+        "only the corrupt seeder connected so far"
+    );
+    open.notify_one();
+    let got = reader.await.unwrap();
     assert!(got == *fx.data, "bytes differ");
+    assert_eq!(banned(), 1, "the good seeder is not banned");
+    assert_eq!(t.status().peers, 1, "the good seeder stays connected");
     eng.shutdown().await;
 }
 

@@ -156,6 +156,23 @@ pub struct Faults {
 
 /// Start a seeder that has every piece, unchokes on Interested and serves requests.
 pub async fn seeder(fx: &Fixture, faults: Faults) -> SocketAddr {
+    seeder_gated(fx, faults, None).await
+}
+
+/// A [`seeder`] that answers nobody until `open` is notified: dials to it
+/// connect (the kernel queues them) but their handshakes wait.
+#[allow(dead_code)]
+pub async fn late_seeder(fx: &Fixture) -> (SocketAddr, Arc<tokio::sync::Notify>) {
+    let open = Arc::new(tokio::sync::Notify::new());
+    let addr = seeder_gated(fx, Faults::default(), Some(open.clone())).await;
+    (addr, open)
+}
+
+async fn seeder_gated(
+    fx: &Fixture,
+    faults: Faults,
+    gate: Option<Arc<tokio::sync::Notify>>,
+) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let data = fx.data.clone();
@@ -167,6 +184,9 @@ pub async fn seeder(fx: &Fixture, faults: Faults) -> SocketAddr {
         std::collections::HashSet::<u32>::new(),
     ));
     tokio::spawn(async move {
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
         let mut n = 0u8;
         loop {
             let Ok((sock, _)) = listener.accept().await else {

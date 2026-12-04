@@ -15,6 +15,7 @@ mod blocklist;
 #[path = "blocklist_off.rs"]
 mod blocklist;
 mod adds;
+mod banlist;
 mod clock;
 /// Public only with the `fuzzing` feature, for the `container` fuzz target.
 #[cfg(feature = "fuzzing")]
@@ -1347,7 +1348,7 @@ impl Engine {
             peer_cap: AtomicUsize::new(self.inner.cfg.peer_target),
             ..TorrentCounters::default()
         });
-        let banned = Arc::new(std::sync::Mutex::new(HashSet::new()));
+        let banned = Arc::new(std::sync::Mutex::new(banlist::BanList::default()));
         let poke = Arc::new(Notify::new());
         let cancel = self.inner.cancel.child_token();
         let (activity_tx, activity_rx) = watch::channel(Some(cancel.child_token()));
@@ -1573,8 +1574,8 @@ struct TorrentInner {
     next_reader: AtomicU64,
     /// Set when removal starts; `open` refuses from then on.
     closing: AtomicBool,
-    /// Addresses banned for bad data, by IP (a peer reconnects from new ports).
-    banned: Arc<std::sync::Mutex<HashSet<std::net::IpAddr>>>,
+    /// Peers banned for bad data ([`banlist`]).
+    banned: Arc<std::sync::Mutex<banlist::BanList>>,
     peer_target: usize,
     clock: Arc<MonoClock>,
     cancel: CancellationToken,
@@ -1978,7 +1979,7 @@ struct Connector {
     dials: usize,
     /// Where peers that held a connection are remembered across restarts.
     store: Option<Arc<dyn MetaStore>>,
-    banned: Arc<std::sync::Mutex<HashSet<std::net::IpAddr>>>,
+    banned: Arc<std::sync::Mutex<banlist::BanList>>,
     blocklist: Option<Arc<blocklist::PeerBlocklist>>,
     /// The scheduler's `Discover`: a stream is starving.
     poke: Arc<Notify>,
@@ -2062,13 +2063,13 @@ async fn save_known(
     store: &Option<Arc<dyn MetaStore>>,
     info_hash: Id20,
     known: &mut known_peers::KnownPeers,
-    banned: &std::sync::Mutex<HashSet<std::net::IpAddr>>,
+    banned: &std::sync::Mutex<banlist::BanList>,
     wait: bool,
 ) {
     let Some(store) = store.clone() else { return };
     {
         let banned = banned.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        known.retain(|addr| !banned.contains(&addr.ip()));
+        known.retain(|addr| !banned.refuses(addr, true));
     }
     if !known.take_changed() {
         return;
@@ -2348,16 +2349,23 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<SocketAddr>) {
         if room == 0 {
             continue;
         }
-        let banned = c
-            .banned
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        for addr in book.candidates(std::time::Instant::now()) {
+        let candidates = book.candidates(std::time::Instant::now());
+        let banned: Vec<SocketAddr> = {
+            let bans = c
+                .banned
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            candidates
+                .iter()
+                .copied()
+                .filter(|&addr| bans.refuses(addr, true))
+                .collect()
+        };
+        for addr in candidates {
             if room == 0 {
                 break;
             }
-            if banned.contains(&addr.ip()) {
+            if banned.contains(&addr) {
                 book.ban(addr);
                 known.forget(addr);
                 continue;
@@ -2533,7 +2541,7 @@ async fn accept_loop(
                                 .banned
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .contains(&inbound.remote.ip());
+                                .refuses(inbound.remote, false);
                             !banned
                                 && !t.inner.counters.asleep.load(Ordering::Acquire)
                                 && t.inner.counters.peers.load(Ordering::Relaxed)
