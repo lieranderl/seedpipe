@@ -58,6 +58,12 @@ impl Scheduler {
                     self.stats.timeouts += 1;
                     self.stats.reassigned += 1;
                     self.aux_dec(&e, true, false, false);
+                    // A parole owner that let a request time out gives the
+                    // generation up: a late answer must not complete it (§7).
+                    let p = e.key.piece.usize();
+                    if e.generation == self.pieces[p].generation {
+                        self.give_up(p, pr.slot, None);
+                    }
                 }
                 ReqState::Live => {
                     if e.dup_at <= now {
@@ -101,7 +107,9 @@ impl Scheduler {
             pr.snubbed = true;
             pr.slow_start = false;
             self.dirty_all = true;
+            self.give_up_all(s);
         }
+        let cfg = &self.cfg;
         let idle = pr.idle_due(cfg) <= now;
         pr.recompute_due(cfg);
         let slot = pr.slot;
@@ -132,9 +140,10 @@ impl Scheduler {
 
     /// Refresh the eta snapshots behind the slow-peer rule and the median latency
     /// used for unsampled peers, at most every `eta_refresh`.
-    pub(crate) fn refresh_snapshots(&mut self, now: Tick) {
+    /// Returns whether it did.
+    pub(crate) fn refresh_snapshots(&mut self, now: Tick) -> bool {
         if now < self.eta_refresh_at {
-            return;
+            return false;
         }
         self.eta_refresh_at = now + self.cfg.eta_refresh;
         let mut best: Option<Tick> = None;
@@ -169,5 +178,6 @@ impl Scheduler {
         self.scratch_ticks = lats;
         // Slow flags may have changed for anyone.
         self.dirty_all = true;
+        true
     }
 }
