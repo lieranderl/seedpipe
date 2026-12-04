@@ -140,10 +140,11 @@ fn adv_restarter_baseline_and_bounded() {
         };
         let (t, restarts, _) = restarter(v, 600.0);
         eprintln!("{v:?}: {t:?} s, {restarts} restarts");
-        // One wasted takeover: S fetches `at` of the piece, then all of it.
-        let limit = 4096.0 * 1024.0 / 100e3 * (1.0 + at) + 15.0;
+        // The waste budget (S's time for the piece) and one pause window,
+        // then S alone.
+        let limit = 4096.0 * 1024.0 / 100e3 * 2.0 + 20.0;
         assert!(
-            t.is_some_and(|t| t < limit) && restarts <= 2,
+            t.is_some_and(|t| t < limit),
             "{v:?}: verified after {t:?} s (limit {limit:.0} s), {restarts} restarts"
         );
     }
@@ -161,15 +162,14 @@ fn adv_restarter_reconnecting_keeps_restarting_the_piece() {
     let (t, restarts, slots) = restarter(v, 600.0);
     eprintln!("{v:?}: {t:?} s, {restarts} restarts, last slot {slots}");
     assert!(
-        t.is_some_and(|t| t < 4096.0 * 1024.0 / 100e3 * 1.8 + 15.0),
+        t.is_some_and(|t| t < 4096.0 * 1024.0 / 100e3 * 2.0 + 20.0),
         "{v:?}: verified after {t:?} s, {restarts} restarts, {slots} slots"
     );
 }
 
-/// Parole records are keyed by slot, and slots are reused: a peer that
-/// connects in the slot a barred peer left must not inherit the bar, nor a
-/// next-owner claim (review of PR #6, round 3; PR #8, round 4: the heir's
-/// connect-time check was untested).
+/// The heir is keyed by slot, and slots are reused: a peer that connects in
+/// the slot the heir left must not inherit its claim (review of PR #6, round
+/// 3; PR #8, round 4: the heir's connect-time check was untested).
 #[test]
 fn adv_a_peer_in_a_reused_slot_inherits_nothing() {
     let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, SchedConfig::default());
@@ -182,17 +182,11 @@ fn adv_a_peer_in_a_reused_slot_inherits_nothing() {
     h.unchoke(1);
     let t = h.now + ticks::secs(1);
     h.at(t);
-    h.s.pieces[0].records.push(crate::parole::Record {
-        peer: PeerSlot(1),
-        since: h.now,
-        barred: true,
-    });
     h.s.pieces[0].heir = Some(crate::parole::Heir {
         peer: PeerSlot(1),
         since: h.now,
+        wiped: 0,
     });
-    let q = |h: &H| h.s.peers[1].as_ref().unwrap().clone();
-    assert!(h.s.parole_record(&q(&h), 0).is_some_and(|r| r.barred));
     assert!(h.s.solo_blocked(0, 0), "the heir comes first");
     let t = h.now + ticks::secs(1);
     h.at(t);
@@ -201,10 +195,6 @@ fn adv_a_peer_in_a_reused_slot_inherits_nothing() {
     h.join(1, None, true);
     h.sample(1, 1e4, ticks::ms(20));
     h.unchoke(1);
-    assert!(
-        h.s.parole_record(&q(&h), 0).is_none(),
-        "the new peer inherited the bar"
-    );
     assert!(
         !h.s.solo_blocked(0, 0),
         "the new peer inherited the heir's claim"
@@ -240,13 +230,8 @@ fn burn(
     let mut busy: [Tick; 2] = [0; 2];
     let (mut m_rate, mut m_lat) = (m_fast, ticks::ms(20));
     let mut trickle_since: Option<Tick> = None;
-    let loss = |h: &H, s: u32| {
-        h.s.pieces[0]
-            .records
-            .iter()
-            .find(|x| x.peer == PeerSlot(s))
-            .map_or(0, |x| x.barred as u8)
-    };
+    // Whether a wasted takeover was counted (the peer is not told apart).
+    let loss = |h: &H, _s: u32| (h.s.pieces[0].waste > 0) as u8;
     let end = t0 + (horizon_s * 1e6) as Tick;
     while h.now < end {
         for cmd in std::mem::take(&mut c) {
@@ -538,13 +523,8 @@ fn sybil_burn(piece_kib: u64, f_rate: f64, warm: u32, horizon_s: f64) -> (Option
     let mut choked = [false; 4];
     let mut q: [VecDeque<(BlockKey, Tick)>; 4] = Default::default();
     let mut busy: [Tick; 4] = [0; 4];
-    let loss = |h: &H, s: u32| {
-        h.s.pieces[0]
-            .records
-            .iter()
-            .find(|x| x.peer == PeerSlot(s))
-            .map_or(0, |x| x.barred as u8)
-    };
+    // Whether a wasted takeover was counted (the peer is not told apart).
+    let loss = |h: &H, _s: u32| (h.s.pieces[0].waste > 0) as u8;
     let mut f_loss_max = 0;
     let end = t0 + (horizon_s * 1e6) as Tick;
     while h.now < end {
@@ -942,7 +922,8 @@ fn attack(v: Attack, horizon_s: f64) -> (Option<f64>, u32, u32) {
 /// reconnecting, against one slow honest holder S: each wipes, hops, spoils
 /// or trickles once it owns the piece, by takeover or (`first`) by turn, while
 /// S also chokes us now and then. The piece never takes more than S alone plus
-/// one wiped fetch, one pause or overdue window and a strike (review of PR
+/// the waste budget (S alone again), one pause or overdue window and a
+/// strike (review of PR
 /// #8: one corrupt takeover, then wipes per connection, 156-2091 s against
 /// 42-168 s alone; a 4-block hopper took over without limit, 248 s against
 /// 11 s; an attacker owning by turn while S chokes now and then livelocked a
@@ -967,15 +948,18 @@ fn attack_bound(kib: u64, acts: &[Act], mixes: &[(u32, u32)], ats: &[f64], first
                         };
                         let (t, failures, takeovers) = attack(v, 3.0 * alone + 300.0);
                         eprintln!("{v:?}: {t:?} s, {failures} failures, {takeovers} takeovers");
-                        let limit = alone * (1.0 + at) + 60.0;
+                        // The waste budget (S alone), a pause window, S
+                        // alone, and S's own chokes.
+                        let limit = 2.0 * alone + 60.0;
                         assert!(
                             t.is_some_and(|t| t < limit),
                             "{v:?}: verified after {t:?} s (S alone {alone:.0} s, limit \
                              {limit:.0} s), {failures} failures, {takeovers} takeovers"
                         );
                         // Each attacker connection spoils at most the
-                        // generations it owns alone, and is struck for each.
-                        assert!(failures <= conns + 1, "{v:?}: {failures} failures");
+                        // generations it owns alone, and is struck for each:
+                        // banned at its second.
+                        assert!(failures <= 2 * conns, "{v:?}: {failures} failures");
                     }
                 }
             }
@@ -984,7 +968,7 @@ fn attack_bound(kib: u64, acts: &[Act], mixes: &[(u32, u32)], ats: &[f64], first
 }
 
 #[test]
-fn adv_attackers_cost_at_most_one_wipe_per_piece() {
+fn adv_attackers_cost_at_most_the_waste_budget() {
     attack_bound(
         4096,
         &[Act::Wipe, Act::Hop, Act::Spoil, Act::Trickle],
@@ -998,7 +982,7 @@ fn adv_attackers_cost_at_most_one_wipe_per_piece() {
 /// default.
 #[test]
 #[ignore]
-fn adv_attackers_cost_at_most_one_wipe_per_piece_sweep() {
+fn adv_attackers_cost_at_most_the_waste_budget_sweep() {
     for kib in [4096, 16384] {
         attack_bound(
             kib,

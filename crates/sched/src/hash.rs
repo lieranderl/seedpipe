@@ -98,7 +98,7 @@ impl Scheduler {
         pc.passed.clear();
         pc.turns_since = 0;
         pc.heir = None;
-        pc.records.clear();
+        pc.waste = 0;
         pc.wasted = 0;
         pc.verified_at = now;
         pc.last_access = now;

@@ -799,7 +799,8 @@ fn lost_block(newcomer: bool, stall: bool, forever: bool) -> Option<f64> {
 /// The takeover rules one at a time, on hand-set peer state. Piece 0 (64
 /// blocks) is on parole, owned by `o`; holder `c` holds it too. Rates are
 /// huge, so an eta is its snapshot alone; the owner has no request queued
-/// and has owned the piece for 10 s of the 42 s it promised (it is steady).
+/// and has owned the piece, unstopped, for 5 s of the 10.5 s it promised at
+/// 100 KB/s (it is not overdue; its waste budget is 10.5 s).
 struct Rig {
     h: H,
     o: u32,
@@ -824,12 +825,12 @@ impl Rig {
         h.s.now = t;
         let mut r = Rig { h, o, c };
         r.h.s.peers[o as usize].as_mut().unwrap().reqs.clear();
-        r.tenure(ticks::secs(10), 1e5, false);
+        r.tenure(ticks::secs(5), 1e5, false);
         r.eta(1000, 1000);
         r
     }
 
-    /// The owner's tenure began `ago`, at `rate`.
+    /// The owner's tenure began `ago`, at `rate`, and it was never stopped.
     fn tenure(&mut self, ago: Tick, rate: f64, took_over: bool) {
         let now = self.h.s.now;
         let aux = self.h.s.pieces[0].aux;
@@ -837,6 +838,8 @@ impl Rig {
         a.tenure.since = now - ago;
         a.tenure.rate = rate;
         a.tenure.took_over = took_over;
+        a.tenure.active = ago;
+        a.tenure.seen = now;
     }
 
     /// Eta snapshots of the owner and the holder, in ms.
@@ -861,9 +864,31 @@ impl Rig {
 
     fn taken(&self, charged: bool) -> Option<crate::parole::Why> {
         Some(crate::parole::Why::Taken {
-            taker: PeerSlot(self.c),
+            taker: Some(PeerSlot(self.c)),
             charged,
         })
+    }
+
+    /// The generation restarts for the next holder in turn.
+    fn handed_on() -> Option<crate::parole::Why> {
+        Some(crate::parole::Why::Taken {
+            taker: None,
+            charged: true,
+        })
+    }
+
+    /// Unstopped for 50 s of its tenure (it promised 10.5 s): overdue. The
+    /// tenure is said to be 5 s old, so a takeover fits the budget.
+    fn overdue(&mut self) {
+        let aux = self.h.s.pieces[0].aux;
+        self.h.s.aux.get_mut(aux).unwrap().tenure.active = ticks::secs(50);
+    }
+
+    fn choke_owner(&mut self, ago: Tick) {
+        let now = self.h.s.now;
+        let o = self.owner();
+        o.choked = true;
+        o.choked_since = now - ago;
     }
 }
 
@@ -879,20 +904,131 @@ fn parole_a_takeover_needs_4x_and_a_second() {
 }
 
 #[test]
-fn parole_a_barred_holder_takes_over_only_a_paused_owner() {
+fn parole_each_wasted_takeover_doubles_the_speedup_needed() {
+    let mut r = Rig::new();
+    r.eta(1500, 300);
+    assert_eq!(r.taker(), r.taken(false), "5x sooner");
+    r.h.s.pieces[0].wasted = 1;
+    assert_eq!(r.taker(), None, "5x is under 8x");
+    r.eta(3000, 300);
+    assert_eq!(r.taker(), r.taken(false), "10x sooner");
+    r.h.s.pieces[0].wasted = 2;
+    assert_eq!(r.taker(), None, "10x is under 16x");
+    // An overdue owner is still rescued by a holder within 4x of its rest.
+    r.overdue();
+    assert_eq!(r.taker(), r.taken(true));
+}
+
+#[test]
+fn parole_a_takeover_must_fit_the_waste_budget() {
     let mut r = Rig::new();
     r.eta(20_000, 200);
+    assert_eq!(r.taker(), r.taken(false));
+    // 5 s of owner time would be thrown away: 6 s of the 10.5 s are spent.
+    r.h.s.pieces[0].waste = ticks::secs(6);
+    assert_eq!(r.taker(), None, "a takeover past the budget");
+    // An owner at fault that owns by turn puts nothing at stake.
+    r.choke_owner(ticks::ms(600));
+    assert_eq!(r.taker(), r.taken(true));
+    // One that took over would waste its 5 s: to the next holder in turn.
+    r.tenure(ticks::secs(5), 1e5, true);
+    assert_eq!(r.taker(), Rig::handed_on());
+    r.tenure(ticks::secs(1), 1e5, true);
+    assert_eq!(r.taker(), r.taken(true), "1 s more fits the budget");
+}
+
+#[test]
+fn parole_a_paused_owner_loses_the_generation() {
+    let mut r = Rig::new();
+    r.eta(20_000, 200);
+    r.choke_owner(ticks::secs(16));
+    assert_eq!(r.taker(), r.taken(true));
+    // An unsampled holder is no taker: the next holder in turn owns it.
+    let c = r.c as usize;
+    r.h.s.peers[c].as_mut().unwrap().eta_snap = None;
+    assert_eq!(r.taker(), Rig::handed_on());
+    // Nobody else can fetch: the owner keeps it.
+    r.h.s.peers[c].as_mut().unwrap().choked = true;
+    assert_eq!(r.taker(), None);
+}
+
+#[test]
+fn parole_an_owner_behind_its_promise_is_at_fault() {
+    let mut r = Rig::new();
+    r.eta(20_000, 200);
+    assert_eq!(r.taker(), r.taken(false), "an owner on its promise");
     let now = r.h.s.now;
-    r.h.s.pieces[0].records.push(crate::parole::Record {
-        peer: PeerSlot(r.c),
-        since: now,
-        barred: true,
-    });
-    assert_eq!(r.taker(), None, "a barred holder took a steady owner over");
     let o = r.owner();
-    o.choked = true;
-    o.choked_since = now - ticks::secs(16);
-    assert_eq!(r.taker(), r.taken(true), "nobody took a paused owner over");
+    o.rate.force(4e4, now);
+    o.snap_rate = 4e4;
+    assert_eq!(r.taker(), r.taken(false), "an owner at 40% of its promise");
+    let o = r.owner();
+    o.rate.force(2e4, now);
+    o.snap_rate = 2e4;
+    assert_eq!(r.taker(), r.taken(true), "an owner at 20% of its promise");
+}
+
+#[test]
+fn parole_only_unstopped_time_makes_an_owner_overdue() {
+    let mut r = Rig::new();
+    r.eta(2000, 3000);
+    r.overdue();
+    assert_eq!(r.taker(), r.taken(true), "an overdue owner kept the piece");
+    let aux = r.h.s.pieces[0].aux;
+    r.h.s.aux.get_mut(aux).unwrap().tenure.active = ticks::secs(40);
+    assert_eq!(r.taker(), None, "40 s unstopped: not overdue");
+}
+
+#[test]
+fn parole_a_just_unchoked_owner_is_judged_at_the_rate_it_was_named_at() {
+    let mut r = Rig::new();
+    r.eta(100, 10);
+    let now = r.h.s.now;
+    let o = r.owner();
+    // Its rate shows the choke.
+    o.rate.force(1e3, now);
+    o.snap_rate = 1e3;
+    o.unchoked_since = now - ticks::secs(1);
+    r.tenure(ticks::secs(4), 4e6, false);
+    let aux = r.h.s.pieces[0].aux;
+    r.h.s.aux.get_mut(aux).unwrap().tenure.active = ticks::secs(1);
+    assert_eq!(r.taker(), None, "judged at its rate in the choke");
+    r.owner().unchoked_since = now - ticks::ms(2500);
+    assert_eq!(
+        r.taker(),
+        r.taken(true),
+        "past OWNER_GRACE its real rate counts"
+    );
+}
+
+#[test]
+fn parole_a_stopped_owner_is_judged_at_the_rate_it_was_named_at() {
+    let mut r = Rig::new();
+    // Named at 100 KB/s, it has 10.5 s to go and counts as resuming in 14.4 s.
+    r.eta(100, 7000);
+    r.choke_owner(ticks::ms(600));
+    let now = r.h.s.now;
+    let o = r.owner();
+    o.unchoked_since = 0;
+    // Its rate decays while it is choked.
+    o.rate.force(1e3, now);
+    o.snap_rate = 1e3;
+    assert_eq!(r.taker(), None, "a 7 s taker is under 4x sooner");
+}
+
+#[test]
+fn parole_a_snubbed_new_owner_is_silent_only_since_its_tenure() {
+    let mut r = Rig::new();
+    r.eta(20_000, 200);
+    let o = r.owner();
+    o.snubbed = true;
+    o.last_block_at = 0;
+    r.tenure(ticks::ms(300), 1e5, false);
+    assert_eq!(r.taker(), None, "silent 300 ms: within PAUSE_GRACE");
+    r.tenure(ticks::secs(16), 1e5, false);
+    let aux = r.h.s.pieces[0].aux;
+    r.h.s.aux.get_mut(aux).unwrap().tenure.active = 0;
+    assert_eq!(r.taker(), r.taken(true), "silent 16 s: paused");
 }
 
 #[test]
@@ -905,11 +1041,7 @@ fn parole_a_choked_owner_is_left_alone_for_the_grace() {
     o.choked_since = now - ticks::ms(100);
     assert_eq!(r.taker(), None, "taken over within PAUSE_GRACE");
     r.owner().choked_since = now - ticks::ms(600);
-    assert_eq!(
-        r.taker(),
-        r.taken(false),
-        "stopped, not yet paused: not charged"
-    );
+    assert_eq!(r.taker(), r.taken(true), "stopped: charged");
 }
 
 #[test]
@@ -921,10 +1053,15 @@ fn parole_an_overdue_owner_is_taken_over_within_4x_its_rest() {
         None,
         "a steady owner taken over by a slower holder"
     );
-    r.tenure(ticks::secs(60), 1e5, false);
+    r.overdue();
     assert_eq!(r.taker(), r.taken(true), "an overdue owner kept the piece");
+    // No holder within 4x of its rest: the next holder in turn owns it.
     r.eta(2000, 9000);
-    assert_eq!(r.taker(), None, "a holder over 4x the owner's rest");
+    assert_eq!(
+        r.taker(),
+        Rig::handed_on(),
+        "a holder over 4x the owner's rest"
+    );
 }
 
 #[test]
@@ -942,8 +1079,8 @@ fn parole_a_new_owner_is_judged_at_the_rate_it_was_named_at() {
     r.tenure(ticks::ms(2500), 4e6, false);
     assert_eq!(
         r.taker(),
-        r.taken(false),
-        "past OWNER_GRACE its real rate counts"
+        r.taken(true),
+        "past OWNER_GRACE its real rate counts (it is behind)"
     );
 }
 
@@ -958,16 +1095,18 @@ fn parole_the_heir_is_valid_only_for_the_peer_connected_then() {
         r.h.s.pieces[0].heir = Some(crate::parole::Heir {
             peer: PeerSlot(c),
             since,
+            wiped: 7,
         });
         r.h.s.parole_claim(c as usize, 0);
         let a = r.h.s.aux.get(aux).unwrap();
         assert_eq!(a.owner, Some(PeerSlot(c)));
         assert_eq!(a.tenure.took_over, took, "heir since {since}, joined {now}");
+        assert_eq!(a.tenure.wiped, if took { 7 } else { 0 });
     }
 }
 
 #[test]
-fn parole_a_taker_that_refuses_a_block_is_barred() {
+fn parole_a_taker_that_refuses_a_block_spends_the_waste_budget() {
     let mut h = H::new(MIB as u32, 8 * MIB, 64 * MIB, SchedConfig::default());
     for s in 0..2 {
         h.join(s, None, true);
@@ -979,14 +1118,52 @@ fn parole_a_taker_that_refuses_a_block_is_barred() {
     let c = h.open(1, 0, None);
     let o = h.s.parole_owner(0).unwrap();
     let aux = h.s.pieces[0].aux;
-    h.s.aux.get_mut(aux).unwrap().tenure.took_over = true;
+    let t = &mut h.s.aux.get_mut(aux).unwrap().tenure;
+    t.took_over = true;
+    t.wiped = ticks::secs(3);
+    let t = h.now + ticks::secs(2);
+    h.at(t);
     let key = super::requests_to(&c, o.0)[0];
     h.reject(o.0, key);
     assert_ne!(h.s.parole_owner(0), Some(o));
-    assert_eq!(h.s.pieces[0].wasted, 1);
-    let q = h.s.peers[o.0 as usize].clone().unwrap();
-    assert!(h.s.parole_record(&q, 0).is_some_and(|r| r.barred));
+    assert_eq!(h.s.pieces[0].waste, ticks::secs(5));
+    assert_eq!(h.s.pieces[0].wasted, 1, "one wasted takeover");
     assert_eq!(h.s.pieces[0].passed.last(), Some(&o));
+}
+
+#[test]
+fn parole_a_stopped_owner_runs_up_no_unstopped_time() {
+    let mut h = H::new(MIB as u32, 8 * MIB, 64 * MIB, SchedConfig::default());
+    for s in 0..2 {
+        h.join(s, None, true);
+        h.sample(s, 1e6, ticks::ms(20));
+    }
+    h.s.pieces[0].mixed_fails = 2;
+    h.unchoke(0);
+    h.unchoke(1);
+    h.open(1, 0, None);
+    let o = h.s.parole_owner(0).unwrap();
+    // Both choke us: nobody can take over, and the owner keeps the piece.
+    h.ev(Event::Choked(PeerSlot(0)));
+    h.ev(Event::Choked(PeerSlot(1)));
+    let since = h.now;
+    for _ in 0..100 {
+        let t = h.now + ticks::ms(100);
+        h.at(t);
+        h.tick();
+    }
+    assert_eq!(h.s.parole_owner(0), Some(o));
+    let aux = h.s.pieces[0].aux;
+    let t = h.s.aux.get(aux).unwrap().tenure;
+    assert!(
+        t.seen > since + ticks::secs(5),
+        "unstopped time was brought up to date"
+    );
+    assert!(
+        t.active < ticks::secs(1),
+        "10 s choked counted {:?}",
+        t.active
+    );
 }
 
 #[test]
@@ -994,32 +1171,27 @@ fn parole_only_a_charged_takeover_passes_the_owner() {
     for charged in [false, true] {
         let mut r = Rig::new();
         let (o, c) = (PeerSlot(r.o), PeerSlot(r.c));
-        r.h.s
-            .give_up(0, o, crate::parole::Why::Taken { taker: c, charged });
+        let aux = r.h.s.pieces[0].aux;
+        r.h.s.aux.get_mut(aux).unwrap().tenure.wiped = ticks::secs(1);
+        r.h.s.give_up(
+            0,
+            o,
+            crate::parole::Why::Taken {
+                taker: Some(c),
+                charged,
+            },
+        );
         r.h.tick();
-        assert_eq!(r.h.s.pieces[0].heir.map(|h| h.peer), Some(c));
+        let heir = r.h.s.pieces[0].heir.unwrap();
+        assert_eq!(heir.peer, c);
+        // Uncharged, the taker answers for the owner time it threw away.
+        let wiped = if charged { 0 } else { ticks::secs(6) };
+        assert_eq!(heir.wiped, wiped, "charged {charged}");
         assert_eq!(
             r.h.s.pieces[0].passed.contains(&o),
             charged,
             "charged {charged}"
         );
+        assert_eq!(r.h.s.pieces[0].waste, 0, "nobody wasted a takeover yet");
     }
-}
-
-#[test]
-fn parole_an_unsampled_holder_takes_over_only_a_paused_owner() {
-    let mut r = Rig::new();
-    r.eta(20_000, 200);
-    let c = r.c as usize;
-    r.h.s.peers[c].as_mut().unwrap().eta_snap = None;
-    assert_eq!(
-        r.taker(),
-        None,
-        "an unsampled holder took a steady owner over"
-    );
-    let now = r.h.s.now;
-    let o = r.owner();
-    o.choked = true;
-    o.choked_since = now - ticks::secs(16);
-    assert_eq!(r.taker(), r.taken(true), "a paused owner kept the piece");
 }

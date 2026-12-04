@@ -77,11 +77,13 @@ pub(crate) struct Piece {
     /// slower owner: it is named owner at its first request
     /// (`Scheduler::solo_blocked`).
     pub heir: Option<crate::parole::Heir>,
-    /// What this parole piece knows of the peers that owned it
-    /// (`crate::parole::Record`). Cleared when the piece verifies.
-    pub records: SmallVec<[crate::parole::Record; 2]>,
-    /// Takeovers whose taker then lost the generation
-    /// (`crate::parole::WASTE_MAX`). Cleared when the piece verifies.
+    /// Owner time this parole piece lost to wasted takeovers: the taker's
+    /// tenure and the owner time it threw away (`Scheduler::parole_taker`).
+    /// Cleared when the piece verifies.
+    pub waste: Tick,
+    /// Wasted takeovers of this parole piece: each doubles the speedup the
+    /// next taker needs (`Scheduler::parole_taker`). Cleared when the piece
+    /// verifies.
     pub wasted: u8,
     /// Generation that was last published (invariant I2).
     #[cfg(any(test, feature = "sim"))]
@@ -115,7 +117,7 @@ impl Piece {
             passed: SmallVec::new(),
             turns_since: 0,
             heir: None,
-            records: SmallVec::new(),
+            waste: 0,
             wasted: 0,
             #[cfg(any(test, feature = "sim"))]
             published: None,
