@@ -4,6 +4,11 @@
 usage: vs_torrserver.py TOKEN ORDER OUT.jsonl     (ORDER like "sp ts ts sp ts sp sp ts")
 SEEK_ONLY=1 runs 16 seeks and skips the sustained read.
 Needs: adb device selected (ANDROID_SERIAL), `adb forward tcp:17374 tcp:7373`.
+
+The 2026-12-04 runs in bench/history (*-v0.1.0-vs-torrserver*.jsonl and
+*-v0.1.0-readme-workload-evening.jsonl) were taken before the CPU fields were
+fixed: their cpu_s and cpu_pct count system time plus children's user time,
+not the process's own user and system time, so they undercount both servers.
 """
 import json, os, re, subprocess, sys, threading, time, urllib.request
 
@@ -57,8 +62,9 @@ def mem(pid):
     out = sh(f"cat /proc/{pid}/status; cat /proc/{pid}/stat; dumpsys meminfo {pid} | grep -E 'TOTAL( PSS)?:? '")
     rss = int(re.search(r"VmRSS:\s+(\d+)", out).group(1)) / 1024
     thr = int(re.search(r"Threads:\s+(\d+)", out).group(1))
+    # stat[0] is field 4 (ppid): utime and stime (fields 14 and 15) are 10 and 11.
     stat = re.search(r"\) \S+ (.*)", out).group(1).split()
-    cpu = (int(stat[11]) + int(stat[12])) / 100.0
+    cpu = (int(stat[10]) + int(stat[11])) / 100.0
     m = re.search(r"TOTAL PSS:\s+(\d+)", out) or re.search(r"TOTAL\s+(\d+)", out)
     pss = int(m.group(1)) / 1024 if m else None
     return dict(pss=pss, rss=rss, thr=thr, cpu=cpu)

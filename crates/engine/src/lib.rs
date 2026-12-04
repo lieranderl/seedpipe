@@ -2290,11 +2290,12 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<SocketAddr>) {
                         dial_fail += 1;
                         totals.dial(dial_result(why));
                         book.record_failure(addr, now);
-                        // Unreachable now: no longer a hint for the next start (and no
-                        // longer ahead of fresh peers, once its backoff ends).
+                        // Unreachable now: no longer ahead of fresh peers once its
+                        // backoff ends (a known peer or one that answered the metadata
+                        // lookup), and no longer a hint for the next start.
+                        book.forget_good(addr);
                         if known.forget(addr) {
                             totals.known_peer_dials.inc(1);
-                            book.forget_good(addr);
                         }
                     }
                 }
