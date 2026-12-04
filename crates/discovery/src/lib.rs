@@ -97,6 +97,13 @@ pub trait PeerSource: Send + Sync {
         Box::pin(future::ready(()))
     }
 
+    /// Addresses that answered a moment ago (the metadata lookup's peers): the
+    /// torrent puts them in its peer book as live, so they are dialled first and
+    /// with full patience. Most sources have none.
+    fn seeds(&self) -> &[SocketAddr] {
+        &[]
+    }
+
     /// The local addresses changed: the next [`PeerSource::start`] announces
     /// afresh, from the new addresses, instead of joining a running announce.
     fn network_changed(&self) {}
@@ -133,6 +140,28 @@ impl PeerSource for ManualSource {
 
     fn configured(&self) -> bool {
         true
+    }
+}
+
+/// Addresses that answered the metadata lookup a moment ago, handed to the
+/// torrent as [`PeerSource::seeds`] so they are dialled first. Discovered, not
+/// configured: local filtering stays as it is. Its stream is empty: the seeds
+/// are not discovered again on every restart of discovery.
+pub struct WarmSource(Vec<SocketAddr>);
+
+impl WarmSource {
+    pub fn new(peers: Vec<SocketAddr>) -> Self {
+        Self(peers)
+    }
+}
+
+impl PeerSource for WarmSource {
+    fn start(&self, _: Id20, _: SourceCtx) -> BoxStream<'static, SocketAddr> {
+        stream::empty().boxed()
+    }
+
+    fn seeds(&self) -> &[SocketAddr] {
+        &self.0
     }
 }
 
@@ -349,7 +378,12 @@ const PEX_QUEUE: usize = 256;
 pub struct MetadataProgress {
     connected: AtomicU32,
     last_error: Mutex<Option<String>>,
+    /// Addresses that answered, at most [`WARM_PEERS`]: the torrent dials them first.
+    reached: Mutex<Vec<SocketAddr>>,
 }
+
+/// How many addresses that answered a metadata lookup [`MetadataProgress`] keeps.
+pub const WARM_PEERS: usize = 64;
 
 impl MetadataProgress {
     /// Peers connected so far (PEX-learned ones included).
@@ -363,6 +397,26 @@ impl MetadataProgress {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// The addresses that answered so far, at most [`WARM_PEERS`], leaving none.
+    pub fn take_reached(&self) -> Vec<SocketAddr> {
+        std::mem::take(
+            &mut *self
+                .reached
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
+    fn reached(&self, addr: SocketAddr) {
+        let mut reached = self
+            .reached
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if reached.len() < WARM_PEERS {
+            reached.push(addr);
+        }
     }
 
     fn dial_failed(&self, addr: SocketAddr, error: &io::Error) {
@@ -443,6 +497,7 @@ pub async fn resolve_metadata_with_progress(
                     }
                 };
                 progress.connected.fetch_add(1, Ordering::Relaxed);
+                progress.reached(addr);
                 Some((addr, Box::new(Tracked { io, _guard: guard }) as BoxConn))
             }
         })

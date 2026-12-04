@@ -62,7 +62,7 @@ use std::{
 use futures::StreamExt;
 use seedpipe_discovery::{
     DhtNodes, DhtSource, LsdSource, Magnet, ManualSource, MetadataProgress, PeerBook, PeerSource,
-    SourceCtx, TrackerClients, TrackerSource, Transfer, TransferStats, discover,
+    SourceCtx, TrackerClients, TrackerSource, Transfer, TransferStats, WarmSource, discover,
     resolve_metadata_with_progress,
 };
 use seedpipe_sched::SchedConfig;
@@ -74,7 +74,7 @@ pub use seedpipe_discovery::http_client;
 /// Make ring the rustls crypto provider; needed before any `reqwest` client is built.
 pub use seedpipe_discovery::install_crypto_provider;
 use seedpipe_wire::{
-    Capabilities, Dialer, Handshake, PeerConnection, Role, SocketSupervisor, TcpTransport,
+    Capabilities, Dialer, Handshake, Patience, PeerConnection, Role, SocketSupervisor, TcpTransport,
     Transport, TransportKind,
 };
 use tokio::{
@@ -1072,7 +1072,9 @@ impl Engine {
 
     /// Metadata for `link`, fetched from peers for a magnet. Does not add anything.
     pub async fn resolve_meta(&self, link: &Link, opts: &AddOptions) -> Result<Meta, EngineError> {
-        self.resolve_meta_counted(link, opts, None).await
+        self.resolve_meta_counted(link, opts, None)
+            .await
+            .map(|(meta, _)| meta)
     }
 
     async fn resolve_meta_counted(
@@ -1080,12 +1082,12 @@ impl Engine {
         link: &Link,
         opts: &AddOptions,
         progress: Option<&Arc<adds::AddProgress>>,
-    ) -> Result<Meta, EngineError> {
+    ) -> Result<(Meta, Vec<SocketAddr>), EngineError> {
         if self.inner.cancel.is_cancelled() {
             return Err(EngineError::ShuttingDown);
         }
         match link {
-            Link::Torrent(bytes) => Ok(Meta::from_torrent(bytes)?),
+            Link::Torrent(bytes) => Ok((Meta::from_torrent(bytes)?, Vec::new())),
             Link::Magnet {
                 info_hash,
                 trackers,
@@ -1096,6 +1098,7 @@ impl Engine {
                         &t.meta().info_bytes,
                         t.meta().trackers.clone(),
                     )
+                    .map(|meta| (meta, Vec::new()))
                     .map_err(EngineError::from);
                 }
                 // Privacy is unknown until the info dict arrives.
@@ -1109,17 +1112,20 @@ impl Engine {
                     stats: None,
                 };
                 let unreported = MetadataProgress::default();
+                let lookup = progress.map_or(&unreported, |p| &p.metadata);
                 let info = resolve_metadata_with_progress(
                     *info_hash,
                     ctx,
                     &sources,
                     &self.inner.dialer,
                     self.inner.cfg.metadata_timeout,
-                    progress.map_or(&unreported, |p| &p.metadata),
+                    lookup,
                 )
                 .await
                 .map_err(|e| EngineError::Metadata(e.to_string()))?;
-                Ok(Meta::from_info(*info_hash, &info, trackers.clone())?)
+                // The peers that just answered, for the torrent to dial first.
+                let reached = lookup.take_reached();
+                Ok((Meta::from_info(*info_hash, &info, trackers.clone())?, reached))
             }
         }
     }
@@ -1257,7 +1263,7 @@ impl Engine {
         progress: Option<&Arc<adds::AddProgress>>,
     ) -> Result<(TorrentHandle, bool), EngineError> {
         // Discovery setup (DHT bind, tracker clients) counts toward the limit too.
-        let meta = tokio::time::timeout(
+        let (meta, reached) = tokio::time::timeout(
             self.inner.cfg.metadata_timeout,
             self.resolve_meta_counted(link, &opts, progress),
         )
@@ -1266,7 +1272,12 @@ impl Engine {
         if let Some(t) = self.get(&meta.info_hash) {
             return Ok((t, false));
         }
-        let sources = self.sources(&meta.trackers, &opts, meta.private).await;
+        let mut sources = self.sources(&meta.trackers, &opts, meta.private).await;
+        // The lookup's peers, dialled first. A private torrent takes peers from
+        // its trackers only, and the lookup may have reached some over the DHT or PEX.
+        if !meta.private && !reached.is_empty() {
+            sources.insert(0, Arc::new(WarmSource::new(reached)));
+        }
         let opts = AddOptions {
             peers: Vec::new(),
             sources,
@@ -2124,6 +2135,13 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<SocketAddr>) {
             let when = now.checked_sub(Duration::from_millis(i as u64)).unwrap_or(now);
             book.record_success(addr, when);
         }
+        // The metadata lookup's peers answered moments ago: ahead of known peers.
+        for &addr in c.sources.iter().flat_map(|source| source.seeds()) {
+            if !blocked(addr) {
+                book.add(addr);
+                book.record_success(addr, now);
+            }
+        }
     }
     // Live peers already counted as known (they lasted KNOWN_AFTER).
     let mut noted: HashSet<SocketAddr> = HashSet::new();
@@ -2272,11 +2290,12 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<SocketAddr>) {
                         dial_fail += 1;
                         totals.dial(dial_result(why));
                         book.record_failure(addr, now);
-                        // Unreachable now: no longer a hint for the next start (and no
-                        // longer ahead of fresh peers, once its backoff ends).
+                        // Unreachable now: no longer ahead of fresh peers once its
+                        // backoff ends (a known peer or one that answered the metadata
+                        // lookup), and no longer a hint for the next start.
+                        book.forget_good(addr);
                         if known.forget(addr) {
                             totals.known_peer_dials.inc(1);
-                            book.forget_good(addr);
                         }
                     }
                 }
@@ -2378,6 +2397,13 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<SocketAddr>) {
             c.counters
                 .dials_in_flight
                 .store(dialing.len(), Ordering::Relaxed);
+            // A first try at an address nobody has reached gives up soon: most
+            // are stale DHT values, and each holds a dial slot while it waits.
+            let patience = if book.untried(addr) && !known.contains(addr) {
+                Patience::Probe
+            } else {
+                Patience::Full
+            };
             let dialer = c.dialer.clone();
             let info_hash = c.info_hash;
             let engine_totals = c.counters.engine.clone();
@@ -2388,9 +2414,12 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<SocketAddr>) {
                 let attempt = async {
                     let (conn, encrypted) =
                         dialer
-                            .connect_peer(addr, info_hash)
+                            .connect_peer_with(addr, info_hash, patience)
                             .await
                             .map_err(|e| match e.kind() {
+                                std::io::ErrorKind::TimedOut if patience == Patience::Probe => {
+                                    "probe timeout"
+                                }
                                 std::io::ErrorKind::TimedOut => "connect timeout",
                                 std::io::ErrorKind::ConnectionRefused => "refused",
                                 std::io::ErrorKind::ConnectionReset => "reset",
@@ -2443,7 +2472,7 @@ const CLOSED_EARLY: &str = "closed early";
 /// The metric outcome of a dial failure reason from [`connect`].
 fn dial_result(why: &str) -> DialResult {
     match why {
-        "connect timeout" => DialResult::Timeout,
+        "connect timeout" | "probe timeout" => DialResult::Timeout,
         "refused" => DialResult::Refused,
         "reset" => DialResult::Reset,
         "unreachable" => DialResult::Unreachable,
