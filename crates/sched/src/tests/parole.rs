@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use seedpipe_types::{BlockKey, PeerSlot, PieceIdx, Tick, ticks};
 
-use super::{H, KIB, MIB};
+use super::{H, KIB, MIB, requests_to};
 use crate::{Command, Event, SchedConfig};
 
 fn no_dup() -> SchedConfig {
@@ -838,8 +838,6 @@ impl Rig {
         a.tenure.since = now - ago;
         a.tenure.rate = rate;
         a.tenure.took_over = took_over;
-        a.tenure.active = ago;
-        a.tenure.seen = now;
     }
 
     /// Eta snapshots of the owner and the holder, in ms.
@@ -881,7 +879,8 @@ impl Rig {
     /// tenure is said to be 5 s old, so a takeover fits the budget.
     fn overdue(&mut self) {
         let aux = self.h.s.pieces[0].aux;
-        self.h.s.aux.get_mut(aux).unwrap().tenure.active = ticks::secs(50);
+        let now = self.h.s.now;
+        self.h.s.aux.get_mut(aux).unwrap().tenure.since = now - ticks::secs(50);
     }
 
     fn choke_owner(&mut self, ago: Tick) {
@@ -969,14 +968,19 @@ fn parole_an_owner_behind_its_promise_is_at_fault() {
 }
 
 #[test]
-fn parole_only_unstopped_time_makes_an_owner_overdue() {
+fn parole_an_owner_is_overdue_after_twice_its_promise_and_a_pause() {
     let mut r = Rig::new();
     r.eta(2000, 3000);
-    r.overdue();
-    assert_eq!(r.taker(), r.taken(true), "an overdue owner kept the piece");
+    // 2 x 10.5 s + 2 s + 15 s = 38 s.
+    let now = r.h.s.now;
     let aux = r.h.s.pieces[0].aux;
-    r.h.s.aux.get_mut(aux).unwrap().tenure.active = ticks::secs(40);
-    assert_eq!(r.taker(), None, "40 s unstopped: not overdue");
+    r.h.s.aux.get_mut(aux).unwrap().tenure.since = now - ticks::secs(37);
+    assert_eq!(r.taker(), None, "37 s: not overdue");
+    r.h.s.aux.get_mut(aux).unwrap().tenure.since = now - ticks::secs(39);
+    assert_eq!(r.taker(), r.taken(true), "39 s: overdue");
+    // Stops count: a freshly choked overdue owner has no grace.
+    r.choke_owner(ticks::ms(100));
+    assert_eq!(r.taker(), r.taken(true), "an overdue owner choking us");
 }
 
 #[test]
@@ -990,8 +994,6 @@ fn parole_a_just_unchoked_owner_is_judged_at_the_rate_it_was_named_at() {
     o.snap_rate = 1e3;
     o.unchoked_since = now - ticks::secs(1);
     r.tenure(ticks::secs(4), 4e6, false);
-    let aux = r.h.s.pieces[0].aux;
-    r.h.s.aux.get_mut(aux).unwrap().tenure.active = ticks::secs(1);
     assert_eq!(r.taker(), None, "judged at its rate in the choke");
     r.owner().unchoked_since = now - ticks::ms(2500);
     assert_eq!(
@@ -1026,8 +1028,6 @@ fn parole_a_snubbed_new_owner_is_silent_only_since_its_tenure() {
     r.tenure(ticks::ms(300), 1e5, false);
     assert_eq!(r.taker(), None, "silent 300 ms: within PAUSE_GRACE");
     r.tenure(ticks::secs(16), 1e5, false);
-    let aux = r.h.s.pieces[0].aux;
-    r.h.s.aux.get_mut(aux).unwrap().tenure.active = 0;
     assert_eq!(r.taker(), r.taken(true), "silent 16 s: paused");
 }
 
@@ -1045,23 +1045,35 @@ fn parole_a_choked_owner_is_left_alone_for_the_grace() {
 }
 
 #[test]
-fn parole_an_overdue_owner_is_taken_over_within_4x_its_rest() {
+fn parole_an_overdue_owner_is_judged_by_the_pace_it_kept() {
     let mut r = Rig::new();
-    r.eta(2000, 3000);
+    r.eta(2000, 30_000);
     assert_eq!(
         r.taker(),
         None,
         "a steady owner taken over by a slower holder"
     );
     r.overdue();
-    assert_eq!(r.taker(), r.taken(true), "an overdue owner kept the piece");
-    // No holder within 4x of its rest: the next holder in turn owns it.
-    r.eta(2000, 9000);
     assert_eq!(
         r.taker(),
-        Rig::handed_on(),
-        "a holder over 4x the owner's rest"
+        r.taken(true),
+        "an overdue owner that sent nothing"
     );
+    // Half the piece in 50 s: 50 s to go. A 30 s holder is sooner.
+    r.h.s.pieces[0].nrecv = 32;
+    assert_eq!(r.taker(), r.taken(true), "a holder sooner at its pace");
+    // A 60 s holder is not, and the owner keeps the best pace there is.
+    r.eta(2000, 60_000);
+    assert_eq!(
+        r.taker(),
+        None,
+        "an overdue owner handed to a slower holder"
+    );
+    // An unsampled holder: the owner that sent nothing goes by turn.
+    r.h.s.pieces[0].nrecv = 0;
+    let c = r.c as usize;
+    r.h.s.peers[c].as_mut().unwrap().eta_snap = None;
+    assert_eq!(r.taker(), Rig::handed_on());
 }
 
 #[test]
@@ -1132,7 +1144,7 @@ fn parole_a_taker_that_refuses_a_block_spends_the_waste_budget() {
 }
 
 #[test]
-fn parole_a_stopped_owner_runs_up_no_unstopped_time() {
+fn parole_an_owner_that_keeps_choking_us_is_overdue() {
     let mut h = H::new(MIB as u32, 8 * MIB, 64 * MIB, SchedConfig::default());
     for s in 0..2 {
         h.join(s, None, true);
@@ -1143,27 +1155,30 @@ fn parole_a_stopped_owner_runs_up_no_unstopped_time() {
     h.unchoke(1);
     h.open(1, 0, None);
     let o = h.s.parole_owner(0).unwrap();
-    // Both choke us: nobody can take over, and the owner keeps the piece.
-    h.ev(Event::Choked(PeerSlot(0)));
-    h.ev(Event::Choked(PeerSlot(1)));
-    let since = h.now;
-    for _ in 0..100 {
-        let t = h.now + ticks::ms(100);
+    let t0 = h.now;
+    // Unchoke and choke back to back every 400 ms, sending nothing: never
+    // choked for PAUSE_GRACE in a row.
+    h.ev(Event::Choked(o));
+    let mut lost = None;
+    while h.now < t0 + ticks::secs(40) {
+        let t = h.now + ticks::ms(400);
         h.at(t);
+        h.unchoke(o.0);
+        h.ev(Event::Choked(o));
+        // The other holder stays able (this test answers nobody).
+        let c = 1 - o.0;
+        h.s.peers[c as usize].as_mut().unwrap().snubbed = false;
+        h.sample(c, 1e6, ticks::ms(20));
         h.tick();
+        if h.s.pieces[0].passed.contains(&o) {
+            lost = Some(ticks::as_secs_f64(h.now - t0));
+            break;
+        }
     }
-    assert_eq!(h.s.parole_owner(0), Some(o));
-    let aux = h.s.pieces[0].aux;
-    let t = h.s.aux.get(aux).unwrap().tenure;
-    assert!(
-        t.seen > since + ticks::secs(5),
-        "unstopped time was brought up to date"
-    );
-    assert!(
-        t.active < ticks::secs(1),
-        "10 s choked counted {:?}",
-        t.active
-    );
+    // Promised 1 s at 1 MB/s: overdue at 2 x 1 s + 2 s + 15 s.
+    let lost = lost.expect("a flapping owner kept the piece");
+    assert!(lost < 20.0, "lost the piece only at {lost:.1} s");
+    assert_ne!(h.s.parole_owner(0), Some(o));
 }
 
 #[test]
@@ -1194,4 +1209,90 @@ fn parole_only_a_charged_takeover_passes_the_owner() {
         );
         assert_eq!(r.h.s.pieces[0].waste, 0, "nobody wasted a takeover yet");
     }
+}
+
+#[test]
+fn parole_a_just_unsnubbed_owner_is_judged_at_the_rate_it_was_named_at() {
+    let mut r = Rig::new();
+    r.eta(100, 10);
+    let now = r.h.s.now;
+    let o = r.owner();
+    // Its rate shows the stall that snubbed it.
+    o.rate.force(1e3, now);
+    o.snap_rate = 1e3;
+    o.unchoked_since = 0;
+    o.unsnubbed_at = now - ticks::secs(1);
+    r.tenure(ticks::secs(4), 4e6, false);
+    assert_eq!(r.taker(), None, "judged at its rate in the stall");
+    r.owner().unsnubbed_at = now - ticks::ms(2500);
+    assert_eq!(
+        r.taker(),
+        r.taken(true),
+        "past OWNER_GRACE its real rate counts"
+    );
+}
+
+#[test]
+fn parole_a_taker_fetches_its_other_parole_generations_first() {
+    let mut r = Rig::new();
+    let (o, c) = (PeerSlot(r.o), PeerSlot(r.c));
+    // The owner has 60 s to go; the holder fetches the piece in 10.5 s.
+    r.eta(60_000, 200);
+    r.h.s.peers[c.0 as usize].as_mut().unwrap().snap_rate = 1e5;
+    assert_eq!(r.taker(), r.taken(false));
+    // It is about to take piece 1 over as well: 21 s, under 4x sooner.
+    r.h.s.give_ups.push(crate::parole::GiveUp {
+        piece: 1,
+        generation: r.h.s.pieces[1].generation,
+        owner: o,
+        why: crate::parole::Why::Taken {
+            taker: Some(c),
+            charged: false,
+        },
+    });
+    assert_eq!(r.taker(), None, "a taker counted as free for every piece");
+}
+
+#[test]
+fn parole_a_snubbed_owner_of_a_critical_piece_is_asked_again() {
+    let mut h = H::new(MIB as u32, 8 * MIB, 64 * MIB, SchedConfig::default());
+    for s in 0..2 {
+        h.join(s, None, true);
+        h.sample(s, 1e6, ticks::ms(20));
+    }
+    h.s.pieces[0].mixed_fails = 2;
+    h.unchoke(0);
+    h.unchoke(1);
+    let mut c = h.open(1, 0, Some(400_000));
+    let o = h.s.parole_owner(0).unwrap();
+    // The owner answers nothing until its requests time out and it is
+    // snubbed.
+    let t0 = h.now;
+    while !h.s.peers[o.0 as usize].as_ref().unwrap().snubbed {
+        assert!(h.now < t0 + ticks::secs(60), "never snubbed");
+        let t = h.now + ticks::ms(100);
+        c = h.at(t).tick();
+    }
+    // It is asked for the piece again (nobody else may be), at depth 1.
+    let mut asked = false;
+    for _ in 0..50 {
+        asked |= requests_to(&c, o.0).iter().any(|k| k.piece.0 == 0);
+        if asked {
+            break;
+        }
+        let t = h.now + ticks::ms(100);
+        c = h.at(t).tick();
+    }
+    assert!(asked, "a snubbed owner was never asked again");
+    assert!(h.s.peers[o.0 as usize].as_ref().unwrap().live <= 1);
+    assert_eq!(h.s.parole_owner(0), Some(o));
+    // Its block ends the snub, and it counts as just resumed.
+    let k = requests_to(&c, o.0)
+        .into_iter()
+        .find(|k| k.piece.0 == 0)
+        .unwrap();
+    h.deliver(o.0, k);
+    let q = h.s.peers[o.0 as usize].as_ref().unwrap();
+    assert!(!q.snubbed);
+    assert_eq!(q.unsnubbed_at, h.now);
 }

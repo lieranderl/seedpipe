@@ -390,6 +390,7 @@ impl Scheduler {
             pr.timeouts_no_data = 0;
             if pr.snubbed {
                 pr.snubbed = false;
+                pr.unsnubbed_at = now;
                 // A peer whose rate is known goes back to its BDP depth; restarting
                 // slow start at depth_start_blocks would hand a 8 KB/s peer twice
                 // the depth its rate supports, every time it recovers from a snub.

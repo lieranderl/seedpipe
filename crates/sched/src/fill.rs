@@ -29,6 +29,9 @@ pub(crate) struct Cand {
     base: Tick,
     sampled: bool,
     cap: u32,
+    /// Snubbed: a candidate only for a parole piece it owns, which nobody
+    /// else may be asked for.
+    snubbed: bool,
 }
 
 /// One reader's stream inside a class merge.
@@ -503,7 +506,7 @@ impl Scheduler {
         cands.clear();
         let ucap = self.cfg.unknown_peer_critical;
         for p in self.peers.iter().flatten() {
-            if p.choked || p.snubbed {
+            if p.choked {
                 continue;
             }
             // reqq is a soft cap here: the overshoot may pass it only by the
@@ -519,7 +522,8 @@ impl Scheduler {
                 rate: p.cap_rate(now).max(1.0),
                 base: p.base_lat.unwrap_or(0),
                 sampled: p.sampled(),
-                cap,
+                cap: if p.snubbed { 1 } else { cap },
+                snubbed: p.snubbed,
             });
         }
         let unknown = 2 * self.median_lat;
@@ -543,6 +547,9 @@ impl Scheduler {
                         continue;
                     };
                     if !pr.holds(p) || pr.live >= c.cap || (!c.sampled && pr.crit_live >= ucap) {
+                        continue;
+                    }
+                    if c.snubbed && self.parole_owner(p) != Some(PeerSlot(c.slot)) {
                         continue;
                     }
                     if pr.has_entry(key, generation)

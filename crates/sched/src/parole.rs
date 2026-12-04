@@ -10,29 +10,36 @@
 //!
 //! - **An owner that stops keeps the generation.** A choke, a snub or a
 //!   request that timed out does not end its ownership: its timed-out
-//!   requests end at once, so it is asked those blocks again, and a choked
-//!   owner is asked again when it unchokes.
+//!   requests end at once, so it is asked those blocks again (a snubbed
+//!   owner at depth 1, by the critical push too), and a choked owner is
+//!   asked again when it unchokes.
 //! - **An owner that is gone loses it.** It disconnected, or refused a block
 //!   (BEP 6: the piece is gone from it). The generation restarts with no
 //!   strike.
 //! - **A much faster holder takes the piece over.** The generation restarts
 //!   for a holder that would fetch the whole piece at least 4x sooner and a
 //!   second earlier than the owner the rest; each wasted takeover of the
-//!   piece doubles the 4x. The owner is judged at the rate it delivers now.
-//!   That is the rate it was named at while it is new, stopped or just
-//!   unchoked. A choked or snubbed owner counts as resuming at
-//!   [`PAUSE_MAX`], and nobody takes over in its first [`PAUSE_GRACE`].
+//!   piece doubles the 4x. A taker counts first the other parole
+//!   generations it owns or is to take over. The owner is judged at the
+//!   rate it delivers now. That is the rate it was named at while it is new,
+//!   stopped, just unchoked or just out of a snub. A choked or snubbed owner
+//!   counts as resuming at [`PAUSE_MAX`], and nobody takes over in its first
+//!   [`PAUSE_GRACE`] unless it is overdue. An overdue owner is judged by the
+//!   pace it kept on the piece.
 //! - **An owner at fault pays, however its tenure ends.** It is at fault if
 //!   it is gone, stopped, delivers at under a quarter of the rate it was
-//!   named at, is overdue (unstopped [`OVERDUE`] times as long as it
-//!   promised), or its generation fails. It then goes to the back of the
+//!   named at, is overdue (owning the piece [`OVERDUE`] times as long as it
+//!   promised plus a pause window, stops included), or its generation
+//!   fails. It then goes to the back of the
 //!   turn order. If it had taken the piece over, the takeover was wasted:
 //!   its tenure, and the owner time its takeover threw away, are added to
 //!   the piece's waste. An owner taken over while not at fault pays
 //!   nothing; its taker answers for the owner time it threw away.
 //! - **A pause is no hand-off.** An owner paused (choked or silent for
-//!   [`PAUSE_MAX`]) or overdue loses the generation to a taker, or else to
-//!   the next holder in turn, never to the fastest holder for free.
+//!   [`PAUSE_MAX`]) loses the generation to a taker, or else to the next
+//!   holder in turn, never to the fastest holder for free. An overdue owner
+//!   does too if it sent nothing or a holder would beat its pace; one that
+//!   keeps the best pace there is keeps the piece.
 //! - **A waste budget per piece.** A takeover is allowed only while the
 //!   piece's waste plus the owner time it would throw away fits in the
 //!   owner's promise for the whole piece. However many connections an
@@ -62,10 +69,11 @@ pub(crate) const PAUSE_MAX: Tick = ticks::secs(15);
 /// piece (or been unchoked) this long, the rate estimate's time constant. Until
 /// then it is judged by the rate it was named at.
 pub(crate) const OWNER_GRACE: Tick = ticks::secs(2);
-/// An owner is overdue once it has been unstopped (neither choked nor
-/// snubbed) for `OVERDUE` times as long as it promised to need for the whole
-/// piece (at the rate it was named at), plus [`OWNER_GRACE`].
-pub(crate) const OVERDUE: f64 = 4.0;
+/// An owner is overdue once it has owned the piece `OVERDUE` times as long as
+/// it promised to need for the whole piece (at the rate it was named at),
+/// plus [`OWNER_GRACE`] and one pause window ([`PAUSE_MAX`]). Wall time, stops
+/// included: an owner that keeps choking us briefly is overdue all the same.
+pub(crate) const OVERDUE: f64 = 2.0;
 
 /// Why an owner's tenure ends or changes; handled at the end of the turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,9 +112,6 @@ pub(crate) struct Tenure {
     /// Owner time the takeover threw away: the tenure it ended, and those
     /// that tenure had thrown away in turn.
     pub wiped: Tick,
-    /// Time it was neither choked nor snubbed, as of `seen`.
-    pub active: Tick,
-    pub seen: Tick,
 }
 
 /// The peer the next generation was restarted for by a takeover.
@@ -212,8 +217,6 @@ impl Scheduler {
             rate: q.snap_rate,
             took_over: heir.is_some(),
             wiped: heir.map_or(0, |h| h.wiped),
-            active: 0,
-            seen: self.now,
         };
         let pc = &mut self.pieces[p];
         if let Some(a) = self.aux.get_mut(pc.aux)
@@ -306,36 +309,15 @@ impl Scheduler {
         out: &mut Vec<Command>,
     ) {
         if slow_check {
-            // Owners' unstopped time, for `overdue`.
+            // One piece at a time: a taker found for one piece counts that
+            // piece against it for the next (`parole_committed`).
             for i in 0..self.partials.len() {
                 let p = self.partials[i] as usize;
-                let Some(o) = self.parole_owner(p) else {
-                    continue;
-                };
-                let stopped = self
-                    .peers
-                    .get(o.0 as usize)
-                    .and_then(Option::as_ref)
-                    .is_none_or(|q| q.choked || q.snubbed);
-                if let Some(a) = self.aux.get_mut(self.pieces[p].aux) {
-                    let t = &mut a.tenure;
-                    if !stopped {
-                        t.active = t.active.saturating_add(now.saturating_sub(t.seen));
-                    }
-                    t.seen = now;
-                }
-            }
-            let mut found: SmallVec<[(usize, PeerSlot, Why); 2]> = SmallVec::new();
-            for &p in &self.partials {
-                let p = p as usize;
                 if let Some(o) = self.parole_owner(p)
                     && let Some(why) = self.parole_taker(o, p)
                 {
-                    found.push((p, o, why));
+                    self.give_up(p, o, why);
                 }
-            }
-            for (p, o, why) in found {
-                self.give_up(p, o, why);
             }
         }
         if self.give_ups.is_empty() {
@@ -455,17 +437,47 @@ impl Scheduler {
         self.peers[s] = Some(pr);
     }
 
+    /// Blocks of parole generations other than piece `p`'s that `q` owns, is
+    /// heir of, or is about to take over (queued give-ups): a taker fetches
+    /// those first.
+    fn parole_committed(&self, q: PeerSlot, p: usize) -> u64 {
+        let mut n = 0u64;
+        for &i in &self.partials {
+            let i = i as usize;
+            let pc = &self.pieces[i];
+            if i == p || !pc.solo() {
+                continue;
+            }
+            let owner = self.aux.get(pc.aux).and_then(|a| a.owner);
+            if owner == Some(q) || (owner.is_none() && pc.heir.is_some_and(|h| h.peer == q)) {
+                n += pc.nblocks.saturating_sub(pc.nrecv) as u64;
+            }
+        }
+        for g in &self.give_ups {
+            if g.piece as usize != p
+                && let Why::Taken { taker: Some(t), .. } = g.why
+                && t == q
+            {
+                n += self.pieces[g.piece as usize].nblocks as u64;
+            }
+        }
+        n
+    }
+
     /// Whether parole piece `p`'s generation restarts away from owner `o`,
     /// and for whom (see the module doc).
     ///
     /// The owner is judged by the blocks it has yet to be asked for, at the
     /// lower of its rate now and its snapshot rate, or at the rate it was
-    /// named at while new, stopped or just unchoked; stopped, as if it resumed
-    /// at [`PAUSE_MAX`], and stopped under [`PAUSE_GRACE`], not at all. It is
-    /// at fault if it is stopped, delivers at under a quarter of the rate it
-    /// was named at, or is overdue. A taker is the fastest holder, neither choked nor
-    /// snubbed, that would fetch the whole piece at least 4x sooner and a
-    /// second earlier than the owner the rest (overdue: within 4x of it).
+    /// named at while new, stopped, just unchoked or just out of a snub;
+    /// stopped, as if it resumed at [`PAUSE_MAX`], and stopped under
+    /// [`PAUSE_GRACE`], not at all unless overdue. It is at fault if it is
+    /// stopped, delivers at under a quarter of the rate it was named at, or
+    /// is overdue. A taker is the fastest holder, neither choked nor snubbed,
+    /// that would fetch the whole piece (after its other parole generations)
+    /// at least 4x sooner (doubled per wasted takeover) and a second earlier
+    /// than the owner the rest, or, if the owner is overdue, a second sooner
+    /// than the owner's rest at the pace it kept.
     ///
     /// A taker may take the piece over only while the owner time at stake
     /// fits in the piece's waste budget: what wasted takeovers have not used
@@ -473,8 +485,8 @@ impl Scheduler {
     /// the takeover throws away: wasted now if the owner is at fault and had
     /// itself taken over, else if the taker wastes the piece in turn. Past
     /// the budget, an owner still loses the generation to the next holder in
-    /// turn if it is paused or overdue, or stopped while a taker would have
-    /// taken it. Otherwise it keeps it.
+    /// turn if it is paused, overdue with nothing sent or beaten at its pace,
+    /// or stopped while a taker would have taken it. Otherwise it keeps it.
     pub(crate) fn parole_taker(&self, o: PeerSlot, p: usize) -> Option<Why> {
         let owner = self.peers.get(o.0 as usize).and_then(Option::as_ref)?;
         let tenure = self.aux.get(self.pieces[p].aux)?.tenure;
@@ -489,22 +501,26 @@ impl Scheduler {
         } else {
             0
         };
-        if stopped && stopped_for < PAUSE_GRACE {
+        let left = pc.nblocks.saturating_sub(pc.nrecv) as u64;
+        let whole = pc.nblocks as u64;
+        let named_rate = tenure.rate.max(1.0);
+        let promised = whole as f64 * BLOCK_LEN as f64 / named_rate;
+        let owned = now.saturating_sub(tenure.since);
+        let overdue = ticks::as_secs_f64(owned)
+            >= OVERDUE * promised + ticks::as_secs_f64(OWNER_GRACE + PAUSE_MAX);
+        if stopped && stopped_for < PAUSE_GRACE && !overdue {
             return None;
         }
         let paused = stopped && stopped_for >= PAUSE_MAX;
-        let left = pc.nblocks.saturating_sub(pc.nrecv) as u64;
-        let whole = pc.nblocks as u64;
         let generation = pc.generation;
-        // An owner that was just named or just unchoked us still shows in its
-        // rate the time nobody asked it anything, and a stopped one's rate
-        // decays: they are judged at the rate they were named at.
-        let resumed = if owner.unchoked_since > tenure.since {
-            owner.unchoked_since
-        } else {
-            tenure.since
-        };
-        let named_rate = tenure.rate.max(1.0);
+        // An owner that was just named, just unchoked us or just sent a
+        // block after a snub still shows in its rate the time nobody asked it
+        // anything or it was silent, and a stopped one's rate decays: they are
+        // judged at the rate they were named at.
+        let resumed = tenure
+            .since
+            .max(owner.unchoked_since)
+            .max(owner.unsnubbed_at);
         let now_rate = if stopped || now.saturating_sub(resumed) < OWNER_GRACE {
             named_rate
         } else {
@@ -513,16 +529,13 @@ impl Scheduler {
         // Under a quarter: a rate estimate still recovering from a short
         // choke is no fault.
         let behind = now_rate * 4.0 < named_rate;
-        let promised = whole as f64 * BLOCK_LEN as f64 / named_rate;
-        let active = tenure.active
-            + if stopped {
-                0
-            } else {
-                now.saturating_sub(tenure.seen)
-            };
-        let overdue =
-            ticks::as_secs_f64(active) >= OVERDUE * promised + ticks::as_secs_f64(OWNER_GRACE);
         let fault = stopped || behind || overdue;
+        // A stopped owner: as if it resumed at `PAUSE_MAX`.
+        let wait = if stopped {
+            ticks::as_secs_f64(PAUSE_MAX.saturating_sub(stopped_for))
+        } else {
+            0.0
+        };
         let mine = if paused {
             f64::INFINITY
         } else {
@@ -535,22 +548,29 @@ impl Scheduler {
                         && e.state == ReqState::Live
                 })
                 .count() as u64;
-            // A stopped owner: as if it resumed at `PAUSE_MAX`.
-            let wait = if stopped {
-                PAUSE_MAX.saturating_sub(stopped_for)
-            } else {
-                0
-            };
-            ticks::as_secs_f64(wait)
-                + owner.eta_snap.map_or(0.0, ticks::as_secs_f64)
+            wait + owner.eta_snap.map_or(0.0, ticks::as_secs_f64)
                 + left.saturating_sub(queued).saturating_sub(1) as f64 * BLOCK_LEN as f64 / now_rate
         };
         // Each wasted takeover doubles the speedup the next taker needs.
         let speedup = 4.0 * f64::from(1u32 << pc.wasted.min(16));
         let able = |q: &&Peer| q.slot != o && !q.choked && !q.snubbed && q.holds(p);
-        if !self.peers.iter().flatten().any(|q| able(&q)) {
+        // A paused or overdue owner may go to a snubbed holder in turn: it
+        // recovers only by being asked.
+        let next = |q: &&Peer| q.slot != o && !q.choked && q.holds(p);
+        if !self.peers.iter().flatten().any(|q| able(&q))
+            && !((paused || overdue) && self.peers.iter().flatten().any(|q| next(&q)))
+        {
             return None;
         }
+        // An overdue owner is judged by the pace it kept on this piece: its
+        // blocks of the generation over the time it owned it. A peer may serve
+        // other pieces fast and this one at a trickle.
+        let kept = pc.nrecv as f64 * BLOCK_LEN as f64 / ticks::as_secs_f64(owned).max(1.0);
+        let rest = if pc.nrecv == 0 {
+            f64::INFINITY
+        } else {
+            wait + left as f64 * BLOCK_LEN as f64 / kept
+        };
         let taker = self
             .peers
             .iter()
@@ -558,16 +578,14 @@ impl Scheduler {
             .filter(able)
             .filter_map(|q| {
                 let snap = q.eta_snap?;
+                // Its other parole generations come first.
+                let blocks = whole + self.parole_committed(q.slot, p);
                 let e = ticks::as_secs_f64(snap)
-                    + whole.saturating_sub(1) as f64 * BLOCK_LEN as f64 / q.snap_rate;
+                    + blocks.saturating_sub(1) as f64 * BLOCK_LEN as f64 / q.snap_rate;
                 Some((e, q.slot))
             })
             .filter(|&(e, _)| {
-                if overdue {
-                    e <= 4.0 * mine
-                } else {
-                    e * speedup <= mine && mine - e >= 1.0
-                }
+                (e * speedup <= mine && mine - e >= 1.0) || (overdue && e + 1.0 <= rest)
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, taker)| taker);
@@ -584,7 +602,10 @@ impl Scheduler {
                 taker: Some(t),
                 charged: fault,
             }),
-            _ if paused || overdue => Some(Why::Taken {
+            // An overdue owner that delivered nothing, or that a holder
+            // would beat at its own pace, goes; one that keeps the best pace
+            // there is keeps the piece.
+            _ if paused || (overdue && (pc.nrecv == 0 || taker.is_some())) => Some(Why::Taken {
                 taker: None,
                 charged: true,
             }),
