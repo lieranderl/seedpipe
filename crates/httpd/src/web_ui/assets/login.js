@@ -7,10 +7,11 @@
     const match = /^#(token|code)=([^&]+)/.exec(location.hash);
     if (!match) return;
     history.replaceState(null, "", location.pathname + location.search);
-    const action = match[1] === "token" ? "/ui/session" : "/ui/pair";
+    const [field, action] =
+      match[1] === "token" ? ["token", "/ui/session"] : ["code", "/ui/pair"];
     const form = document.querySelector(`form[action="${action}"]`);
     if (!form) return;
-    form.elements[match[1]].value = decodeURIComponent(match[2]);
+    form.elements.namedItem(field).value = decodeURIComponent(match[2]);
     form.submit();
   };
   signIn();

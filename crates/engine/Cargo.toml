@@ -32,6 +32,8 @@ librqbit-upnp = "=9.1.0"
 # Already linked by librqbit-upnp: lists the interface addresses for network
 # change detection, and finds the subnet for the NAT-PMP gateway guess.
 network-interface = "2.0.5"
+# Already linked (librqbit-core, with thread_rng): the PCP mapping nonce.
+rand = { workspace = true, features = ["thread_rng"] }
 
 [features]
 # Egress control: peers, trackers and the DHT only through an interface, an
