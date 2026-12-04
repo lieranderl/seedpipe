@@ -993,10 +993,7 @@ fn parole_and_slow_rule_do_not_hold_each_other_back() {
     h.deliver(0, to0[0]);
     let mut c = Vec::new();
     for k in &to0[1..] {
-        c.extend(h.ev(Event::Rejected {
-            peer: PeerSlot(0),
-            key: *k,
-        }));
+        c.extend(h.reject(0, *k));
     }
     c.extend(h.unchoke(1));
     for _ in 0..600 {
@@ -1013,10 +1010,7 @@ fn parole_and_slow_rule_do_not_hold_each_other_back() {
             .map(|e| e.key)
             .collect();
         for k in keys0 {
-            c.extend(h.ev(Event::Rejected {
-                peer: PeerSlot(0),
-                key: k,
-            }));
+            c.extend(h.reject(0, k));
         }
         for k in mine1 {
             c.extend(h.deliver(1, k));
@@ -1111,10 +1105,7 @@ fn parole_rejecting_contributor_gives_way() {
         for slot in [0u32, 1] {
             for k in requests_to(&c, slot) {
                 if slot == 0 && k.piece.0 == 0 {
-                    next.extend(h.ev(Event::Rejected {
-                        peer: PeerSlot(0),
-                        key: k,
-                    }));
+                    next.extend(h.reject(0, k));
                 } else {
                     next.extend(h.deliver(slot, k));
                 }
@@ -1132,6 +1123,96 @@ fn parole_rejecting_contributor_gives_way() {
         "piece 0 verified {} after {} ms",
         h.s.is_verified(PieceIdx(0)),
         (h.now - start) / 1000
+    );
+}
+
+/// Parole: the fastest holder (peer 0) evicted the piece and rejects it. It must
+/// not set the bar that makes the slower holders inactive: one of them owns the
+/// generation instead of both fetching it (a mixed generation again).
+#[test]
+fn parole_a_fast_rejecting_holder_leaves_the_generation_to_one_peer() {
+    let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, no_dup());
+    for s in 0..3 {
+        h.join(s, None, true);
+    }
+    h.sample(0, 4e6, ticks::ms(20));
+    h.sample(1, 1e5, ticks::ms(20));
+    h.sample(2, 1e5, ticks::ms(20));
+    h.s.pieces[0].mixed_fails = 2;
+    for s in 0..3 {
+        h.unchoke(s);
+    }
+    let mut c = h.open(1, 0, None);
+    c.extend(h.tick());
+    let to0: Vec<_> = requests_to(&c, 0)
+        .into_iter()
+        .filter(|k| k.piece.0 == 0)
+        .collect();
+    assert!(!to0.is_empty(), "the fastest holder is asked first");
+    assert!(
+        requests(&c).iter().all(|r| r.1.piece.0 != 0 || r.0 == 0),
+        "nobody else before it refuses"
+    );
+    let mut c = Vec::new();
+    for k in to0 {
+        c.extend(h.reject(0, k));
+    }
+    let mut takers = BTreeSet::new();
+    for _ in 0..20 {
+        let t = h.now + ticks::ms(100);
+        c.extend(h.at(t).tick());
+        for r in requests(&c) {
+            if r.1.piece.0 == 0 {
+                assert_ne!(r.0, 0, "a peer that rejected is not asked again");
+                takers.insert(r.0);
+            }
+        }
+        c.clear();
+    }
+    assert_eq!(takers.len(), 1, "one slow holder owns it: {takers:?}");
+}
+
+/// Parole: fast peer 0 delivered all of the generation but one block, whose
+/// request timed out. The slow rule must not keep the slow holder off that block
+/// in favour of peer 0, which parole has ruled out (it is not asked again).
+#[test]
+fn parole_a_timed_out_fast_holder_does_not_hold_back_a_slow_one() {
+    // One piece, so the slow peer has room for nothing else.
+    let mut h = H::new(256 * KIB as u32, 256 * KIB, 64 * MIB, no_dup());
+    h.join(0, None, true);
+    h.join(1, None, true);
+    h.sample(0, 4e6, ticks::ms(20));
+    h.sample(1, 1e5, ticks::ms(20));
+    h.s.pieces[0].mixed_fails = 2;
+    h.unchoke(0);
+    let mut c = h.open(1, 0, Some(4_000_000));
+    c.extend(h.tick());
+    let to0: Vec<_> = requests_to(&c, 0)
+        .into_iter()
+        .filter(|k| k.piece.0 == 0)
+        .collect();
+    assert_eq!(to0.len(), 16, "the fast peer takes the whole piece");
+    h.unchoke(1);
+    let lost = to0[15];
+    for k in &to0[..15] {
+        h.deliver(0, *k);
+    }
+    let start = h.now;
+    let mut got = false;
+    for _ in 0..100 {
+        let t = h.now + ticks::ms(100);
+        let c = h.at(t).tick();
+        if requests_to(&c, 1).contains(&lost) {
+            got = true;
+            break;
+        }
+        assert!(!requests_to(&c, 0).contains(&lost));
+    }
+    assert!(
+        got,
+        "the lost block never went to peer 1 ({} s; peer 0 snubbed: {})",
+        (h.now - start) / 1_000_000,
+        h.s.peer_info(PeerSlot(0)).is_some_and(|i| i.snubbed)
     );
 }
 

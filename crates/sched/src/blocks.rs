@@ -192,6 +192,14 @@ impl Scheduler {
         // the oldest entry: with the fast extension, often a request we cancelled
         // when the piece was reset. Matching the current request instead would drop
         // the live one, reopen the block and ask this peer for it a second time.
+        // Only a request that went out can be refused: one still in the outbox
+        // when the peer chokes us, or dropped while it chokes, is "rejected"
+        // locally (before `find` below marks it sent).
+        let sent = p
+            .reqs
+            .iter()
+            .find(|e| e.key == key)
+            .is_some_and(|e| e.on_wire);
         if let Some(i) = p.forgotten.iter().position(|k| *k == key) {
             // The answer to a request we already stopped tracking.
             p.forgotten.remove(i);
@@ -206,7 +214,8 @@ impl Scheduler {
             // On parole a peer that rejects the generation gives it up at once,
             // rather than at its snub (DESIGN §7).
             let pc = &self.pieces[key.piece.usize()];
-            if e.generation == cur
+            if sent
+                && e.generation == cur
                 && pc.solo()
                 && let Some(a) = self.aux.get_mut(pc.aux)
                 && !a.rejected.contains(&peer)
@@ -245,6 +254,10 @@ impl Scheduler {
             {
                 aux.contrib.remove(index);
                 aux.departed_contributor = true;
+            }
+            // A peer that later takes the slot has rejected nothing.
+            if let Some(aux) = self.aux.get_mut(a) {
+                aux.rejected.retain(|r| *r != slot);
             }
         }
         self.dirty_all = true;

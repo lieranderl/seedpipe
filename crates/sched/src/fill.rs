@@ -154,17 +154,21 @@ impl Scheduler {
 
     /// Parole (DESIGN §7): piece `p` failed its hash twice in a row with blocks
     /// from several peers, so its generation is fetched from one peer, and `s`
-    /// must leave it to another. The owner is an active peer with a request live
-    /// for the generation; failing that, one that sent a block of it while `s`
-    /// sent none. A peer is not active (gives the generation up) while choked or
-    /// snubbed, once a request of the generation timed out or was rejected, or
-    /// while another holder would deliver the whole piece at least 4x sooner and
-    /// a second earlier (the slow rule's bar). Two contributors with no requests
-    /// live are both free: neither waits for the other. While nobody owns it,
-    /// the generation waits for the holder that would deliver the whole piece
-    /// soonest: `s` gives way to an active holder whose whole-piece eta
-    /// (snapshot, as in the slow rule) is under 2/3 of its own, or to any sampled
-    /// one if `s` is unsampled.
+    /// must leave it to another.
+    ///
+    /// A peer is eligible to fetch the generation unless it is choked or
+    /// snubbed, or a request of the generation timed out or was rejected. A
+    /// peer that is not eligible leaves the piece to any eligible holder. An
+    /// eligible peer is active unless an eligible holder would deliver the whole
+    /// piece at least 4x sooner and a second earlier (the slow rule's bar).
+    ///
+    /// The owner is an active peer with a request live for the generation;
+    /// failing that, one that sent a block of it while `s` sent none. Two
+    /// contributors with no requests live are both free: neither waits for the
+    /// other. While nobody owns it, the generation waits for the holder that
+    /// would deliver the whole piece soonest: `s` gives way to an active holder
+    /// whose whole-piece eta (snapshot, as in the slow rule) is under 2/3 of its
+    /// own, or to any sampled one if `s` is unsampled.
     pub(crate) fn solo_blocked(&self, s: usize, p: usize) -> bool {
         let pc = &self.pieces[p];
         if !pc.solo() {
@@ -177,14 +181,7 @@ impl Scheduler {
             .map_or((&[][..], &[][..]), |a| (&a.contrib[..], &a.rejected[..]));
         let mine = contrib.contains(&PeerSlot(s as u32));
         let ours = |e: &&WireReq| e.key.piece.usize() == p && e.generation == generation;
-        let fastest = self
-            .peers
-            .iter()
-            .flatten()
-            .filter(|q| !q.choked && !q.snubbed && q.holds(p))
-            .filter_map(|q| self.slow_eta(q, p, true))
-            .fold(f64::INFINITY, f64::min);
-        let active = |q: &crate::peer::Peer| {
+        let eligible = |q: &crate::peer::Peer| {
             !q.choked
                 && !q.snubbed
                 && !rejected.contains(&q.slot)
@@ -193,20 +190,43 @@ impl Scheduler {
                     .iter()
                     .filter(ours)
                     .any(|e| e.state == ReqState::TimedOut)
+        };
+        let others = || {
+            self.peers
+                .iter()
+                .enumerate()
+                .filter(move |&(i, _)| i != s)
+                .filter_map(|(_, q)| q.as_ref())
+        };
+        if self
+            .peers
+            .get(s)
+            .and_then(Option::as_ref)
+            .is_some_and(|me| !eligible(me))
+            && others().any(|q| eligible(q) && q.holds(p))
+        {
+            return true;
+        }
+        let fastest = self
+            .peers
+            .iter()
+            .flatten()
+            .filter(|q| eligible(q) && q.holds(p))
+            .filter_map(|q| self.slow_eta(q, p, true))
+            .fold(f64::INFINITY, f64::min);
+        let active = |q: &crate::peer::Peer| {
+            eligible(q)
                 && self
                     .slow_eta(q, p, true)
                     .is_none_or(|e| fastest * 4.0 > e || e - fastest < 1.0)
         };
-        let owned = self.peers.iter().enumerate().any(|(i, q)| {
-            i != s
-                && q.as_ref().is_some_and(|q| {
-                    active(q)
-                        && ((!mine && contrib.contains(&q.slot))
-                            || q.reqs
-                                .iter()
-                                .filter(ours)
-                                .any(|e| e.state == ReqState::Live))
-                })
+        let owned = others().any(|q| {
+            active(q)
+                && ((!mine && contrib.contains(&q.slot))
+                    || q.reqs
+                        .iter()
+                        .filter(ours)
+                        .any(|e| e.state == ReqState::Live))
         });
         if owned || mine {
             return owned;
@@ -216,24 +236,19 @@ impl Scheduler {
             .get(s)
             .and_then(Option::as_ref)
             .and_then(|me| self.slow_eta(me, p, true));
-        self.peers.iter().enumerate().any(|(i, q)| {
-            i != s
-                && q.as_ref().is_some_and(|q| {
-                    active(q)
-                        && q.holds(p)
-                        && self
-                            .slow_eta(q, p, true)
-                            .is_some_and(|e| my_eta.is_none_or(|m| e * 1.5 < m))
-                })
+        others().any(|q| {
+            active(q)
+                && q.holds(p)
+                && self
+                    .slow_eta(q, p, true)
+                    .is_some_and(|e| my_eta.is_none_or(|m| e * 1.5 < m))
         })
     }
 
-    /// Per-block checks shared by every scan: copy limit, I7, admission.
+    /// Per-block checks shared by every scan: copy limit, I7, admission (parole
+    /// is checked once per piece by the callers).
     pub(crate) fn block_ok(&self, s: usize, g: usize, critical: bool) -> bool {
         let key = self.lay.key(g);
-        if self.solo_blocked(s, key.piece.usize()) {
-            return false;
-        }
         let pc = &self.pieces[key.piece.usize()];
         if pc.aux != NO_AUX
             && let Some(b) = self
@@ -326,6 +341,10 @@ impl Scheduler {
                     true,
                 )
             {
+                continue;
+            }
+            // Parole depends on the peer and the piece, not the block: once here.
+            if self.solo_blocked(s, p) {
                 continue;
             }
             let (hw, rw) = (self.have.words(), self.req.words());
