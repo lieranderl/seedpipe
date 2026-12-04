@@ -74,7 +74,7 @@ The workflow then runs these jobs (the names are the job ids in
 | Job | What it does |
 |---|---|
 | `meta` (shown as `version`) | Checks that the tag exists and matches the workspace version (`.github/scripts/version.sh`), derives the APK's versionCode, and finds the previous stable release for the upgrade test |
-| `ci` | The whole of [`ci.yml`](../.github/workflows/ci.yml) on the tagged commit, called with the tag as `ref` (clippy and tests on every desktop OS, the size gate, the cross builds, the Lampa plugin test, cargo-deny, cargo-about, MSRV, rustdoc); the release waits for it |
+| `ci` | The whole of [`ci.yml`](../.github/workflows/ci.yml) on the tagged commit, which it checks out as the caller's ref (clippy and tests on every desktop OS, the size gate, the cross builds, the Lampa plugin test, cargo-deny, cargo-about, MSRV, rustdoc); the release waits for it |
 | `licenses` | `THIRD-PARTY-LICENSES.txt`, once, from the tagged `Cargo.lock` (see [below](#artefacts)); every build job packs it |
 | `linux` | Static musl binaries for x86_64, aarch64, armv7, i686 and riscv64, and a FreeBSD x86_64 binary, with `cargo zigbuild` (pinned zig and cargo-zigbuild, `.github/scripts/install-zigbuild.sh`) |
 | `macos` | aarch64 and x86_64 builds joined with `lipo` into one universal binary; Developer ID signing and notarization when the secrets exist |
@@ -92,7 +92,9 @@ builds start clean: no cache, so nothing a branch build wrote can reach a
 published binary. (The `ci` job restores `main`'s cache for its tests; it
 publishes nothing.)
 
-`workflow_dispatch` rebuilds an existing tag. It builds and gates only,
+`workflow_dispatch` rebuilds an existing tag: run it from the tag (**Use
+workflow from** the tag, not a branch); from a branch the `meta` job fails.
+It builds and gates only,
 unless `publish` is ticked. A published release is never changed: its
 archives are what users' checksums, the Homebrew formula and the Scoop
 manifest name, and with [immutable releases](#github-settings-after-the-first-push)
@@ -450,7 +452,7 @@ under another name), so that a mistake publishes nothing public:
    only when `OCI_IMAGE` is set and never as `latest`, and the notes say there
    is no changelog section for `0.1.0-rc.1`. A private repository gets no
    provenance attestations.
-4. Run **Actions > Release > Run workflow** with tag `v0.1.0-rc.1` and
+4. Run **Actions > Release > Run workflow** from the tag `v0.1.0-rc.1` and
    **publish** unticked: it must build, sign and gate everything, skip
    `release` and `packages`, and build and smoke-test the image without
    entering the `release` environment.

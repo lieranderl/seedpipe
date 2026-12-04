@@ -10,13 +10,9 @@ on:
   merge_group:
   workflow_dispatch:
   # release.yml runs the whole of CI on the tagged commit before publishing.
+  # It runs on the tag itself (a tag push, or a dispatch from the tag), so the
+  # checkout is the caller's ref: no ref input, nothing else to check out.
   workflow_call:
-    inputs:
-      ref:
-        description: The commit, tag or branch to check out (default the event's)
-        required: false
-        type: string
-        default: ""
 
 permissions:
   contents: read
@@ -49,7 +45,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - name: Install Rust
         shell: bash
@@ -83,7 +78,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - name: Install Rust, zig and cargo-zigbuild
         shell: bash
@@ -118,7 +112,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - name: Install Rust, zig and cargo-zigbuild
         shell: bash
@@ -144,7 +137,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - name: Parse and test the plugin
         run: |
@@ -165,7 +157,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
@@ -184,7 +175,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - name: Install Rust and cargo-about
         run: |
@@ -202,7 +192,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       # cargo check only, uncached: no codegen, and no cache entry to evict
       # the test jobs' ones.
@@ -220,7 +209,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - name: Install Rust
         run: |

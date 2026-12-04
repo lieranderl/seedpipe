@@ -2405,6 +2405,7 @@ dependencies = [
  "librqbit-upnp",
  "network-interface",
  "proptest",
+ "rand 0.10.4",
  "reqwest",
  "seedpipe-discovery",
  "seedpipe-engine",

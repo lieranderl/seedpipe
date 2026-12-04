@@ -129,9 +129,9 @@ impl Subnet {
         }
         let mut found = None;
         let mut entry = list;
-        while !entry.is_null() {
-            // SAFETY: a node of the list getifaddrs returned, not yet freed.
-            let node = unsafe { &*entry };
+        // SAFETY: null, or a node of the list getifaddrs returned, not yet
+        // freed.
+        while let Some(node) = unsafe { entry.as_ref() } {
             entry = node.ifa_next;
             if let (Some(addr), Some(mask)) = (ipv4(node.ifa_addr), ipv4(node.ifa_netmask))
                 && addr == ip
