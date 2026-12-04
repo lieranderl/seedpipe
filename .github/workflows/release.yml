@@ -562,7 +562,14 @@ jobs:
               echo "::error::TV_RELEASE_CERT_SHA256 is not a SHA-256 digest (64 hex digits, colons allowed)"
               exit 1
             fi
-            got=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/certs.txt")
+            # apksigner names signers "Signer #1" or, from build-tools 37,
+            # "V3.0 Signer:"; every signer certificate must be the release one.
+            got=$(sed -nE 's/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest: //p' \
+              "$RUNNER_TEMP/certs.txt" | sort -u)
+            if [[ -z "$got" ]]; then
+              echo "::error::apksigner printed no signer certificate digest"
+              exit 1
+            fi
             if [[ "$got" != "$want" ]]; then
               echo "::error::the APK is signed by certificate $got, not the release certificate $want"
               exit 1
