@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::net::SocketAddr;
 
 use seedpipe_types::{BLOCK_LEN, BitSet, BlockKey, Gen, PeerSlot, Tick, ticks};
+use smallvec::SmallVec;
 
 use crate::NEVER;
 use crate::api::SchedConfig;
@@ -128,6 +129,11 @@ pub(crate) struct Peer {
     /// Who the peer is across connections (`Event::PeerJoined::origin`, IP
     /// canonical).
     pub origin: SocketAddr,
+    /// Takeovers of parole pieces this connection lost while connected (piece,
+    /// count): what it adds to its origin when it leaves (`parole_left`). Its
+    /// slot's count (`Piece::outpaced`) may include losses of an earlier peer
+    /// in the slot, which are not its own.
+    pub parole_lost: SmallVec<[(u32, u8); 1]>,
     /// We told the peer we are interested.
     pub interested: bool,
     pub unchoked_since: Tick,
@@ -201,6 +207,7 @@ impl Peer {
             choked_since: now,
             joined_at: now,
             origin: SocketAddr::from(([0, 0, 0, 0], 0)),
+            parole_lost: SmallVec::new(),
             interested: false,
             unchoked_since: now,
             reqs: VecDeque::with_capacity(depth_cap.min(64)),

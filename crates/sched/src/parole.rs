@@ -12,11 +12,12 @@
 //! - a holder much faster than the owner takes the piece over: the generation
 //!   is restarted for it alone, so whatever it fetches is its own. If the
 //!   taker stops, the generation restarts again rather than passing on with
-//!   its blocks; a peer that took over and lost the generation twice takes
-//!   over no more (`Piece::outpaced`). Once it disconnects, its losses go to
-//!   its origin, which also counts a disconnect while it owns a generation
-//!   it took over and a generation it took over that failed; no peer with a
-//!   key that lost twice takes over (`Scheduler::parole_lost`);
+//!   its blocks; a slot whose peers took over and lost the generation twice
+//!   takes over no more (`Piece::outpaced`), whoever is in it. Once a peer
+//!   disconnects, its own losses go to its origin, which also counts a
+//!   disconnect while it owns a generation it took over and a generation it
+//!   took over that failed; no peer whose origin lost twice takes over
+//!   (`Scheduler::parole_lost`);
 //! - when a generation with one sender fails, that sender is struck; when one
 //!   with several owners fails, the owners that stopped are blamed and go to
 //!   the back of the turn order. Several owners only come from a stop, so the
@@ -33,7 +34,7 @@ use smallvec::SmallVec;
 use crate::Scheduler;
 use crate::api::Command;
 use crate::peer::{Peer, ReqState};
-use crate::piece::{LOSS_PORTS, PState, TAKEOVER_LOSSES};
+use crate::piece::{PState, TAKEOVER_LOSSES};
 
 /// An owner that stopped or is taken over: hand its generation on, or restart
 /// it for the taker, at the end of the turn.
@@ -214,18 +215,19 @@ impl Scheduler {
         // is a takeover lost, by the ownership record: also when the taker left
         // before the verdict (no longer a sole sender then) and its give-up was
         // skipped while the piece hashed.
-        let takers: SmallVec<[SocketAddr; 1]> = self
+        let takers: SmallVec<[(PeerSlot, SocketAddr); 1]> = self
             .aux
             .get(self.pieces[p].aux)
             .map(|a| {
                 a.owners
                     .iter()
                     .filter(|o| o.took_over)
-                    .map(|o| o.origin)
+                    .map(|o| (o.peer, o.origin))
                     .collect()
             })
             .unwrap_or_default();
-        for origin in takers {
+        for (slot, origin) in takers {
+            self.parole_slot_loss(p, slot);
             self.parole_loss(p, origin, 1);
         }
         let mut blamed: SmallVec<[PeerSlot; 2]> = SmallVec::new();
@@ -269,30 +271,25 @@ impl Scheduler {
         }
     }
 
-    /// Peer `s`, from `origin`, left: parole state keyed by its slot
-    /// that a peer reusing the slot must not inherit is dropped (`Piece::heir`),
-    /// and the takeovers it lost (`Piece::outpaced`) go to its origin
-    /// (`Scheduler::parole_lost`), so that reconnecting buys none back. Its
-    /// place in the turn order stays (`Piece::passed`): a peer in the slot is
-    /// a newcomer there anyway.
-    pub(crate) fn parole_left(&mut self, s: usize, origin: SocketAddr) {
+    /// Peer `s`, from `origin`, left, having lost the takeovers `lost` while
+    /// connected (`Peer::parole_lost`): they go to its origin
+    /// (`Scheduler::parole_lost`), so that reconnecting, in any slot, buys
+    /// none back. The slot keeps its own count (`Piece::outpaced`), so a peer
+    /// that reconnects into it, from any address, buys none back either. A
+    /// takeover a peer reusing the slot must not inherit is dropped
+    /// (`Piece::heir`). Its place in the turn order stays (`Piece::passed`): a
+    /// peer in the slot is a newcomer there anyway.
+    pub(crate) fn parole_left(&mut self, s: usize, origin: SocketAddr, lost: &[(u32, u8)]) {
         let slot = PeerSlot(s as u32);
-        let mut moved: SmallVec<[(usize, u8); 2]> = SmallVec::new();
-        for (p, pc) in self
-            .pieces
-            .iter_mut()
-            .enumerate()
-            .filter(|(_, pc)| pc.solo())
-        {
+        for pc in self.pieces.iter_mut().filter(|pc| pc.solo()) {
             if pc.heir == Some(slot) {
                 pc.heir = None;
             }
-            if let Some(i) = pc.outpaced.iter().position(|x| x.0 == slot) {
-                moved.push((p, pc.outpaced.remove(i).1));
-            }
         }
-        for (p, n) in moved {
-            self.parole_loss(p, origin, n);
+        for &(p, n) in lost {
+            if self.pieces[p as usize].solo() {
+                self.parole_loss(p as usize, origin, n);
+            }
         }
     }
 
@@ -425,21 +422,19 @@ impl Scheduler {
             new_generation: self.pieces[p].generation,
             strike: SmallVec::new(),
         });
-        // A taker that is still here lost the piece by its slot; one that left
-        // (by disconnecting) by its origin, as its slot's losses went there
-        // (`parole_left`), and a peer reusing the slot inherits none.
-        let here = self.peers.get(o.0 as usize).is_some_and(Option::is_some);
-        if let Some(origin) = lost
-            && !here
-        {
-            self.parole_loss(p, origin, 1);
-        }
-        let pc = &mut self.pieces[p];
-        pc.heir = heir;
-        if lost.is_some() && here {
-            match pc.outpaced.iter_mut().find(|x| x.0 == o) {
-                Some(x) => x.1 = x.1.saturating_add(1),
-                None => pc.outpaced.push((o, 1)),
+        // A taker lost the piece by its slot, whoever is in it next. Its origin
+        // counts the loss too: when it leaves if it is still here
+        // (`Peer::parole_lost`), as its rechokes must bar no one else behind
+        // its IP while it stays; at once if it left (by disconnecting).
+        self.pieces[p].heir = heir;
+        if let Some(origin) = lost {
+            self.parole_slot_loss(p, o);
+            match self.peers.get_mut(o.0 as usize).and_then(Option::as_mut) {
+                Some(q) => match q.parole_lost.iter_mut().find(|x| x.0 as usize == p) {
+                    Some(x) => x.1 = x.1.saturating_add(1),
+                    None => q.parole_lost.push((p as u32, 1)),
+                },
+                None => self.parole_loss(p, origin, 1),
             }
         }
         self.dirty_all = true;
@@ -497,6 +492,15 @@ impl Scheduler {
             .map(|(_, slot)| slot)
     }
 
+    /// A takeover of parole piece `p` by slot `o` was lost (`Piece::outpaced`).
+    fn parole_slot_loss(&mut self, p: usize, o: PeerSlot) {
+        let pc = &mut self.pieces[p];
+        match pc.outpaced.iter_mut().find(|x| x.0 == o) {
+            Some(x) => x.1 = x.1.saturating_add(1),
+            None => pc.outpaced.push((o, 1)),
+        }
+    }
+
     /// `n` takeovers of parole piece `p` by `origin` were lost.
     fn parole_loss(&mut self, p: usize, origin: SocketAddr, n: u8) {
         if n == 0 {
@@ -514,21 +518,22 @@ impl Scheduler {
     }
 
     /// Origin `origin` takes parole piece `p` over no more: it lost
-    /// [`TAKEOVER_LOSSES`] takeovers of it, or its IP did, as bans fold: by
-    /// a peer known by its IP alone (port 0), or [`LOSS_PORTS`] times that
-    /// over all its origins (dialled or announced ports). Only takeovers lost by
-    /// a peer that then left, and
+    /// [`TAKEOVER_LOSSES`] takeovers of it, or a peer known by its IP alone
+    /// (port 0) did. Only takeovers lost by a peer that then left, and
     /// generations that failed, are counted: a peer that is choked or taken
     /// over and stays answers by its slot alone (`Piece::outpaced`), so its
-    /// rechokes bar no one else behind the same IP.
+    /// rechokes bar no one else behind the same IP. Other ports of the IP are
+    /// not folded in: honest NAT neighbours each announce their own, and a
+    /// peer that announces a new one on each connection reconnects into a
+    /// slot that keeps its losses (the lowest free one, its own), or holds
+    /// its old connections open to get a fresh one, which the peer cap bounds.
     pub(crate) fn parole_barred(&self, p: usize, origin: SocketAddr) -> bool {
-        let (mut mine, mut ip, mut all) = (0u32, 0u32, 0u32);
+        let (mut mine, mut ip) = (0u32, 0u32);
         for l in self.parole_lost.iter().filter(|l| l.piece as usize == p) {
             if l.origin.ip() != origin.ip() {
                 continue;
             }
             let n = u32::from(l.n);
-            all += n;
             if l.origin == origin {
                 mine += n;
             }
@@ -537,6 +542,6 @@ impl Scheduler {
             }
         }
         let k = u32::from(TAKEOVER_LOSSES);
-        mine >= k || ip >= k || all >= k * u32::from(LOSS_PORTS)
+        mine >= k || ip >= k
     }
 }

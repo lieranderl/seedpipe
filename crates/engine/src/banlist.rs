@@ -42,10 +42,10 @@ pub(crate) fn offender(addr: SocketAddr, outbound: bool) -> SocketAddr {
 /// counts lost takeovers, which honest peers also have (a rechoke, a dropped
 /// link), and keyed by IP alone it would bar every honest peer behind a NAT
 /// once one of them left after two losses. An announced port tells NAT
-/// neighbours apart; a peer that lies about it on each connection is held by
-/// the scheduler's IP-wide fold (six losses over all keys of an IP) instead
-/// of two, and two peers that announce the same port behind one IP share a
-/// key. A port announced after the join is not used, so a peer cannot move
+/// neighbours apart. A peer that lies about it on each connection gets a fresh
+/// key each time, and is held by its slot instead (the scheduler's
+/// `Piece::outpaced`, which a reconnect into the lowest free slot inherits),
+/// and two peers that announce the same port behind one IP share a key. A port announced after the join is not used, so a peer cannot move
 /// to a fresh key once it has lost: its losses stay with the key it joined
 /// with.
 pub(crate) fn parole_key(addr: SocketAddr, outbound: bool, listen: u16) -> SocketAddr {
