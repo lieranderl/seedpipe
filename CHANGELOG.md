@@ -23,6 +23,15 @@ date when cutting the release.
   default) checks once a day and offers each new release once. The app now
   asks for `REQUEST_INSTALL_PACKAGES`; see PRIVACY.md.
 
+### Changed
+
+- UPnP port mapping now maps the BitTorrent port for uTP (UDP) as well as TCP,
+  so peers outside the LAN reach seedpipe over uTP on routers that only speak
+  UPnP. Routers list the mappings as `seedpipe/vX.Y.Z` instead of `rust UPnP`.
+  The mapping is made on every gateway that answers, leased for an hour and
+  renewed every 30 minutes (it was renewed every 30 seconds, with a LAN search
+  every minute), and removed when seedpipe stops or the network changes.
+
 ## [0.1.0] - 2026-12-04
 
 The first public release, 0.1.0.
