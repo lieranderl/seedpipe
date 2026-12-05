@@ -72,6 +72,7 @@ impl<D: Driver> Sim<'_, D> {
             has,
             fast,
             reqq,
+            origin: std::net::SocketAddr::from(([10, 0, (i >> 8) as u8, i as u8], 6881)),
         });
         if have_all && self.peers[i].connected {
             self.deliver(Event::HaveAll { peer: slot });

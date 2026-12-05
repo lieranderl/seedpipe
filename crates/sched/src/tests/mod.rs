@@ -5,11 +5,11 @@
 
 mod bench;
 mod parole;
-mod parole_adv;
 mod prop;
 mod unit;
 
 use std::collections::VecDeque;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use seedpipe_types::{
@@ -77,8 +77,8 @@ pub(crate) struct H {
     pub now: Tick,
     /// Every command so far, with the time it was emitted.
     pub log: Vec<(Tick, Command)>,
-    /// The generation each peer was last asked each block for.
-    pub asked: std::collections::HashMap<(u32, BlockKey), Gen>,
+    /// Joins so far: each `join` comes from a host of its own.
+    pub joins: u32,
 }
 
 impl H {
@@ -99,7 +99,7 @@ impl H {
             b,
             now: T0,
             log: Vec::new(),
-            asked: Default::default(),
+            joins: 0,
         }
     }
 
@@ -110,17 +110,6 @@ impl H {
     pub fn ev(&mut self, e: Event) -> Vec<Command> {
         let mut out = Vec::new();
         self.s.on(e, self.now, &mut self.b, &mut out);
-        for c in &out {
-            if let Command::Request {
-                peer,
-                key,
-                generation,
-                ..
-            } = c
-            {
-                self.asked.insert((peer.0, *key), *generation);
-            }
-        }
         self.log.extend(out.iter().cloned().map(|c| (self.now, c)));
         self.s
             .check_invariants(&self.b)
@@ -142,8 +131,22 @@ impl H {
         self.ev(Event::Tick)
     }
 
-    /// Join a peer (choked); `has` = None means it has everything.
+    /// Join a peer (choked) from a host of its own; `has` = None means it has
+    /// everything.
     pub fn join(&mut self, slot: u32, has: Option<&[u32]>, fast: bool) -> Vec<Command> {
+        self.joins += 1;
+        let [_, a, b, c] = self.joins.to_be_bytes();
+        self.join_from(slot, has, fast, SocketAddr::from(([10, a, b, c], 6881)))
+    }
+
+    /// Join a peer (choked) whose ban key is `origin`.
+    pub fn join_from(
+        &mut self,
+        slot: u32,
+        has: Option<&[u32]>,
+        fast: bool,
+        origin: SocketAddr,
+    ) -> Vec<Command> {
         let n = self.s.geometry().num_pieces() as usize;
         let bits = match has {
             None => BitSet::full(n),
@@ -160,6 +163,7 @@ impl H {
             has: bits,
             fast,
             reqq: 250,
+            origin,
         })
     }
 
@@ -205,15 +209,6 @@ impl H {
 
     pub fn generation(&self, piece: u32) -> Gen {
         self.s.piece_generation(PieceIdx(piece)).unwrap()
-    }
-
-    /// The generation peer `slot` was last asked block `key` for (the
-    /// piece's current one if never).
-    pub fn req_gen(&self, slot: u32, key: BlockKey) -> Gen {
-        self.asked
-            .get(&(slot, key))
-            .copied()
-            .unwrap_or_else(|| self.generation(key.piece.0))
     }
 
     pub fn deliver(&mut self, slot: u32, key: BlockKey) -> Vec<Command> {

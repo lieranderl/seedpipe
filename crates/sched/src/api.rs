@@ -4,6 +4,8 @@
 //! calls [`crate::Scheduler::on`] and executes the [`Command`]s it gets back. The
 //! scheduler never does I/O and never reads a clock: time arrives as `now`.
 
+use std::net::SocketAddr;
+
 use seedpipe_types::{
     BitSet, BlockKey, ByteRange, FileIdx, Gen, PeerSlot, PieceIdx, ReaderId, Tick, ticks,
 };
@@ -22,11 +24,14 @@ pub struct MediaHints {
 pub enum Event {
     /// A peer finished the handshake. `has` is its bitfield (all false if it sent none),
     /// `fast` = BEP 6 support, `reqq` = the request queue size it advertised (or 250).
+    /// `origin` is who the peer is across connections, as bans key it: its
+    /// listen address if we dialled it, else its IP with port 0.
     PeerJoined {
         peer: PeerSlot,
         has: BitSet,
         fast: bool,
         reqq: u16,
+        origin: SocketAddr,
     },
     /// The peer advertised its request queue size (BEP 10 `reqq`) after it
     /// joined: its pipeline never holds more requests than that.

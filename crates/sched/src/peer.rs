@@ -2,6 +2,7 @@
 //! estimates, pipeline depth (BDP with slow start) and the snub rules (§8).
 
 use std::collections::VecDeque;
+use std::net::SocketAddr;
 
 use seedpipe_types::{BLOCK_LEN, BitSet, BlockKey, Gen, PeerSlot, Tick, ticks};
 
@@ -124,6 +125,9 @@ pub(crate) struct Peer {
     pub choked_since: Tick,
     /// When the peer joined (replacement grace).
     pub joined_at: Tick,
+    /// Who the peer is across connections, as bans key it
+    /// (`Event::PeerJoined::origin`, IP canonical).
+    pub origin: SocketAddr,
     /// We told the peer we are interested.
     pub interested: bool,
     pub unchoked_since: Tick,
@@ -149,8 +153,6 @@ pub(crate) struct Peer {
     pub ss_epoch_rate: f64,
     pub timeouts_no_data: u32,
     pub snubbed: bool,
-    /// When a block last ended a snub.
-    pub unsnubbed_at: Tick,
     pub last_block_at: Tick,
     /// When the live count last went from 0 to 1 (snub-by-silence clock).
     pub busy_since: Tick,
@@ -198,6 +200,7 @@ impl Peer {
             choked: true,
             choked_since: now,
             joined_at: now,
+            origin: SocketAddr::from(([0, 0, 0, 0], 0)),
             interested: false,
             unchoked_since: now,
             reqs: VecDeque::with_capacity(depth_cap.min(64)),
@@ -217,7 +220,6 @@ impl Peer {
             ss_epoch_rate: 0.0,
             timeouts_no_data: 0,
             snubbed: false,
-            unsnubbed_at: 0,
             last_block_at: now,
             busy_since: now,
             cancels: 0,
