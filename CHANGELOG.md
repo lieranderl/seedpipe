@@ -14,6 +14,8 @@ date when cutting the release.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-05
+
 ### Fixed
 
 - Corrupt-data defence: a piece that keeps failing its hash check is fetched
