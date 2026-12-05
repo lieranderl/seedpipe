@@ -373,8 +373,16 @@ fn layout_with(page: Page, show_logout: bool, body: &str, script: &str) -> Strin
 }
 
 /// The library page, its list in `sort` order.
-pub(super) fn page(show_logout: bool, library: &str, playback: &str, sort: Sort) -> String {
+/// The library page. `notice` is the [`update_notice`], or empty.
+pub(super) fn page(
+    show_logout: bool,
+    library: &str,
+    playback: &str,
+    sort: Sort,
+    notice: &str,
+) -> String {
     let body = include_str!("assets/index.html")
+        .replace("{{update}}", notice)
         .replace("{{click}}", CLICK)
         .replace("{{sorts}}", &sort_options(sort))
         .replace("{{sort}}", sort.as_str())
@@ -387,6 +395,28 @@ pub(super) fn page(show_logout: bool, library: &str, playback: &str, sort: Sort)
     // so it comes first.
     let script = format!(r#"<script src="{}" defer></script>"#, super::asset_url("console.js"));
     layout_with(Page::Torrents, show_logout, &body, &script)
+}
+
+/// Where the console keeps the version whose notice was dismissed.
+const UPDATE_DISMISSED: &str = "seedpipe-update-dismissed";
+
+/// The library page's notice of a newer release, or nothing. It starts
+/// hidden and shows once the page's script finds it not dismissed, so a
+/// dismissed notice never flashes; dismissed, it stays hidden in that browser
+/// until a later release is out.
+pub(super) fn update_notice(release: Option<&crate::update::Release>) -> String {
+    let Some(release) = release else {
+        return String::new();
+    };
+    let version = escape(&release.version);
+    format!(
+        r#"<div id="update-notice" role="status" class="alert alert-info alert-soft hidden" data-version="{version}" data-class:hidden="localStorage.getItem('{UPDATE_DISMISSED}') === el.dataset.version">
+  <div><p><span>seedpipe <span class="font-mono" translate="no">{version}</span> is out.</span> <a class="link" href="{url}" target="_blank" rel="noopener noreferrer">What's new</a></p>
+  <p class="text-sm">Update it the way you installed it; the TV app updates itself from Settings &gt; About.</p></div>
+  <button class="btn btn-sm btn-ghost" type="button" data-on:click="const notice = el.closest('[data-version]'); localStorage.setItem('{UPDATE_DISMISSED}', notice.dataset.version); notice.remove()">Dismiss</button>
+</div>"#,
+        url = escape(&release.url),
+    )
 }
 
 pub(super) fn message(text: &str, error: bool) -> String {
@@ -2862,7 +2892,7 @@ mod tests {
         // select would load one); Apply is only for a page without scripts.
         // The browser must not restore a choice over a list it does not
         // describe (autocomplete).
-        let html = page(false, "", "", Sort::Size);
+        let html = page(false, "", "", Sort::Size, "");
         assert!(html.contains(&format!(r#"<select id="library-sort" name="sort" class="select w-auto" autocomplete="off" data-bind:sort data-on:change="const u = new URL(location.href); u.searchParams.set('sort', $sort); history.replaceState(history.state, '', u); {}"><option"#, super::super::EVENTS)), "{html}");
         // The `sort` signal starts in the page's order; the stream reads it.
         assert!(html.contains("_dialogLoading: false, sort: 'size'}"), "{html}");
@@ -2918,5 +2948,23 @@ mod tests {
         assert_eq!(crate::api::percent(false, 5000, 1000), 99);
         assert_eq!(crate::api::percent(true, 0, 1000), 100);
         assert_eq!(crate::api::percent(false, 250, 1000), 25);
+    }
+
+    /// The notice of a newer release escapes what GitHub named, opens the
+    /// release page apart from the console, and is hidden only by script, for
+    /// that version alone.
+    #[test]
+    fn the_update_notice_escapes_and_dismisses_per_version() {
+        assert_eq!(update_notice(None), "");
+        let release = crate::update::Release {
+            version: "9.0.0\"<b>'".to_owned(),
+            url: "https://github.com/x?a=1&b=2".to_owned(),
+        };
+        let html = update_notice(Some(&release));
+        assert!(html.starts_with(r#"<div id="update-notice" role="status" class="alert alert-info alert-soft hidden" data-version="9.0.0&quot;&lt;b&gt;&#39;" data-class:hidden="localStorage.getItem('seedpipe-update-dismissed') === el.dataset.version">"#), "{html}");
+        assert!(html.contains(r#"seedpipe <span class="font-mono" translate="no">9.0.0&quot;&lt;b&gt;&#39;</span> is out."#), "{html}");
+        assert!(html.contains(r#"<a class="link" href="https://github.com/x?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">What's new</a>"#), "{html}");
+        assert!(!html.contains("<b>"), "{html}");
+        assert!(html.contains("localStorage.setItem('seedpipe-update-dismissed', notice.dataset.version); notice.remove()"), "{html}");
     }
 }

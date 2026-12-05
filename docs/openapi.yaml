@@ -753,7 +753,7 @@ paths:
       operationId: getEngineSettings
       summary: Read engine settings
       description: >-
-        Saved settings apply when the engine next starts (rate limits at once). Launch options (flags,
+        Saved settings apply when the engine next starts (rate limits and update_check at once). Launch options (flags,
         environment, config file) win over saved values; those fields are listed in
         locked. Cache-Control is no-store.
       responses:
@@ -769,8 +769,8 @@ paths:
       summary: Replace saved engine settings
       description: >-
         Replaces every saved value: an omitted or null field returns to its default.
-        Values for locked fields are ignored and not saved. Rate limits apply at
-        once; restart the engine (or seedpipe) to apply the rest.
+        Values for locked fields are ignored and not saved. Rate limits and
+        update_check apply at once; restart the engine (or seedpipe) to apply the rest.
       requestBody:
         required: true
         content:
@@ -1637,6 +1637,7 @@ components:
         stall_timeout_secs: {type: [integer, 'null'], minimum: 11, maximum: 600, description: A stream fails after waiting this long for data.}
         download_limit_kib: {type: [integer, 'null'], minimum: 0, maximum: 4194304, description: 'Engine-wide download limit in KiB/s: 0 for none, else at least 16. Applies at once.'}
         upload_limit_kib: {type: [integer, 'null'], minimum: 0, maximum: 4194304, description: 'Engine-wide upload limit in KiB/s: 0 for none, else at least 16. Applies at once.'}
+        update_check: {type: [boolean, 'null'], description: 'Ask GitHub once a day whether a newer stable release is out (see DaemonStatus.update). On by default. Applies at once.'}
     EngineSettingsView:
       type: object
       required: [saved, defaults, running, locked, persisted, restart_supported, restart_required]
@@ -1647,7 +1648,7 @@ components:
         locked:
           type: array
           description: Fields fixed by launch options; saved values for them are ignored.
-          items: {type: string, enum: [cache_mib, peers, bt_port, dht, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib]}
+          items: {type: string, enum: [cache_mib, peers, bt_port, dht, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib, update_check]}
         persisted: {type: boolean, description: Whether settings can be saved (persistence is on).}
         restart_supported: {type: boolean, description: Whether POST /api/v1/restart works on this host.}
         restart_required: {type: boolean, description: Whether the next start would run with different settings. A bt_port this start failed to bind does not count; see bt_port_error.}
@@ -1703,6 +1704,20 @@ components:
             enabled: {type: boolean}
             status: {type: string, enum: [ok, 'off', error], description: 'ok; off (no state directory configured); or error (the default state directory failed to open; an explicit one stops the daemon instead).'}
             error: {type: [string, 'null'], description: Why the store failed to open.}
+        update:
+          type: [object, 'null']
+          description: >-
+            The update check: about once a day the daemon asks GitHub for the latest stable
+            release (drafts and prereleases skipped). Only the version is read; nothing is
+            downloaded or installed. Null where nothing checks (one-shot commands).
+          required: [enabled, latest, available, url, checked_at_unix_ms, error]
+          properties:
+            enabled: {type: boolean, description: Whether the check is on (the update_check setting).}
+            latest: {type: [string, 'null'], description: 'The latest release GitHub named, such as 0.3.0. Null until a check succeeds.', examples: ['0.3.0']}
+            available: {type: boolean, description: Whether latest is newer than this daemon and the check is on.}
+            url: {type: [string, 'null'], format: uri, description: 'The GitHub page of latest, built from its version. Null with latest.'}
+            checked_at_unix_ms: {type: [integer, 'null'], minimum: 0, description: When the last check finished, successful or not. Null before the first.}
+            error: {type: [string, 'null'], description: Why the last check failed; null after a successful one.}
     AnyTorrentStatus:
       description: A loaded, stored or failed torrent's snapshot, told apart by state.
       oneOf:

@@ -1,11 +1,14 @@
 package io.seedpipe.tv;
 
+import android.Manifest;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 import android.provider.Settings;
 import android.util.Log;
 import android.widget.Button;
@@ -13,14 +16,19 @@ import java.io.File;
 import java.util.Locale;
 
 /**
- * The updater's screens: Settings > About > Check for updates, the once-a-day check when
- * Check automatically is on, the offer, the download with its progress, Android's "install
- * unknown apps" permission, and the hand-over to the package installer ({@link Updater}).
+ * The updater's screens: Settings > About > Check for updates, the offer of a newer release the
+ * engine's daily check found ({@link SeedpipeService#updateVersion}) or its notification names,
+ * the download with its progress, Android's "install unknown apps" permission, and the hand-over
+ * to the package installer ({@link Updater}).
  */
 final class UpdateFlow {
     private final LibraryActivity app;
-    /** An automatic check is in flight. */
+    /** A check for the release the engine found is in flight. */
     private boolean checking;
+    /** The update notification was selected: check and offer once nothing runs. */
+    private boolean asked;
+    /** This install's versionCode, read once: an update replaces the process. */
+    private long installed = -1;
 
     UpdateFlow(LibraryActivity app) {
         this.app = app;
@@ -29,18 +37,48 @@ final class UpdateFlow {
     /**
      * The activity came to the front: finish an install that waited for Android's permission or
      * for the app to be in front (kept in the preferences, since Android may restart the app
-     * when the permission is granted), else check if due.
+     * when the permission is granted), else offer what the engine found.
      */
     void started() {
         if (resumeWaiting()) return;
-        SharedPreferences prefs = Updater.prefs(app);
         // On the main thread while nothing runs, so it never deletes a download in progress.
         if (!app.busy) Updater.cleanUp(app);
+        maybeOffer();
+    }
+
+    /** The update notification was selected ({@link SeedpipeService#EXTRA_UPDATE}). */
+    void notified() {
+        asked = true;
+        maybeOffer();
+    }
+
+    /**
+     * When nothing runs: the check the notification asked for, else, once the engine's daily
+     * check found a release newer than this install and not offered yet, a check of GitHub for
+     * its APK (the engine reads the version alone), then the offer. Cheap otherwise, so the
+     * library's poll calls it too: the service learns of a release after the activity started.
+     */
+    void maybeOffer() {
+        // Not over a dialog or the permission prompt, which take the window's focus.
+        if (checking || !app.idle() || !app.hasWindowFocus()) return;
+        if (asked) {
+            asked = false;
+            checkAsked();
+            return;
+        }
+        String version = SeedpipeService.updateVersion;
+        long code = Updates.versionCode(version);
+        if (code <= installed()) return;
+        // The prompt takes the focus; the offer follows at a later call.
+        if (askToNotify()) return;
+        SharedPreferences prefs = Updater.prefs(app);
+        if (code == prefs.getLong(Updater.OFFERED, 0)) return;
+        // Recorded before the look-up, so one that fails (offline, or GitHub not yet listing the
+        // APK) waits a day, as the engine's own check does, rather than running at every start.
         long now = System.currentTimeMillis();
-        if (checking || !prefs.getBoolean(Updater.AUTO, false) || !Updates.due(prefs.getLong(Updater.LAST_CHECK, 0), now)) return;
+        if (version.equals(prefs.getString(Updater.TRIED, null)) && !Updates.due(prefs.getLong(Updater.TRIED_AT, 0), now)) return;
+        prefs.edit().putString(Updater.TRIED, version).putLong(Updater.TRIED_AT, now).apply();
         checking = true;
-        // Counted from the start, so a check that fails (offline) waits a day too.
-        prefs.edit().putLong(Updater.LAST_CHECK, now).apply();
         Thread thread = new Thread(() -> {
             Updater.Release release = null;
             try {
@@ -51,9 +89,18 @@ final class UpdateFlow {
             Updater.Release found = release;
             app.runOnUiThread(() -> {
                 checking = false;
-                if (found == null || found.versionCode <= Updater.installedCode(app)) return;
+                if (asked) {
+                    maybeOffer();
+                    return;
+                }
+                if (found == null || found.versionCode <= installed()) return;
                 // Offered once per release; Settings > About > Check for updates offers it again.
-                if (found.versionCode == prefs.getLong(Updater.OFFERED, 0) || !app.idle()) return;
+                if (found.versionCode == prefs.getLong(Updater.OFFERED, 0)) return;
+                if (!app.idle() || !app.hasWindowFocus()) {
+                    // Something started or opened meanwhile: ask again once nothing runs.
+                    prefs.edit().remove(Updater.TRIED).apply();
+                    return;
+                }
                 prefs.edit().putLong(Updater.OFFERED, found.versionCode).apply();
                 offer(found);
             });
@@ -62,13 +109,42 @@ final class UpdateFlow {
         thread.start();
     }
 
+    private long installed() {
+        if (installed < 0) installed = Updater.installedCode(app);
+        return installed;
+    }
+
+    /** As {@link #checkNow}, but quiet when nothing is newer: the notification may be old. */
+    private void checkAsked() {
+        app.request(I18n.t("Checking for updates…"), () -> Updater.check(app), release -> {
+            if (release.versionCode <= installed()) return;
+            Updater.prefs(app).edit().putLong(Updater.OFFERED, release.versionCode).apply();
+            offer(release);
+        });
+    }
+
+    /**
+     * Android 13+ posts no notification until the app may: ask once per install, when there is
+     * first a release to tell of, never at the first launch.
+     */
+    private boolean askToNotify() {
+        if (Build.VERSION.SDK_INT < 33) return false;
+        SharedPreferences prefs = Updater.prefs(app);
+        if (prefs.getBoolean(Updater.ASKED_NOTIFICATIONS, false)) return false;
+        if (app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return false;
+        prefs.edit().putBoolean(Updater.ASKED_NOTIFICATIONS, true).apply();
+        app.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 0);
+        return true;
+    }
+
     /**
      * A request ended (posted after its result ran): an install that waited because one was
-     * running continues now. When Android restarts the app as the permission is granted, the
-     * library's first request is still running at onStart.
+     * running continues now, else an offer that waited ({@link #maybeOffer}). When Android
+     * restarts the app as the permission is granted, the library's first request is still
+     * running at onStart.
      */
     void requestEnded() {
-        if (app.idle()) resumeWaiting();
+        if (app.idle() && !resumeWaiting()) maybeOffer();
     }
 
     /**
@@ -92,14 +168,21 @@ final class UpdateFlow {
             Updater.cleanUp(app);
             return Updater.check(app);
         }, release -> {
-            if (release.versionCode > Updater.installedCode(app)) offer(release);
-            else app.showError(I18n.f("Seedpipe %s is the newest version.", Updater.installedName(app)));
+            if (release.versionCode > Updater.installedCode(app)) {
+                // Offered here: the engine's release is not offered again on its own.
+                Updater.prefs(app).edit().putLong(Updater.OFFERED, release.versionCode).apply();
+                offer(release);
+            } else app.showError(I18n.f("Seedpipe %s is the newest version.", Updater.installedName(app)));
         });
     }
 
-    /** The newest version the last check found, when it is newer than this install; else null. */
+    /**
+     * The newest version the engine's daily check or the last check here found, when it is newer
+     * than this install; else null.
+     */
     String available() {
-        String latest = Updater.prefs(app).getString(Updater.LATEST, null);
+        String latest = SeedpipeService.updateVersion;
+        if (latest == null) latest = Updater.prefs(app).getString(Updater.LATEST, null);
         return latest != null && Updates.versionCode(latest) > Updater.installedCode(app) ? latest : null;
     }
 

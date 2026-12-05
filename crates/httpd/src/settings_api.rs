@@ -1,7 +1,8 @@
 //! Engine settings over the REST API (`/api/v1/settings`, `/api/v1/restart`,
 //! `/api/v1/shutdown`) and the store-backed service the web console shares, so
 //! both always show the same saved values. Settings apply when the engine next
-//! starts, except the rate limits, which apply as soon as they are saved.
+//! starts, except the rate limits and the update check, which apply as soon as
+//! they are saved.
 
 use std::sync::Arc;
 
@@ -37,6 +38,8 @@ pub struct SettingsService {
     /// Most cache the host can spare (a share of its RAM); the next start clamps
     /// saved values to it, as the running engine was.
     cache_cap: Option<u64>,
+    /// The daemon's update check, switched on and off as `update_check` is saved.
+    update: Option<crate::update::UpdateCheck>,
     /// One save at a time.
     saving: Mutex<()>,
 }
@@ -66,6 +69,7 @@ impl SettingsService {
             shutdown: None,
             peer_cap: None,
             cache_cap: None,
+            update: None,
             saving: Mutex::new(()),
         }
     }
@@ -87,6 +91,21 @@ impl SettingsService {
     pub fn with_cache_cap(mut self, bytes: u64) -> Self {
         self.cache_cap = Some(bytes);
         self
+    }
+
+    /// Turn `check` on or off as soon as `update_check` is saved, rather than
+    /// at the next start.
+    pub fn with_update_check(mut self, check: crate::update::UpdateCheck) -> Self {
+        self.update = Some(check);
+        self
+    }
+
+    /// Whether the update check is on now: the live switch when there is one,
+    /// else what the engine started with.
+    pub fn update_check_running(&self, engine: &Engine) -> bool {
+        self.update
+            .as_ref()
+            .map_or(engine.config().update_check, crate::update::UpdateCheck::enabled)
     }
 
     /// The configuration the next start would use with `saved`.
@@ -147,11 +166,14 @@ impl SettingsService {
             .map_err(|error| SaveError::Store(error.to_string()))
     }
 
-    /// Apply what changes without a restart (the rate limits) from `saved` to the
-    /// running engine. Launch options still win.
+    /// Apply what changes without a restart (the rate limits and the update
+    /// check) from `saved` to the running engine. Launch options still win.
     pub fn apply_now(&self, engine: &Engine, saved: &EngineSettings) {
         let next = self.next_config(saved);
         engine.set_rate_limits(next.download_limit, next.upload_limit);
+        if let Some(check) = &self.update {
+            check.set_enabled(next.update_check);
+        }
     }
 
     /// Ask the host to restart the engine; `false` when it cannot.
@@ -180,7 +202,8 @@ impl SettingsService {
     pub async fn view(&self, engine: &Engine) -> SettingsView {
         let saved = self.saved().await;
         let next = self.next_config(&saved);
-        let running = EngineSettings::running(engine);
+        let mut running = EngineSettings::running(engine);
+        running.update_check = Some(self.update_check_running(engine));
         let mut upcoming = EngineSettings::of(&next, None);
         // An automatic port is whatever the next start binds; it never forces a restart.
         if upcoming.bt_port == Some(0) {
@@ -203,6 +226,7 @@ impl SettingsService {
             stall_timeout_secs: Some(0),
             download_limit_kib: Some(0),
             upload_limit_kib: Some(0),
+            update_check: Some(false),
         }
         .locked_fields(self.locked);
         SettingsView {
@@ -269,7 +293,7 @@ async fn replace(
         return problem(
             StatusCode::BAD_REQUEST,
             "invalid-settings",
-            "send a JSON object with only cache_mib, peers, bt_port, dht, upnp, natpmp, stall_timeout_secs, download_limit_kib and upload_limit_kib".into(),
+            "send a JSON object with only cache_mib, peers, bt_port, dht, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib and update_check".into(),
         );
     };
     match state.settings.save(settings).await {

@@ -239,7 +239,7 @@ public final class LibraryActivity extends Activity {
     /** The signature whose Watch Next sync last failed, and how many times in a row. */
     private String watchNextFailed;
     private int watchNextFailures;
-    /** Check for updates, the daily check and installing an update. */
+    /** Check for updates, the offer of a release the engine found, and installing an update. */
     UpdateFlow updates;
 
     @Override public void onCreate(Bundle state) {
@@ -260,17 +260,35 @@ public final class LibraryActivity extends Activity {
         buildView();
         updates = new UpdateFlow(this);
         refresh();
+        // After the library's first request, which it waits for.
+        if (state == null && updateAsked(getIntent())) updates.notified();
     }
 
     /** OpenActivity brought the library forward with something to do (the task was running). */
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (updateAsked(intent)) updates.notified();
         Intent open = opened(intent);
         if (open == null) return;
         pendingOpen = open;
         if (!loaded && !busy) refresh();
         else openPending();
+    }
+
+    /**
+     * Whether {@code intent} is the update notification's ({@link SeedpipeService#EXTRA_UPDATE}),
+     * not Recents relaunching the task it started, which carries the same extra.
+     */
+    private static boolean updateAsked(Intent intent) {
+        return intent != null && intent.getBooleanExtra(SeedpipeService.EXTRA_UPDATE, false)
+                && (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0;
+    }
+
+    /** A dialog or Android's permission prompt closed: an offer it held back may show now. */
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused && updates != null) updates.maybeOffer();
     }
 
     /** {@code intent} when it is one of OpenActivity's (add, search, resume), else null. */
@@ -715,12 +733,14 @@ public final class LibraryActivity extends Activity {
 
     /**
      * Every {@link #LIBRARY_POLL_MS} while started: one short {@code GET /api/v1/torrents} on the
-     * worker, skipped while a request, a previous listing or buffering is in flight.
+     * worker, skipped while a request, a previous listing or buffering is in flight; and the offer
+     * of a release the service's status poll learned of meanwhile ({@link UpdateFlow#maybeOffer}).
      */
     private void autoRefresh() {
         main.removeCallbacks(autoRefresh);
         if (stopped || isDestroyed()) return;
         main.postDelayed(autoRefresh, LIBRARY_POLL_MS);
+        updates.maybeOffer();
         if (busy || listing || buffering != null) return;
         SeedpipeApi client = SeedpipeService.api;
         if (client == null) {

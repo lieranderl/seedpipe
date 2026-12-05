@@ -117,6 +117,8 @@ struct Local {
     upnp: bool,
     natpmp: bool,
     lsd: bool,
+    /// Whether the daemon asks GitHub once a day for a newer release.
+    update_check: bool,
     /// `proxy`, `bind_interface` or `bind_address` and its value, when set.
     egress: Option<(&'static str, String)>,
 }
@@ -182,6 +184,7 @@ fn local_settings(
         upnp: cfg.upnp && !turned_off(serve, "no_upnp"),
         natpmp: cfg.natpmp && !turned_off(serve, "no_natpmp"),
         lsd: cfg.lsd && !turned_off(serve, "no_lsd"),
+        update_check: cfg.update_check && !turned_off(serve, "no_update_check"),
         egress: ["proxy", "bind_interface", "bind_address"]
             .into_iter()
             .find_map(|key| given(serve, key).map(|v| (key, v.to_owned()))),
@@ -256,6 +259,11 @@ fn apply_saved(
         (saved.dht, "no_dht", &mut local.dht),
         (saved.upnp, "no_upnp", &mut local.upnp),
         (saved.natpmp, "no_natpmp", &mut local.natpmp),
+        (
+            saved.update_check,
+            "no_update_check",
+            &mut local.update_check,
+        ),
     ] {
         if let (Some(value), false) = (value, turned_off(serve, key)) {
             *on = value;
@@ -553,6 +561,17 @@ fn check_discovery(local: &Local, report: &mut Report) {
     report.add("this machine", "discovery", Level::Info, detail);
 }
 
+/// Whether serve would ask GitHub once a day for a newer release: on unless
+/// the config or saved settings turn it off.
+fn check_update(local: &Local, report: &mut Report) {
+    let detail = if local.update_check {
+        "on: the daemon asks GitHub once a day for the latest release (no_update_check turns it off)"
+    } else {
+        "off"
+    };
+    report.add("this machine", "update check", Level::Info, detail);
+}
+
 /// The version and commit a `/metrics` page names in `seedpipe_build_info`.
 /// The commit is None when the daemon does not know it (an empty label) or
 /// predates the label.
@@ -793,6 +812,7 @@ pub(crate) async fn run(
     check_state_dir(&local, &mut report);
     check_limits(&local, &mut report);
     check_discovery(&local, &mut report);
+    check_update(&local, &mut report);
     report.0.extend(daemon.0);
     if json {
         println!("{}", report.json());
@@ -871,6 +891,7 @@ mod tests {
             upnp: true,
             natpmp: true,
             lsd: true,
+            update_check: true,
             egress: None,
         };
         let mut report = Report::default();
@@ -898,6 +919,7 @@ mod tests {
             upnp: true,
             natpmp: true,
             lsd: true,
+            update_check: true,
             egress: None,
         };
         let mut report = Report::default();
@@ -960,6 +982,7 @@ mod tests {
         let serve: Map<String, Value> = serde_json::from_str(
             r#"{"no_lsd":{"value":"true","source":"config file"},
                 "no_natpmp":{"value":"true","source":"config file"},
+                "no_update_check":{"value":"true","source":"config file"},
                 "bind_interface":{"value":"tun0","source":"SEEDPIPE_BIND_INTERFACE"}}"#,
         )
         .unwrap_or_else(|e| panic!("{e}"));
@@ -969,12 +992,13 @@ mod tests {
             upnp: Some(false),
             natpmp: Some(true),
             dht: Some(false),
+            update_check: Some(true),
             ..EngineSettings::default()
         };
         apply_saved(&mut local, &serve, Ok(Some(saved)), &mut report);
         assert_eq!(
-            (local.dht, local.upnp, local.natpmp, local.lsd),
-            (false, false, false, false),
+            (local.dht, local.upnp, local.natpmp, local.lsd, local.update_check),
+            (false, false, false, false, false),
             "saved settings apply except where the config turned one off"
         );
         check_discovery(&local, &mut report);

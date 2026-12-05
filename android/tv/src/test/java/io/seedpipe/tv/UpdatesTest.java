@@ -66,9 +66,19 @@ final class UpdatesTest {
         eq("00ff10", Updates.hex(new byte[]{0, (byte) 0xff, 0x10}));
     }
 
-    static void testAutomaticChecksRunDaily() {
-        long day = Updates.CHECK_INTERVAL_MS;
-        check(Updates.due(0, 1000), "never checked");
+    static void testEachReleaseIsToldOfOnce() {
+        check(Updates.shouldNotify("0.3.0", null), "the first one");
+        check(!Updates.shouldNotify("0.3.0", "0.3.0"), "told of already");
+        check(Updates.shouldNotify("0.3.1", "0.3.0"), "a newer one");
+        check(!Updates.shouldNotify("0.3.0", "0.3.1"), "GitHub's newest went back");
+        check(Updates.shouldNotify("0.3.0", "garbage"), "an unreadable record");
+        check(!Updates.shouldNotify(null, null), "nothing available");
+        check(!Updates.shouldNotify("nightly", null), "no release version");
+    }
+
+    static void testFailedLookUpsWaitADay() {
+        long day = Updates.RETRY_INTERVAL_MS;
+        check(Updates.due(0, 1000), "never tried");
         check(!Updates.due(1000, 1000 + day - 1), "within a day");
         check(Updates.due(1000, 1000 + day), "a day later");
         check(Updates.due(5000, 1000), "the clock went back");

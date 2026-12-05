@@ -8,7 +8,9 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.wifi.WifiManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -25,11 +27,21 @@ public final class SeedpipeService extends Service {
     static final String RESTART = "io.seedpipe.tv.RESTART";
     private static final String CHANNEL = "seedpipe";
     private static final int NOTIFICATION = 1;
+    /** New releases the engine's daily check finds ({@link #notifyUpdate}). */
+    private static final String UPDATES_CHANNEL = "updates";
+    private static final int UPDATE_NOTIFICATION = 2;
+    /** To LibraryActivity, from the update notification: check GitHub for the release now and offer it. */
+    static final String EXTRA_UPDATE = "io.seedpipe.tv.UPDATE";
     private static final String READY_TEXT = I18n.t("Ready to stream on this TV");
     private static final String SLOW_TEXT = I18n.t("Connection too slow for smooth playback");
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
     static volatile SeedpipeApi api;
     static volatile String failure;
+    /**
+     * The newer release the engine's daily check found ({@link SeedpipeApi#availableVersion}),
+     * from the last status poll that answered; null when none or the check is off.
+     */
+    static volatile String updateVersion;
     /** The running service, for {@link #watchStreams}; main thread only. */
     private static SeedpipeService current;
     private volatile boolean destroyed;
@@ -357,8 +369,9 @@ public final class SeedpipeService extends Service {
      * While the service runs, on the main looper at the cadence of {@link StreamWatch}: asks the
      * engine (on the worker), with one small {@code GET /api/v1/status}, whether anything
      * streams, whoever started it, and whether any stream is too slow ({@code streams.slow > 0}),
-     * reflects that in the foreground notification, and checks the system's memory
-     * ({@link #checkMemory}). The next poll is scheduled only after this one answers, so slow
+     * reflects that in the foreground notification, checks the system's memory
+     * ({@link #checkMemory}), and notes a newer release the engine's daily check found
+     * ({@link #updateVersion}, {@link #notifyUpdate}). The next poll is scheduled only after this one answers, so slow
      * replies never pile up.
      */
     private void pollHealth() {
@@ -381,9 +394,15 @@ public final class SeedpipeService extends Service {
             int active = status == null ? -1 : SeedpipeApi.streamsActive(status);
             String verdict = status == null ? null
                     : active > 0 && SeedpipeApi.slowStreams(status) > 0 ? SLOW_TEXT : READY_TEXT;
+            boolean answered = status != null;
+            String available = answered ? SeedpipeApi.availableVersion(status) : null;
             main.post(() -> {
                 polling = false;
                 if (destroyed) return;
+                if (answered) {
+                    updateVersion = available;
+                    if (available != null) notifyUpdate(available);
+                }
                 if (verdict != null && !verdict.equals(shownText)) {
                     shownText = verdict;
                     getSystemService(NotificationManager.class).notify(NOTIFICATION, notification(verdict));
@@ -398,6 +417,34 @@ public final class SeedpipeService extends Service {
                 schedulePoll(StreamWatch.delayMs(idlePolls));
             });
         });
+    }
+
+    /**
+     * Tells of a newer release once ({@link Updates#shouldNotify}): selecting the notification
+     * opens the library, which checks GitHub for it and offers it ({@link UpdateFlow}). Nothing
+     * when Android 13+ may not post notifications; the version is then told of once it may.
+     */
+    private void notifyUpdate(String version) {
+        SharedPreferences prefs = Updater.prefs(this);
+        if (!Updates.shouldNotify(version, prefs.getString(Updater.NOTIFIED, null))) return;
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager == null || Build.VERSION.SDK_INT >= 33 && !manager.areNotificationsEnabled()) return;
+        manager.createNotificationChannel(
+                new NotificationChannel(UPDATES_CHANNEL, I18n.t("Updates"), NotificationManager.IMPORTANCE_DEFAULT));
+        // As the activity's own intents: it gets onNewIntent when its task runs.
+        PendingIntent open = PendingIntent.getActivity(this, 2,
+                new Intent(this, LibraryActivity.class).setAction(Intent.ACTION_MAIN).putExtra(EXTRA_UPDATE, true)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE);
+        try {
+            manager.notify(UPDATE_NOTIFICATION, new Notification.Builder(this, UPDATES_CHANNEL)
+                    .setSmallIcon(R.drawable.ic_notification).setContentTitle(I18n.f("Seedpipe %s is available", version))
+                    .setContentText(I18n.t("Select to update.")).setContentIntent(open).setAutoCancel(true)
+                    .build());
+            prefs.edit().putString(Updater.NOTIFIED, version).apply();
+        } catch (SecurityException refused) {
+            Log.w("Seedpipe", "Update notification refused", refused);
+        }
     }
 
     @Override public void onDestroy() {
