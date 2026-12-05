@@ -269,8 +269,8 @@ final class SeedpipeApi {
 
     /**
      * The daemon status snapshot ({@code GET /api/v1/status}), one small request for the service
-     * notification (not the whole torrent listing); see {@link #streamsActive} and
-     * {@link #slowStreams}.
+     * notification (not the whole torrent listing); see {@link #streamsActive},
+     * {@link #slowStreams} and {@link #availableVersion}.
      */
     JSONObject status() throws Exception {
         return new JSONObject(request("GET", STATUS, null, null, POLL_TIMEOUT));
@@ -294,6 +294,18 @@ final class SeedpipeApi {
     static int slowStreams(JSONObject status) {
         JSONObject streams = status.optJSONObject("streams");
         return streams == null ? 0 : Math.max(0, streams.optInt("slow"));
+    }
+
+    /**
+     * The newer release the engine's daily check found ({@code update.latest} of a daemon status
+     * snapshot, when {@code update.available}), or null: none, the check is off, or no release
+     * version.
+     */
+    static String availableVersion(JSONObject status) {
+        JSONObject update = status.optJSONObject("update");
+        if (update == null || !update.optBoolean("available") || update.isNull("latest")) return null;
+        String latest = update.optString("latest");
+        return Updates.versionCode(latest) > 0 ? latest : null;
     }
 
     /** The library-row suffix for a torrent summary's health, or "" when it streams fine. */

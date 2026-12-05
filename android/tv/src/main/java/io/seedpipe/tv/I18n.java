@@ -415,15 +415,17 @@ final class I18n {
                 + " Your library, settings and where you stopped stay on this TV."
                 + " BitTorrent peers and trackers see your IP address and the torrents you download and share."
                 + " Posters load straight from the sites that host them, which see this TV's address."
-                + " Checking for updates asks GitHub for the newest release, which sees this TV's address too;"
-                + " it happens only when you select it or turn on Check automatically."
+                + " Once a day Seedpipe asks GitHub for the newest version, which sees this TV's address and"
+                + " Seedpipe's version; this is on by default, and Check automatically in About turns it off."
+                + " Check for updates asks the same when you select it."
                 + " To delete everything, clear the app's storage in Android Settings.",
         "Разработчики Seedpipe ничего не собирают: ни учётных записей, ни аналитики, ни отчётов о сбоях."
                 + " Библиотека, настройки и места остановки хранятся на этом телевизоре."
                 + " Пиры и трекеры BitTorrent видят ваш IP-адрес и торренты, которые вы скачиваете и раздаёте."
                 + " Постеры загружаются прямо с сайтов, где они размещены, и эти сайты видят адрес телевизора."
-                + " Проверка обновлений запрашивает у GitHub новейший выпуск, и GitHub тоже видит адрес телевизора;"
-                + " она происходит, только когда вы её выбираете или включаете «Проверять автоматически»."
+                + " Раз в день Seedpipe спрашивает у GitHub новейшую версию, и GitHub видит адрес телевизора"
+                + " и версию Seedpipe; это включено по умолчанию, и «Проверять автоматически» в разделе «О приложении» это выключает."
+                + " «Проверить обновления» спрашивает то же самое, когда вы её выбираете."
                 + " Чтобы удалить всё, очистите хранилище приложения в настройках Android.",
         "Ask every time", "Спрашивать каждый раз",
         "Memory cache for video", "Кэш видео в памяти",
@@ -487,11 +489,13 @@ final class I18n {
         "Ищет более новую версию Seedpipe на GitHub и устанавливает её после вашего подтверждения.",
         "%s available", "Доступна %s",
         "Check automatically", "Проверять автоматически",
-        "Once a day, ask GitHub for a newer Seedpipe and offer it. GitHub sees this TV's address.",
-        "Раз в день спрашивать у GitHub о новой версии Seedpipe и предлагать её. GitHub видит адрес телевизора.",
+        "Once a day, ask GitHub for a newer Seedpipe and offer it here and in the phone console. On by default.",
+        "Раз в день спрашивать у GitHub о новой версии Seedpipe и предлагать её здесь и в консоли на телефоне. По умолчанию включено.",
         "Checking for updates…", "Проверяем обновления…",
         "Seedpipe %s is the newest version.", "Seedpipe %s — новейшая версия.",
         "Seedpipe %s is available", "Доступна версия Seedpipe %s",
+        "Updates", "Обновления",
+        "Select to update.", "Выберите, чтобы обновить.",
         "This TV has %1$s. Update downloads the new version from GitHub%2$s, checks it,"
                 + " and Android asks you to confirm the install. Seedpipe closes while it installs, so playback"
                 + " stops for a moment; the library and settings stay.",

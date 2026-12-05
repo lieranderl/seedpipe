@@ -317,6 +317,7 @@ fn serve_keys(profile: Profile) -> Vec<Key> {
         key("idle_unload", Some("SEEDPIPE_IDLE_UNLOAD"), "30"),
         key("keep_warm", Some("SEEDPIPE_KEEP_WARM"), "300"),
         key("no_keep_awake", None, "false"),
+        key("no_update_check", None, "false"),
         key(
             "download_limit",
             Some("SEEDPIPE_DOWNLOAD_LIMIT"),
@@ -536,7 +537,7 @@ fn text(report: &Value) -> String {
         }
     }
     out.push_str(
-        "\nSettings saved from the web console fill in cache, peers, bt_port, dht, upnp,\nnatpmp, stall_timeout, download_limit and upload_limit where no option,\nenvironment variable or config key sets them; `seedpipe config show --remote`\nshows a running daemon's.\n",
+        "\nSettings saved from the web console fill in cache, peers, bt_port, dht, upnp,\nnatpmp, stall_timeout, download_limit, upload_limit and update_check where no\noption, environment variable or config key sets them; `seedpipe config show\n--remote` shows a running daemon's.\n",
     );
     out
 }
@@ -580,6 +581,7 @@ fn remote_text(view: &Value, server: &reqwest::Url) -> String {
         "stall_timeout_secs",
         "download_limit_kib",
         "upload_limit_kib",
+        "update_check",
     ] {
         let lock = if locked.contains(&key) {
             "  (fixed by a launch option)"
@@ -913,9 +915,9 @@ mod tests {
     #[test]
     fn remote_settings_table() {
         let view: Value = serde_json::from_str(
-            r#"{"saved":{"cache_mib":128,"peers":null,"bt_port":null,"dht":null,"upnp":null,"natpmp":false,"stall_timeout_secs":null,"download_limit_kib":512,"upload_limit_kib":null},
-                "defaults":{"cache_mib":64,"peers":80,"bt_port":0,"dht":true,"upnp":true,"natpmp":true,"stall_timeout_secs":30,"download_limit_kib":0,"upload_limit_kib":0},
-                "running":{"cache_mib":64,"peers":80,"bt_port":51413,"dht":true,"upnp":true,"natpmp":true,"stall_timeout_secs":30,"download_limit_kib":512,"upload_limit_kib":0},
+            r#"{"saved":{"cache_mib":128,"peers":null,"bt_port":null,"dht":null,"upnp":null,"natpmp":false,"stall_timeout_secs":null,"download_limit_kib":512,"upload_limit_kib":null,"update_check":false},
+                "defaults":{"cache_mib":64,"peers":80,"bt_port":0,"dht":true,"upnp":true,"natpmp":true,"stall_timeout_secs":30,"download_limit_kib":0,"upload_limit_kib":0,"update_check":true},
+                "running":{"cache_mib":64,"peers":80,"bt_port":51413,"dht":true,"upnp":true,"natpmp":true,"stall_timeout_secs":30,"download_limit_kib":512,"upload_limit_kib":0,"update_check":false},
                 "locked":["peers"],"persisted":true,"persistence_error":null,"restart_supported":false,
                 "restart_required":true,"bt_port_error":null}"#,
         )
@@ -936,6 +938,11 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("upload_limit_kib"), "{text}");
+        assert!(
+            text.lines()
+                .any(|l| l.trim_start().starts_with("update_check") && l.contains("false")),
+            "{text}"
+        );
         assert!(
             text.lines()
                 .any(|l| l.contains("peers") && l.contains("fixed by a launch option")),

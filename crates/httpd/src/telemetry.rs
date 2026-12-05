@@ -72,6 +72,7 @@ fn snapshot(body: Value) -> Response {
 pub(crate) async fn daemon(
     State(engine): State<Engine>,
     profile: Option<Extension<ProfileName>>,
+    update: Option<Extension<crate::update::UpdateCheck>>,
 ) -> Response {
     let torrents = engine.list();
     let counts = readers(&engine, &torrents);
@@ -120,6 +121,7 @@ pub(crate) async fn daemon(
             "status": engine.persistence(),
             "error": engine.store_error(),
         },
+        "update": update.map(|Extension(check)| check.status()),
     }))
 }
 
@@ -290,7 +292,7 @@ mod tests {
             ..Default::default()
         })
         .await;
-        let response = daemon(State(engine), None).await;
+        let response = daemon(State(engine), None, None).await;
         assert_eq!(response.status(), StatusCode::OK);
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
@@ -299,5 +301,6 @@ mod tests {
         assert_eq!(status["version"], seedpipe_types::build::VERSION);
         assert_eq!(status["build"]["commit"], json!(seedpipe_types::build::COMMIT));
         assert_eq!(status["build"]["date"], json!(seedpipe_types::build::DATE));
+        assert_eq!(status["update"], Value::Null, "no checker, no report");
     }
 }

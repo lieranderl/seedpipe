@@ -37,6 +37,7 @@ mod self_signed;
 mod settings_api;
 mod subtitles;
 mod telemetry;
+pub mod update;
 #[cfg(feature = "web-ui")]
 mod web_ui;
 
@@ -172,6 +173,12 @@ pub fn with_public_origin(router: Router, public: PublicOrigin) -> Router {
 /// Attach the named CLI profile to a daemon router's status responses.
 pub fn with_profile(router: Router, profile: &'static str) -> Router {
     router.layer(axum::Extension(telemetry::ProfileName(profile)))
+}
+
+/// Report `check`'s state as `update` in `GET /api/v1/status`. Without it the
+/// field is null (a one-shot command, which never checks).
+pub fn with_update_check(router: Router, check: update::UpdateCheck) -> Router {
+    router.layer(axum::Extension(check))
 }
 
 /// Add process and host metrics to `/metrics`: `sampler` runs on each scrape.

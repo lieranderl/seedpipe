@@ -155,6 +155,10 @@ pub struct EngineConfig {
     /// Off: a client that hands the server a URL cannot make it reach them
     /// ([`fetch_guard`]).
     pub fetch_private: bool,
+    /// Ask GitHub about once a day whether a newer seedpipe release is out, so
+    /// the console and the TV app can say so. The engine itself never checks:
+    /// the daemon that hosts it does (`seedpipe_httpd::update`).
+    pub update_check: bool,
     /// A reader whose player has not asked for bytes for this long is Paused: its
     /// readahead lapses and it no longer counts as active (DESIGN §9).
     pub pause_after: Duration,
@@ -289,6 +293,7 @@ impl Default for EngineConfig {
             #[cfg(feature = "proxy")]
             egress: None,
             fetch_private: false,
+            update_check: true,
             store_error: None,
             download_limit: 0,
             upload_limit: 0,

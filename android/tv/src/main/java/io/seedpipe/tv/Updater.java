@@ -38,14 +38,17 @@ import org.json.JSONObject;
 final class Updater {
     /** The updater's own preferences. */
     static final String PREFS = "updates";
-    /** Settings > About > Check automatically (off by default: it tells GitHub this TV's address). */
-    static final String AUTO = "auto_check";
-    /** When the last automatic check started (wall clock, ms). */
-    static final String LAST_CHECK = "last_check";
     /** The newest stable version the last check found, shown in Settings. */
     static final String LATEST = "latest_version";
-    /** The versionCode an automatic check last offered, so each release is offered once. */
+    /** The versionCode last offered by itself, so each release is offered once. */
     static final String OFFERED = "offered_code";
+    /** The version the last update notification told of ({@link SeedpipeService}). */
+    static final String NOTIFIED = "notified_version";
+    /** The engine-found version this app last looked up on GitHub, and when: a failed look-up waits a day. */
+    static final String TRIED = "tried_version";
+    static final String TRIED_AT = "tried_at";
+    /** Android 13+ was asked once to let Seedpipe post notifications ({@link UpdateFlow}). */
+    static final String ASKED_NOTIFICATIONS = "asked_notifications";
     /** Set before an install while the engine runs: {@link BootReceiver} starts it again after. */
     static final String RESTART_AFTER = "restart_after_update";
     /** A checked APK waiting for Android's "install unknown apps" permission ({@link UpdateFlow}). */
