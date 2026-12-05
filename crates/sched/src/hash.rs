@@ -99,12 +99,12 @@ impl Scheduler {
         pc.turns_since = 0;
         pc.heir = None;
         pc.outpaced.clear();
-        pc.lost = 0;
         pc.verified_at = now;
         pc.last_access = now;
         pc.ever_read = false;
         let a = std::mem::replace(&mut pc.aux, NO_AUX);
         let generation = pc.generation;
+        self.parole_lost.retain(|l| l.piece as usize != p);
         #[cfg(any(test, feature = "sim"))]
         {
             pc.published = Some(generation);

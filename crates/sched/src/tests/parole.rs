@@ -3,11 +3,38 @@
 //! slow owner (PR #6 review).
 
 use std::collections::{BTreeMap, VecDeque};
+use std::net::SocketAddr;
 
 use seedpipe_types::{BlockKey, PeerSlot, PieceIdx, Tick, ticks};
 
 use super::{H, KIB, MIB};
+use crate::parole::Loss;
 use crate::{Command, Event, SchedConfig};
+
+/// The attacker's host in the reconnect tests: a peer we dialled, known by its
+/// listen address.
+const M_HOST: SocketAddr = SocketAddr::new(
+    std::net::IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 7)),
+    6881,
+);
+
+/// Takeovers of piece `p` lost by ban key `origin` (`Scheduler::parole_lost`).
+fn lost_by(h: &H, p: u32, origin: SocketAddr) -> u8 {
+    h.s.parole_lost
+        .iter()
+        .filter(|l| l.piece == p && l.origin == origin)
+        .map(|l| l.n)
+        .sum()
+}
+
+/// Takeovers of piece `p` lost by anyone.
+fn lost(h: &H, p: u32) -> u32 {
+    h.s.parole_lost
+        .iter()
+        .filter(|l| l.piece == p)
+        .map(|l| u32::from(l.n))
+        .sum()
+}
 
 fn no_dup() -> SchedConfig {
     SchedConfig {
@@ -198,8 +225,42 @@ fn honest_joining(
     hiccup: Option<(u32, f64)>,
     horizon_s: f64,
 ) -> Option<f64> {
+    honest_after_losses(
+        rates,
+        lats,
+        joins,
+        sampled,
+        piece_kib,
+        chokes,
+        hiccup,
+        horizon_s,
+        &[],
+    )
+}
+
+/// `honest_joining`, where piece 0 has already lost `losses` takeovers (to
+/// other hosts: every peer here comes from a host of its own).
+#[allow(clippy::too_many_arguments)]
+fn honest_after_losses(
+    rates: &[f64],
+    lats: &[u64],
+    joins: &[f64],
+    sampled: bool,
+    piece_kib: u64,
+    chokes: &[(u32, f64, f64)],
+    hiccup: Option<(u32, f64)>,
+    horizon_s: f64,
+    losses: &[(SocketAddr, u8)],
+) -> Option<f64> {
     let pl = piece_kib * KIB;
     let mut h = H::new(pl as u32, 8 * pl, 64 * MIB, SchedConfig::default());
+    for &(origin, n) in losses {
+        h.s.parole_lost.push(Loss {
+            piece: 0,
+            origin,
+            n,
+        });
+    }
     let n = rates.len();
     let join_at = |i: usize| joins.get(i).copied().unwrap_or(0.0);
     let mut joined = vec![false; n];
@@ -437,6 +498,87 @@ fn parole_a_fast_peer_that_connects_later_takes_over_from_a_slow_owner() {
             }
         }
     }
+}
+
+/// Takeovers lost by other hosts bar no one else: an honest fast peer that
+/// connects later still takes the piece from a slow owner after two takeovers
+/// were lost, each by one host or both by the same (review of PR #14, major:
+/// counted per piece, they barred every newcomer). The losses are made
+/// before any turn ends, so they are the only thing that could stop F.
+#[test]
+fn parole_takeovers_lost_by_other_hosts_bar_no_newcomer() {
+    let a = SocketAddr::from(([198, 51, 100, 1], 6881));
+    let b = SocketAddr::from(([198, 51, 100, 2], 0));
+    for losses in [vec![(a, 1), (b, 1)], vec![(a, 2)], vec![(b, 2)]] {
+        for join in [1.0, 5.0] {
+            let t = honest_after_losses(
+                &[4e6, 100e3, 4e6],
+                &[30, 30, 30],
+                &[0.0, 0.0, join],
+                true,
+                4096,
+                &[(0, 0.1, 1000.0)],
+                None,
+                300.0,
+                &losses,
+            );
+            assert!(
+                t.is_some_and(|t| t < join + 3.0),
+                "losses {losses:?}, F joins at {join} s: verified after {t:?} s"
+            );
+        }
+    }
+}
+
+/// Lost takeovers bar a ban key as bans do: its own two, or its IP's, by a
+/// peer known by its IP alone (an inbound one, port 0) or over three listen
+/// ports; never another host's, nor another piece's.
+#[test]
+fn parole_lost_takeovers_bar_by_ban_key_folding_to_the_ip() {
+    let mut h = H::simple(256 * KIB as u32, 8 * MIB, 64 * MIB);
+    let at = |ip: u8, port: u16| SocketAddr::from(([198, 51, 100, ip], port));
+    let set = |h: &mut H, ls: &[(u32, SocketAddr, u8)]| {
+        h.s.parole_lost = ls
+            .iter()
+            .map(|&(piece, origin, n)| Loss { piece, origin, n })
+            .collect();
+    };
+    set(&mut h, &[(0, at(1, 6881), 2)]);
+    assert!(h.s.parole_barred(0, at(1, 6881)), "its own two");
+    assert!(!h.s.parole_barred(0, at(1, 6882)), "another port of the IP");
+    assert!(!h.s.parole_barred(0, at(1, 0)), "the IP, one port lost");
+    assert!(!h.s.parole_barred(0, at(2, 6881)), "another host");
+    assert!(!h.s.parole_barred(1, at(1, 6881)), "another piece");
+    set(&mut h, &[(0, at(1, 6881), 1)]);
+    assert!(!h.s.parole_barred(0, at(1, 6881)), "one loss");
+    set(&mut h, &[(0, at(1, 0), 2)]);
+    assert!(h.s.parole_barred(0, at(1, 0)), "an inbound peer's IP");
+    assert!(
+        h.s.parole_barred(0, at(1, 6881)),
+        "a port of an IP that lost"
+    );
+    set(
+        &mut h,
+        &[
+            (0, at(1, 6881), 2),
+            (0, at(1, 6882), 2),
+            (0, at(1, 6883), 1),
+        ],
+    );
+    assert!(!h.s.parole_barred(0, at(1, 6884)), "five over its ports");
+    set(
+        &mut h,
+        &[
+            (0, at(1, 6881), 2),
+            (0, at(1, 6882), 2),
+            (0, at(1, 6883), 2),
+        ],
+    );
+    assert!(h.s.parole_barred(0, at(1, 6884)), "six over three ports");
+    assert!(
+        h.s.parole_barred(0, at(1, 0)),
+        "six over three ports, inbound"
+    );
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -682,15 +824,18 @@ fn asked_gen(h: &H, slot: u32, key: BlockKey) -> seedpipe_types::Gen {
 /// (the generation restarts) and chokes us as soon as it is asked for a block
 /// of it. With `reconnect`, after two takeovers it leaves and connects again in
 /// a fresh slot (PR #6 review, round 3: on main it restarted the piece forever,
-/// 296 restarts in 5000 s). Returns (seconds to verify, restarts, slots used).
-fn restarter(reconnect: bool, horizon_s: f64) -> (Option<f64>, u32, u32) {
+/// 296 restarts in 5000 s), from `M_HOST`, or from a new port of its IP
+/// each time with `new_port` (as a peer that connects to us does: then its ban
+/// key is the IP anyway; one we dial may listen on a new port). Returns
+/// (seconds to verify, restarts, slots used).
+fn restarter(reconnect: bool, new_port: bool, horizon_s: f64) -> (Option<f64>, u32, u32) {
     let pl = 4 * MIB;
     let mut h = H::new(pl as u32, 8 * pl, 256 * MIB, SchedConfig::default());
     let s_rate = 100e3;
     h.join(0, None, true);
     h.sample(0, s_rate, ticks::ms(30));
     let mut m = 1u32;
-    h.join(m, None, true);
+    h.join_from(m, None, true, M_HOST);
     h.sample(m, 8e6, ticks::ms(20));
     h.s.pieces[0].mixed_fails = 2;
     let t0 = h.now;
@@ -747,7 +892,8 @@ fn restarter(reconnect: bool, horizon_s: f64) -> (Option<f64>, u32, u32) {
             m_takes = 0;
             c.extend(h.ev(Event::PeerLeft(PeerSlot(m))));
             m += 1;
-            c.extend(h.join(m, None, true));
+            let port = if new_port { 6881 + m as u16 } else { 6881 };
+            c.extend(h.join_from(m, None, true, SocketAddr::new(M_HOST.ip(), port)));
             h.sample(m, 8e6, ticks::ms(20));
         }
         let pc = &h.s.pieces[0];
@@ -784,27 +930,37 @@ fn restarter(reconnect: bool, horizon_s: f64) -> (Option<f64>, u32, u32) {
 }
 
 /// A restarter that reconnects in a fresh slot buys no fresh takeovers: once
-/// the piece lost [`crate::piece::TAKEOVER_LOSSES`] takeovers, a peer that
-/// connected after its first turn takes it over no more (`Piece::lost`), so the
-/// piece verifies as soon as with a restarter that stays.
+/// its ban key lost [`crate::piece::TAKEOVER_LOSSES`] takeovers of the piece, a
+/// peer with that key that connected after the first turn takes it over no
+/// more (`Scheduler::parole_lost`), so the piece verifies as soon as with a
+/// restarter that stays. From a new port each time, it is barred once its IP
+/// lost [`crate::piece::LOSS_PORTS`] times that.
 #[test]
 fn parole_a_reconnecting_restarter_buys_no_fresh_takeovers() {
-    let (stays, r0, _) = restarter(false, 600.0);
-    let (t, r, slots) = restarter(true, 600.0);
+    let (stays, r0, _) = restarter(false, false, 600.0);
     assert!(
         stays.is_some(),
         "the staying restarter: {stays:?}, {r0} restarts"
     );
+    let (t, r, slots) = restarter(true, false, 600.0);
     assert!(
         t.is_some() && t <= stays && r <= r0,
         "the reconnecting restarter: {t:?} s, {r} restarts, {slots} slots \
+         (staying: {stays:?} s, {r0} restarts)"
+    );
+    let (t, r, slots) = restarter(true, true, 600.0);
+    // Two restarts a lost takeover: one for it, one when it is lost.
+    let bound = u32::from(crate::piece::TAKEOVER_LOSSES * crate::piece::LOSS_PORTS);
+    assert!(
+        t.is_some() && r <= 2 * bound,
+        "the restarter from new ports: {t:?} s, {r} restarts, {slots} slots \
          (staying: {stays:?} s, {r0} restarts)"
     );
 }
 
 /// Parole state keyed by a slot dies with its peer (PR #6 review, round 3): a
 /// peer that reuses the slot is not the heir of a takeover, and starts with no
-/// lost takeovers of its own; the piece still counts them (`Piece::lost`).
+/// lost takeovers of its own; its host's losses stay (`Scheduler::parole_lost`).
 #[test]
 fn parole_a_peer_in_a_reused_slot_inherits_no_takeover_state() {
     let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, no_dup());
@@ -815,7 +971,11 @@ fn parole_a_peer_in_a_reused_slot_inherits_no_takeover_state() {
     h.s.pieces[0].mixed_fails = 2;
     h.s.pieces[0].heir = Some(PeerSlot(1));
     h.s.pieces[0].outpaced.push((PeerSlot(1), 2));
-    h.s.pieces[0].lost = 2;
+    h.s.parole_lost.push(Loss {
+        piece: 0,
+        origin: M_HOST,
+        n: 2,
+    });
     h.ev(Event::PeerLeft(PeerSlot(1)));
     let t = h.now + ticks::secs(1);
     h.at(t);
@@ -823,16 +983,18 @@ fn parole_a_peer_in_a_reused_slot_inherits_no_takeover_state() {
     let pc = &h.s.pieces[0];
     assert_eq!(pc.heir, None, "the new peer in slot 1 inherited the heir");
     assert!(pc.outpaced.is_empty(), "it inherited {:?}", pc.outpaced);
-    assert_eq!(pc.lost, 2);
+    assert_eq!(lost_by(&h, 0, M_HOST), 2);
 }
 
-/// A taker that leaves loses the piece, which counts (`Piece::lost`), but a
-/// peer that reuses its slot starts with no lost takeovers of its own.
+/// A taker that leaves loses the piece, which counts against its host
+/// (`Scheduler::parole_lost`), but a peer that reuses its slot starts with no
+/// lost takeovers of its own.
 #[test]
 fn parole_a_taker_that_leaves_leaves_no_loss_to_its_slot() {
     let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, no_dup());
+    h.join(0, None, true);
+    h.join_from(1, None, true, M_HOST);
     for s in 0..2 {
-        h.join(s, None, true);
         h.sample(s, 2e6, ticks::ms(30));
     }
     h.s.pieces[0].mixed_fails = 2;
@@ -843,7 +1005,7 @@ fn parole_a_taker_that_leaves_leaves_no_loss_to_its_slot() {
     assert_eq!(h.s.parole_owner(0), Some(PeerSlot(1)), "the heir owns");
     h.ev(Event::PeerLeft(PeerSlot(1)));
     h.tick();
-    assert_eq!(h.s.pieces[0].lost, 1, "the taker lost the piece");
+    assert_eq!(lost_by(&h, 0, M_HOST), 1, "the taker lost the piece");
     let t = h.now + ticks::secs(1);
     h.at(t);
     h.join(1, None, true);
@@ -852,13 +1014,14 @@ fn parole_a_taker_that_leaves_leaves_no_loss_to_its_slot() {
 }
 
 /// A taker whose own generation fails its hash lost the piece too
-/// (`Piece::lost`): a peer that takes over, spoils and reconnects buys no
-/// fresh takeovers either.
+/// (`Scheduler::parole_lost`): a peer that takes over, spoils and reconnects
+/// buys no fresh takeovers either.
 #[test]
 fn parole_a_taker_whose_generation_fails_lost_the_piece() {
     let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, no_dup());
+    h.join(0, None, true);
+    h.join_from(1, None, true, M_HOST);
     for s in 0..2 {
-        h.join(s, None, true);
         h.sample(s, 2e6, ticks::ms(30));
     }
     h.s.pieces[0].mixed_fails = 2;
@@ -879,11 +1042,15 @@ fn parole_a_taker_whose_generation_fails_lost_the_piece() {
             }
         }
         c = next;
-        if h.s.pieces[0].lost > 0 {
+        if lost(&h, 0) > 0 {
             break;
         }
     }
-    assert_eq!(h.s.pieces[0].lost, 1, "the taker spoiled its generation");
+    assert_eq!(
+        lost_by(&h, 0, M_HOST),
+        1,
+        "the taker spoiled its generation"
+    );
 }
 
 /// Slot 0: slow honest S (100 KB/s). Attacker M (8 MB/s, sampled) stays choked
@@ -900,7 +1067,7 @@ fn departing_spoiler(horizon_s: f64) -> (Option<f64>, u32) {
     h.join(0, None, true);
     h.sample(0, s_rate, ticks::ms(30));
     let mut m = 1u32;
-    h.join(m, None, true);
+    h.join_from(m, None, true, M_HOST);
     h.sample(m, m_rate, ticks::ms(20));
     h.s.pieces[0].mixed_fails = 2;
     let t0 = h.now;
@@ -937,7 +1104,7 @@ fn departing_spoiler(horizon_s: f64) -> (Option<f64>, u32) {
                     c.extend(h.hash_all(&[cmd], false));
                     m += 1;
                     m_choked = true;
-                    c.extend(h.join(m, None, true));
+                    c.extend(h.join_from(m, None, true, M_HOST));
                     h.sample(m, m_rate, ticks::ms(20));
                 }
                 cmd @ Command::Hash { .. } => c.extend(h.hash_all(&[cmd], true)),
@@ -989,7 +1156,8 @@ fn departing_spoiler(horizon_s: f64) -> (Option<f64>, u32) {
 }
 
 /// A taker that spoils its generation and leaves before the verdict lost the
-/// piece all the same, by the ownership record (`Piece::lost`): reconnecting
+/// piece all the same, by the ban key in its ownership record
+/// (`parole::Owner::origin`), kept after its slot is freed: reconnecting
 /// each time buys it no fresh takeovers, and the piece verifies.
 #[test]
 fn parole_a_taker_that_spoils_and_leaves_before_the_verdict_lost_the_piece() {

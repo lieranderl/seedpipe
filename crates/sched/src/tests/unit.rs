@@ -264,6 +264,7 @@ fn bdp_depth_formula() {
             has: BitSet::full(n),
             fast: true,
             reqq,
+            origin: std::net::SocketAddr::from(([10, 0, 0, i as u8], 6881)),
         });
         h.sample(i as u32, rate, ticks::from_secs_f64(lat));
         let info = h.s.peer_info(PeerSlot(i as u32)).unwrap();

@@ -9,6 +9,7 @@ mod prop;
 mod unit;
 
 use std::collections::VecDeque;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use seedpipe_types::{
@@ -76,6 +77,8 @@ pub(crate) struct H {
     pub now: Tick,
     /// Every command so far, with the time it was emitted.
     pub log: Vec<(Tick, Command)>,
+    /// Joins so far: each `join` comes from a host of its own.
+    pub joins: u32,
 }
 
 impl H {
@@ -96,6 +99,7 @@ impl H {
             b,
             now: T0,
             log: Vec::new(),
+            joins: 0,
         }
     }
 
@@ -127,8 +131,22 @@ impl H {
         self.ev(Event::Tick)
     }
 
-    /// Join a peer (choked); `has` = None means it has everything.
+    /// Join a peer (choked) from a host of its own; `has` = None means it has
+    /// everything.
     pub fn join(&mut self, slot: u32, has: Option<&[u32]>, fast: bool) -> Vec<Command> {
+        self.joins += 1;
+        let [_, a, b, c] = self.joins.to_be_bytes();
+        self.join_from(slot, has, fast, SocketAddr::from(([10, a, b, c], 6881)))
+    }
+
+    /// Join a peer (choked) whose ban key is `origin`.
+    pub fn join_from(
+        &mut self,
+        slot: u32,
+        has: Option<&[u32]>,
+        fast: bool,
+        origin: SocketAddr,
+    ) -> Vec<Command> {
         let n = self.s.geometry().num_pieces() as usize;
         let bits = match has {
             None => BitSet::full(n),
@@ -145,6 +163,7 @@ impl H {
             has: bits,
             fast,
             reqq: 250,
+            origin,
         })
     }
 

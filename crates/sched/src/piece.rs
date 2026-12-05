@@ -22,10 +22,14 @@ pub(crate) const MAX_OPEN: u8 = 6;
 /// among many honest ones, and fetching a large piece from one peer is slow.
 pub(crate) const SOLO_AFTER: u8 = 2;
 /// Parole generations a peer may take over and then lose (stop, or be taken
-/// over) before it takes over no more for that piece (`Piece::outpaced`). Once
-/// a piece lost that many takeovers, whoever took them, a peer that connected
-/// after its first turn ended takes it over no more either (`Piece::lost`).
+/// over) before it takes over no more for that piece (`Piece::outpaced`). A
+/// peer that connected after the piece's first turn ended takes it over no
+/// more once its ban key lost that many takeovers of the piece, in any slot
+/// (`Scheduler::parole_lost`).
 pub(crate) const TAKEOVER_LOSSES: u8 = 2;
+/// Ban keys of one IP that may lose takeovers of a parole piece before the
+/// whole IP is barred from taking it over, as bans fold ports into the IP.
+pub(crate) const LOSS_PORTS: u8 = 3;
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub(crate) enum PState {
@@ -87,12 +91,6 @@ pub(crate) struct Piece {
     /// [`TAKEOVER_LOSSES`] on a peer takes over no more. Cleared when the piece
     /// verifies.
     pub outpaced: SmallVec<[(PeerSlot, u8); 2]>,
-    /// Takeovers of this parole piece that were lost (the taker stopped, was
-    /// taken over or sent a generation that failed), by any peer: a peer that
-    /// reconnects gets a fresh slot, so `outpaced` alone would let it take the
-    /// piece over (and restart or spoil it) forever. Cleared when the piece
-    /// verifies.
-    pub lost: u8,
     /// Generation that was last published (invariant I2).
     #[cfg(any(test, feature = "sim"))]
     pub published: Option<Gen>,
@@ -126,7 +124,6 @@ impl Piece {
             turns_since: 0,
             heir: None,
             outpaced: SmallVec::new(),
-            lost: 0,
             #[cfg(any(test, feature = "sim"))]
             published: None,
         }

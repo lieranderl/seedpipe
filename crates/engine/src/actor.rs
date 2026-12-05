@@ -1487,14 +1487,17 @@ impl Actor {
         }
         let ev = match ev {
             PeerEv::Joined { has, fast, reqq } => {
+                let mut origin = SocketAddr::from(([0, 0, 0, 0], 0));
                 if let Some(e) = self.peers.get_mut(slot.0 as usize).and_then(Option::as_mut) {
                     e.fast = fast;
+                    origin = offender(e.addr, e.outbound);
                 }
                 Event::PeerJoined {
                     peer: slot,
                     has,
                     fast,
                     reqq,
+                    origin,
                 }
             }
             PeerEv::Reqq(reqq) => Event::PeerReqq { peer: slot, reqq },

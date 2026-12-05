@@ -130,6 +130,12 @@ pub struct Scheduler {
     pub(crate) scratch_ticks: Vec<Tick>,
     /// Parole generations whose owner stopped this turn (`run_give_ups`).
     pub(crate) give_ups: Vec<parole::GiveUp>,
+    /// Takeovers of parole pieces that were lost (the taker stopped, was taken
+    /// over or sent a generation that failed), by the taker's ban key: a peer
+    /// that reconnects gets a fresh slot, so `Piece::outpaced` alone would let
+    /// it take a piece over (and restart or spoil it) forever. A piece's
+    /// entries go when it verifies.
+    pub(crate) parole_lost: Vec<parole::Loss>,
     #[cfg(any(test, feature = "sim"))]
     pub(crate) violation: Option<String>,
     /// Slabs over the cap that predate a cap reduction (I1 grace).
@@ -198,6 +204,7 @@ impl Scheduler {
             scratch_late: Vec::with_capacity(64),
             scratch_ticks: Vec::with_capacity(256),
             give_ups: Vec::new(),
+            parole_lost: Vec::new(),
             #[cfg(any(test, feature = "sim"))]
             violation: None,
             #[cfg(any(test, feature = "sim"))]
@@ -285,7 +292,8 @@ impl Scheduler {
                 has,
                 fast,
                 reqq,
-            } => self.on_peer_joined(peer, has, fast, reqq, now, out),
+                origin,
+            } => self.on_peer_joined(peer, has, fast, reqq, origin, now, out),
             Event::PeerReqq { peer, reqq } => self.on_peer_reqq(peer, reqq, now, out),
             Event::Have { peer, piece } => self.on_have(peer, piece, out),
             Event::HaveAll { peer } => self.on_have_all(peer, out),
