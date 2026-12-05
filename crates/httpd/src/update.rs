@@ -374,8 +374,11 @@ mod tests {
         tokio::time::sleep(FIRST_DELAY + Duration::from_secs(60)).await;
         assert_eq!(check.status()["checked_at_unix_ms"], Value::Null, "nothing sent while off");
         check.set_enabled(true);
-        for _ in 0..200 {
-            if !check.status()["checked_at_unix_ms"].is_null() {
+        // Longer than TIMEOUT: on Windows a refused connection takes a while,
+        // and the request may end by timing out.
+        let deadline = tokio::time::Instant::now() + TIMEOUT * 3;
+        while tokio::time::Instant::now() < deadline {
+            if !check.status()["error"].is_null() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
