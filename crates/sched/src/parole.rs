@@ -79,8 +79,7 @@ impl Scheduler {
         if !pc.solo() {
             return false;
         }
-        let able =
-            |q: &Peer| !q.choked && !q.snubbed && q.holds(p) && !self.parole_stuck(q, p);
+        let able = |q: &Peer| !q.choked && !q.snubbed && q.holds(p) && !self.parole_stuck(q, p);
         if let Some(o) = self.aux.get(pc.aux).and_then(|a| a.owner) {
             return o.0 as usize != s;
         }
@@ -190,26 +189,23 @@ impl Scheduler {
             return;
         }
         self.pieces[p].heir = None;
+        // A generation taken over is the taker's from the start, so its failure
+        // is a takeover lost, by the ownership record: also when the taker left
+        // before the verdict (no longer a sole sender then) and its give-up was
+        // skipped while the piece hashed.
+        let took_over = self
+            .aux
+            .get(self.pieces[p].aux)
+            .is_some_and(|a| a.owners.iter().any(|o| o.took_over));
+        if took_over {
+            let pc = &mut self.pieces[p];
+            pc.lost = pc.lost.saturating_add(1);
+        }
         let mut blamed: SmallVec<[PeerSlot; 2]> = SmallVec::new();
         if let Some(s) = sole {
-            // A taker whose own generation failed lost the piece too.
-            let took_over = self
-                .aux
-                .get(self.pieces[p].aux)
-                .and_then(|a| a.owners.iter().find(|o| o.peer == s))
-                .is_some_and(|o| o.took_over);
-            if took_over {
-                let pc = &mut self.pieces[p];
-                pc.lost = pc.lost.saturating_add(1);
-            }
             blamed.push(s);
         } else if let Some(a) = self.aux.get(self.pieces[p].aux) {
-            blamed.extend(
-                a.owners
-                    .iter()
-                    .filter(|o| o.at_fault)
-                    .map(|o| o.peer),
-            );
+            blamed.extend(a.owners.iter().filter(|o| o.at_fault).map(|o| o.peer));
             // Several senders but no stop: only a departed sender can do that,
             // and its slot names nobody now. Every owner goes back.
             if blamed.is_empty() {

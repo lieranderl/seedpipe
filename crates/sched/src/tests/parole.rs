@@ -885,3 +885,117 @@ fn parole_a_taker_whose_generation_fails_lost_the_piece() {
     }
     assert_eq!(h.s.pieces[0].lost, 1, "the taker spoiled its generation");
 }
+
+/// Slot 0: slow honest S (100 KB/s). Attacker M (8 MB/s, sampled) stays choked
+/// until S owns half of a 4 MiB parole piece, then unchokes and takes it over
+/// (the generation restarts), sends the whole generation spoiled, and leaves
+/// before the verdict, so it is no sole sender when the hash fails and its
+/// give-up is skipped while the piece hashes (Codex review of PR #14). It
+/// connects again in a fresh slot and repeats. Returns (seconds to verify,
+/// generations M spoiled).
+fn departing_spoiler(horizon_s: f64) -> (Option<f64>, u32) {
+    let pl = 4 * MIB;
+    let mut h = H::new(pl as u32, 8 * pl, 256 * MIB, SchedConfig::default());
+    let (s_rate, m_rate) = (100e3, 8e6);
+    h.join(0, None, true);
+    h.sample(0, s_rate, ticks::ms(30));
+    let mut m = 1u32;
+    h.join(m, None, true);
+    h.sample(m, m_rate, ticks::ms(20));
+    h.s.pieces[0].mixed_fails = 2;
+    let t0 = h.now;
+    let mut c = h.unchoke(0);
+    c.extend(h.open(1, 0, Some(400_000)));
+    // Per sender: requests in order, and when its link is free.
+    let mut q: [VecDeque<(BlockKey, Tick)>; 2] = [VecDeque::new(), VecDeque::new()];
+    let mut busy: [Tick; 2] = [0; 2];
+    let (mut m_choked, mut m_sent, mut spoiled) = (true, false, 0u32);
+    let end = t0 + (horizon_s * 1e6) as Tick;
+    while h.now < end {
+        for cmd in std::mem::take(&mut c) {
+            match cmd {
+                Command::Request { peer, key, .. } => {
+                    c.extend(h.ev(Event::Sent { peer, key }));
+                    if peer.0 == 0 {
+                        q[0].push_back((key, h.now + ticks::ms(30)));
+                    } else if peer.0 == m && !m_choked {
+                        q[1].push_back((key, h.now + ticks::ms(20)));
+                    }
+                }
+                Command::Cancel { peer, key } | Command::Retract { peer, key } => {
+                    let i = if peer.0 == 0 { 0 } else { 1 };
+                    q[i].retain(|x| x.0 != key);
+                }
+                cmd @ Command::Hash { piece, to, .. }
+                    if piece.0 == 0 && m_sent && u64::from(to) == pl =>
+                {
+                    // M leaves before the verdict, then connects again.
+                    m_sent = false;
+                    spoiled += 1;
+                    c.extend(h.ev(Event::PeerLeft(PeerSlot(m))));
+                    q[1].clear();
+                    c.extend(h.hash_all(&[cmd], false));
+                    m += 1;
+                    m_choked = true;
+                    c.extend(h.join(m, None, true));
+                    h.sample(m, m_rate, ticks::ms(20));
+                }
+                cmd @ Command::Hash { .. } => c.extend(h.hash_all(&[cmd], true)),
+                _ => {}
+            }
+        }
+        if !c.is_empty() {
+            continue;
+        }
+        let t = h.now + ticks::ms(10);
+        h.at(t);
+        let pc = &h.s.pieces[0];
+        let frac = pc.nrecv as f64 / pc.nblocks as f64;
+        if m_choked && h.s.parole_owner(0) == Some(PeerSlot(0)) && frac >= 0.5 {
+            m_choked = false;
+            h.sample(m, m_rate, ticks::ms(20));
+            c.extend(h.unchoke(m));
+        }
+        for (i, rate) in [(0usize, s_rate), (1, m_rate)] {
+            let slot = if i == 0 { 0 } else { m };
+            while let Some(&(key, start)) = q[i].front() {
+                let done = start.max(busy[i]) + (16384.0 / rate * 1e6) as Tick;
+                if done > h.now {
+                    break;
+                }
+                q[i].pop_front();
+                busy[i] = done;
+                if i == 1 && key.piece.0 == 0 {
+                    m_sent = true;
+                }
+                let generation = asked_gen(&h, slot, key);
+                c.extend(h.ev(Event::BlockDone {
+                    peer: PeerSlot(slot),
+                    key,
+                    generation,
+                    dup: false,
+                }));
+            }
+            if q[i].is_empty() {
+                busy[i] = busy[i].max(h.now);
+            }
+        }
+        c.extend(h.tick());
+        if h.s.is_verified(PieceIdx(0)) {
+            return (Some((h.now - t0) as f64 / 1e6), spoiled);
+        }
+    }
+    (None, spoiled)
+}
+
+/// A taker that spoils its generation and leaves before the verdict lost the
+/// piece all the same, by the ownership record (`Piece::lost`): reconnecting
+/// each time buys it no fresh takeovers, and the piece verifies.
+#[test]
+fn parole_a_taker_that_spoils_and_leaves_before_the_verdict_lost_the_piece() {
+    let (t, spoiled) = departing_spoiler(1200.0);
+    assert!(
+        t.is_some() && spoiled <= crate::piece::TAKEOVER_LOSSES as u32,
+        "verified after {t:?} s, {spoiled} generations spoiled"
+    );
+}
