@@ -1090,6 +1090,11 @@ fn parole_a_taker_whose_generation_fails_lost_the_piece() {
         1,
         "the taker spoiled its generation"
     );
+    assert_eq!(
+        h.s.pieces[0].outpaced.as_slice(),
+        &[(PeerSlot(1), 1)],
+        "and lost it by its slot"
+    );
 }
 
 /// Slot 0: slow honest S (100 KB/s). Attacker M (8 MB/s, sampled) stays choked
@@ -1217,15 +1222,18 @@ fn parole_a_taker_that_spoils_and_leaves_before_the_verdict_lost_the_piece() {
 /// piece restarted forever; 11c9c76 verified in 29-111 s). With
 /// `fresh_addr`, every connection comes from a new address in one IPv6 /64,
 /// so no two share an origin (round 2 of PR #17's review: only the slot
-/// bounds that). Returns (seconds to verify, restarts, connections).
+/// bounds that). With `fresh`, it reconnects into a fresh slot instead (its
+/// old one taken), so only its origin bounds it. Returns (seconds to verify,
+/// restarts, connections).
 fn relay(
     mib: u64,
     m_rate: f64,
     delay_s: f64,
+    fresh: bool,
     fresh_addr: bool,
     horizon_s: f64,
 ) -> (Option<f64>, u32, u32) {
-    let (fresh, at) = (false, 0.5);
+    let at = 0.5;
     let origin = |i: u32| {
         if fresh_addr {
             let v6 = std::net::Ipv6Addr::new(0x2001, 0xdb8, 1, 2, 0, 0, 0, i as u16 + 1);
@@ -1362,17 +1370,19 @@ fn relay(
 
 /// A relay of takeovers between connections that reconnect into their own
 /// slots is bounded by the slots (`Piece::outpaced`, which a peer in the slot
-/// inherits, as on 11c9c76), from one host or from a new address each time,
-/// and the origin bars every taker, newcomer or not.
+/// inherits, as on 11c9c76), from one host or from a new address each time.
+/// Into fresh slots from one host, it is bounded by its origin, which bars
+/// every taker, newcomer or not: no turn ever ends.
 #[test]
 fn parole_a_relay_of_takeovers_that_reconnects_into_its_slots_is_bounded() {
-    for fresh_addr in [false, true] {
+    for (fresh, fresh_addr) in [(false, false), (false, true), (true, false)] {
         for (mib, delay) in [(4u64, 2.0), (16, 5.0)] {
-            let (t, r, conns) = relay(mib, 1e6, delay, fresh_addr, 600.0);
+            let (t, r, conns) = relay(mib, 1e6, delay, fresh, fresh_addr, 600.0);
             assert!(
                 t.is_some() && r <= 2 * u32::from(crate::piece::TAKEOVER_LOSSES) + 2,
-                "{mib} MiB, reconnect after {delay} s, new address {fresh_addr}: \
-                 verified after {t:?} s, {r} restarts, {conns} connections"
+                "{mib} MiB, reconnect after {delay} s, fresh slot {fresh}, new \
+                 address {fresh_addr}: verified after {t:?} s, {r} restarts, \
+                 {conns} connections"
             );
         }
     }
