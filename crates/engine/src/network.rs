@@ -8,7 +8,7 @@ use std::{
 };
 
 use seedpipe_wire::Id20;
-use tokio::{net::UdpSocket, sync::watch, time};
+use tokio::{net::UdpSocket, time};
 use tokio_util::sync::CancellationToken;
 
 use crate::{Engine, EngineInner};
@@ -199,7 +199,7 @@ fn sample_peer_loss(engine: &Engine, peer_counts: &mut HashMap<Id20, (usize, usi
     bulk_loss
 }
 
-async fn route(target: SocketAddr) -> Option<IpAddr> {
+pub(crate) async fn route(target: SocketAddr) -> Option<IpAddr> {
     let bind = if target.is_ipv4() {
         "0.0.0.0:0"
     } else {
@@ -210,31 +210,6 @@ async fn route(target: SocketAddr) -> Option<IpAddr> {
     socket.connect(target).await.ok()?;
     let address = socket.local_addr().ok()?.ip();
     (!address.is_unspecified()).then_some(address)
-}
-
-pub(crate) async fn map_port(
-    port: u16,
-    mut changes: watch::Receiver<()>,
-    cancel: CancellationToken,
-) {
-    loop {
-        let forward = async {
-            // librqbit-upnp builds its own reqwest clients.
-            seedpipe_discovery::install_crypto_provider();
-            match librqbit_upnp::UpnpPortForwarder::new(vec![port], None, None) {
-                Ok(forwarder) => {
-                    let _ = forwarder.run_forever().await;
-                }
-                Err(error) => tracing::warn!(%error, "UPnP port mapping not started"),
-            }
-            std::future::pending::<()>().await;
-        };
-        tokio::select! {
-            () = cancel.cancelled() => return,
-            changed = changes.changed() => if changed.is_err() { return },
-            () = forward => return,
-        }
-    }
 }
 
 #[cfg(test)]
