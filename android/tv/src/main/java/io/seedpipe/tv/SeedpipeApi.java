@@ -171,6 +171,15 @@ final class SeedpipeApi {
         if (connection != null) connection.disconnect();
     }
 
+    /** Registers another connection {@code thread} has open (the updater's), so {@link #abort} cuts it off too. */
+    static void track(Thread thread, HttpURLConnection connection) {
+        OPEN.put(thread, connection);
+    }
+
+    static void untrack(Thread thread, HttpURLConnection connection) {
+        OPEN.remove(thread, connection);
+    }
+
     Uri playback(String hash, int index) throws Exception {
         byte[] payload = new JSONObject().put("file", index).put("ttl_seconds", 14400)
                 .toString().getBytes(StandardCharsets.UTF_8);

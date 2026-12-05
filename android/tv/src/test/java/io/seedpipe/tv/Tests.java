@@ -21,6 +21,7 @@ public final class Tests {
         MemoryPressureTest.class,
         PosterCacheTest.class,
         StreamWatchTest.class,
+        UpdatesTest.class,
         VideoTest.class,
         WatchNextPlanTest.class,
     };

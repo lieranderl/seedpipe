@@ -342,7 +342,7 @@ seedpipe is a general-purpose BitTorrent client and HTTP streaming server. It sh
 
 ## Privacy
 
-The developers collect nothing: seedpipe has no accounts, analytics, telemetry, crash reports or update checks, and your library, settings and viewing history stay on your device. It does contact third parties as a BitTorrent client must (peers, trackers, the DHT and its bootstrap routers, your router for port mapping, your LAN for local discovery, and poster image hosts), and the TV app's web console listens on the LAN by default. The DLNA server, when you turn it on, shows the library's titles and Continue watching to every device on the LAN. [PRIVACY.md](PRIVACY.md) lists each of these, what they see, how to turn them off and how to delete your data.
+The developers collect nothing: seedpipe has no accounts, analytics, telemetry or crash reports, and its only update check is the TV app's, which asks GitHub only when you select it or turn it on. Your library, settings and viewing history stay on your device. It does contact third parties as a BitTorrent client must (peers, trackers, the DHT and its bootstrap routers, your router for port mapping, your LAN for local discovery, and poster image hosts), and the TV app's web console listens on the LAN by default. The DLNA server, when you turn it on, shows the library's titles and Continue watching to every device on the LAN. [PRIVACY.md](PRIVACY.md) lists each of these, what they see, how to turn them off and how to delete your data.
 
 ## License
 

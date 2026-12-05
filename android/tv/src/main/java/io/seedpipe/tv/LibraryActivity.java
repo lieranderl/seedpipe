@@ -239,6 +239,8 @@ public final class LibraryActivity extends Activity {
     /** The signature whose Watch Next sync last failed, and how many times in a row. */
     private String watchNextFailed;
     private int watchNextFailures;
+    /** Check for updates, the daily check and installing an update. */
+    UpdateFlow updates;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -256,6 +258,7 @@ public final class LibraryActivity extends Activity {
         audioPlayable = audioPlayerInstalled();
         if (!audioPlayable && tab == MUSIC_TAB) tab = 0;
         buildView();
+        updates = new UpdateFlow(this);
         refresh();
     }
 
@@ -418,6 +421,7 @@ public final class LibraryActivity extends Activity {
                 offerNextIfFinished(played, playedFile);
             }, 1500);
         }
+        updates.started();
     }
 
     /** Re-read a torrent's files (resume marks) if its Detail is still showing. */
@@ -3381,6 +3385,7 @@ public final class LibraryActivity extends Activity {
         showMessage("");
         // After this request's own result has run.
         if (pendingOpen != null) main.post(this::openPending);
+        main.post(updates::requestEnded);
         return true;
     }
 
@@ -3402,6 +3407,7 @@ public final class LibraryActivity extends Activity {
         if (thread != null) SeedpipeApi.abort(thread);
         showMessage("");
         if (failure != null) failure.accept(I18n.t("Cancelled."));
+        main.post(updates::requestEnded);
     }
 
     private static String failureText(Exception error) {
@@ -3412,6 +3418,16 @@ public final class LibraryActivity extends Activity {
         main.removeCallbacks(hideMessage);
         message.setText(text);
         message.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    /** The running request's progress ({@code text}), in place of what it showed when it started. */
+    void progress(String text) {
+        if (busy) showMessage(text + "  ·  " + I18n.t("Back to cancel"));
+    }
+
+    /** Nothing runs or covers the screens and the activity is in front: a dialog may open by itself. */
+    boolean idle() {
+        return !busy && !stopped && overlay == null && !isFinishing() && !isDestroyed();
     }
 
     /** A message that clears itself after a few seconds. */

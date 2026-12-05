@@ -8,13 +8,21 @@ import android.util.Log;
 /**
  * Starts {@link SeedpipeService} when the TV finishes booting, or after the app is updated, if
  * Settings > Start with the TV is on (off by default), so phones reach the console without
- * opening the app first. Android lets a boot receiver start a specialUse foreground service.
+ * opening the app first; and after an update installed from the app ({@link Updater}) while the
+ * engine ran, which the install stopped. Android lets a boot receiver start a specialUse
+ * foreground service.
  */
 public final class BootReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context context, Intent intent) {
         String action = intent == null ? null : intent.getAction();
         if (!Intent.ACTION_BOOT_COMPLETED.equals(action) && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) return;
-        if (!context.getSharedPreferences("engine", Context.MODE_PRIVATE).getBoolean(SeedpipeService.START_ON_BOOT, false)) {
+        boolean updated = false;
+        if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
+            var updates = Updater.prefs(context);
+            updated = updates.getBoolean(Updater.RESTART_AFTER, false);
+            if (updated) updates.edit().remove(Updater.RESTART_AFTER).apply();
+        }
+        if (!updated && !context.getSharedPreferences("engine", Context.MODE_PRIVATE).getBoolean(SeedpipeService.START_ON_BOOT, false)) {
             return;
         }
         try {

@@ -161,6 +161,22 @@ final class SettingsScreen {
         // Focusable though it does nothing, so the D-pad reaches it and TalkBack reads it.
         page.addView(actionRow(I18n.t("Version"), I18n.t("Include it when you report a problem."), version(), () -> {}),
                 LibraryActivity.margins(-1, app.dp(76), 0, 0, 0, 0));
+        String available = app.updates.available();
+        View check = actionRow(I18n.t("Check for updates"),
+                I18n.t("Looks for a newer Seedpipe on GitHub and installs it once you confirm."),
+                available == null ? "" : I18n.f("%s available", available), app.updates::checkNow);
+        page.addView(check, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
+        var updates = Updater.prefs(app);
+        boolean auto = updates.getBoolean(Updater.AUTO, false);
+        View autoCheck = actionRow(I18n.t("Check automatically"),
+                I18n.t("Once a day, ask GitHub for a newer Seedpipe and offer it. GitHub sees this TV's address."),
+                I18n.t(auto ? "On" : "Off"), () -> {
+                    // A fresh start: turned on, the next time Seedpipe opens checks at once.
+                    updates.edit().putBoolean(Updater.AUTO, !auto).remove(Updater.LAST_CHECK).apply();
+                    render(Updater.AUTO);
+                });
+        page.addView(autoCheck, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
+        if (Updater.AUTO.equals(focusKey)) focus = autoCheck;
         page.addView(actionRow(I18n.t("Open-source licenses"), I18n.t("Seedpipe's license and the notices for the code it includes."), "", this::showLicenses),
                 LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
         page.addView(actionRow(I18n.t("Privacy"), I18n.t("What stays on this TV and what others can see."), "", this::showPrivacy),
@@ -434,6 +450,8 @@ final class SettingsScreen {
                         + " Your library, settings and where you stopped stay on this TV."
                         + " BitTorrent peers and trackers see your IP address and the torrents you download and share."
                         + " Posters load straight from the sites that host them, which see this TV's address."
+                        + " Checking for updates asks GitHub for the newest release, which sees this TV's address too;"
+                        + " it happens only when you select it or turn on Check automatically."
                         + " To delete everything, clear the app's storage in Android Settings."))
                 .setPositiveButton(I18n.t("Done"), null)
                 .show();

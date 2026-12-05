@@ -84,7 +84,7 @@ The management token (also of the form `XXXX-XXXX`) is the API credential. The *
 
 With **Web console**, **Control from network** and **DLNA for smart TVs** all off, the app listens on `127.0.0.1` only, so nothing on the network (`/metrics` included) can reach it.
 
-**About.** **Version** (include it when you report a problem), **Open-source licenses** (Seedpipe's license and the third-party notices) and **Privacy** (what stays on the TV and what others can see; see also [PRIVACY.md](../PRIVACY.md)).
+**About.** **Version** (include it when you report a problem), **Check for updates** and **Check automatically** (see [Updating and uninstalling](#updating-and-uninstalling)), **Open-source licenses** (Seedpipe's license and the third-party notices) and **Privacy** (what stays on the TV and what others can see; see also [PRIVACY.md](../PRIVACY.md)).
 
 The TV app has no setting for fetching `.torrent` links from private addresses: it fetches them only from public addresses, so a Jackett or Prowlarr on the LAN cannot serve it `.torrent` links; magnet links work either way (see `--fetch-private` in the [guide](guide.md#configuration-and-lifecycle)).
 
@@ -100,7 +100,13 @@ It shows every torrent's titles and file names to every device on the network, s
 
 ## Updating and uninstalling
 
-Install a newer APK over the old one the same way as the first time (`adb install -r seedpipe-tv-X.Y.Z.apk` over ADB). The library, settings and resume marks stay. Android accepts an update only when the new APK is signed with the same key as the installed one: a release APK cannot replace a build signed with another key (a `-debug-signed` pre-release or your own build), and the other way round. Android then refuses the install; the only way forward is to uninstall first, which deletes the library.
+**Settings > About > Check for updates** asks GitHub for the newest stable release (release candidates are not offered) and, when it is newer, offers it. **Update** downloads `seedpipe-tv-X.Y.Z.apk` to the app's cache, checks it against the release's `SHA256SUMS`, its package name and version, and the installed app's signing key, then hands it to Android's installer. The first time, Android asks you to allow Seedpipe to install unknown apps: the app opens that setting, and the update continues when you come back with Back (on a TV without that screen, Android's installer asks itself). Android then asks you to confirm the install. Seedpipe closes while it installs, so playback stops for a moment; if the engine was running, it starts again after the update, and opening the app starts it too. The library, settings and resume marks stay. Back cancels a download in progress.
+
+**Check automatically** (off by default) does the same check once a day when the app opens, and offers each new release once; the check row then shows the version available. Each check tells GitHub the TV's IP address (see [PRIVACY.md](../PRIVACY.md)).
+
+An app signed with another key than the release (a `-debug-signed` pre-release or your own build) cannot take a release update: the check finds it, but the update refuses it after the download, as Android would.
+
+Install a newer APK over the old one by hand the same way as the first time (`adb install -r seedpipe-tv-X.Y.Z.apk` over ADB). The library, settings and resume marks stay. Android accepts an update only when the new APK is signed with the same key as the installed one: a release APK cannot replace a build signed with another key (a `-debug-signed` pre-release or your own build), and the other way round. Android then refuses the install; the only way forward is to uninstall first, which deletes the library.
 
 Uninstalling the app, or clearing its storage in Android's app settings, deletes the library, settings and resume marks. The app opts out of Android backup, so they are not restored on reinstall. Downloaded data lives only in the app's private storage.
 
