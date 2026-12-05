@@ -1167,3 +1167,187 @@ fn parole_a_taker_that_spoils_and_leaves_before_the_verdict_lost_the_piece() {
         "verified after {t:?} s, {spoiled} generations spoiled"
     );
 }
+
+/// Two attacker connections from one host (inbound, so its ban key is its
+/// IP) relay takeovers of a parole piece that slow honest S (100 KB/s) owns:
+/// whichever owns serves at `m_rate`, the other shows 8 MB/s and takes the
+/// piece over; the one taken over disconnects and connects again into the
+/// slot it left (the engine hands out the lowest free slot), `delay_s` later.
+/// No owner ever stops, so no turn ends (review of PR #14, round 2: the bar
+/// applied to newcomers only, the reused slot inherited nothing, and the
+/// piece restarted forever; 11c9c76 verified in 29-111 s). Returns (seconds
+/// to verify, restarts, connections).
+fn relay(mib: u64, m_rate: f64, delay_s: f64, horizon_s: f64) -> (Option<f64>, u32, u32) {
+    let (fresh, at) = (false, 0.5);
+    let pl = mib * MIB;
+    let mut h = H::new(pl as u32, 8 * pl, 256 * MIB, SchedConfig::default());
+    let s_rate = 100e3;
+    let m_ip = SocketAddr::from(([203, 0, 113, 9], 0));
+    const N: usize = 64;
+    h.join(0, None, true);
+    h.sample(0, s_rate, ticks::ms(30));
+    let mut a = [1u32, 2u32];
+    for &s in &a {
+        h.join_from(s, None, true, m_ip);
+        h.sample(s, 8e6, ticks::ms(20));
+    }
+    h.s.pieces[0].mixed_fails = 2;
+    let t0 = h.now;
+    let mut c = h.unchoke(0);
+    c.extend(h.open(1, 0, Some(400_000)));
+    let mut q: Vec<VecDeque<(BlockKey, Tick)>> = vec![VecDeque::new(); N];
+    let mut busy: Vec<Tick> = vec![0; N];
+    let mut unchoked = vec![false; N];
+    unchoked[0] = true;
+    let mut ready: Vec<Tick> = vec![0; N];
+    let (mut restarts, mut conns) = (0u32, 2u32);
+    let mut demoted: Option<u32> = None;
+    let mut started = false;
+    let mut next = 3u32;
+    let end = t0 + (horizon_s * 1e6) as Tick;
+    while h.now < end {
+        for cmd in std::mem::take(&mut c) {
+            match cmd {
+                Command::Request { peer, key, .. } => {
+                    c.extend(h.ev(Event::Sent { peer, key }));
+                    q[peer.0 as usize].push_back((key, h.now + ticks::ms(20)));
+                }
+                Command::Cancel { peer, key } | Command::Retract { peer, key } => {
+                    q[peer.0 as usize].retain(|x| x.0 != key);
+                }
+                Command::Reset { piece, .. } if piece.0 == 0 => restarts += 1,
+                cmd @ Command::Hash { .. } => c.extend(h.hash_all(&[cmd], true)),
+                _ => {}
+            }
+        }
+        if !c.is_empty() {
+            continue;
+        }
+        let t = h.now + ticks::ms(10);
+        h.at(t);
+        let pc = &h.s.pieces[0];
+        let frac = pc.nrecv as f64 / pc.nblocks as f64;
+        let owner = h.s.parole_owner(0);
+        if !started && owner == Some(PeerSlot(0)) && frac >= at {
+            started = true;
+            unchoked[a[0] as usize] = true;
+            h.sample(a[0], 8e6, ticks::ms(20));
+            c.extend(h.unchoke(a[0]));
+        }
+        if let Some(o) = owner
+            && o.0 != 0
+            && demoted != Some(o.0)
+        {
+            let prev = demoted;
+            demoted = Some(o.0);
+            h.sample(o.0, m_rate, ticks::ms(20));
+            let oi = if a[0] == o.0 { 1 } else { 0 };
+            let other = a[oi];
+            if prev == Some(other) && (conns as usize) < N - 8 {
+                c.extend(h.ev(Event::PeerLeft(PeerSlot(other))));
+                q[other as usize].clear();
+                unchoked[other as usize] = false;
+                let t = h.now + ticks::ms(10);
+                h.at(t);
+                let ns = if fresh {
+                    let x = next;
+                    next += 1;
+                    x
+                } else {
+                    other
+                };
+                a[oi] = ns;
+                c.extend(h.join_from(ns, None, true, m_ip));
+                conns += 1;
+                ready[ns as usize] = h.now + (delay_s * 1e6) as Tick;
+            } else {
+                ready[other as usize] = h.now;
+            }
+        }
+        for &o in &a {
+            let o = o as usize;
+            if !unchoked[o] && ready[o] != 0 && h.now >= ready[o] && started {
+                unchoked[o] = true;
+                h.sample(o as u32, 8e6, ticks::ms(20));
+                c.extend(h.unchoke(o as u32));
+            }
+        }
+        let mut live: Vec<usize> = vec![0, a[0] as usize, a[1] as usize];
+        live.dedup();
+        for s in live {
+            if !unchoked[s] {
+                continue;
+            }
+            let rate = if s == 0 { s_rate } else { m_rate };
+            while let Some(&(key, start)) = q[s].front() {
+                let done = start.max(busy[s]) + (16384.0 / rate * 1e6) as Tick;
+                if done > h.now {
+                    break;
+                }
+                q[s].pop_front();
+                busy[s] = done;
+                let generation = asked_gen(&h, s as u32, key);
+                c.extend(h.ev(Event::BlockDone {
+                    peer: PeerSlot(s as u32),
+                    key,
+                    generation,
+                    dup: false,
+                }));
+            }
+            if q[s].is_empty() {
+                busy[s] = busy[s].max(h.now);
+            }
+        }
+        c.extend(h.tick());
+        if h.s.is_verified(PieceIdx(0)) {
+            return (Some((h.now - t0) as f64 / 1e6), restarts, conns);
+        }
+    }
+    (None, restarts, conns)
+}
+
+/// A relay of takeovers between connections of one host that reconnect into
+/// their own slots is bounded by the host's ban key: their slot losses go to
+/// it when they disconnect, and the key bars every taker, newcomer or not.
+#[test]
+fn parole_a_relay_of_takeovers_that_reconnects_into_its_slots_is_bounded() {
+    for (mib, delay) in [(4u64, 2.0), (16, 5.0)] {
+        let (t, r, conns) = relay(mib, 1e6, delay, 600.0);
+        assert!(
+            t.is_some() && r <= 2 * u32::from(crate::piece::TAKEOVER_LOSSES) + 2,
+            "{mib} MiB, reconnect after {delay} s: verified after {t:?} s, \
+             {r} restarts, {conns} connections"
+        );
+    }
+}
+
+/// A taker that is choked or taken over and stays connected loses the piece
+/// by its slot alone (`Piece::outpaced`), so its rechokes bar no other peer
+/// behind its IP (review of PR #14, round 2: a NAT neighbour was barred).
+/// Once it disconnects, its slot's losses go to its ban key.
+#[test]
+fn parole_a_taker_that_stays_loses_by_its_slot_until_it_leaves() {
+    let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, no_dup());
+    h.join(0, None, true);
+    h.join_from(1, None, true, M_HOST);
+    for s in 0..2 {
+        h.sample(s, 2e6, ticks::ms(30));
+    }
+    h.s.pieces[0].mixed_fails = 2;
+    h.s.pieces[0].heir = Some(PeerSlot(1));
+    h.unchoke(0);
+    h.unchoke(1);
+    h.open(1, 0, None);
+    assert_eq!(h.s.parole_owner(0), Some(PeerSlot(1)), "the heir owns");
+    h.ev(Event::Choked(PeerSlot(1)));
+    h.tick();
+    assert_eq!(lost(&h, 0), 0, "a choke counted against the host");
+    assert_eq!(h.s.pieces[0].outpaced.as_slice(), &[(PeerSlot(1), 1)]);
+    h.ev(Event::PeerLeft(PeerSlot(1)));
+    assert_eq!(
+        lost_by(&h, 0, M_HOST),
+        1,
+        "the slot's loss went to the host"
+    );
+    assert!(h.s.pieces[0].outpaced.is_empty());
+}
