@@ -530,11 +530,12 @@ fn parole_takeovers_lost_by_other_hosts_bar_no_newcomer() {
     }
 }
 
-/// Lost takeovers bar a origin as bans do: its own two, or its IP's, by a
-/// peer known by its IP alone (an inbound one, port 0) or over three listen
-/// ports; never another host's, nor another piece's.
+/// Lost takeovers bar an origin: its own two, or its IP's, by a peer known by
+/// its IP alone (an inbound one, port 0); never another port's of its IP (a
+/// NAT neighbour's, PR #17 review, round 2), another host's, nor another
+/// piece's.
 #[test]
-fn parole_lost_takeovers_bar_by_ban_key_folding_to_the_ip() {
+fn parole_lost_takeovers_bar_by_origin_or_ip_alone() {
     let mut h = H::simple(256 * KIB as u32, 8 * MIB, 64 * MIB);
     let at = |ip: u8, port: u16| SocketAddr::from(([198, 51, 100, ip], port));
     let set = |h: &mut H, ls: &[(u32, SocketAddr, u8)]| {
@@ -574,9 +575,9 @@ fn parole_lost_takeovers_bar_by_ban_key_folding_to_the_ip() {
             (0, at(1, 6883), 2),
         ],
     );
-    assert!(h.s.parole_barred(0, at(1, 6884)), "six over three ports");
+    assert!(!h.s.parole_barred(0, at(1, 6884)), "six over three ports");
     assert!(
-        h.s.parole_barred(0, at(1, 0)),
+        !h.s.parole_barred(0, at(1, 0)),
         "six over three ports, inbound"
     );
 }
@@ -822,20 +823,27 @@ fn asked_gen(h: &H, slot: u32, key: BlockKey) -> seedpipe_types::Gen {
 /// Slot 0: slow honest S (100 KB/s). Attacker M (8 MB/s, sampled) stays choked
 /// until S has 80% of a 4 MiB parole piece, then unchokes, takes the piece over
 /// (the generation restarts) and chokes us as soon as it is asked for a block
-/// of it. With `reconnect`, after two takeovers it leaves and connects again in
-/// a fresh slot (PR #6 review, round 3: on main it restarted the piece forever,
-/// 296 restarts in 5000 s), from `M_HOST`, or from a new port of its IP
-/// each time with `new_port` (a peer we dial that listens on a new port, or one
-/// that connects to us and announces a new BEP 10 `p`: each is a fresh origin,
-/// held only by the IP-wide fold). Returns (seconds to verify, restarts, slots
-/// used).
-fn restarter(reconnect: bool, new_port: bool, horizon_s: f64) -> (Option<f64>, u32, u32) {
+/// of it. With `reconnect`, after two takeovers it leaves and connects again
+/// (PR #6 review, round 3: on main, into a fresh slot each time, it restarted
+/// the piece forever, 296 restarts in 5000 s), cycling through `slots` slots
+/// from 1 on: one is the engine's lowest free slot, its own; more model an
+/// attacker that holds connections open to land in fresh ones. It comes from
+/// `M_HOST`, or from a new port of its IP each time with `new_port` (a peer
+/// we dial that listens on a new port, or one that connects to us and
+/// announces a new BEP 10 `p`: a fresh origin each time). Returns (seconds to
+/// verify, restarts, connections).
+fn restarter(
+    reconnect: bool,
+    new_port: bool,
+    slots: u32,
+    horizon_s: f64,
+) -> (Option<f64>, u32, u32) {
     let pl = 4 * MIB;
     let mut h = H::new(pl as u32, 8 * pl, 256 * MIB, SchedConfig::default());
     let s_rate = 100e3;
     h.join(0, None, true);
     h.sample(0, s_rate, ticks::ms(30));
-    let mut m = 1u32;
+    let (mut m, mut conns) = (1u32, 1u32);
     h.join_from(m, None, true, M_HOST);
     h.sample(m, 8e6, ticks::ms(20));
     h.s.pieces[0].mixed_fails = 2;
@@ -892,8 +900,9 @@ fn restarter(reconnect: bool, new_port: bool, horizon_s: f64) -> (Option<f64>, u
         if reconnect && m_takes >= 2 && m_choked {
             m_takes = 0;
             c.extend(h.ev(Event::PeerLeft(PeerSlot(m))));
-            m += 1;
-            let port = if new_port { 6881 + m as u16 } else { 6881 };
+            conns += 1;
+            m = 1 + (conns - 1) % slots;
+            let port = if new_port { 6880 + conns as u16 } else { 6881 };
             c.extend(h.join_from(m, None, true, SocketAddr::new(M_HOST.ip(), port)));
             h.sample(m, 8e6, ticks::ms(20));
         }
@@ -924,46 +933,53 @@ fn restarter(reconnect: bool, new_port: bool, horizon_s: f64) -> (Option<f64>, u
         }
         c.extend(h.tick());
         if h.s.is_verified(PieceIdx(0)) {
-            return (Some((h.now - t0) as f64 / 1e6), restarts, m);
+            return (Some((h.now - t0) as f64 / 1e6), restarts, conns);
         }
     }
-    (None, restarts, m)
+    (None, restarts, conns)
 }
 
-/// A restarter that reconnects in a fresh slot buys no fresh takeovers: once
-/// its origin lost [`crate::piece::TAKEOVER_LOSSES`] takeovers of the piece, a
-/// peer with that key that connected after the first turn takes it over no
-/// more (`Scheduler::parole_lost`), so the piece verifies as soon as with a
-/// restarter that stays. From a new port each time, it is barred once its IP
-/// lost [`crate::piece::LOSS_PORTS`] times that.
+/// A restarter that reconnects buys no fresh takeovers, so the piece verifies
+/// as soon as with a restarter that stays: in a fresh slot, its origin lost
+/// [`crate::piece::TAKEOVER_LOSSES`] takeovers (`Scheduler::parole_lost`); in
+/// its own slot (the engine's lowest free one), from a new port each time,
+/// the slot did (`Piece::outpaced`). From new ports over several slots it
+/// buys that many per slot, as on 11c9c76, which the peer cap bounds.
 #[test]
 fn parole_a_reconnecting_restarter_buys_no_fresh_takeovers() {
-    let (stays, r0, _) = restarter(false, false, 600.0);
+    let (stays, r0, _) = restarter(false, false, 1, 600.0);
     assert!(
         stays.is_some(),
         "the staying restarter: {stays:?}, {r0} restarts"
     );
-    let (t, r, slots) = restarter(true, false, 600.0);
-    assert!(
-        t.is_some() && t <= stays && r <= r0,
-        "the reconnecting restarter: {t:?} s, {r} restarts, {slots} slots \
-         (staying: {stays:?} s, {r0} restarts)"
-    );
-    let (t, r, slots) = restarter(true, true, 600.0);
+    for (new_port, slots) in [(false, 1000), (false, 1), (true, 1)] {
+        let (t, r, conns) = restarter(true, new_port, slots, 600.0);
+        assert!(
+            t.is_some() && t <= stays && r <= r0,
+            "the reconnecting restarter, new ports {new_port}, {slots} slots: \
+             {t:?} s, {r} restarts, {conns} connections \
+             (staying: {stays:?} s, {r0} restarts)"
+        );
+    }
+    let slots = 4;
+    let (t, r, conns) = restarter(true, true, slots, 3000.0);
     // Two restarts a lost takeover: one for it, one when it is lost.
-    let bound = u32::from(crate::piece::TAKEOVER_LOSSES * crate::piece::LOSS_PORTS);
+    let bound = 2 * u32::from(crate::piece::TAKEOVER_LOSSES) * slots;
     assert!(
-        t.is_some() && r <= 2 * bound,
-        "the restarter from new ports: {t:?} s, {r} restarts, {slots} slots \
-         (staying: {stays:?} s, {r0} restarts)"
+        t.is_some() && r <= bound,
+        "the restarter from new ports over {slots} slots: {t:?} s, {r} restarts, \
+         {conns} connections (staying: {stays:?} s, {r0} restarts)"
     );
 }
 
-/// Parole state keyed by a slot dies with its peer (PR #6 review, round 3): a
-/// peer that reuses the slot is not the heir of a takeover, and starts with no
-/// lost takeovers of its own; its host's losses stay (`Scheduler::parole_lost`).
+/// A peer that reuses a slot is not the heir of a takeover (PR #6 review,
+/// round 3), but the slot keeps the takeovers it lost (`Piece::outpaced`, as
+/// on 11c9c76), so reconnecting into it from a fresh address buys none back
+/// (PR #17 review, round 2). Those losses are not the new peer's own: it adds
+/// none to its origin when it leaves. The old host's losses stay
+/// (`Scheduler::parole_lost`).
 #[test]
-fn parole_a_peer_in_a_reused_slot_inherits_no_takeover_state() {
+fn parole_a_peer_in_a_reused_slot_inherits_its_losses_not_its_takeover() {
     let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, no_dup());
     for s in 0..2 {
         h.join(s, None, true);
@@ -980,18 +996,29 @@ fn parole_a_peer_in_a_reused_slot_inherits_no_takeover_state() {
     h.ev(Event::PeerLeft(PeerSlot(1)));
     let t = h.now + ticks::secs(1);
     h.at(t);
-    h.join(1, None, true);
+    let other = SocketAddr::from(([198, 51, 100, 9], 6881));
+    h.join_from(1, None, true, other);
     let pc = &h.s.pieces[0];
     assert_eq!(pc.heir, None, "the new peer in slot 1 inherited the heir");
-    assert!(pc.outpaced.is_empty(), "it inherited {:?}", pc.outpaced);
+    assert_eq!(
+        pc.outpaced.as_slice(),
+        &[(PeerSlot(1), 2)],
+        "the slot forgot"
+    );
     assert_eq!(lost_by(&h, 0, M_HOST), 2);
+    h.ev(Event::PeerLeft(PeerSlot(1)));
+    assert_eq!(
+        lost_by(&h, 0, other),
+        0,
+        "the slot's losses went to its origin"
+    );
 }
 
 /// A taker that leaves loses the piece, which counts against its host
-/// (`Scheduler::parole_lost`), but a peer that reuses its slot starts with no
-/// lost takeovers of its own.
+/// (`Scheduler::parole_lost`) and its slot (`Piece::outpaced`), but not
+/// against the origin of a peer that reuses the slot.
 #[test]
-fn parole_a_taker_that_leaves_leaves_no_loss_to_its_slot() {
+fn parole_a_taker_that_leaves_lost_by_its_host_and_its_slot() {
     let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, no_dup());
     h.join(0, None, true);
     h.join_from(1, None, true, M_HOST);
@@ -1009,9 +1036,20 @@ fn parole_a_taker_that_leaves_leaves_no_loss_to_its_slot() {
     assert_eq!(lost_by(&h, 0, M_HOST), 1, "the taker lost the piece");
     let t = h.now + ticks::secs(1);
     h.at(t);
-    h.join(1, None, true);
+    let other = SocketAddr::from(([198, 51, 100, 9], 6881));
+    h.join_from(1, None, true, other);
     let pc = &h.s.pieces[0];
-    assert!(pc.outpaced.is_empty(), "slot 1 inherited {:?}", pc.outpaced);
+    assert_eq!(
+        pc.outpaced.as_slice(),
+        &[(PeerSlot(1), 1)],
+        "the slot forgot"
+    );
+    h.ev(Event::PeerLeft(PeerSlot(1)));
+    assert_eq!(
+        lost_by(&h, 0, other),
+        0,
+        "the slot's loss went to its origin"
+    );
 }
 
 /// A taker whose own generation fails its hash lost the piece too
@@ -1176,20 +1214,35 @@ fn parole_a_taker_that_spoils_and_leaves_before_the_verdict_lost_the_piece() {
 /// slot it left (the engine hands out the lowest free slot), `delay_s` later.
 /// No owner ever stops, so no turn ends (review of PR #14, round 2: the bar
 /// applied to newcomers only, the reused slot inherited nothing, and the
-/// piece restarted forever; 11c9c76 verified in 29-111 s). Returns (seconds
-/// to verify, restarts, connections).
-fn relay(mib: u64, m_rate: f64, delay_s: f64, horizon_s: f64) -> (Option<f64>, u32, u32) {
+/// piece restarted forever; 11c9c76 verified in 29-111 s). With
+/// `fresh_addr`, every connection comes from a new address in one IPv6 /64,
+/// so no two share an origin (round 2 of PR #17's review: only the slot
+/// bounds that). Returns (seconds to verify, restarts, connections).
+fn relay(
+    mib: u64,
+    m_rate: f64,
+    delay_s: f64,
+    fresh_addr: bool,
+    horizon_s: f64,
+) -> (Option<f64>, u32, u32) {
     let (fresh, at) = (false, 0.5);
+    let origin = |i: u32| {
+        if fresh_addr {
+            let v6 = std::net::Ipv6Addr::new(0x2001, 0xdb8, 1, 2, 0, 0, 0, i as u16 + 1);
+            SocketAddr::new(v6.into(), 0)
+        } else {
+            SocketAddr::from(([203, 0, 113, 9], 0))
+        }
+    };
     let pl = mib * MIB;
     let mut h = H::new(pl as u32, 8 * pl, 256 * MIB, SchedConfig::default());
     let s_rate = 100e3;
-    let m_ip = SocketAddr::from(([203, 0, 113, 9], 0));
     const N: usize = 64;
     h.join(0, None, true);
     h.sample(0, s_rate, ticks::ms(30));
     let mut a = [1u32, 2u32];
     for &s in &a {
-        h.join_from(s, None, true, m_ip);
+        h.join_from(s, None, true, origin(s));
         h.sample(s, 8e6, ticks::ms(20));
     }
     h.s.pieces[0].mixed_fails = 2;
@@ -1258,8 +1311,8 @@ fn relay(mib: u64, m_rate: f64, delay_s: f64, horizon_s: f64) -> (Option<f64>, u
                     other
                 };
                 a[oi] = ns;
-                c.extend(h.join_from(ns, None, true, m_ip));
                 conns += 1;
+                c.extend(h.join_from(ns, None, true, origin(conns)));
                 ready[ns as usize] = h.now + (delay_s * 1e6) as Tick;
             } else {
                 ready[other as usize] = h.now;
@@ -1307,25 +1360,28 @@ fn relay(mib: u64, m_rate: f64, delay_s: f64, horizon_s: f64) -> (Option<f64>, u
     (None, restarts, conns)
 }
 
-/// A relay of takeovers between connections of one host that reconnect into
-/// their own slots is bounded by the host's origin: their slot losses go to
-/// it when they disconnect, and the key bars every taker, newcomer or not.
+/// A relay of takeovers between connections that reconnect into their own
+/// slots is bounded by the slots (`Piece::outpaced`, which a peer in the slot
+/// inherits, as on 11c9c76), from one host or from a new address each time,
+/// and the origin bars every taker, newcomer or not.
 #[test]
 fn parole_a_relay_of_takeovers_that_reconnects_into_its_slots_is_bounded() {
-    for (mib, delay) in [(4u64, 2.0), (16, 5.0)] {
-        let (t, r, conns) = relay(mib, 1e6, delay, 600.0);
-        assert!(
-            t.is_some() && r <= 2 * u32::from(crate::piece::TAKEOVER_LOSSES) + 2,
-            "{mib} MiB, reconnect after {delay} s: verified after {t:?} s, \
-             {r} restarts, {conns} connections"
-        );
+    for fresh_addr in [false, true] {
+        for (mib, delay) in [(4u64, 2.0), (16, 5.0)] {
+            let (t, r, conns) = relay(mib, 1e6, delay, fresh_addr, 600.0);
+            assert!(
+                t.is_some() && r <= 2 * u32::from(crate::piece::TAKEOVER_LOSSES) + 2,
+                "{mib} MiB, reconnect after {delay} s, new address {fresh_addr}: \
+                 verified after {t:?} s, {r} restarts, {conns} connections"
+            );
+        }
     }
 }
 
 /// A taker that is choked or taken over and stays connected loses the piece
 /// by its slot alone (`Piece::outpaced`), so its rechokes bar no other peer
 /// behind its IP (review of PR #14, round 2: a NAT neighbour was barred).
-/// Once it disconnects, its slot's losses go to its origin.
+/// Once it disconnects, its losses go to its origin too; its slot keeps them.
 #[test]
 fn parole_a_taker_that_stays_loses_by_its_slot_until_it_leaves() {
     let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, no_dup());
@@ -1345,10 +1401,6 @@ fn parole_a_taker_that_stays_loses_by_its_slot_until_it_leaves() {
     assert_eq!(lost(&h, 0), 0, "a choke counted against the host");
     assert_eq!(h.s.pieces[0].outpaced.as_slice(), &[(PeerSlot(1), 1)]);
     h.ev(Event::PeerLeft(PeerSlot(1)));
-    assert_eq!(
-        lost_by(&h, 0, M_HOST),
-        1,
-        "the slot's loss went to the host"
-    );
-    assert!(h.s.pieces[0].outpaced.is_empty());
+    assert_eq!(lost_by(&h, 0, M_HOST), 1, "its loss went to the host");
+    assert_eq!(h.s.pieces[0].outpaced.as_slice(), &[(PeerSlot(1), 1)]);
 }

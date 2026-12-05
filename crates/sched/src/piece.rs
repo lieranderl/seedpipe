@@ -21,15 +21,12 @@ pub(crate) const MAX_OPEN: u8 = 6;
 /// generation). One is not enough: a single failure is usually one bad block
 /// among many honest ones, and fetching a large piece from one peer is slow.
 pub(crate) const SOLO_AFTER: u8 = 2;
-/// Parole generations a peer may take over and then lose (stop, or be taken
-/// over) before it takes over no more for that piece (`Piece::outpaced`). No
-/// peer takes it over once its origin lost that many, counted when a peer
-/// disconnects or its generation fails (`Scheduler::parole_lost`).
+/// Parole generations a slot's peers may take over and then lose (stop, be
+/// taken over, disconnect, or fail the hash) before the slot takes over no
+/// more for that piece (`Piece::outpaced`). No peer takes it over once its
+/// origin lost that many either, counted when a peer disconnects or its
+/// generation fails (`Scheduler::parole_lost`).
 pub(crate) const TAKEOVER_LOSSES: u8 = 2;
-/// Origins (ports) of one IP that may lose takeovers of a parole piece before
-/// the whole IP is barred from taking it over, as bans fold ports into the IP.
-/// It also holds a peer that announces a new listen port on each connection.
-pub(crate) const LOSS_PORTS: u8 = 3;
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub(crate) enum PState {
@@ -86,10 +83,12 @@ pub(crate) struct Piece {
     /// the generation was restarted for it, and it is named owner at its first
     /// request (`Scheduler::solo_blocked`).
     pub heir: Option<PeerSlot>,
-    /// Peers that took a parole generation of this piece over and lost it
-    /// (stopped, or were taken over themselves), with how often. From
-    /// [`TAKEOVER_LOSSES`] on a peer takes over no more. Cleared when the piece
-    /// verifies.
+    /// Slots whose peers took a parole generation of this piece over and lost
+    /// it (stopped, were taken over themselves, disconnected, or sent a
+    /// generation that failed), with how often. From [`TAKEOVER_LOSSES`] on
+    /// the slot takes over no more, whoever is in it: a peer that leaves and
+    /// reconnects lands in the lowest free slot, its own, from any address.
+    /// Cleared when the piece verifies.
     pub outpaced: SmallVec<[(PeerSlot, u8); 2]>,
     /// Generation that was last published (invariant I2).
     #[cfg(any(test, feature = "sim"))]

@@ -253,7 +253,7 @@ impl Scheduler {
         // A departed parole owner gives its generation up; its slot keeps its
         // place in the turn order (`Piece::passed`).
         self.give_up_all(s);
-        self.parole_left(s, pr.origin);
+        self.parole_left(s, pr.origin, &pr.parole_lost);
         self.dirty_all = true;
     }
 
