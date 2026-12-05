@@ -14,6 +14,8 @@ date when cutting the release.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-05
+
 ### Added
 
 - An update check: `seedpipe serve`, and the engine in the TV app, ask GitHub
