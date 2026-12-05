@@ -95,15 +95,11 @@ impl Scheduler {
         }
         pc.st = PState::Verified;
         pc.mixed_fails = 0;
-        if !pc.passed.is_empty() {
-            pc.passed.clear();
-            self.turn_pieces.retain(|&q| q as usize != p);
-        }
-        let pc = &mut self.pieces[p];
+        pc.passed.clear();
         pc.turns_since = 0;
         pc.heir = None;
-        pc.waste = 0;
-        pc.wasted = 0;
+        pc.outpaced.clear();
+        pc.lost = 0;
         pc.verified_at = now;
         pc.last_access = now;
         pc.ever_read = false;

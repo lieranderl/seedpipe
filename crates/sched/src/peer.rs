@@ -149,8 +149,6 @@ pub(crate) struct Peer {
     pub ss_epoch_rate: f64,
     pub timeouts_no_data: u32,
     pub snubbed: bool,
-    /// When a block last ended a snub.
-    pub unsnubbed_at: Tick,
     pub last_block_at: Tick,
     /// When the live count last went from 0 to 1 (snub-by-silence clock).
     pub busy_since: Tick,
@@ -217,7 +215,6 @@ impl Peer {
             ss_epoch_rate: 0.0,
             timeouts_no_data: 0,
             snubbed: false,
-            unsnubbed_at: 0,
             last_block_at: now,
             busy_since: now,
             cancels: 0,

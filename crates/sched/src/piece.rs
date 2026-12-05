@@ -21,6 +21,11 @@ pub(crate) const MAX_OPEN: u8 = 6;
 /// generation). One is not enough: a single failure is usually one bad block
 /// among many honest ones, and fetching a large piece from one peer is slow.
 pub(crate) const SOLO_AFTER: u8 = 2;
+/// Parole generations a peer may take over and then lose (stop, or be taken
+/// over) before it takes over no more for that piece (`Piece::outpaced`). Once
+/// a piece lost that many takeovers, whoever took them, a peer that connected
+/// after its first turn ended takes it over no more either (`Piece::lost`).
+pub(crate) const TAKEOVER_LOSSES: u8 = 2;
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub(crate) enum PState {
@@ -68,25 +73,26 @@ pub(crate) struct Piece {
     /// generation of this piece or were blamed for a failed one, the most
     /// recent last. The next owner is an able holder with the earliest turn, a
     /// peer not listed first, so every holder gets a turn whatever another does.
-    /// A peer leaves it when it disconnects, so a peer that reuses its slot
-    /// inherits no place (`Scheduler::turn_pieces`). Cleared when the piece
-    /// verifies.
+    /// Cleared when the piece verifies.
     pub passed: SmallVec<[PeerSlot; 2]>,
     /// When the first peer joined `passed` (0: none yet). A peer that connects
     /// later comes after every peer that was there (`Scheduler::parole_turn`).
     pub turns_since: Tick,
-    /// The holder taking this parole piece's generation over from a much
-    /// slower owner: it is named owner at its first request
-    /// (`Scheduler::solo_blocked`).
-    pub heir: Option<crate::parole::Heir>,
-    /// Owner time this parole piece lost to wasted takeovers: the taker's
-    /// tenure and the owner time it threw away (`Scheduler::parole_taker`).
-    /// Cleared when the piece verifies.
-    pub waste: Tick,
-    /// Wasted takeovers of this parole piece: each doubles the speedup the
-    /// next taker needs (`Scheduler::parole_taker`). Cleared when the piece
+    /// The holder that took this parole piece over from a much slower owner:
+    /// the generation was restarted for it, and it is named owner at its first
+    /// request (`Scheduler::solo_blocked`).
+    pub heir: Option<PeerSlot>,
+    /// Peers that took a parole generation of this piece over and lost it
+    /// (stopped, or were taken over themselves), with how often. From
+    /// [`TAKEOVER_LOSSES`] on a peer takes over no more. Cleared when the piece
     /// verifies.
-    pub wasted: u8,
+    pub outpaced: SmallVec<[(PeerSlot, u8); 2]>,
+    /// Takeovers of this parole piece that were lost (the taker stopped, was
+    /// taken over or sent a generation that failed), by any peer: a peer that
+    /// reconnects gets a fresh slot, so `outpaced` alone would let it take the
+    /// piece over (and restart or spoil it) forever. Cleared when the piece
+    /// verifies.
+    pub lost: u8,
     /// Generation that was last published (invariant I2).
     #[cfg(any(test, feature = "sim"))]
     pub published: Option<Gen>,
@@ -119,8 +125,8 @@ impl Piece {
             passed: SmallVec::new(),
             turns_since: 0,
             heir: None,
-            waste: 0,
-            wasted: 0,
+            outpaced: SmallVec::new(),
+            lost: 0,
             #[cfg(any(test, feature = "sim"))]
             published: None,
         }
@@ -161,8 +167,9 @@ pub(crate) struct PieceAux {
     /// the scheduler at its first request (`Scheduler::solo_blocked`); `None`
     /// once it stopped, until the next owner's first request.
     pub owner: Option<PeerSlot>,
-    /// On parole: the owner's tenure (`crate::parole`).
-    pub tenure: crate::parole::Tenure,
+    /// Every owner of this generation, in the order they were named, and how
+    /// each one's ownership ended (blame on failure).
+    pub owners: SmallVec<[crate::parole::Owner; 2]>,
 }
 
 /// Pool of aux records, reused across pieces.
@@ -193,7 +200,7 @@ impl AuxPool {
             contrib: SmallVec::new(),
             departed_contributor: false,
             owner: None,
-            tenure: Default::default(),
+            owners: SmallVec::new(),
         });
         (self.items.len() - 1) as u32
     }
@@ -204,7 +211,7 @@ impl AuxPool {
             a.contrib.clear();
             a.departed_contributor = false;
             a.owner = None;
-            a.tenure = Default::default();
+            a.owners.clear();
             self.free.push(i);
         }
     }
