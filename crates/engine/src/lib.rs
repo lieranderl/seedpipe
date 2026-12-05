@@ -48,6 +48,7 @@ mod listen;
 mod store;
 mod supervisor;
 mod telemetry;
+mod upnp;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -397,6 +398,9 @@ struct EngineInner {
     /// Port mapping (UPnP, NAT-PMP/PCP) has started; it starts with the first
     /// torrent that looks for peers beyond its configured ones.
     mapping: std::sync::atomic::AtomicBool,
+    /// The port-mapping tasks, awaited on shutdown so they can delete their
+    /// mappings (each gives that at most two seconds).
+    mappers: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
     /// Engine-wide totals for `/metrics`, shared with every torrent's counters.
     metrics: Arc<EngineMetrics>,
     /// Persistence (DESIGN §11.1); `NoStore` unless started with a store.
@@ -647,6 +651,7 @@ impl Engine {
             lsd: std::sync::Mutex::new(None),
             lsd_init: tokio::sync::Mutex::new(false),
             mapping: std::sync::atomic::AtomicBool::new(false),
+            mappers: std::sync::Mutex::new(Vec::new()),
             metrics,
             store,
             persistent,
@@ -979,24 +984,25 @@ impl Engine {
             return;
         }
         let port = self.inner.port;
+        let mut mappers = lock(&self.inner.mappers);
         if cfg.upnp {
-            tokio::spawn(network::map_port(
+            mappers.push(tokio::spawn(upnp::run(
                 port,
                 self.inner.network_changes.subscribe(),
                 self.inner.cancel.clone(),
-            ));
+            )));
         }
         if cfg.natpmp {
             // RFC 6887 §11.1: a random mapping nonce, so no other host can
             // renew or delete the mapping. Not the peer ID: every peer and
             // tracker sees that.
             let nonce: [u8; 12] = rand::random();
-            tokio::spawn(portmap::run(
+            mappers.push(tokio::spawn(portmap::run(
                 port,
                 nonce,
                 self.inner.network_changes.subscribe(),
                 self.inner.cancel.clone(),
-            ));
+            )));
         }
     }
 
@@ -1572,6 +1578,14 @@ impl Engine {
         if let Some(s) = sweeper {
             let _ = s.await;
         }
+        // Cancelled above, they delete their mappings meanwhile; bounded in
+        // case a gateway exchange was under way.
+        let mappers = std::mem::take(&mut *lock(&self.inner.mappers));
+        let _ = tokio::time::timeout(
+            MAPPING_RELEASE,
+            futures::future::join_all(mappers),
+        )
+        .await;
     }
 }
 
@@ -2014,6 +2028,9 @@ const BOOK_CAPACITY: usize = 2000;
 const DHT_NODES_KEY: &str = "dht/nodes";
 /// At most one discovery restart per this long (DESIGN §10: re-announce ≤ 1/30 s).
 const POKE_EVERY: Duration = Duration::from_secs(30);
+/// How long shutdown waits for the port-mapping tasks to delete their
+/// mappings: their own two-second limit, and a little more.
+const MAPPING_RELEASE: Duration = Duration::from_secs(3);
 /// A network change waits this long for the rest of its burst (a host's
 /// connectivity callbacks, the route and the address polls) before re-announcing.
 const REANNOUNCE_SETTLE: Duration = Duration::from_secs(1);

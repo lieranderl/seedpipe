@@ -14,6 +14,8 @@ date when cutting the release.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-05
+
 ### Added
 
 - The TV app updates itself: **Settings > About > Check for updates** finds the
@@ -22,6 +24,29 @@ date when cutting the release.
   Android's installer, which asks to confirm. **Check automatically** (off by
   default) checks once a day and offers each new release once. The app now
   asks for `REQUEST_INSTALL_PACKAGES`; see PRIVACY.md.
+
+### Changed
+
+- UPnP port mapping now maps the BitTorrent port for uTP (UDP) as well as TCP,
+  so peers outside the LAN reach seedpipe over uTP on routers that only speak
+  UPnP. Routers list the mappings as `seedpipe/vX.Y.Z` instead of `rust UPnP`.
+  The mapping is made on every gateway that answers, leased for an hour and
+  renewed every 30 minutes (it was renewed every 30 seconds, with a LAN search
+  every minute), and removed when seedpipe stops or the network changes.
+- Faster stream start: an address the engine has never reached gets a short
+  first dial (1.5 s instead of up to 10 s), and peers that answered the
+  metadata lookup are dialled first. On an armv7 TV box the first 16 MiB of a
+  stream arrived in a median of 1.7 s, against 4.4 s in 0.1.0.
+- Corrupt-data defence: when a piece fails its hash check twice with several
+  peers involved, the peers that fetch it again take turns that the scheduler
+  assigns, and blame follows those turns. A peer can no longer frame an honest
+  one, or stall the piece by withholding blocks, and a much faster peer can
+  still take the piece over.
+
+### Fixed
+
+- The NAT-PMP/PCP mapping nonce is random, as RFC 6887 asks; it was derived
+  from the peer ID, which every peer and tracker sees.
 
 ## [0.1.0] - 2026-12-04
 
