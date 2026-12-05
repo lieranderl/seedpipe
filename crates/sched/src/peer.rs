@@ -125,8 +125,8 @@ pub(crate) struct Peer {
     pub choked_since: Tick,
     /// When the peer joined (replacement grace).
     pub joined_at: Tick,
-    /// Who the peer is across connections, as bans key it
-    /// (`Event::PeerJoined::origin`, IP canonical).
+    /// Who the peer is across connections (`Event::PeerJoined::origin`, IP
+    /// canonical).
     pub origin: SocketAddr,
     /// We told the peer we are interested.
     pub interested: bool,

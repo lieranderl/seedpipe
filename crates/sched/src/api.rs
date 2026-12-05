@@ -24,8 +24,11 @@ pub struct MediaHints {
 pub enum Event {
     /// A peer finished the handshake. `has` is its bitfield (all false if it sent none),
     /// `fast` = BEP 6 support, `reqq` = the request queue size it advertised (or 250).
-    /// `origin` is who the peer is across connections, as bans key it: its
-    /// listen address if we dialled it, else its IP with port 0.
+    /// `origin` is who the peer is across connections, for the parole takeover
+    /// bound: its listen address if we dialled it; for a peer that connected to
+    /// us, its IP and the listen port it announced (BEP 10 `p`), else its IP
+    /// with port 0. Unlike the ban key, an announced port counts, so that NAT
+    /// neighbours do not share their lost takeovers (engine `parole_key`).
     PeerJoined {
         peer: PeerSlot,
         has: BitSet,

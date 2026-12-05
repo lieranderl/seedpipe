@@ -21,9 +21,9 @@ date when cutting the release.
   in were dropped whenever the turn passed to another peer, which made honest
   swarms slower; now they are kept, and a much faster peer can still take the
   piece over. A peer can no longer keep restarting or spoiling such a piece by
-  reconnecting: takeovers it lost count against its address (its IP for a
-  peer that connected to us), as bans do, so after two it takes the piece over
-  no more.
+  reconnecting: once it disconnects, takeovers it lost count against its
+  address (for a peer that connected to us, its IP and the listen port it
+  announced), so after two it takes the piece over no more.
 
 ## [0.3.0] - 2026-12-05
 

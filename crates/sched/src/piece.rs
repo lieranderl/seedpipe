@@ -22,13 +22,13 @@ pub(crate) const MAX_OPEN: u8 = 6;
 /// among many honest ones, and fetching a large piece from one peer is slow.
 pub(crate) const SOLO_AFTER: u8 = 2;
 /// Parole generations a peer may take over and then lose (stop, or be taken
-/// over) before it takes over no more for that piece (`Piece::outpaced`). A
-/// peer that connected after the piece's first turn ended takes it over no
-/// more once its ban key lost that many takeovers of the piece, in any slot
-/// (`Scheduler::parole_lost`).
+/// over) before it takes over no more for that piece (`Piece::outpaced`). No
+/// peer takes it over once its origin lost that many, counted when a peer
+/// disconnects or its generation fails (`Scheduler::parole_lost`).
 pub(crate) const TAKEOVER_LOSSES: u8 = 2;
-/// Ban keys of one IP that may lose takeovers of a parole piece before the
-/// whole IP is barred from taking it over, as bans fold ports into the IP.
+/// Origins (ports) of one IP that may lose takeovers of a parole piece before
+/// the whole IP is barred from taking it over, as bans fold ports into the IP.
+/// It also holds a peer that announces a new listen port on each connection.
 pub(crate) const LOSS_PORTS: u8 = 3;
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
