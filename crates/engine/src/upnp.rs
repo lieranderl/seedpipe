@@ -103,8 +103,8 @@ async fn release(http: &reqwest::Client, gateways: &[Gateway], port: u16) {
     let _ = time::timeout(
         RELEASE_WAIT,
         futures::future::join_all(gateways.iter().map(|gateway| async move {
-            for proto in [Proto::Tcp, Proto::Udp] {
-                let _ = gateway.delete(http, proto, port).await;
+            for proto in &gateway.mapped {
+                let _ = gateway.delete(http, *proto, port).await;
             }
         })),
     )
@@ -136,6 +136,9 @@ async fn map(http: &reqwest::Client, gateway: &mut Gateway, port: u16) -> bool {
         match gateway.add(http, proto, port).await {
             Ok(()) => {
                 tracing::debug!(control = %gateway.control, ?proto, port, lease = gateway.lease, "UPnP port mapped");
+                if !gateway.mapped.contains(&proto) {
+                    gateway.mapped.push(proto);
+                }
                 mapped = true;
             }
             Err(Fault::Code(CONFLICT)) => tracing::info!(
@@ -160,6 +163,9 @@ struct Gateway {
     local: Ipv4Addr,
     /// [`LEASE`], or 0 once the router said it takes permanent leases only.
     lease: u32,
+    /// The protocols this client mapped here: only those are deleted, as a
+    /// deletion names no internal client and could take another host's entry.
+    mapped: Vec<Proto>,
 }
 
 #[derive(Debug)]
@@ -332,6 +338,7 @@ async fn gateway_at(http: &reqwest::Client, location: Url, router: Ipv4Addr) -> 
         service,
         local,
         lease: LEASE,
+        mapped: Vec::new(),
     })
 }
 
@@ -584,6 +591,7 @@ mod tests {
             service: SERVICES[1],
             local: Ipv4Addr::new(192, 168, 1, 20),
             lease: LEASE,
+            mapped: Vec::new(),
         }];
         assert!(renew(&http, &mut gateways, 6881).await);
         let gateway = gateways.pop().unwrap();
@@ -621,6 +629,7 @@ mod tests {
             service: SERVICES[0],
             local: Ipv4Addr::new(192, 168, 1, 20),
             lease: LEASE,
+            mapped: Vec::new(),
         }];
         assert!(!renew(&http, &mut gateways, 6881).await);
         assert!(gateways.is_empty());
@@ -641,11 +650,39 @@ mod tests {
             service: SERVICES[1],
             local: Ipv4Addr::new(192, 168, 1, 20),
             lease: LEASE,
+            mapped: Vec::new(),
         };
         let mut gateways = vec![gateway(bad), gateway(good.clone())];
         assert!(renew(&http, &mut gateways, 6881).await);
-        assert_eq!(gateways, [gateway(good)]);
+        let mut kept = gateway(good);
+        kept.mapped = vec![Proto::Tcp, Proto::Udp];
+        assert_eq!(gateways, [kept]);
         assert_eq!(good_task.await.unwrap().len(), 2);
         assert_eq!(bad_task.await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn only_our_own_mappings_are_released() {
+        let conflict = "<errorCode>718</errorCode>";
+        // TCP is another host's, UDP is mapped; then only UDP is deleted.
+        let (control, task) = router(vec![(500, conflict), (200, ""), (200, "")]).await;
+        let http = seedpipe_discovery::http_client()
+            .no_proxy()
+            .build()
+            .unwrap();
+        let mut gateways = vec![Gateway {
+            control,
+            service: SERVICES[1],
+            local: Ipv4Addr::new(192, 168, 1, 20),
+            lease: LEASE,
+            mapped: Vec::new(),
+        }];
+        assert!(renew(&http, &mut gateways, 6881).await);
+        assert_eq!(gateways[0].mapped, [Proto::Udp]);
+        release(&http, &gateways, 6881).await;
+        let requests = task.await.unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[2].contains("#DeletePortMapping"));
+        assert!(requests[2].contains("<NewProtocol>UDP</NewProtocol>"));
     }
 }
