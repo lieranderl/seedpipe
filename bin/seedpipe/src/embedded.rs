@@ -76,6 +76,8 @@ pub(crate) struct Server {
     engine: Engine,
     /// The TV profile before saved settings.
     defaults: EngineConfig,
+    /// The update check, switched as `update_check` is saved.
+    update: seedpipe_httpd::update::UpdateCheck,
     /// DLNA discovery while it runs; dropping it sends `ssdp:byebye`.
     #[cfg(feature = "dlna")]
     ssdp: Option<seedpipe_httpd::Ssdp>,
@@ -128,7 +130,7 @@ impl Server {
             .enable_all()
             .build()
             .map_err(|error| error.to_string())?;
-        let (port, stop, task, store, engine, defaults, ssdp) = runtime.block_on(async {
+        let (port, stop, task, store, engine, defaults, update, ssdp) = runtime.block_on(async {
             // All interfaces while the web console, LAN control or DLNA is on: the
             // console is reachable from the LAN (token or pairing-code sign-in);
             // the REST API stays loopback-only via `local_control` unless
@@ -176,6 +178,21 @@ impl Server {
                     config.cache_bytes = cap;
                 }
             }
+            // The update check lives as long as this server's runtime; a
+            // restart starts it afresh with the saved setting.
+            // Turning the check off holds even when the other saved settings
+            // are not applied (a start with defaults after they failed).
+            if let Some(check) = EngineSettings::saved_update_check(store.as_ref()) {
+                config.update_check = check;
+            }
+            let update = seedpipe_httpd::update::UpdateCheck::new(config.update_check);
+            match seedpipe_httpd::update::client(&config) {
+                Ok(client) => drop(update.spawn(client)),
+                Err(error) => {
+                    tracing::warn!(%error, "no update check");
+                    update.unavailable(format!("cannot send HTTP over the configured network path: {error}"));
+                }
+            }
             let engine = Engine::start_with_store(config, store.clone()).await;
             if let Err(error) = engine.restore().await {
                 engine.shutdown().await;
@@ -191,7 +208,8 @@ impl Server {
                     restart,
                 )
                 .with_peer_cap(peer_limit(usize::MAX))
-                .with_cache_cap(cache_limit().unwrap_or(u64::MAX)),
+                .with_cache_cap(cache_limit().unwrap_or(u64::MAX))
+                .with_update_check(update.clone()),
             );
             let router = seedpipe_httpd::with_settings_api(
                 router_with(engine.clone(), auth.clone()),
@@ -224,6 +242,7 @@ impl Server {
                         local_name: None,
                         session_secret: None,
                         http_port: None,
+                        update: Some(update.clone()),
                     },
                 )
                 .await
@@ -238,7 +257,7 @@ impl Server {
                 router
             };
             let router = with_host_metrics(
-                with_profile(router, "tv"),
+                seedpipe_httpd::with_update_check(with_profile(router, "tv"), update.clone()),
                 crate::host::sampler(Some(directory.to_path_buf())),
             );
             // The token is always set here, so LAN control is the token alone.
@@ -287,7 +306,7 @@ impl Server {
                 }
                 .unwrap_or_else(|error| tracing::warn!(%error, "embedded HTTP listener stopped"));
             });
-            Ok((port, stop, task, store, handle, defaults, ssdp))
+            Ok((port, stop, task, store, handle, defaults, update, ssdp))
         })?;
         #[cfg(not(feature = "dlna"))]
         let () = ssdp;
@@ -299,6 +318,7 @@ impl Server {
             store,
             engine,
             defaults,
+            update,
             #[cfg(feature = "dlna")]
             ssdp,
         })
@@ -322,7 +342,8 @@ impl Server {
     pub(crate) fn settings_json(&self) -> String {
         let saved = EngineSettings::load(self.store.as_ref()).unwrap_or_default();
         let defaults = EngineSettings::of(&self.defaults, None);
-        let running = EngineSettings::running(&self.engine);
+        let mut running = EngineSettings::running(&self.engine);
+        running.update_check = Some(self.update.enabled());
         serde_json::json!({
             "saved": saved,
             "defaults": defaults,
@@ -351,7 +372,14 @@ impl Server {
         if sent.get("upload_limit_kib").is_none() {
             settings.upload_limit_kib = saved.upload_limit_kib;
         }
-        settings.save(self.store.as_ref()).map_err(|error| error.to_string())
+        // Apps from before the setting send no `update_check`: keep the saved one.
+        if sent.get("update_check").is_none() {
+            settings.update_check = saved.update_check;
+        }
+        settings.save(self.store.as_ref()).map_err(|error| error.to_string())?;
+        // Applies at once, like the rate limits the console sets.
+        self.update.set_enabled(settings.update_check.unwrap_or(self.defaults.update_check));
+        Ok(())
     }
 
     /// Give cache memory back under Android memory pressure (the service's

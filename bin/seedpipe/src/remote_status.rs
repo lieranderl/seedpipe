@@ -210,7 +210,7 @@ fn daemon_text(s: &Value) -> String {
     let cache = &s["cache"];
     let streams = &s["streams"];
     let limits = &s["limits"];
-    format!(
+    let mut out = format!(
         "Seedpipe ({})  uptime {} s  {} torrents\n  cache {} charged / {} budget ({} live)\n  streams {} active, {} paused, {} waiting, {} stalled, {} slow, {} prebuffering ({} warnings total)\n  limits {} peers/torrent, {} dials/torrent, {} HTTP connections\n",
         s["profile"].as_str().unwrap_or("embedded"),
         s["uptime_ms"].as_u64().unwrap_or_default() / 1000,
@@ -228,7 +228,15 @@ fn daemon_text(s: &Value) -> String {
         limits["peers_per_torrent"],
         limits["dials_per_torrent"],
         limits["http_connections"],
-    )
+    );
+    // A newer release, when the daemon's update check found one.
+    let update = &s["update"];
+    if update["available"].as_bool() == Some(true)
+        && let (Some(version), Some(url)) = (update["latest"].as_str(), update["url"].as_str())
+    {
+        let _ = writeln!(out, "  update seedpipe {version} is available: {url}");
+    }
+    out
 }
 
 fn torrent_text(s: &Value) -> Result<String, String> {
@@ -368,6 +376,24 @@ mod tests {
         // An older daemon without the field.
         let s = json!({"streams": {"active": 0}});
         assert!(daemon_text(&s).contains(", — slow, — prebuffering"));
+    }
+
+    #[test]
+    fn daemon_update_line() {
+        let url = "https://github.com/lieranderl/seedpipe/releases/tag/v9.0.0";
+        let s = json!({"update": {"enabled": true, "latest": "9.0.0", "available": true, "url": url}});
+        assert!(
+            daemon_text(&s).ends_with(&format!("  update seedpipe 9.0.0 is available: {url}\n")),
+            "{}",
+            daemon_text(&s)
+        );
+        for update in [
+            json!(null),
+            json!({"enabled": true, "latest": "0.0.1", "available": false, "url": url}),
+        ] {
+            let text = daemon_text(&json!({ "update": update }));
+            assert!(!text.contains("update"), "{text}");
+        }
     }
 
     #[test]

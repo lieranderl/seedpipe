@@ -102,7 +102,12 @@ It shows every torrent's titles and file names to every device on the network, s
 
 **Settings > About > Check for updates** asks GitHub for the newest stable release (release candidates are not offered) and, when it is newer, offers it. **Update** downloads `seedpipe-tv-X.Y.Z.apk` to the app's cache, checks it against the release's `SHA256SUMS`, its package name and version, and the installed app's signing key, then hands it to Android's installer. The first time, Android asks you to allow Seedpipe to install unknown apps: the app opens that setting, and the update continues when you come back with Back (on a TV without that screen, Android's installer asks itself). Android then asks you to confirm the install. Seedpipe closes while it installs, so playback stops for a moment; if the engine was running, it starts again after the update, and opening the app starts it too. The library, settings and resume marks stay. Back cancels a download in progress.
 
-**Check automatically** (off by default) does the same check once a day when the app opens, and offers each new release once; the check row then shows the version available. Each check tells GitHub the TV's IP address (see [PRIVACY.md](../PRIVACY.md)).
+**Check automatically** (on by default) is the engine's own [update check](guide.md#update-check), the same one `seedpipe serve` runs: 3 minutes after the engine starts and then once a day, it asks GitHub for the latest stable release's version number, and reads nothing else. It applies at once, and the phone console's **Check for updates** setting is the same switch. When the release is newer than the app:
+
+- The TV shows a notification, once per version. Selecting it opens Seedpipe, which looks up that release's APK on GitHub and offers it. On Android 13 and later, Seedpipe asks to post notifications once, when there is first a release to tell of, never at the first launch; without that permission the offer below still comes.
+- When the app is in front with nothing playing, it looks up the release's APK the same way and offers it, once per release, as **Check for updates** would. The check row shows the version available, and the phone console shows a notice.
+
+The offer's **Update** then downloads and installs as above; nothing is downloaded until you select it. Each check tells GitHub the TV's IP address and Seedpipe's version (see [PRIVACY.md](../PRIVACY.md)). Turn **Check automatically** off to stop the daily check and the notification; **Check for updates** still works when you select it.
 
 An app signed with another key than the release (a `-debug-signed` pre-release or your own build) cannot take a release update: the check finds it, but the update refuses it after the download, as Android would.
 

@@ -21,6 +21,9 @@
          package installer (Updater). Android still asks the viewer to allow it once, and to
          confirm every install. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- The notification of a newer release the engine's daily check found (SeedpipeService).
+         Android 13+ asks the viewer once, only when there is first a release to tell of. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <queries>
         <intent>
             <action android:name="android.intent.action.VIEW" />

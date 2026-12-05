@@ -1,12 +1,12 @@
 # Privacy policy
 
-Effective date: 2026-12-04
+Effective date: 2026-12-05
 
 This policy covers seedpipe: the `seedpipe` command line and daemon, its web console, the Seedpipe Android TV app and the Lampa plugin it serves.
 
 ## Summary
 
-The seedpipe developers collect no data about you. There are no accounts, analytics, telemetry, advertising or crash reports, and nothing is sent to the developers. The only update check is the TV app's, and it runs only when you ask for it (see [Third parties contacted](#third-parties-contacted-and-when)). What seedpipe stores stays on your own device.
+The seedpipe developers collect no data about you. There are no accounts, analytics, telemetry, advertising or crash reports, and nothing is sent to the developers. A few minutes after it starts and then once a day, the daemon (and the engine in the TV app) asks GitHub which seedpipe release is the latest, so it can tell you when a newer one is out; GitHub sees your IP address and the seedpipe version, and you can turn this off (see [Third parties contacted](#third-parties-contacted-and-when)). What seedpipe stores stays on your own device.
 
 seedpipe is a BitTorrent client, so it does talk to other computers: peers, trackers, the DHT, your router and, when a torrent has a poster, image hosts. That traffic goes straight from your device to those third parties, never through the developers. It is listed below so you know who can see what.
 
@@ -40,7 +40,7 @@ BitTorrent is a public, peer-to-peer protocol. When seedpipe downloads or stream
 - **The DHT**, a public network of other BitTorrent clients, learns the info hashes you look up and your address.
 - **Peer exchange (PEX)** passes your address on to other peers, for public torrents only.
 
-If you do not want your IP address visible to the swarm, use a VPN. Builds with the `proxy` feature can send peer and tracker traffic through a SOCKS5 proxy (`--proxy`) or a chosen interface or address. Builds with the `mse` feature can encrypt peer connections (`--encryption`), which hides the content of the traffic from your network provider but not your address or the torrents from the peers. The TV app is built without either feature.
+If you do not want your IP address visible to the swarm, use a VPN. Builds with the `proxy` feature can send peer and tracker traffic, and the update check, through a SOCKS5 proxy (`--proxy`) or a chosen interface or address. Builds with the `mse` feature can encrypt peer connections (`--encryption`), which hides the content of the traffic from your network provider but not your address or the torrents from the peers. The TV app is built without either feature.
 
 ## Third parties contacted, and when
 
@@ -55,7 +55,8 @@ If you do not want your IP address visible to the swarm, use a VPN. Builds with 
 | Your local network, by mDNS | Only in builds with the `mdns` feature, with `serve --mdns` | The name `seedpipe on <hostname>`, its address and port | Off unless you turn it on |
 | The site of a `.torrent` link | When you or a client such as Lampa add an `http`/`https` link; only public addresses unless the daemon runs with `--fetch-private` (or `"fetch_private": true` in its config file; the TV app has no such switch) | Your IP address, and a User-Agent of `seedpipe/` and the version | Add magnets or files instead |
 | Poster image hosts (often TMDB or Lampa's image servers) | When a torrent has a poster address and the TV app, your browser or the TV's home screen shows it | The viewing device's IP address | Clear the torrent's poster address |
-| GitHub (`api.github.com`, `github.com` and its download host) | In the TV app, only when you select **Settings > About > Check for updates**, or once a day with **Check automatically** on (off by default); the download only when you select **Update** | The TV's IP address and a User-Agent of `seedpipe-tv/` and the installed version; GitHub's own [privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) applies | Leave **Check automatically** off and do not check |
+| GitHub (`api.github.com`) | The update check, on by default: `seedpipe serve` and the engine in the TV app ask `GET /repos/lieranderl/seedpipe/releases/latest` 3 minutes after start and then once a day (sooner, from an hour, after a failure). Only the latest version number is read; the daemon downloads and installs nothing | Your IP address and a User-Agent of `seedpipe/` and the version; GitHub's own [privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) applies | `--no-update-check`, `"no_update_check": true` in the config file, **Check for updates** in the console's **Network & cache** settings, `PUT /api/v1/settings` with `"update_check": false`, or **Settings > About > Check automatically** in the TV app |
+| GitHub (`api.github.com`, `github.com` and its download host), from the TV app | When you select **Settings > About > Check for updates**; when the update check found a newer release, to look up its APK before offering it; the download only when you select **Update** | The TV's IP address and a User-Agent of `seedpipe-tv/` and the installed version | Turn **Check automatically** off and do not select **Check for updates** |
 | Android (the system and the launcher) | In the TV app | See [Android TV app](#android-tv-app) | |
 
 seedpipe does not proxy poster images, so they are fetched directly by whatever shows them, outside any `--proxy` setting. The web console asks the browser not to send a referrer with them.
@@ -86,12 +87,13 @@ Permissions, and why the app asks for them:
 
 | Permission | Why |
 |---|---|
-| `INTERNET` | To talk to peers, trackers and the DHT, and to serve the video to players and the web console. |
+| `INTERNET` | To talk to peers, trackers and the DHT, to serve the video to players and the web console, and to ask GitHub for the latest release. |
 | `CHANGE_WIFI_MULTICAST_STATE` | To hear Local Service Discovery announcements from other clients on Wi-Fi, and, with **DLNA for smart TVs** on (off by default), TVs searching for media servers. That switch shows the library and **Continue watching** to every device on the network; see [Local network access](#local-network-access). |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE` | To keep the streaming engine running while a player shows the video, and for the phone console, until you choose **Settings > Phone and service > Stop Seedpipe**. |
 | `RECEIVE_BOOT_COMPLETED` | To start when the TV boots, only if you turn on **Start with the TV** (off by default). |
 | `WRITE_EPG_DATA` | To put up to 10 **Continue watching** items in the home screen's Watch Next row. |
-| `REQUEST_INSTALL_PACKAGES` | To install an update you chose under **Settings > About > Check for updates**. Android also asks you to allow it once, and to confirm each install. |
+| `REQUEST_INSTALL_PACKAGES` | To install an update you chose with **Update**. Android also asks you to allow it once, and to confirm each install. |
+| `POST_NOTIFICATIONS` | To show a notification, once per version, when a newer release is out. On Android 13 and later the app asks for it once, only when there is first an update to tell of; you can refuse it and still get the offer in the app. |
 
 The Watch Next row holds the titles, posters and positions of the files you are watching. Android and the launcher (for example Google TV) show it, and handle it under their own privacy policies. **Forget where it stopped** in the app removes an item; uninstalling the app removes all of them.
 

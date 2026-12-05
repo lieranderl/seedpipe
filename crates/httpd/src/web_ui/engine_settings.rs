@@ -42,6 +42,8 @@ pub(super) struct EngineInput {
     upnp: Option<String>,
     #[serde(default)]
     natpmp: Option<String>,
+    #[serde(default)]
+    update_check: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -64,6 +66,7 @@ impl EngineInput {
             dht: on(saved.dht.unwrap_or(defaults.dht)),
             upnp: on(saved.upnp.unwrap_or(defaults.upnp)),
             natpmp: on(saved.natpmp.unwrap_or(defaults.natpmp)),
+            update_check: on(saved.update_check.unwrap_or(defaults.update_check)),
         }
     }
 
@@ -102,6 +105,11 @@ impl EngineInput {
             dht: keep(locked.dht, previous.dht, Some(self.dht.is_some())),
             upnp: keep(locked.upnp, previous.upnp, Some(self.upnp.is_some())),
             natpmp: keep(locked.natpmp, previous.natpmp, Some(self.natpmp.is_some())),
+            update_check: keep(
+                locked.update_check,
+                previous.update_check,
+                Some(self.update_check.is_some()),
+            ),
             download_limit_kib: keep(
                 locked.download_limit,
                 previous.download_limit_kib,
@@ -183,6 +191,7 @@ struct Running {
     dht: bool,
     upnp: bool,
     natpmp: bool,
+    update_check: bool,
     stall_secs: u64,
     download_limit: u64,
     upload_limit: u64,
@@ -201,6 +210,7 @@ impl Running {
             dht: config.dht,
             upnp: config.upnp,
             natpmp: config.natpmp,
+            update_check: config.update_check,
             stall_secs: config.sched.stall_ladder[3] / 1_000_000,
         }
     }
@@ -217,7 +227,10 @@ fn form(
     let settings = &ui.engine_settings;
     let defaults = settings.defaults();
     let locked = settings.locked();
-    let running = Running::of(&ui.engine);
+    let running = Running {
+        update_check: settings.update_check_running(&ui.engine),
+        ..Running::of(&ui.engine)
+    };
     // The peer port could not be bound at start: the engine runs outbound-only.
     let listen_error = ui.engine.listen_error();
     let failed_port = ui.engine.config().listen.map(|a| a.port());
@@ -297,7 +310,14 @@ fn form(
     };
     // The On/Off text follows the switch through a signal; it is hidden from
     // screen readers, which announce the switch's own state.
-    let toggle = |id: &str, signal: &str, label: &str, checked: bool, hint: String, is_locked: bool, differs: bool| {
+    let toggle = |id: &str,
+                  signal: &str,
+                  label: &str,
+                  checked: bool,
+                  hint: String,
+                  is_locked: bool,
+                  differs: bool,
+                  live: bool| {
         format!(
             r#"<fieldset class="fieldset min-w-0">
   <span class="fieldset-legend" id="engine-{id}-label">{label} {badge}{pending}</span>
@@ -307,7 +327,7 @@ fn form(
   </label>
   <p id="engine-{id}-hint" class="text-xs/normal text-base-content/72">{hint}</p>
 </fieldset>"#,
-            badge = badge(is_locked, false),
+            badge = badge(is_locked, live),
             pending = pending(differs),
             checked = if checked { " checked" } else { "" },
             disabled = disabled(is_locked),
@@ -459,6 +479,7 @@ fn form(
         ),
         locked.dht,
         next.dht != running.dht,
+        false,
     ));
     fields.push_str(&toggle(
         "upnp",
@@ -472,6 +493,7 @@ fn form(
         ),
         locked.upnp,
         next.upnp != running.upnp,
+        false,
     ));
     fields.push_str(&toggle(
         "natpmp",
@@ -485,6 +507,26 @@ fn form(
         ),
         locked.natpmp,
         next.natpmp != running.natpmp,
+        false,
+    ));
+    fields.push_str(&toggle(
+        "update_check",
+        "_engineUpdateCheck",
+        "Check for updates",
+        input.update_check.is_some(),
+        format!(
+            "Ask GitHub once a day whether a newer seedpipe is out, and say so here and on the TV. Nothing is downloaded or installed.{}{}",
+            lock_note(locked.update_check, "--no-update-check"),
+            values(
+                locked.update_check,
+                on_off(defaults.update_check),
+                on_off(running.update_check)
+            ),
+        ),
+        locked.update_check,
+        // Applied as soon as it is saved: never waiting for a restart.
+        false,
+        true,
     ));
     let hint = match (persisted, settings.can_restart()) {
         (false, _) => "Persistence is off, so these settings cannot be saved. Use launch options instead.",
@@ -575,6 +617,7 @@ mod tests {
             dht: Some("on".into()),
             upnp: None,
             natpmp: Some("on".into()),
+            update_check: None,
         };
         let locked = Locked {
             peers: true,

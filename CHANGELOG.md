@@ -14,6 +14,36 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Added
+
+- An update check: `seedpipe serve`, and the engine in the TV app, ask GitHub
+  for the latest stable release 3 minutes after start and then once a day
+  (`GET api.github.com/repos/lieranderl/seedpipe/releases/latest`, with a
+  User-Agent of `seedpipe/` and the version, through `--proxy` or `--bind-*`
+  like tracker traffic). Only the version is read, and nothing is downloaded or
+  installed. On by default.
+- When a newer release is out, the web console shows a notice on the library
+  page (dismissed per version) and a row under **Settings > About**,
+  `GET /api/v1/status` reports it as `update`, and `seedpipe status` prints a
+  line with the release's page.
+- Turning it off: `serve --no-update-check`, or `"no_update_check": true` in
+  the config file (`--update-check` overrides the file); or the saved engine
+  setting `update_check`, as **Check for updates** in the console's
+  **Network & cache** or `PUT /api/v1/settings`, which applies at once.
+  `seedpipe doctor` and `seedpipe config show` list it.
+- The TV app shows a notification, once per version, when the engine finds a
+  newer release; selecting it opens the update offer. The app now asks for
+  `POST_NOTIFICATIONS`, on Android 13 and later only once an update is known.
+
+### Changed
+
+- The TV app's **Settings > About > Check automatically** is now the engine's
+  update check, on by default (it was the app's own check, off by default).
+  **Check for updates** and the download, verification and install after
+  **Update** are unchanged.
+- PRIVACY.md describes the update check: what GitHub receives, when, and how
+  to turn it off.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added

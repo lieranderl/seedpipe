@@ -77,6 +77,8 @@ struct Ui {
     pairing: Option<Arc<crate::Pairing>>,
     /// See [`WebUiOptions::http_port`].
     http_port: Option<u16>,
+    /// See [`WebUiOptions::update`].
+    update: Option<crate::update::UpdateCheck>,
 }
 
 impl Ui {
@@ -145,6 +147,9 @@ pub struct WebUiOptions {
     /// `http://{host}:{port}` rather than the browser's `https://` origin:
     /// VLC, Kodi and TV players often refuse a self-signed certificate.
     pub http_port: Option<u16>,
+    /// The daemon's update check, shown as a notice when a newer release is
+    /// out; `None` shows none.
+    pub update: Option<crate::update::UpdateCheck>,
 }
 
 pub use settings::parse_web_playback_origin;
@@ -209,6 +214,7 @@ pub async fn with_web_ui(
         lan: options.lan,
         local_name: options.local_name.map(Arc::from),
         http_port: options.http_port,
+        update: options.update,
         engine_settings,
         settings: settings::Settings::load(
             options.playback_origin,
@@ -665,7 +671,8 @@ async fn page(
         // snapshot can be far behind.
         let library = views::library(&ui.engine, &ui.adding);
         let playback = views::playback(&ui.engine).await;
-        views::page(ui.session_key.is_some(), &library.html(sort), &playback, sort)
+        let notice = views::update_notice(ui.update.as_ref().and_then(|check| check.available()).as_ref());
+        views::page(ui.session_key.is_some(), &library.html(sort), &playback, sort, &notice)
     };
     ([(header::CACHE_CONTROL, "no-store")], Html(body))
 }
@@ -1645,7 +1652,14 @@ mod tests {
         let (mkv_hash, mp4_hash) = (mkv.info_hash().as_string(), mp4.info_hash().as_string());
         mkv.prebuffer(seedpipe_types::FileIdx(0), 0, 5.0).expect("buffering");
         let auth: Arc<dyn Authenticator> = Arc::new(crate::TokenAuth::new("k"));
-        let app = with_web_ui(Router::new(), engine.clone(), auth, WebUiOptions::default())
+        // A newer release is out: the library's notice and the About row say so.
+        let update = crate::update::UpdateCheck::new(true);
+        update.record("999.0.0");
+        let options = WebUiOptions {
+            update: Some(update),
+            ..WebUiOptions::default()
+        };
+        let app = with_web_ui(Router::new(), engine.clone(), auth, options)
             .await
             .unwrap_or_default()
             .layer(Extension(LoopbackPeer(true)));
@@ -1737,7 +1751,68 @@ mod tests {
         assert!(settings.contains(">About</h2>"), "{settings}");
         let version = format!(r#"<dd><span class="font-mono" translate="no">{}</span></dd>"#, seedpipe_types::build::VERSION);
         assert!(settings.contains(&version), "{settings}");
-        assert!(settings.contains(r#"<span translate="no">Apache-2.0</span>"#), "{settings}");
+        assert!(settings.contains(r#"<a class="link" href="https://github.com/lieranderl/seedpipe/blob/main/LICENSE" rel="noopener" translate="no">Apache-2.0</a>"#), "{settings}");
+        assert!(settings.contains(">Updates</dt>") && settings.contains("999.0.0</span> is available."), "{settings}");
+        let library = call(Method::GET, "/ui".to_owned(), "en").await;
+        assert!(library.contains(r#"<div id="update-notice" role="status""#), "{library}");
+        engine.shutdown().await;
+    }
+
+    /// The library page tells a signed-in viewer that a newer release is out,
+    /// but only when the check is on and found one, and never on sign-in.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_library_notes_a_newer_release() {
+        let engine = Engine::start(seedpipe_engine::EngineConfig::default()).await;
+        let library = |update: Option<crate::update::UpdateCheck>, token: bool| {
+            let engine = engine.clone();
+            async move {
+                let auth: Arc<dyn Authenticator> = Arc::new(crate::TokenAuth::new("AURJ-78DD"));
+                let options = WebUiOptions {
+                    token_required: token,
+                    update,
+                    ..WebUiOptions::default()
+                };
+                let app = with_web_ui(Router::new(), engine, auth, options)
+                    .await
+                    .unwrap_or_default()
+                    .layer(Extension(LoopbackPeer(true)));
+                let request = axum::http::Request::builder()
+                    .uri("/ui")
+                    .header(header::HOST, "127.0.0.1:7373")
+                    .body(axum::body::Body::empty())
+                    .unwrap_or_default();
+                let page = match tower::ServiceExt::oneshot(app, request).await {
+                    Ok(page) => page,
+                    Err(never) => match never {},
+                };
+                assert_eq!(page.status(), StatusCode::OK);
+                let page = axum::body::to_bytes(page.into_body(), 1 << 20).await.unwrap_or_default();
+                String::from_utf8_lossy(&page).into_owned()
+            }
+        };
+        let newer = || {
+            let check = crate::update::UpdateCheck::new(true);
+            check.record("999.0.0");
+            check
+        };
+        let html = library(Some(newer()), false).await;
+        let notice = r#"<div id="update-notice" role="status" class="alert alert-info alert-soft hidden" data-version="999.0.0" data-class:hidden="localStorage.getItem('seedpipe-update-dismissed') === el.dataset.version">
+  <div><p><span>seedpipe <span class="font-mono" translate="no">999.0.0</span> is out.</span> <a class="link" href="https://github.com/lieranderl/seedpipe/releases/tag/v999.0.0" target="_blank" rel="noopener noreferrer">What's new</a></p>"#;
+        assert!(html.contains(notice), "{html}");
+        assert!(html.contains(">Dismiss</button>"), "{html}");
+
+        // No update: the check has not found one, found none newer, or is off.
+        assert!(!library(None, false).await.contains("update-notice"));
+        assert!(!library(Some(crate::update::UpdateCheck::new(true)), false).await.contains("update-notice"));
+        let older = crate::update::UpdateCheck::new(true);
+        older.record("0.0.1");
+        assert!(!library(Some(older), false).await.contains("update-notice"));
+        let off = newer();
+        off.set_enabled(false);
+        assert!(!library(Some(off), false).await.contains("update-notice"));
+        // The sign-in page never shows it.
+        let login = library(Some(newer()), true).await;
+        assert!(login.contains("Sign in") && !login.contains("update-notice") && !login.contains("999.0.0"), "{login}");
         engine.shutdown().await;
     }
 

@@ -346,6 +346,17 @@ pub(crate) struct ServeOptions {
     /// systemd-inhibit instead.
     #[arg(long, help_heading = "Torrent engine")]
     no_keep_awake: bool,
+    /// Do not ask GitHub once a day whether a newer seedpipe is out.
+    ///
+    /// The check sends one small request a day (your IP address and the
+    /// seedpipe version); the web console and the TV app then show a notice.
+    /// Nothing is downloaded or installed. The console's settings can also
+    /// turn it off.
+    #[arg(long, help_heading = "Updates")]
+    no_update_check: bool,
+    /// Check for a newer release even if the config file sets "no_update_check".
+    #[arg(long, conflicts_with = "no_update_check", help_heading = "Updates")]
+    update_check: bool,
 }
 
 #[derive(Default, serde::Deserialize)]
@@ -396,6 +407,7 @@ struct FileConfig {
     encryption: Option<crate::EncryptionPolicy>,
     keep_warm: Option<u32>,
     no_keep_awake: bool,
+    no_update_check: bool,
     /// The client commands' section, checked here so a typo fails early.
     #[serde(rename = "client")]
     _client: Option<crate::config::ClientConfig>,
@@ -675,6 +687,8 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
         stall_timeout: options.stall_timeout.is_some() || file.stall_timeout.is_some(),
         download_limit: options.limits.download_limit.is_some() || file.download_limit.is_some(),
         upload_limit: options.limits.upload_limit.is_some() || file.upload_limit.is_some(),
+        update_check: switch(options.update_check, options.no_update_check, file.no_update_check)
+            .is_some(),
     };
     let download_limit = options.limits.download_limit.or(file.download_limit);
     let upload_limit = options.limits.upload_limit.or(file.upload_limit);
@@ -701,6 +715,9 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
     cfg.natpmp &= !(options.no_natpmp || file.no_natpmp);
     cfg.lsd &= !(options.no_lsd || file.no_lsd);
     cfg.fetch_private = options.fetch_private || file.fetch_private;
+    if let Some(check) = switch(options.update_check, options.no_update_check, file.no_update_check) {
+        cfg.update_check = check;
+    }
     let egress = if options.egress.is_set() {
         options.egress.clone()
     } else {
@@ -1000,6 +1017,16 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
     let (lifecycle, mut requested) = watch::channel(Lifecycle::Run);
     let lifecycle = Arc::new(lifecycle);
     let keep_awake = seedpipe::awake::SUPPORTED && !(options.no_keep_awake || file.no_keep_awake);
+    // One update check for the daemon's life, across engine restarts; each
+    // run turns it on or off as its settings say.
+    let update = seedpipe_httpd::update::UpdateCheck::new(defaults.update_check);
+    match seedpipe_httpd::update::client(&defaults) {
+        Ok(client) => drop(update.spawn(client)),
+        Err(e) => {
+            eprintln!("seedpipe: no update check over the configured network path: {e}");
+            update.unavailable(format!("cannot send HTTP over the configured network path: {e}"));
+        }
+    }
     let mut shutdown = std::pin::pin!(shutdown);
     loop {
         let mut cfg = defaults.clone();
@@ -1011,6 +1038,15 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
             }
         }
         cfg.peer_target = peer_limit(cfg.peer_target);
+        // Turning the check off holds even when the rest of the saved
+        // settings could not be read.
+        if let Some(store) = &store
+            && !locked.update_check
+            && let Some(check) = seedpipe_engine::EngineSettings::saved_update_check(store.as_ref())
+        {
+            cfg.update_check = check;
+        }
+        update.set_enabled(cfg.update_check);
         let engine = match &store {
             Some(store) => {
                 let engine = Engine::start_with_store(cfg, store.clone()).await;
@@ -1031,7 +1067,8 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
                 Some(Lifecycle::Restart.hook(&lifecycle)),
             )
             .with_shutdown(Lifecycle::Stop.hook(&lifecycle))
-            .with_peer_cap(peer_limit(usize::MAX)),
+            .with_peer_cap(peer_limit(usize::MAX))
+            .with_update_check(update.clone()),
         );
         let router = seedpipe_httpd::with_settings_api(
             seedpipe_httpd::router_with(engine.clone(), auth.clone()),
@@ -1067,6 +1104,7 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
                     // Links copied on the HTTPS console point here when
                     // other devices can reach it.
                     http_port: (!http_addr.ip().is_loopback()).then_some(http_addr.port()),
+                    update: Some(update.clone()),
                 },
             )
             .await
@@ -1077,6 +1115,8 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
         };
         let router = seedpipe_httpd::with_profile(router, profile.name());
         let http_router = seedpipe_httpd::with_profile(http_router, profile.name());
+        let router = seedpipe_httpd::with_update_check(router, update.clone());
+        let http_router = seedpipe_httpd::with_update_check(http_router, update.clone());
         let router = seedpipe_httpd::with_playback_hosts(router, playback_hosts.clone());
         let http_router = seedpipe_httpd::with_playback_hosts(http_router, playback_hosts.clone());
         // The free space `/metrics` reports is the store's directory's.
