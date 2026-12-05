@@ -25,7 +25,10 @@
 //!   stopped, just unchoked or just out of a snub. A choked or snubbed owner
 //!   counts as resuming at [`PAUSE_MAX`], and nobody takes over in its first
 //!   [`PAUSE_GRACE`] unless it is overdue. An overdue owner is judged by the
-//!   pace it kept on the piece.
+//!   pace it kept on the piece. An owner named before it was sampled has no
+//!   rate to be judged or promised at: it is judged at its first snapshot,
+//!   or until then at the fastest sampled holder's rate ([`RATE_FLOOR`] if
+//!   none is sampled).
 //! - **An owner at fault pays, however its tenure ends.** It is at fault if
 //!   it is gone, stopped, delivers at under a quarter of the rate it was
 //!   named at, is overdue (owning the piece [`OVERDUE`] times as long as it
@@ -36,7 +39,9 @@
 //!   the piece's waste. An owner taken over while not at fault pays
 //!   nothing; its taker answers for the owner time it threw away.
 //! - **A pause is no hand-off.** An owner paused (choked or silent for
-//!   [`PAUSE_MAX`]) loses the generation to a taker, or else to the next
+//!   [`PAUSE_MAX`], or owing us a block for that long: since a choke while
+//!   asked or a timed-out request, until its next block, so choking and
+//!   unchoking us resets nothing) loses the generation to a taker, or else to the next
 //!   holder in turn, never to the fastest holder for free. An overdue owner
 //!   does too if it sent nothing or a holder would beat its pace; one that
 //!   keeps the best pace there is keeps the piece.
@@ -74,6 +79,9 @@ pub(crate) const OWNER_GRACE: Tick = ticks::secs(2);
 /// plus [`OWNER_GRACE`] and one pause window ([`PAUSE_MAX`]). Wall time, stops
 /// included: an owner that keeps choking us briefly is overdue all the same.
 pub(crate) const OVERDUE: f64 = 2.0;
+/// The rate an owner named before it was sampled is judged at while it stays
+/// unsampled and no other holder is sampled (bytes/s): a block a second.
+pub(crate) const RATE_FLOOR: f64 = BLOCK_LEN as f64;
 
 /// Why an owner's tenure ends or changes; handled at the end of the turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,9 +112,16 @@ pub(crate) struct GiveUp {
 /// The current owner's tenure of a parole generation.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Tenure {
-    /// When it was named, and its snapshot rate (bytes/s) then.
+    /// When it was named, and its snapshot rate (bytes/s) then; 0 if it was
+    /// unsampled then (`Scheduler::parole_taker` judges it at its first
+    /// snapshot, or else at the fastest sampled holder's rate).
     pub since: Tick,
     pub rate: f64,
+    /// Since when it has owed us a block of the generation (0: it owes none):
+    /// set when one of its requests of the generation times out or it chokes
+    /// us while asked for some, cleared by its next block of the generation.
+    /// Owing one for [`PAUSE_MAX`] pauses it however it chokes and unchokes.
+    pub owed: Tick,
     /// It took the piece over (the generation restarted for it).
     pub took_over: bool,
     /// Owner time the takeover threw away: the tenure it ended, and those
@@ -221,7 +236,8 @@ impl Scheduler {
         let heir = pc.heir.filter(|h| h.peer == peer && q.joined_at <= h.since);
         let tenure = Tenure {
             since: self.now,
-            rate: q.snap_rate,
+            rate: if q.sampled() { q.snap_rate } else { 0.0 },
+            owed: 0,
             took_over: heir.is_some(),
             wiped: heir.map_or(0, |h| h.wiped),
         };
@@ -303,6 +319,39 @@ impl Scheduler {
         }
     }
 
+    /// The owner of parole piece `p`'s generation owes us a block from `now`,
+    /// unless it already did (`Tenure::owed`).
+    fn parole_owes(&mut self, p: usize, now: Tick) {
+        if let Some(a) = self.aux.get_mut(self.pieces[p].aux)
+            && a.owner.is_some()
+            && a.tenure.owed == 0
+        {
+            a.tenure.owed = now.max(1);
+        }
+    }
+
+    /// Peer `s` chokes us: every parole generation it owns and was asked
+    /// blocks of is owed (`Tenure::owed`).
+    pub(crate) fn parole_choked(&mut self, s: usize, now: Tick) {
+        let Some(pr) = self.peers.get(s).and_then(Option::as_ref) else {
+            return;
+        };
+        let mut owed: SmallVec<[usize; 4]> = SmallVec::new();
+        for e in pr.reqs.iter().filter(|e| e.state == ReqState::Live) {
+            let p = e.key.piece.usize();
+            if self.pieces[p].solo()
+                && self.pieces[p].generation == e.generation
+                && self.parole_owner(p) == Some(PeerSlot(s as u32))
+                && !owed.contains(&p)
+            {
+                owed.push(p);
+            }
+        }
+        for p in owed {
+            self.parole_owes(p, now);
+        }
+    }
+
     /// Move `peer` to the back of piece `p`'s turn order.
     pub(crate) fn pass_turn(&mut self, p: usize, peer: PeerSlot) {
         self.start_turns(p);
@@ -374,6 +423,7 @@ impl Scheduler {
             }
             match g.why {
                 Why::TimedOut => {
+                    self.parole_owes(p, now);
                     self.forget_timed_out(g.owner.0 as usize, p, g.generation, out);
                     self.dirty_all = true;
                 }
@@ -540,15 +590,34 @@ impl Scheduler {
         };
         let left = pc.nblocks.saturating_sub(pc.nrecv) as u64;
         let whole = pc.nblocks as u64;
-        let named_rate = tenure.rate.max(1.0);
+        // An owner named unsampled is judged at its first snapshot, or until
+        // it has one at the fastest sampled holder's rate: not at 1 B/s, which
+        // would promise it the piece for weeks and let any holder outpace it.
+        let named_rate = if tenure.rate > 0.0 {
+            tenure.rate
+        } else if owner.sampled() {
+            owner.snap_rate
+        } else {
+            self.peers
+                .iter()
+                .flatten()
+                .filter(|q| q.slot != o && q.holds(p) && q.sampled())
+                .map(|q| q.snap_rate)
+                .max_by(f64::total_cmp)
+                .unwrap_or(RATE_FLOOR)
+        }
+        .max(1.0);
         let promised = whole as f64 * BLOCK_LEN as f64 / named_rate;
         let owned = now.saturating_sub(tenure.since);
         let overdue = ticks::as_secs_f64(owned)
             >= OVERDUE * promised + ticks::as_secs_f64(OWNER_GRACE + PAUSE_MAX);
-        if stopped && stopped_for < PAUSE_GRACE && !overdue {
+        // Owing a block for a pause window: a pause that choking and
+        // unchoking us does not reset.
+        let starved = tenure.owed != 0 && now.saturating_sub(tenure.owed) >= PAUSE_MAX;
+        if stopped && stopped_for < PAUSE_GRACE && !overdue && !starved {
             return None;
         }
-        let paused = stopped && stopped_for >= PAUSE_MAX;
+        let paused = (stopped && stopped_for >= PAUSE_MAX) || starved;
         let generation = pc.generation;
         // An owner that was just named, just unchoked us or just sent a
         // block after a snub still shows in its rate the time nobody asked it
@@ -566,7 +635,7 @@ impl Scheduler {
         // Under a quarter: a rate estimate still recovering from a short
         // choke is no fault.
         let behind = now_rate * 4.0 < named_rate;
-        let fault = stopped || behind || overdue;
+        let fault = stopped || behind || overdue || starved;
         // A stopped owner: as if it resumed at `PAUSE_MAX`.
         let wait = if stopped {
             ticks::as_secs_f64(PAUSE_MAX.saturating_sub(stopped_for))
@@ -601,7 +670,8 @@ impl Scheduler {
         }
         // An overdue owner is judged by the pace it kept on this piece: its
         // blocks of the generation over the time it owned it. A peer may serve
-        // other pieces fast and this one at a trickle.
+        // other pieces fast and this one at a trickle; one that withholds a
+        // block is paused once it has owed it for a pause window (`starved`).
         let kept = pc.nrecv as f64 * BLOCK_LEN as f64 / ticks::as_secs_f64(owned).max(1.0);
         let rest = if pc.nrecv == 0 {
             f64::INFINITY

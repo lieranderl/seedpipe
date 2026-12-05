@@ -148,6 +148,10 @@ impl Scheduler {
             p.choked_since = now;
         }
         let fast = p.fast;
+        // Before a non-Fast peer's requests are dropped.
+        if newly {
+            self.parole_choked(s, now);
+        }
         // A non-Fast peer drops every pending request on choke (BEP 3); a Fast peer
         // keeps them until it rejects or serves them.
         if !fast {
@@ -457,6 +461,9 @@ impl Scheduler {
                 pc.st = PState::Hashing;
             }
             if let Some(aux) = self.aux.get_mut(pc.aux) {
+                if aux.owner == Some(peer) {
+                    aux.tenure.owed = 0;
+                }
                 if self.peers.get(s).is_some_and(Option::is_some) {
                     if !aux.contrib.contains(&peer) {
                         aux.contrib.push(peer);

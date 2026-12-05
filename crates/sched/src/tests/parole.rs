@@ -1462,3 +1462,130 @@ fn parole_a_reused_slot_inherits_no_turn() {
     let q = h.s.peers[0].as_ref().unwrap();
     assert_eq!(q.strikes_sole, 0, "the new peer in slot 0 was struck");
 }
+
+/// An owner that has owed us a block of the generation for a pause window is
+/// paused, whether or not it is choking us right now: choking and unchoking
+/// us does not reset what it owes (round-7 review of PR #8, majors 1 and 4).
+#[test]
+fn parole_an_owner_that_owes_a_block_for_a_pause_window_is_paused() {
+    let mut r = Rig::new();
+    let now = r.h.s.now;
+    let aux = r.h.s.pieces[0].aux;
+    r.h.s.aux.get_mut(aux).unwrap().tenure.owed = now - ticks::secs(14);
+    assert_eq!(r.taker(), None, "owed for 14 s");
+    r.h.s.aux.get_mut(aux).unwrap().tenure.owed = now - ticks::secs(15);
+    assert_eq!(r.taker(), r.taken(true), "owed for a pause window");
+    // Just choked again: no grace for an owner that owes a pause window.
+    r.choke_owner(ticks::ms(100));
+    assert_eq!(r.taker(), r.taken(true), "owed, and choking us again");
+}
+
+/// What an owner owes starts when it chokes us while asked for blocks of the
+/// generation or one of its requests times out, survives an unchoke and the
+/// next choke, and ends with its next block of the generation.
+#[test]
+fn parole_a_choke_or_a_timeout_starts_what_an_owner_owes() {
+    let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, no_dup());
+    for s in 0..2 {
+        h.join(s, None, true);
+        h.sample(s, 2e6, ticks::ms(30));
+    }
+    h.s.pieces[0].mixed_fails = 2;
+    let mut c = h.unchoke(0);
+    c.extend(h.open(1, 0, None));
+    assert_eq!(h.s.parole_owner(0), Some(PeerSlot(0)));
+    let keys: Vec<_> = requests_to(&c, 0)
+        .into_iter()
+        .filter(|k| k.piece.0 == 0)
+        .collect();
+    assert!(keys.len() >= 2, "peer 0 is asked blocks of piece 0");
+    let owed = |h: &H| h.s.aux.get(h.s.pieces[0].aux).unwrap().tenure.owed;
+    assert_eq!(owed(&h), 0);
+    let t0 = h.now + ticks::secs(1);
+    h.at(t0);
+    // A Fast peer keeps its requests on a choke.
+    h.ev(Event::Choked(PeerSlot(0)));
+    assert_eq!(owed(&h), t0, "a choke while asked");
+    let t = h.now + ticks::secs(1);
+    h.at(t);
+    h.unchoke(0);
+    let t = h.now + ticks::ms(10);
+    h.at(t);
+    h.ev(Event::Choked(PeerSlot(0)));
+    assert_eq!(owed(&h), t0, "a choke does not restart what it owes");
+    h.deliver(0, keys[0]);
+    assert_eq!(owed(&h), 0, "a block of the generation pays it");
+    // A timeout of one of its requests starts it again.
+    let now = h.now;
+    h.s.give_up(0, PeerSlot(0), crate::parole::Why::TimedOut);
+    let mut out = Vec::new();
+    h.s.run_give_ups(now, false, &mut h.b, &mut out);
+    assert_eq!(owed(&h), now, "a timeout");
+}
+
+/// An owner named before it was sampled is judged at the fastest sampled
+/// holder's rate until it has a snapshot of its own, or at
+/// `parole::RATE_FLOOR` if no holder is sampled: not at 1 B/s, which promised
+/// it the piece for weeks (never overdue) and let any holder outpace it
+/// (round-7 review of PR #8, majors 2 and 5 and a minor).
+#[test]
+fn parole_an_owner_named_unsampled_is_judged_at_the_best_holders_rate() {
+    let mut r = Rig::new();
+    r.eta(1000, 1000);
+    // The holder: sampled at 100 KB/s, so the whole MiB takes it 11 s.
+    let c = r.c as usize;
+    r.h.s.peers[c].as_mut().unwrap().snap_rate = 1e5;
+    r.tenure(ticks::secs(1), 0.0, false);
+    let now = r.h.s.now;
+    let o = r.owner();
+    o.blocks_recv = 0;
+    o.rate.force(1.0, now);
+    o.snap_rate = 1.0;
+    assert!(!o.sampled());
+    assert_eq!(r.taker(), None, "a new owner is judged at 100 KB/s");
+    // Past its grace it delivers nothing: at 1 B/s it is behind 100 KB/s.
+    r.tenure(ticks::secs(3), 0.0, false);
+    assert_eq!(r.taker(), r.taken(true), "behind the holder's rate");
+    // Sampled at last, at 400 KB/s: judged at that, so overdue after
+    // 2 x 2.6 s + 17 s, not after 2 x 10.5 s + 17 s at the holder's rate.
+    let o = r.owner();
+    o.blocks_recv = 64;
+    o.rate.force(4e5, now);
+    o.snap_rate = 4e5;
+    assert!(o.sampled());
+    r.tenure(ticks::secs(25), 0.0, false);
+    assert_eq!(
+        r.taker(),
+        r.taken(true),
+        "overdue at its own first snapshot"
+    );
+    let o = r.owner();
+    o.blocks_recv = 0;
+    o.rate.force(1.0, now);
+    o.snap_rate = 1.0;
+    // Nobody sampled: a block a second, 64 s for the MiB, overdue after
+    // 2 x 64 s + 17 s = 145 s (it sent nothing: handed on).
+    let h = &mut r.h.s.peers[c].as_mut().unwrap();
+    h.blocks_recv = 0;
+    h.eta_snap = None;
+    r.tenure(ticks::secs(144), 0.0, false);
+    assert_eq!(r.taker(), None, "144 s");
+    r.tenure(ticks::secs(146), 0.0, false);
+    assert_eq!(r.taker(), Rig::handed_on(), "146 s: overdue");
+}
+
+/// A peer named owner before it was sampled has no rate of its own to be
+/// promised at (`Tenure::rate` 0), not the 1 B/s placeholder.
+#[test]
+fn parole_an_unsampled_peer_is_named_without_a_rate() {
+    let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, no_dup());
+    h.join(0, None, true);
+    h.join(1, None, true);
+    h.sample(1, 2e6, ticks::ms(30));
+    h.s.pieces[0].mixed_fails = 2;
+    h.unchoke(0);
+    h.open(1, 0, None);
+    assert_eq!(h.s.parole_owner(0), Some(PeerSlot(0)));
+    let t = h.s.aux.get(h.s.pieces[0].aux).unwrap().tenure;
+    assert_eq!(t.rate, 0.0, "{t:?}");
+}
