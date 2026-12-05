@@ -25,8 +25,9 @@ final class Updates {
     static final long MAX_APK_BYTES = 256L * 1024 * 1024;
     /** At most this long for SHA256SUMS, which lists a few dozen files. */
     static final int MAX_SUMS_BYTES = 64 * 1024;
-    /** An automatic check runs at most this often. */
-    static final long CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000;
+
+    /** A look-up of the engine's release that did not end in an offer is tried again at most this often. */
+    static final long RETRY_INTERVAL_MS = 24L * 60 * 60 * 1000;
 
     /** MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-rc.N, as .github/scripts/version.sh accepts. */
     private static final Pattern VERSION =
@@ -98,9 +99,19 @@ final class Updates {
         return text.toString();
     }
 
-    /** Whether an automatic check is due: never checked, or the last one was a day ago (or in the future). */
-    static boolean due(long lastCheck, long now) {
-        return lastCheck <= 0 || now < lastCheck || now - lastCheck >= CHECK_INTERVAL_MS;
+    /**
+     * Whether the engine's daily check found a version to tell of in a notification: one newer
+     * than the last told of ({@code lastNotified}, null before any), so each release is told of
+     * once, and never an older one when GitHub's newest goes back.
+     */
+    static boolean shouldNotify(String available, String lastNotified) {
+        long code = versionCode(available);
+        return code > 0 && code > versionCode(lastNotified);
+    }
+
+    /** Whether a look-up that did not end in an offer may run again: never tried, a day later, or the clock went back. */
+    static boolean due(long lastTry, long now) {
+        return lastTry <= 0 || now < lastTry || now - lastTry >= RETRY_INTERVAL_MS;
     }
 
     /** "12.3 MiB of 40.1 MiB" or "12.3 MiB" when the total is unknown. */

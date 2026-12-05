@@ -12,7 +12,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/rust-1.95%2B-orange" alt="Rust 1.95 or newer">
   <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20Android%20TV%20%7C%20FreeBSD-lightgrey" alt="Platforms: Linux, macOS, Windows, Android TV, FreeBSD">
-  <img src="https://img.shields.io/badge/version-0.1.0-yellow" alt="Version 0.1.0">
+  <a href="https://github.com/lieranderl/seedpipe/releases/latest"><img src="https://img.shields.io/github/v/release/lieranderl/seedpipe?color=yellow" alt="Latest release"></a>
 </p>
 
 seedpipe turns a magnet link, `.torrent` file or info hash into an HTTP stream that VLC, mpv, IINA, MX Player, Vimu or a browser can play and seek while the pieces are still arriving. Media never touches the disk: it lives in a RAM cache with a hard cap, and memory goes back to the system seconds after a stream ends.
@@ -60,9 +60,10 @@ Measured on one Android TV box against TorrServer, the server that torrent catal
 
 - Add, sort and search torrents.
 - Live per-stream statistics.
-- Engine settings applied with an in-place restart.
+- Engine settings, applied at once or with an in-place restart.
 - In-browser playback of MP4 and WebM.
 - Phone sign-in by QR code.
+- A notice when a newer seedpipe release is out (the daemon asks GitHub once a day; `--no-update-check` turns it off).
 
 **Security**
 
@@ -91,7 +92,7 @@ Measured on one Android TV box against TorrServer, the server that torrent catal
 
 **Integrations**
 
-- An **Android TV app** with the engine built in: one APK, no separate server.
+- An **Android TV app** with the engine built in: one APK, no separate server. It shows a notification when a newer release is out, and installs it from **Settings > About** once you confirm.
 - A **[Lampa](docs/lampa.md) plugin** served by seedpipe itself, which plays Lampa's search results through seedpipe.
 - A **[DLNA media server](docs/guide.md#dlna-for-smart-tvs)**, off by default, that smart TVs (Samsung, LG, Sony and others), Kodi and VLC can browse and play from with nothing installed; so far it has been tried by hand on a Samsung Tizen TV and a Mi TV box. The TV app has it as a switch (**DLNA for smart TVs**); on desktop it is the `dlna` build feature and `serve --dlna` (the desktop and Android command-line release binaries and the Docker image are built without it; the TV APK has it).
 - Runs as a service: systemd, launchd or Windows (NSSM).
@@ -118,32 +119,33 @@ The scheduler and memory pool are checked by a deterministic swarm simulator run
 
 ## Install
 
-Prebuilt downloads start with version 0.1.0. Every release on the [Releases page](https://github.com/lieranderl/seedpipe/releases) carries the files below, a `SHA256SUMS` file, and `THIRD-PARTY-LICENSES.txt`.
+Prebuilt downloads start with version 0.1.0. Every release on the [Releases page](https://github.com/lieranderl/seedpipe/releases) carries the files below, a `SHA256SUMS` file, and `THIRD-PARTY-LICENSES.txt`. `X.Y.Z` stands for the release's version, such as 0.3.0.
 
 | Platform | Targets | Download |
 |---|---|---|
-| Linux | x86_64, aarch64, armv7, i686, riscv64 | `seedpipe-0.1.0-linux-ARCH.tar.gz`: a static musl binary, no dependencies |
-| macOS | Apple silicon and Intel | `seedpipe-0.1.0-macos-universal.tar.gz`: a universal binary |
-| Windows | x86_64, ARM64 | `seedpipe-0.1.0-windows-x86_64.zip`, `-windows-arm64.zip`: `seedpipe.exe`, C runtime linked in |
-| FreeBSD | x86_64 | `seedpipe-0.1.0-freebsd-x86_64.tar.gz` |
-| Android TV | arm64-v8a, armeabi-v7a | `seedpipe-tv-0.1.0.apk`: the TV app with the engine built in |
-| Android (command line) | arm64-v8a, armeabi-v7a | `seedpipe-0.1.0-android-arm64-v8a.tar.gz`, `-android-armeabi-v7a.tar.gz`: a standalone binary for Termux or adb |
-| Docker | amd64, arm64, arm/v7 | `ghcr.io/lieranderl/seedpipe:0.1.0` |
+| Linux | x86_64, aarch64, armv7, i686, riscv64 | `seedpipe-X.Y.Z-linux-ARCH.tar.gz`: a static musl binary, no dependencies |
+| macOS | Apple silicon and Intel | `seedpipe-X.Y.Z-macos-universal.tar.gz`: a universal binary |
+| Windows | x86_64, ARM64 | `seedpipe-X.Y.Z-windows-x86_64.zip`, `-windows-arm64.zip`: `seedpipe.exe`, C runtime linked in |
+| FreeBSD | x86_64 | `seedpipe-X.Y.Z-freebsd-x86_64.tar.gz` |
+| Android TV | arm64-v8a, armeabi-v7a | `seedpipe-tv-X.Y.Z.apk`: the TV app with the engine built in |
+| Android (command line) | arm64-v8a, armeabi-v7a | `seedpipe-X.Y.Z-android-arm64-v8a.tar.gz`, `-android-armeabi-v7a.tar.gz`: a standalone binary for Termux or adb |
+| Docker | amd64, arm64, arm/v7 | `ghcr.io/lieranderl/seedpipe:X.Y.Z`, and `latest` for the newest stable release |
 
-Each archive holds one directory, `seedpipe-0.1.0-NAME/`, with the binary, README, LICENSE, NOTICE and THIRD-PARTY-LICENSES.txt. The [release workflow](docs/release.md) builds, size-gates and checksums every artefact, and signs them where keys are configured; [Artefacts](docs/release.md#artefacts) describes every file.
+Each archive holds one directory, `seedpipe-X.Y.Z-NAME/`, with the binary, README, LICENSE, NOTICE and THIRD-PARTY-LICENSES.txt. The [release workflow](docs/release.md) builds, size-gates and checksums every artefact, and signs them where keys are configured; [Artefacts](docs/release.md#artefacts) describes every file.
 
 ### Linux, FreeBSD and macOS archives
 
 ```bash
-base=https://github.com/lieranderl/seedpipe/releases/download/v0.1.0
-curl -LO "$base/seedpipe-0.1.0-linux-x86_64.tar.gz" -LO "$base/SHA256SUMS"
+v=0.3.0   # the latest release, from the Releases page
+base=https://github.com/lieranderl/seedpipe/releases/download/v$v
+curl -LO "$base/seedpipe-$v-linux-x86_64.tar.gz" -LO "$base/SHA256SUMS"
 sha256sum -c SHA256SUMS --ignore-missing
-tar -xzf seedpipe-0.1.0-linux-x86_64.tar.gz
-sudo install seedpipe-0.1.0-linux-x86_64/seedpipe /usr/local/bin/
+tar -xzf "seedpipe-$v-linux-x86_64.tar.gz"
+sudo install "seedpipe-$v-linux-x86_64/seedpipe" /usr/local/bin/
 seedpipe --version
 ```
 
-Swap `linux-x86_64` for your platform's name from the table. On macOS, where `sha256sum` may be missing, compare `shasum -a 256 FILE` with the file's line in `SHA256SUMS`. `gh attestation verify FILE --repo lieranderl/seedpipe` (GitHub CLI 2.49 or later) also checks that a file was built by this repository's release workflow; see [Checking a download](docs/release.md#checking-a-download).
+Set `v` to the latest version and swap `linux-x86_64` for your platform's name from the table. On macOS, where `sha256sum` may be missing, compare `shasum -a 256 FILE` with the file's line in `SHA256SUMS`. `gh attestation verify FILE --repo lieranderl/seedpipe` (GitHub CLI 2.49 or later) also checks that a file was built by this repository's release workflow; see [Checking a download](docs/release.md#checking-a-download).
 
 ### Homebrew (macOS and Linux)
 
@@ -161,7 +163,7 @@ scoop bucket add seedpipe https://github.com/lieranderl/scoop-seedpipe
 scoop install seedpipe
 ```
 
-Or unpack the Windows zip and put `seedpipe.exe` on your `PATH`; `Get-FileHash seedpipe-0.1.0-windows-x86_64.zip` prints the SHA-256 to compare with `SHA256SUMS`.
+Or unpack the Windows zip and put `seedpipe.exe` on your `PATH`; `Get-FileHash seedpipe-X.Y.Z-windows-x86_64.zip` prints the SHA-256 to compare with `SHA256SUMS`.
 
 ### Docker
 
@@ -170,16 +172,16 @@ export SEEDPIPE_TOKEN="$(openssl rand -hex 16)"; echo "$SEEDPIPE_TOKEN"   # keep
 docker run -d --name seedpipe --restart unless-stopped \
   -e SEEDPIPE_TOKEN -v seedpipe:/data \
   -p 7373:7373 -p 6881:6881 -p 6881:6881/udp \
-  ghcr.io/lieranderl/seedpipe:0.1.0 serve --no-upnp --web-ui
+  ghcr.io/lieranderl/seedpipe:latest serve --no-upnp --web-ui
 ```
 
-Then open `http://<host>:7373/ui` and sign in with the token.
+Then open `http://<host>:7373/ui` and sign in with the token. To stay on one release, use its tag (such as `:0.3.0`) instead of `latest`, and add `--no-update-check` if the console should not say when a newer one is out.
 
 For Docker Compose, copy [`packaging/docker/compose.yaml`](packaging/docker/compose.yaml) into a directory, put `SEEDPIPE_TOKEN=...` in a `.env` file next to it and run `docker compose up -d`. The image needs a token, because requests from outside the container count as network control. [Docker](docs/guide.md#docker) covers ports, state, upgrades and `make image`.
 
 ### Android TV
 
-Download `seedpipe-tv-0.1.0.apk` and sideload it: copy it to the TV and open it with a file manager, or from a computer on the same network with network debugging on, run `adb connect <tv-ip>` and `adb install -r seedpipe-tv-0.1.0.apk`. [Android TV](docs/android-tv.md#install) has the details, the app's settings and how to build the APK yourself.
+Download `seedpipe-tv-X.Y.Z.apk` from the latest release and sideload it: copy it to the TV and open it with a file manager, or from a computer on the same network with network debugging on, run `adb connect <tv-ip>` and `adb install -r seedpipe-tv-X.Y.Z.apk`. Later releases install from the app itself (**Settings > About > Check for updates**). [Android TV](docs/android-tv.md#install) has the details, the app's settings and how to build the APK yourself.
 
 ### Android command line (Termux, adb)
 
@@ -303,7 +305,7 @@ Lists page with stable cursors, `.torrent` URLs from indexers such as Jackett an
 | `add`, `edit`, `rm`, `ls` | Manage the library |
 | `files`, `resume`, `info` | List files with resume marks, Continue watching, a torrent's contents |
 | `playback` | Print a signed playback link or playlist |
-| `status` | Live daemon, torrent and stream health, peers and cache (`--watch`) |
+| `status` | Live daemon, torrent and stream health, peers and cache (`--watch`), and a newer release when there is one |
 | `pair` | Show a one-time code and QR code that sign a phone in |
 | `doctor` | Check this machine and the daemon |
 | `config`, `service`, `stop` | Show where settings come from, run as a service, stop the daemon |
@@ -342,7 +344,7 @@ seedpipe is a general-purpose BitTorrent client and HTTP streaming server. It sh
 
 ## Privacy
 
-The developers collect nothing: seedpipe has no accounts, analytics, telemetry or crash reports, and its only update check is the TV app's, which asks GitHub only when you select it or turn it on. Your library, settings and viewing history stay on your device. It does contact third parties as a BitTorrent client must (peers, trackers, the DHT and its bootstrap routers, your router for port mapping, your LAN for local discovery, and poster image hosts), and the TV app's web console listens on the LAN by default. The DLNA server, when you turn it on, shows the library's titles and Continue watching to every device on the LAN. [PRIVACY.md](PRIVACY.md) lists each of these, what they see, how to turn them off and how to delete your data.
+The developers collect nothing: seedpipe has no accounts, analytics, telemetry or crash reports. A few minutes after it starts and then once a day, the daemon (and the engine in the TV app) asks GitHub for the latest release's version number, so the console and the TV can say when a newer one is out; GitHub sees your IP address and the seedpipe version, nothing is downloaded or installed, and `--no-update-check` or the **Check for updates** setting turns it off. Your library, settings and viewing history stay on your device. It does contact third parties as a BitTorrent client must (peers, trackers, the DHT and its bootstrap routers, your router for port mapping, your LAN for local discovery, and poster image hosts), and the TV app's web console listens on the LAN by default. The DLNA server, when you turn it on, shows the library's titles and Continue watching to every device on the LAN. [PRIVACY.md](PRIVACY.md) lists each of these, what they see, how to turn them off and how to delete your data.
 
 ## License
 

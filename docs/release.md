@@ -58,7 +58,9 @@ notes are the section of the version being released.
 
 1. Set `version` in `[workspace.package]` in `Cargo.toml` to `X.Y.Z` (or
    `X.Y.Z-rc.N` for a candidate), and run `cargo check` so `Cargo.lock`
-   follows. Nothing else carries the version.
+   follows. Nothing else carries the version, except the examples in
+   README.md's install section (`v=X.Y.Z` and a pinned Docker tag): set them
+   to a stable version.
 2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`
    and start a new, empty `## [Unreleased]` above it. That section becomes the
    release notes; without one the release says so and lists the commits only.
@@ -103,6 +105,15 @@ published fails; fix forward with a new patch version. A draft left by a run
 that failed before publishing is deleted and created again. A tap or bucket
 already at that version is left as it is. When publishing, the image is pushed
 only after the GitHub release succeeded.
+
+Publishing a stable release is also what running daemons see: their
+[update check](guide.md#update-check) asks GitHub's `releases/latest` once a
+day, so within about a day every `seedpipe serve` and TV app with the check on
+shows the new version in the console, `GET /api/v1/status` and
+`seedpipe status`, and the TV posts a notification that leads to its updater.
+A prerelease (`-rc.N`) or a draft is never offered. The `release` job
+publishes only once every file is attached, so the TV's updater, which looks
+the APK up when it offers the release, always finds it.
 
 ### Artefacts
 

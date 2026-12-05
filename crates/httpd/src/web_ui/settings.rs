@@ -231,7 +231,13 @@ pub(super) async fn page(
         .replace("{{form}}", &form)
         .replace("{{effective}}", &effective)
         .replace("{{access}}", &access(&ui, ui.settings.store.is_some()))
-        .replace("{{about}}", &about());
+        .replace(
+            "{{about}}",
+            &about(
+                ui.update.as_ref(),
+                ui.engine_settings.persisted() && !ui.engine_settings.locked().update_check,
+            ),
+        );
     (
         [(header::CACHE_CONTROL, "no-store")],
         Html(views::layout(
@@ -326,10 +332,12 @@ fn prebuffer_value(input: &SettingsInput) -> String {
 
 /// The project's public home, for links to its license and privacy notice.
 /// None until it is published; the About section then names them as text.
-const REPOSITORY_URL: Option<&str> = None;
+const REPOSITORY_URL: Option<&str> = Some("https://github.com/lieranderl/seedpipe");
 
-/// The About section: this build and the terms it ships under.
-fn about() -> String {
+/// The About section: this build, whether a newer one is out (with `update`,
+/// the daemon's check; `changeable` when Network & cache can turn it on) and
+/// the terms it ships under.
+fn about(update: Option<&crate::update::UpdateCheck>, changeable: bool) -> String {
     use seedpipe_types::build;
     let value = |text: Option<&str>| match text {
         Some(text) => format!(r#"<span class="font-mono" translate="no">{}</span>"#, views::escape(text)),
@@ -345,18 +353,75 @@ fn about() -> String {
     };
     format!(
         r#"<dl class="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[max-content_1fr]">
-  <dt class="text-base-content/75">Version</dt><dd>{version}</dd>
+  <dt class="text-base-content/75">Version</dt><dd>{version}</dd>{updates}
   <dt class="text-base-content/75">Commit</dt><dd>{commit}</dd>
   <dt class="text-base-content/75">Commit date</dt><dd>{date}</dd>
   <dt class="text-base-content/75">License</dt><dd>{license}</dd>
   <dt class="text-base-content/75">Privacy</dt><dd><span>The developers collect no personal data.</span> {privacy}</dd>
 </dl>"#,
         version = value(Some(build::VERSION)),
+        updates = update.map_or_else(String::new, |check| {
+            format!(
+                r#"
+  <dt class="text-base-content/75">Updates</dt><dd>{}</dd>"#,
+                updates(
+                    &check.status(),
+                    crate::auth::unix_seconds().unwrap_or_default(),
+                    changeable
+                )
+            )
+        }),
         commit = value(build::COMMIT),
         date = value(build::DATE),
         license = document("Apache-2.0", "LICENSE"),
         privacy = document("PRIVACY.md", "PRIVACY.md"),
     )
+}
+
+/// What the update check last found, from its `status` (as in
+/// `GET /api/v1/status`) at `now` (Unix seconds): a newer release, a failed
+/// check, up to date, not checked yet, or off. Off, it points to the switch
+/// only when `changeable` (saved settings, and no launch option fixes it).
+fn updates(status: &serde_json::Value, now: u64, changeable: bool) -> String {
+    if status["enabled"] != true {
+        return if changeable {
+            r##"<span>Off. Turn it on in</span> <a class="link" href="#daemon-settings-heading">Network &amp; cache</a>."##
+        } else {
+            "<span>Off.</span>"
+        }
+        .to_owned();
+    }
+    if status["available"] == true
+        && let (Some(latest), Some(url)) = (status["latest"].as_str(), status["url"].as_str())
+    {
+        return format!(
+            r#"<span>seedpipe <span class="font-mono" translate="no">{}</span> is available.</span> <a class="link" href="{}" target="_blank" rel="noopener noreferrer">What's new</a>"#,
+            views::escape(latest),
+            views::escape(url)
+        );
+    }
+    if let Some(error) = status["error"].as_str() {
+        return format!("<span>The last check failed: {}</span>", views::escape(error));
+    }
+    match status["checked_at_unix_ms"].as_u64() {
+        Some(checked) => format!(
+            "<span>Up to date.</span> <span>{}</span>",
+            checked_ago(now.saturating_sub(checked / 1000))
+        ),
+        None => "<span>Not checked yet.</span>".to_owned(),
+    }
+}
+
+/// When a check `secs` ago ran, coarsely.
+fn checked_ago(secs: u64) -> String {
+    let (n, unit) = match secs {
+        0..60 => return "Checked just now.".to_owned(),
+        60..3600 => (secs / 60, "minute"),
+        3600..86400 => (secs / 3600, "hour"),
+        _ => (secs / 86400, "day"),
+    };
+    let plural = if n == 1 { "" } else { "s" };
+    format!("Checked {n} {unit}{plural} ago.")
 }
 
 fn access(ui: &Ui, persisted: bool) -> String {
@@ -391,4 +456,72 @@ fn access(ui: &Ui, persisted: bool) -> String {
   <dt class="text-base-content/75">Saves library</dt><dd>{saved}</dd>
 </dl>"#
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    /// The About section's Updates row says what the check last found.
+    #[test]
+    fn the_updates_row_shows_each_state() {
+        let status = |enabled: bool, latest: Option<&str>, available: bool, checked: Option<u64>, error: Option<&str>| {
+            json!({
+                "enabled": enabled,
+                "latest": latest,
+                "available": available,
+                "url": latest.map(crate::update::release_url),
+                "checked_at_unix_ms": checked,
+                "error": error,
+            })
+        };
+        let now = 1_000_000;
+        // Every state reads in Russian too.
+        let rows = [
+            status(false, None, false, None, None),
+            status(true, Some("9.0.0"), true, Some(now * 1000), None),
+            status(true, None, false, Some(now * 1000), Some("GitHub's answer is too large")),
+            status(true, None, false, Some(now * 1000), Some("GitHub answered 503")),
+            status(true, None, false, None, None),
+            status(true, Some("0.0.1"), false, Some(now * 1000), None),
+            status(true, Some("0.0.1"), false, Some((now - 120) * 1000), None),
+            status(true, Some("0.0.1"), false, Some((now - 3600) * 1000), None),
+            status(true, Some("0.0.1"), false, Some((now - 5 * 86400) * 1000), None),
+        ];
+        for row in rows {
+            let html = super::updates(&row, now, true);
+            assert_eq!(crate::i18n::untranslated(&html, &["seedpipe"]), Vec::<String>::new(), "{html}");
+        }
+        let failed = super::updates(&status(true, None, false, None, Some("GitHub's answer is too large")), now, true);
+        assert_eq!(
+            crate::i18n::html(&failed),
+            "<span>Последняя проверка не удалась: Ответ GitHub слишком большой</span>"
+        );
+        let ago = super::updates(&status(true, Some("0.0.1"), false, Some((now - 3 * 3600) * 1000), None), now, true);
+        assert!(crate::i18n::html(&ago).contains("Проверено 3 часа назад."), "{ago}");
+        assert_eq!(
+            super::updates(&status(false, Some("9.0.0"), false, Some(now * 1000), None), now, true),
+            r##"<span>Off. Turn it on in</span> <a class="link" href="#daemon-settings-heading">Network &amp; cache</a>."##
+        );
+        assert_eq!(
+            super::updates(&status(true, Some("9.0.0"), true, Some(now * 1000), Some("GitHub answered 503")), now, true),
+            r#"<span>seedpipe <span class="font-mono" translate="no">9.0.0</span> is available.</span> <a class="link" href="https://github.com/lieranderl/seedpipe/releases/tag/v9.0.0" target="_blank" rel="noopener noreferrer">What's new</a>"#
+        );
+        assert_eq!(
+            super::updates(&status(true, None, false, Some(now * 1000), Some("GitHub's <answer>")), now, true),
+            "<span>The last check failed: GitHub&#39;s &lt;answer&gt;</span>"
+        );
+        assert_eq!(super::updates(&status(true, None, false, None, None), now, true), "<span>Not checked yet.</span>");
+        // Off, and set at launch or without saved settings: no pointer to a
+        // switch that cannot turn it on.
+        assert_eq!(
+            super::updates(&status(false, None, false, None, None), now, false),
+            "<span>Off.</span>"
+        );
+        let checked = |ago: u64| super::updates(&status(true, Some("0.0.1"), false, Some((now - ago) * 1000), None), now, true);
+        assert_eq!(checked(5), "<span>Up to date.</span> <span>Checked just now.</span>");
+        assert_eq!(checked(60), "<span>Up to date.</span> <span>Checked 1 minute ago.</span>");
+        assert_eq!(checked(3 * 3600 + 5), "<span>Up to date.</span> <span>Checked 3 hours ago.</span>");
+        assert_eq!(checked(2 * 86400), "<span>Up to date.</span> <span>Checked 2 days ago.</span>");
+    }
 }

@@ -16,6 +16,10 @@ pub const ENGINE_SETTINGS_KEY: &str = "engine_settings_v1";
 /// reject unknown fields there and would drop every saved setting after a
 /// downgrade.
 pub const NATPMP_SETTING_KEY: &str = "engine_settings_natpmp_v1";
+/// Store key of the saved `update_check` override (JSON `true`, `false` or
+/// `null`), apart from [`ENGINE_SETTINGS_KEY`] for the same reason as
+/// [`NATPMP_SETTING_KEY`].
+pub const UPDATE_CHECK_SETTING_KEY: &str = "engine_settings_update_check_v1";
 
 /// Payload cache bounds, in MiB. A 32-bit process cannot map gigabytes of
 /// cache next to everything else (and such hosts are low-memory TVs), so its
@@ -54,6 +58,9 @@ pub struct EngineSettings {
     pub download_limit_kib: Option<u32>,
     /// Engine-wide upload limit in KiB/s; 0 is none. Applies at once.
     pub upload_limit_kib: Option<u32>,
+    /// Ask GitHub once a day for a newer release. Saved under
+    /// [`UPDATE_CHECK_SETTING_KEY`], never in the main record.
+    pub update_check: Option<bool>,
 }
 
 /// Which settings launch options fix, so saved values cannot change them.
@@ -68,6 +75,7 @@ pub struct Locked {
     pub stall_timeout: bool,
     pub download_limit: bool,
     pub upload_limit: bool,
+    pub update_check: bool,
 }
 
 impl EngineSettings {
@@ -140,6 +148,9 @@ impl EngineSettings {
         if let (Some(kib), false) = (self.upload_limit_kib, locked.upload_limit) {
             cfg.upload_limit = u64::from(kib) << 10;
         }
+        if let (Some(check), false) = (self.update_check, locked.update_check) {
+            cfg.update_check = check;
+        }
     }
 
     /// A configuration in this shape, every field present (MiB, seconds); `bt_port`
@@ -157,6 +168,7 @@ impl EngineSettings {
             ),
             download_limit_kib: Some(kib(config.download_limit)),
             upload_limit_kib: Some(kib(config.upload_limit)),
+            update_check: Some(config.update_check),
         }
     }
 
@@ -200,6 +212,9 @@ impl EngineSettings {
         if locked.upload_limit {
             self.upload_limit_kib = None;
         }
+        if locked.update_check {
+            self.update_check = None;
+        }
     }
 
     /// Fields set here that `locked` fixes, by name.
@@ -223,6 +238,7 @@ impl EngineSettings {
                 locked.upload_limit,
                 "upload_limit_kib",
             ),
+            (self.update_check.is_some(), locked.update_check, "update_check"),
         ] {
             if set && fixed {
                 out.push(name);
@@ -246,6 +262,12 @@ impl EngineSettings {
             settings.natpmp =
                 serde_json::from_slice(&natpmp).map_err(|error| StoreError(error.to_string()))?;
         }
+        if settings.update_check.is_none()
+            && let Some(check) = store.get_value(UPDATE_CHECK_SETTING_KEY)?
+        {
+            settings.update_check =
+                serde_json::from_slice(&check).map_err(|error| StoreError(error.to_string()))?;
+        }
         // A cache saved by a build with a higher ceiling (64-bit, or before the
         // 32-bit cap) is clamped rather than dropping every saved field.
         if let Some(mib) = settings.cache_mib
@@ -258,18 +280,38 @@ impl EngineSettings {
         Ok(settings)
     }
 
+    /// What stands for the saved settings when the record cannot be loaded:
+    /// the defaults, but with the saved `update_check`, which has its own key,
+    /// so saving other settings over a bad record keeps the opt-out.
+    pub fn fallback(store: &dyn MetaStore) -> Self {
+        Self { update_check: Self::saved_update_check(store), ..Self::default() }
+    }
+
+    /// The saved `update_check` alone, read even when the rest of the record
+    /// is unreadable or is not applied (a start with defaults after saved
+    /// settings failed): turning the check off is a privacy choice, which a
+    /// bad port or cache value must not undo.
+    pub fn saved_update_check(store: &dyn MetaStore) -> Option<bool> {
+        let bytes = store.get_value(UPDATE_CHECK_SETTING_KEY).ok()??;
+        serde_json::from_slice::<Option<bool>>(&bytes).ok()?
+    }
+
     /// Durable when it returns. Unset rate limits are left out of the record,
-    /// and `natpmp` goes under [`NATPMP_SETTING_KEY`], so a build from before
+    /// and `natpmp` and `update_check` go under their own keys, so a build from before
     /// them (which refuses unknown fields) still loads it after a rollback.
     pub fn save(&self, store: &dyn MetaStore) -> Result<(), StoreError> {
         self.validate().map_err(StoreError)?;
         let natpmp =
             serde_json::to_vec(&self.natpmp).map_err(|error| StoreError(error.to_string()))?;
         store.put_value(NATPMP_SETTING_KEY, &natpmp)?;
+        let check = serde_json::to_vec(&self.update_check)
+            .map_err(|error| StoreError(error.to_string()))?;
+        store.put_value(UPDATE_CHECK_SETTING_KEY, &check)?;
         let mut record =
             serde_json::to_value(self).map_err(|error| StoreError(error.to_string()))?;
         if let Some(fields) = record.as_object_mut() {
             fields.remove("natpmp");
+            fields.remove("update_check");
             for key in ["download_limit_kib", "upload_limit_kib"] {
                 if fields.get(key).is_some_and(serde_json::Value::is_null) {
                     fields.remove(key);
@@ -315,6 +357,7 @@ mod tests {
             stall_timeout_secs: Some(45),
             download_limit_kib: Some(2048),
             upload_limit_kib: Some(64),
+            update_check: Some(false),
         };
         let mut cfg = EngineConfig::default();
         let before = cfg.clone();
@@ -335,6 +378,7 @@ mod tests {
         assert_eq!(cfg.sched.stall_ladder[3], seedpipe_types::ticks::secs(45));
         assert_eq!(cfg.download_limit, 2048 << 10);
         assert_eq!(cfg.upload_limit, 0, "locked by a launch option");
+        assert!(!cfg.update_check);
 
         let mut untouched = EngineConfig::default();
         EngineSettings::default().apply(&mut untouched, Locked::default());
@@ -399,6 +443,53 @@ mod tests {
             Some(&serde_json::Value::Null),
             "the API lists every field"
         );
+    }
+
+    /// `update_check` lives under its own key, so a build from before it
+    /// still loads the main record, and a record from before it leaves the
+    /// check to the default (on).
+    #[test]
+    fn update_check_is_stored_apart() {
+        let store = MemStore::default();
+        let saved = EngineSettings {
+            peers: Some(60),
+            update_check: Some(false),
+            ..EngineSettings::default()
+        };
+        saved.save(&store).unwrap();
+        let main = store.get_value(ENGINE_SETTINGS_KEY).unwrap().unwrap();
+        assert!(
+            !String::from_utf8_lossy(&main).contains("update_check"),
+            "{}",
+            String::from_utf8_lossy(&main)
+        );
+        assert_eq!(EngineSettings::load(&store).unwrap(), saved);
+        let mut cfg = EngineConfig::default();
+        EngineSettings::load(&store).unwrap().apply(&mut cfg, Locked::default());
+        assert!(!cfg.update_check);
+        let mut locked = EngineConfig::default();
+        saved.apply(&mut locked, Locked { update_check: true, ..Locked::default() });
+        assert!(locked.update_check, "a launch option wins");
+
+        // Read on its own when the main record is unreadable.
+        store.put_value(ENGINE_SETTINGS_KEY, b"{not json").unwrap();
+        assert!(EngineSettings::load(&store).is_err());
+        assert_eq!(EngineSettings::saved_update_check(&store), Some(false));
+        // Saving other settings over the bad record keeps the opt-out.
+        let fallback = EngineSettings::fallback(&store);
+        assert_eq!(fallback, EngineSettings { update_check: Some(false), ..EngineSettings::default() });
+        EngineSettings { peers: Some(50), ..fallback }.save(&store).unwrap();
+        assert_eq!(EngineSettings::load(&store).unwrap().update_check, Some(false));
+        assert_eq!(EngineSettings::fallback(&MemStore::default()), EngineSettings::default());
+
+        let old = MemStore::default();
+        assert_eq!(EngineSettings::saved_update_check(&old), None);
+        old.put_value(ENGINE_SETTINGS_KEY, br#"{"peers":40}"#).unwrap();
+        let loaded = EngineSettings::load(&old).unwrap();
+        assert_eq!(loaded.update_check, None);
+        let mut cfg = EngineConfig::tv();
+        loaded.apply(&mut cfg, Locked::default());
+        assert!(cfg.update_check, "on by default");
     }
 
     #[test]

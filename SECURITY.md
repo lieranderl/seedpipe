@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-seedpipe is pre-1.0 software (0.1.0 is the first release). Security fixes go into the latest release and the `main` branch only.
+seedpipe is pre-1.0 software (0.1.0 was the first release). Security fixes go into the latest release and the `main` branch only.
 
 | Version | Supported |
 |---|---|
@@ -20,7 +20,7 @@ Privacy problems, such as data sent somewhere [PRIVACY.md](PRIVACY.md) does not 
 
 ## Scope
 
-In scope: the `seedpipe` binary and daemon (HTTP API, web console, playback links, pairing, TLS, egress control, `.torrent` link fetching, the DLNA server), the Android TV app, the Lampa plugin served by seedpipe, and the release artefacts: archives, the TV APK, the OCI image and [`packaging/docker/compose.yaml`](packaging/docker/compose.yaml).
+In scope: the `seedpipe` binary and daemon (HTTP API, web console, playback links, pairing, TLS, egress control, `.torrent` link fetching, the update check, the DLNA server), the Android TV app (its updater included), the Lampa plugin served by seedpipe, and the release artefacts: archives, the TV APK, the OCI image and [`packaging/docker/compose.yaml`](packaging/docker/compose.yaml).
 
 Out of scope: content shared over BitTorrent, and what peers, trackers and the DHT learn by design (see [PRIVACY.md](PRIVACY.md#what-others-see-when-you-use-bittorrent)).
 
@@ -37,4 +37,5 @@ The user guide describes it in [TLS and token auth](docs/guide.md#tls-and-token-
 - Web pages on other origins can call the API only when `--cors-origin` lists them; `--cors-origin '*'` requires a token. The web console never allows other origins.
 - The Docker image listens on all of the container's addresses with LAN control on, so it refuses to start without a token.
 - `.torrent` links added over the API are fetched only from public addresses, so a client cannot make the server reach its own loopback services, the LAN or a cloud metadata endpoint. `--fetch-private` (or `"fetch_private": true` in the config file) lifts this, for example for a Jackett or Prowlarr on the LAN; through `--proxy` the proxy resolves host names, so only addresses written in links (and `localhost`) are refused. The TV app has no such switch.
+- The daemon's update check (on by default; `--no-update-check` or the `update_check` setting turns it off) reads only a version number from GitHub's latest-release answer, from `api.github.com` over HTTPS with no redirects followed, and builds the release link itself, so the answer cannot point the console or the TV at another site. The daemon downloads and installs nothing. The TV app installs an update only after you select **Update**, and only an APK whose SHA-256 matches the release's `SHA256SUMS` and that is signed with the installed app's key; Android asks you to confirm.
 - The DLNA server (`serve --dlna`, a build feature, off unless turned on) has no authentication, like every DLNA server: it shows the library's titles and file names, and **Continue watching** (what is in progress, most recent first: viewing history), to every device on the LAN and lets any of them play it, whatever the token says. The same holds for the TV app's **DLNA for smart TVs** switch (off by default; the server is compiled into every TV app build). It is read-only (no add, remove or change), answers only private and link-local addresses, never loopback nor the address it advertises (a reverse proxy or tunnel on the same host connects from one of those on behalf of anyone, so putting one in front of seedpipe does not expose DLNA; a proxy that connects from another of the host's private addresses, such as a Docker bridge gateway, is not caught, so do not forward the HTTP port to the internet through one), and only requests whose `Host` is the IP address and port it advertises (against DNS rebinding), and hands out media links signed with a DLNA-only key that name one file and expire within two days, never the management token. SSDP discovery answers only LAN senders and at most 64 replies a second; its announcements carry the name `seedpipe on <hostname>` (`seedpipe on <device name or model>` in the TV app), the address and HTTP port, a fixed device ID (UUID), and the operating system family and seedpipe version (for example `linux/1.0 UPnP/1.0 seedpipe/0.1.0`; `android/…` in the TV app, `macos/…` on a Mac). A Browse returns at most 200 entries and runs off the request threads, two at a time. The release archives, Homebrew, Scoop and the Docker image are built without the `dlna` feature. See [DLNA for smart TVs](docs/guide.md#dlna-for-smart-tvs).

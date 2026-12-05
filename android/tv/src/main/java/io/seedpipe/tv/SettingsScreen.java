@@ -32,8 +32,13 @@ import org.json.JSONObject;
 final class SettingsScreen {
     /** Ends every Settings note for a value the engine runs only after a restart. */
     private static final String RESTART_NOTE = " · " + I18n.t("restart to apply");
-    /** Engine settings that are only read when the engine starts. */
+    /**
+     * Engine settings that are only read when the engine starts. Not {@link #UPDATE_CHECK}, which
+     * applies at once from About; a save without it keeps the saved value.
+     */
     static final String[] SETTING_KEYS = {"cache_mib", "peers", "bt_port", "stall_timeout_secs", "dht", "upnp", "natpmp"};
+    /** Settings > About > Check automatically: the engine's daily check for a newer release. */
+    private static final String UPDATE_CHECK = "update_check";
     private final LibraryActivity app;
     final JSONObject saved;
     final JSONObject defaults;
@@ -43,6 +48,8 @@ final class SettingsScreen {
     final String btPortError;
     /** The BitTorrent port the engine could not bind, or 0. */
     final int btPortFailed;
+    /** Whether the engine checks for updates now: {@link #UPDATE_CHECK} applies at once. */
+    private boolean updateCheck;
 
     SettingsScreen(LibraryActivity app, JSONObject state, JSONObject carried) {
         this.app = app;
@@ -51,6 +58,7 @@ final class SettingsScreen {
         running = LibraryActivity.orEmpty(state.optJSONObject("running"));
         btPortError = state.isNull("bt_port_error") ? null : state.optString("bt_port_error");
         btPortFailed = state.optInt("bt_port_failed", 0);
+        updateCheck = running.optBoolean(UPDATE_CHECK, defaults.optBoolean(UPDATE_CHECK, true));
         if (carried != null) {
             // Reopened after a restart that did not save these (Web console, Control
             // from network): the edits made before it stay unsaved, not lost.
@@ -166,17 +174,11 @@ final class SettingsScreen {
                 I18n.t("Looks for a newer Seedpipe on GitHub and installs it once you confirm."),
                 available == null ? "" : I18n.f("%s available", available), app.updates::checkNow);
         page.addView(check, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
-        var updates = Updater.prefs(app);
-        boolean auto = updates.getBoolean(Updater.AUTO, false);
         View autoCheck = actionRow(I18n.t("Check automatically"),
-                I18n.t("Once a day, ask GitHub for a newer Seedpipe and offer it. GitHub sees this TV's address."),
-                I18n.t(auto ? "On" : "Off"), () -> {
-                    // A fresh start: turned on, the next time Seedpipe opens checks at once.
-                    updates.edit().putBoolean(Updater.AUTO, !auto).remove(Updater.LAST_CHECK).apply();
-                    render(Updater.AUTO);
-                });
+                I18n.t("Once a day, ask GitHub for a newer Seedpipe and offer it here and in the phone console. On by default."),
+                I18n.t(updateCheck ? "On" : "Off"), () -> saveUpdateCheck(!updateCheck));
         page.addView(autoCheck, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
-        if (Updater.AUTO.equals(focusKey)) focus = autoCheck;
+        if (UPDATE_CHECK.equals(focusKey)) focus = autoCheck;
         page.addView(actionRow(I18n.t("Open-source licenses"), I18n.t("Seedpipe's license and the notices for the code it includes."), "", this::showLicenses),
                 LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
         page.addView(actionRow(I18n.t("Privacy"), I18n.t("What stays on this TV and what others can see."), "", this::showPrivacy),
@@ -259,6 +261,30 @@ final class SettingsScreen {
                     render("prebuffer");
                 })
                 .setNegativeButton(I18n.t("Cancel"), null).show();
+    }
+
+    /**
+     * Check automatically: saves the engine's {@link #UPDATE_CHECK} over the saved settings (not
+     * the unsaved edits), and the engine applies it at once, with no restart.
+     */
+    private void saveUpdateCheck(boolean on) {
+        app.request(I18n.t("Saving…"), () -> {
+            String json = SeedpipeService.settingsNative();
+            if (json == null) throw new IOException(I18n.t("Seedpipe is stopped. Go back to Home and select Retry."));
+            JSONObject next = LibraryActivity.orEmpty(new JSONObject(json).optJSONObject("saved"));
+            next.put(UPDATE_CHECK, on);
+            try {
+                SeedpipeService.saveSettingsNative(next.toString());
+            } catch (IllegalArgumentException | IllegalStateException error) {
+                throw new IOException(error.getMessage());
+            }
+            return on;
+        }, saved -> {
+            updateCheck = saved;
+            // Off: no offer or notification until the next status poll says so.
+            if (!saved) SeedpipeService.updateVersion = null;
+            render(UPDATE_CHECK);
+        });
     }
 
     /**
@@ -450,8 +476,9 @@ final class SettingsScreen {
                         + " Your library, settings and where you stopped stay on this TV."
                         + " BitTorrent peers and trackers see your IP address and the torrents you download and share."
                         + " Posters load straight from the sites that host them, which see this TV's address."
-                        + " Checking for updates asks GitHub for the newest release, which sees this TV's address too;"
-                        + " it happens only when you select it or turn on Check automatically."
+                        + " Once a day Seedpipe asks GitHub for the newest version, which sees this TV's address and"
+                        + " Seedpipe's version; this is on by default, and Check automatically in About turns it off."
+                        + " Check for updates asks the same when you select it."
                         + " To delete everything, clear the app's storage in Android Settings."))
                 .setPositiveButton(I18n.t("Done"), null)
                 .show();
