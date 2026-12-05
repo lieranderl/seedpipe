@@ -1,8 +1,6 @@
 //! Peer events and block arrivals: join/leave, choke, have, reject, sent, block done,
 //! plus the shared request bookkeeping (cancel, retract, reopen).
 
-use std::net::SocketAddr;
-
 use seedpipe_types::{BLOCK_LEN, BitSet, BlockKey, Gen, PeerSlot, PieceIdx, Tick, ticks};
 
 use crate::api::Command;
@@ -17,7 +15,6 @@ impl Scheduler {
         has: BitSet,
         fast: bool,
         reqq: u16,
-        origin: SocketAddr,
         now: Tick,
         out: &mut Vec<Command>,
     ) {
@@ -40,7 +37,6 @@ impl Scheduler {
         };
         let have_all = has.all();
         let mut p = Peer::new(peer, has, have_all, fast, reqq, now, &self.cfg);
-        p.origin = SocketAddr::new(origin.ip().to_canonical(), origin.port());
         if self.peer_has_wanted_piece(&p) {
             p.interested = true;
             out.push(Command::Interest { peer, on: true });

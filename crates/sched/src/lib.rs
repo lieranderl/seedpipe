@@ -42,6 +42,7 @@ mod timers;
 #[cfg(test)]
 mod tests;
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 pub use api::{
@@ -293,7 +294,12 @@ impl Scheduler {
                 fast,
                 reqq,
                 origin,
-            } => self.on_peer_joined(peer, has, fast, reqq, origin, now, out),
+            } => {
+                self.on_peer_joined(peer, has, fast, reqq, now, out);
+                if let Some(p) = self.peers.get_mut(peer.0 as usize).and_then(Option::as_mut) {
+                    p.origin = SocketAddr::new(origin.ip().to_canonical(), origin.port());
+                }
+            }
             Event::PeerReqq { peer, reqq } => self.on_peer_reqq(peer, reqq, now, out),
             Event::Have { peer, piece } => self.on_have(peer, piece, out),
             Event::HaveAll { peer } => self.on_have_all(peer, out),
