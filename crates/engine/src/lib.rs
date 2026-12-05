@@ -48,6 +48,7 @@ mod listen;
 mod store;
 mod supervisor;
 mod telemetry;
+mod upnp;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -980,7 +981,7 @@ impl Engine {
         }
         let port = self.inner.port;
         if cfg.upnp {
-            tokio::spawn(network::map_port(
+            tokio::spawn(upnp::run(
                 port,
                 self.inner.network_changes.subscribe(),
                 self.inner.cancel.clone(),

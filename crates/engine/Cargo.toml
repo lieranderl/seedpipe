@@ -28,9 +28,8 @@ tracing.workspace = true
 url.workspace = true
 # The client of `Engine::http_client` (already linked through discovery).
 reqwest.workspace = true
-librqbit-upnp = "=9.1.0"
-# Already linked by librqbit-upnp: lists the interface addresses for network
-# change detection, and finds the subnet for the NAT-PMP gateway guess.
+# Lists the interface addresses for network change detection, and finds the
+# subnet for the NAT-PMP gateway guess.
 network-interface = "2.0.5"
 # Already linked (librqbit-core, with thread_rng): the PCP mapping nonce.
 rand = { workspace = true, features = ["thread_rng"] }
