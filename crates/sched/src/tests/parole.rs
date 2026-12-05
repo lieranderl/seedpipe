@@ -820,6 +820,59 @@ fn asked_gen(h: &H, slot: u32, key: BlockKey) -> seedpipe_types::Gen {
         .unwrap_or_else(|| h.generation(key.piece.0))
 }
 
+/// A piece that verifies forgets the takeovers lost in its parole episode,
+/// also those a connected peer would carry to its origin when it leaves
+/// (`Peer::parole_lost`): if the piece is evicted and goes on parole again,
+/// they would bar its origin with no loss in the new episode (PR #18 review).
+#[test]
+fn parole_a_verified_piece_forgets_a_connected_peers_losses() {
+    let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, no_dup());
+    h.join(0, None, true);
+    h.join_from(1, None, true, M_HOST);
+    for s in 0..2 {
+        h.sample(s, 2e6, ticks::ms(30));
+    }
+    h.s.pieces[0].mixed_fails = 2;
+    h.s.pieces[0].heir = Some(PeerSlot(1));
+    h.unchoke(0);
+    let mut c = h.unchoke(1);
+    c.extend(h.open(1, 0, None));
+    assert_eq!(h.s.parole_owner(0), Some(PeerSlot(1)), "the heir owns");
+    c.extend(h.ev(Event::Choked(PeerSlot(1))));
+    c.extend(h.tick());
+    c.extend(h.unchoke(1));
+    assert_eq!(h.s.pieces[0].outpaced.as_slice(), &[(PeerSlot(1), 1)]);
+    for _ in 0..10_000 {
+        if h.s.is_verified(PieceIdx(0)) {
+            break;
+        }
+        let mut next = Vec::new();
+        for cmd in &c {
+            match cmd {
+                Command::Request { peer, key, .. } => next.extend(h.deliver(peer.0, *key)),
+                Command::Hash { .. } => next.extend(h.hash_all(std::slice::from_ref(cmd), true)),
+                _ => {}
+            }
+        }
+        if next.is_empty() {
+            let t = h.now + ticks::ms(50);
+            h.at(t);
+            next = h.tick();
+        }
+        c = next;
+    }
+    assert!(h.s.is_verified(PieceIdx(0)), "the piece verified");
+    h.ev(Event::Choked(PeerSlot(0)));
+    h.ev(Event::Evicted(PieceIdx(0)));
+    h.s.pieces[0].mixed_fails = 2;
+    h.ev(Event::PeerLeft(PeerSlot(1)));
+    assert_eq!(
+        lost_by(&h, 0, M_HOST),
+        0,
+        "a loss from the episode before the verdict"
+    );
+}
+
 /// Slot 0: slow honest S (100 KB/s). Attacker M (8 MB/s, sampled) stays choked
 /// until S has 80% of a 4 MiB parole piece, then unchokes, takes the piece over
 /// (the generation restarts) and chokes us as soon as it is asked for a block

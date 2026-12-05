@@ -136,7 +136,8 @@ pub struct Scheduler {
     /// it owns a generation it took over, and a generation it took over that
     /// failed. A peer that reconnects into a fresh slot (when its old one is
     /// taken) is then still barred, which `Piece::outpaced` alone would not
-    /// do. A piece's entries go when it verifies.
+    /// do. A piece's entries go when it verifies, here and in every peer's
+    /// `Peer::parole_lost`.
     pub(crate) parole_lost: Vec<parole::Loss>,
     #[cfg(any(test, feature = "sim"))]
     pub(crate) violation: Option<String>,

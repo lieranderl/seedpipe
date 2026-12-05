@@ -105,6 +105,9 @@ impl Scheduler {
         let a = std::mem::replace(&mut pc.aux, NO_AUX);
         let generation = pc.generation;
         self.parole_lost.retain(|l| l.piece as usize != p);
+        for q in self.peers.iter_mut().flatten() {
+            q.parole_lost.retain(|x| x.0 as usize != p);
+        }
         #[cfg(any(test, feature = "sim"))]
         {
             pc.published = Some(generation);
