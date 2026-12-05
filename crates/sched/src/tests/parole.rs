@@ -18,7 +18,7 @@ const M_HOST: SocketAddr = SocketAddr::new(
     6881,
 );
 
-/// Takeovers of piece `p` lost by ban key `origin` (`Scheduler::parole_lost`).
+/// Takeovers of piece `p` lost by origin `origin` (`Scheduler::parole_lost`).
 fn lost_by(h: &H, p: u32, origin: SocketAddr) -> u8 {
     h.s.parole_lost
         .iter()
@@ -530,7 +530,7 @@ fn parole_takeovers_lost_by_other_hosts_bar_no_newcomer() {
     }
 }
 
-/// Lost takeovers bar a ban key as bans do: its own two, or its IP's, by a
+/// Lost takeovers bar a origin as bans do: its own two, or its IP's, by a
 /// peer known by its IP alone (an inbound one, port 0) or over three listen
 /// ports; never another host's, nor another piece's.
 #[test]
@@ -930,7 +930,7 @@ fn restarter(reconnect: bool, new_port: bool, horizon_s: f64) -> (Option<f64>, u
 }
 
 /// A restarter that reconnects in a fresh slot buys no fresh takeovers: once
-/// its ban key lost [`crate::piece::TAKEOVER_LOSSES`] takeovers of the piece, a
+/// its origin lost [`crate::piece::TAKEOVER_LOSSES`] takeovers of the piece, a
 /// peer with that key that connected after the first turn takes it over no
 /// more (`Scheduler::parole_lost`), so the piece verifies as soon as with a
 /// restarter that stays. From a new port each time, it is barred once its IP
@@ -1156,7 +1156,7 @@ fn departing_spoiler(horizon_s: f64) -> (Option<f64>, u32) {
 }
 
 /// A taker that spoils its generation and leaves before the verdict lost the
-/// piece all the same, by the ban key in its ownership record
+/// piece all the same, by the origin in its ownership record
 /// (`parole::Owner::origin`), kept after its slot is freed: reconnecting
 /// each time buys it no fresh takeovers, and the piece verifies.
 #[test]
@@ -1168,7 +1168,7 @@ fn parole_a_taker_that_spoils_and_leaves_before_the_verdict_lost_the_piece() {
     );
 }
 
-/// Two attacker connections from one host (inbound, so its ban key is its
+/// Two attacker connections from one host (inbound, so its origin is its
 /// IP) relay takeovers of a parole piece that slow honest S (100 KB/s) owns:
 /// whichever owns serves at `m_rate`, the other shows 8 MB/s and takes the
 /// piece over; the one taken over disconnects and connects again into the
@@ -1196,10 +1196,10 @@ fn relay(mib: u64, m_rate: f64, delay_s: f64, horizon_s: f64) -> (Option<f64>, u
     let mut c = h.unchoke(0);
     c.extend(h.open(1, 0, Some(400_000)));
     let mut q: Vec<VecDeque<(BlockKey, Tick)>> = vec![VecDeque::new(); N];
-    let mut busy: Vec<Tick> = vec![0; N];
-    let mut unchoked = vec![false; N];
+    let mut busy: [Tick; N] = [0; N];
+    let mut unchoked = [false; N];
     unchoked[0] = true;
-    let mut ready: Vec<Tick> = vec![0; N];
+    let mut ready: [Tick; N] = [0; N];
     let (mut restarts, mut conns) = (0u32, 2u32);
     let mut demoted: Option<u32> = None;
     let mut started = false;
@@ -1307,7 +1307,7 @@ fn relay(mib: u64, m_rate: f64, delay_s: f64, horizon_s: f64) -> (Option<f64>, u
 }
 
 /// A relay of takeovers between connections of one host that reconnect into
-/// their own slots is bounded by the host's ban key: their slot losses go to
+/// their own slots is bounded by the host's origin: their slot losses go to
 /// it when they disconnect, and the key bars every taker, newcomer or not.
 #[test]
 fn parole_a_relay_of_takeovers_that_reconnects_into_its_slots_is_bounded() {
@@ -1324,7 +1324,7 @@ fn parole_a_relay_of_takeovers_that_reconnects_into_its_slots_is_bounded() {
 /// A taker that is choked or taken over and stays connected loses the piece
 /// by its slot alone (`Piece::outpaced`), so its rechokes bar no other peer
 /// behind its IP (review of PR #14, round 2: a NAT neighbour was barred).
-/// Once it disconnects, its slot's losses go to its ban key.
+/// Once it disconnects, its slot's losses go to its origin.
 #[test]
 fn parole_a_taker_that_stays_loses_by_its_slot_until_it_leaves() {
     let mut h = H::new(256 * KIB as u32, 8 * MIB, 64 * MIB, no_dup());

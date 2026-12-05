@@ -21,6 +21,8 @@ struct Inbound {
     metadata_size: Option<u32>,
     /// The request queue the remote's extended handshake announced.
     reqq: Option<u32>,
+    /// The listen port the remote's extended handshake announced (BEP 10 `p`).
+    port: Option<u16>,
     unsolicited_pieces: u8,
 }
 
@@ -49,6 +51,9 @@ impl Inbound {
                 }
                 if let Some(reqq) = hello.reqq {
                     self.reqq = Some(reqq);
+                }
+                if let Some(port) = hello.port().filter(|&p| p != 0) {
+                    self.port = Some(port);
                 }
                 Ok(())
             }
@@ -115,6 +120,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> PeerConnection<S> {
                 extensions: PeerExtendedMessageIds::default(),
                 metadata_size: None,
                 reqq: None,
+                port: None,
                 unsolicited_pieces: 0,
             },
             write_failed: false,
@@ -136,6 +142,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> PeerConnection<S> {
                 extensions: PeerExtendedMessageIds::default(),
                 metadata_size: None,
                 reqq: None,
+                port: None,
                 unsolicited_pieces: 0,
             },
             write_failed: false,
@@ -295,6 +302,11 @@ impl<R: AsyncRead + Unpin> PeerReader<R> {
     /// The request queue size the remote announced, if it did.
     pub fn reqq(&self) -> Option<u32> {
         self.inbound.reqq
+    }
+
+    /// The listen port the remote announced (BEP 10 `p`, not 0), if it did.
+    pub fn listen_port(&self) -> Option<u16> {
+        self.inbound.port
     }
 
     /// Next frame. Cancel-safe while waiting; see [`FrameReader::next`].

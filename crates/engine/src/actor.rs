@@ -34,7 +34,7 @@ use crate::{
     peer::{self, PeerCtx, PeerEv},
     probe,
     reader::ReaderState,
-    banlist::{BanList, offender},
+    banlist::{BanList, offender, parole_key},
     smartban::{SmartBan, Suspect},
     telemetry::{SchedulerTelemetry, TransferRates},
 };
@@ -1486,11 +1486,16 @@ impl Actor {
             return;
         }
         let ev = match ev {
-            PeerEv::Joined { has, fast, reqq } => {
+            PeerEv::Joined {
+                has,
+                fast,
+                reqq,
+                listen,
+            } => {
                 let mut origin = SocketAddr::from(([0, 0, 0, 0], 0));
                 if let Some(e) = self.peers.get_mut(slot.0 as usize).and_then(Option::as_mut) {
                     e.fast = fast;
-                    origin = offender(e.addr, e.outbound);
+                    origin = parole_key(e.addr, e.outbound, listen);
                 }
                 Event::PeerJoined {
                     peer: slot,

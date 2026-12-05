@@ -14,7 +14,7 @@
 //!   taker stops, the generation restarts again rather than passing on with
 //!   its blocks; a peer that took over and lost the generation twice takes
 //!   over no more (`Piece::outpaced`). Once it disconnects, its losses go to
-//!   its ban key, which also counts a disconnect while it owns a generation
+//!   its origin, which also counts a disconnect while it owns a generation
 //!   it took over and a generation it took over that failed; no peer with a
 //!   key that lost twice takes over (`Scheduler::parole_lost`);
 //! - when a generation with one sender fails, that sender is struck; when one
@@ -51,7 +51,7 @@ pub(crate) struct GiveUp {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Owner {
     pub peer: PeerSlot,
-    /// The peer's ban key (`Peer::origin`), kept for when it has left.
+    /// The peer's origin (`Peer::origin`), kept for when it has left.
     pub origin: SocketAddr,
     /// It took the piece over from a slower owner (it owns the generation
     /// from the start).
@@ -60,7 +60,7 @@ pub(crate) struct Owner {
     pub at_fault: bool,
 }
 
-/// Takeovers of a parole piece lost by one ban key (`Scheduler::parole_lost`).
+/// Takeovers of a parole piece lost by one origin (`Scheduler::parole_lost`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Loss {
     pub piece: u32,
@@ -269,9 +269,9 @@ impl Scheduler {
         }
     }
 
-    /// Peer `s`, with ban key `origin`, left: parole state keyed by its slot
+    /// Peer `s`, from `origin`, left: parole state keyed by its slot
     /// that a peer reusing the slot must not inherit is dropped (`Piece::heir`),
-    /// and the takeovers it lost (`Piece::outpaced`) go to its ban key
+    /// and the takeovers it lost (`Piece::outpaced`) go to its origin
     /// (`Scheduler::parole_lost`), so that reconnecting buys none back. Its
     /// place in the turn order stays (`Piece::passed`): a peer in the slot is
     /// a newcomer there anyway.
@@ -426,7 +426,7 @@ impl Scheduler {
             strike: SmallVec::new(),
         });
         // A taker that is still here lost the piece by its slot; one that left
-        // (by disconnecting) by its ban key, as its slot's losses went there
+        // (by disconnecting) by its origin, as its slot's losses went there
         // (`parole_left`), and a peer reusing the slot inherits none.
         let here = self.peers.get(o.0 as usize).is_some_and(Option::is_some);
         if let Some(origin) = lost
@@ -450,7 +450,7 @@ impl Scheduler {
     /// generation restarts for it) at least 4x sooner and a second earlier than
     /// the owner the rest (the slow rule's bar), whatever its turn. A peer
     /// that lost [`TAKEOVER_LOSSES`] generations it took over
-    /// (`Piece::outpaced`) does not take over, nor does a peer whose ban key
+    /// (`Piece::outpaced`) does not take over, nor does a peer whose origin
     /// lost that many (`parole_barred`: by disconnecting, or with a generation
     /// that failed), so reconnecting buys no fresh takeovers. The owner is
     /// judged by the blocks it has yet to be asked for, as its queue is
@@ -497,7 +497,7 @@ impl Scheduler {
             .map(|(_, slot)| slot)
     }
 
-    /// `n` takeovers of parole piece `p` by ban key `origin` were lost.
+    /// `n` takeovers of parole piece `p` by `origin` were lost.
     fn parole_loss(&mut self, p: usize, origin: SocketAddr, n: u8) {
         if n == 0 {
             return;
@@ -513,10 +513,11 @@ impl Scheduler {
         }
     }
 
-    /// Ban key `origin` takes parole piece `p` over no more: it lost
+    /// Origin `origin` takes parole piece `p` over no more: it lost
     /// [`TAKEOVER_LOSSES`] takeovers of it, or its IP did, as bans fold: by
     /// a peer known by its IP alone (port 0), or [`LOSS_PORTS`] times that
-    /// over all its keys. Only takeovers lost by a peer that then left, and
+    /// over all its origins (dialled or announced ports). Only takeovers lost by
+    /// a peer that then left, and
     /// generations that failed, are counted: a peer that is choked or taken
     /// over and stays answers by its slot alone (`Piece::outpaced`), so its
     /// rechokes bar no one else behind the same IP.

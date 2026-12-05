@@ -49,6 +49,9 @@ pub(crate) enum PeerEv {
         fast: bool,
         /// The request queue its extended handshake announced (0: unknown).
         reqq: u16,
+        /// The listen port its extended handshake announced before the join
+        /// (BEP 10 `p`; 0: none). One announced later is not used.
+        listen: u16,
     },
     /// The peer advertised its request queue size after it joined.
     Reqq(u16),
@@ -244,6 +247,7 @@ pub(crate) async fn run(conn: PeerConnection<BoxConn>, ctx: PeerCtx) {
             || rd.reqq().is_some()
             || rd.extensions() != PeerExtendedMessageIds::default(),
         reqq: reqq_of(rd.reqq()),
+        listen: rd.listen_port().unwrap_or(0),
         pending: None,
         held_unchoke: false,
         held_interest: None,
@@ -516,6 +520,8 @@ struct ReadLoop<'a> {
     hello: bool,
     /// The request queue it announced (0: unknown).
     reqq: u16,
+    /// The listen port it announced before the join (0: none).
+    listen: u16,
     /// Its bitfield (or HaveAll), held back until its extended handshake says
     /// how many requests it queues, at most [`HELLO_WAIT`].
     pending: Option<BitSet>,
@@ -546,6 +552,7 @@ impl ReadLoop<'_> {
                     has,
                     fast: self.fast,
                     reqq: self.reqq,
+                    listen: self.listen,
                 },
             )
             .await?;
@@ -763,6 +770,9 @@ impl ReadLoop<'_> {
                 let reqq = reqq_of(said.1);
                 if !self.joined {
                     self.reqq = reqq;
+                    if let Some(port) = port {
+                        self.listen = port;
+                    }
                     if let Some(has) = self.pending.take() {
                         self.join(has).await?;
                     }

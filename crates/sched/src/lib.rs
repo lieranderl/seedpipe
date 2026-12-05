@@ -131,7 +131,7 @@ pub struct Scheduler {
     pub(crate) scratch_ticks: Vec<Tick>,
     /// Parole generations whose owner stopped this turn (`run_give_ups`).
     pub(crate) give_ups: Vec<parole::GiveUp>,
-    /// Takeovers of parole pieces lost by a peer's ban key: those of its slot
+    /// Takeovers of parole pieces lost by a peer's origin: those of its slot
     /// (`Piece::outpaced`) once it disconnects, a disconnect while it owns a
     /// generation it took over, and a generation it took over that failed. A
     /// peer that reconnects gets a fresh slot (or its old one, cleared), so

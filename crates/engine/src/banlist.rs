@@ -31,6 +31,31 @@ pub(crate) fn offender(addr: SocketAddr, outbound: bool) -> SocketAddr {
     }
 }
 
+/// Who a peer is for the scheduler's parole takeover bound
+/// (`Event::PeerJoined::origin`): its listen address if we dialled it, as
+/// [`offender`]; for a peer that connected to us, its IP and the listen port
+/// its extended handshake announced before the join (BEP 10 `p`), else the
+/// whole IP (port 0).
+///
+/// This differs from the ban key on purpose. A ban needs bad data, so it can
+/// cover the whole IP of a peer we only know by its IP. The takeover bound
+/// counts lost takeovers, which honest peers also have (a rechoke, a dropped
+/// link), and keyed by IP alone it would bar every honest peer behind a NAT
+/// once one of them left after two losses. An announced port tells NAT
+/// neighbours apart; a peer that lies about it on each connection is held by
+/// the scheduler's IP-wide fold (six losses over all keys of an IP) instead
+/// of two, and two peers that announce the same port behind one IP share a
+/// key. A port announced after the join is not used, so a peer cannot move
+/// to a fresh key once it has lost: its losses stay with the key it joined
+/// with.
+pub(crate) fn parole_key(addr: SocketAddr, outbound: bool, listen: u16) -> SocketAddr {
+    if outbound || listen == 0 {
+        offender(addr, outbound)
+    } else {
+        SocketAddr::new(addr.ip(), listen)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct BanList {
     /// Banned IPs: every port, inbound and outbound.
@@ -114,6 +139,31 @@ mod tests {
         assert!(b.refuses(at(1, 6881), true));
         assert!(!b.ban(offender(at(1, 6881), true)), "covered by the IP ban");
         assert_eq!(b.len(), 1);
+    }
+
+    #[test]
+    fn a_parole_key_tells_nat_neighbours_apart_by_announced_port() {
+        assert_eq!(parole_key(at(1, 6881), true, 0), at(1, 6881));
+        assert_eq!(
+            parole_key(at(1, 6881), true, 51413),
+            at(1, 6881),
+            "dialled: its listen address"
+        );
+        assert_eq!(
+            parole_key(at(1, 50_000), false, 51413),
+            at(1, 51413),
+            "announced"
+        );
+        assert_eq!(
+            parole_key(at(1, 50_000), false, 0),
+            at(1, 0),
+            "none announced: the IP"
+        );
+        assert_eq!(
+            offender(at(1, 50_000), false),
+            at(1, 0),
+            "the ban key stays the IP"
+        );
     }
 
     #[test]

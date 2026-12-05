@@ -139,7 +139,7 @@ impl H {
         self.join_from(slot, has, fast, SocketAddr::from(([10, a, b, c], 6881)))
     }
 
-    /// Join a peer (choked) whose ban key is `origin`.
+    /// Join a peer (choked) whose origin is `origin`.
     pub fn join_from(
         &mut self,
         slot: u32,

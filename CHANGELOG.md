@@ -22,8 +22,8 @@ date when cutting the release.
   swarms slower; now they are kept, and a much faster peer can still take the
   piece over. A peer can no longer keep restarting or spoiling such a piece by
   reconnecting: once it disconnects, takeovers it lost count against its
-  address (its IP for a peer that connected to us), as bans do, so after two
-  it takes the piece over no more.
+  address (for a peer that connected to us, its IP and the listen port it
+  announced), so after two it takes the piece over no more.
 
 ## [0.3.0] - 2026-12-05
 
