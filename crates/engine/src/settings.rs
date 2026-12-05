@@ -280,6 +280,13 @@ impl EngineSettings {
         Ok(settings)
     }
 
+    /// What stands for the saved settings when the record cannot be loaded:
+    /// the defaults, but with the saved `update_check`, which has its own key,
+    /// so saving other settings over a bad record keeps the opt-out.
+    pub fn fallback(store: &dyn MetaStore) -> Self {
+        Self { update_check: Self::saved_update_check(store), ..Self::default() }
+    }
+
     /// The saved `update_check` alone, read even when the rest of the record
     /// is unreadable or is not applied (a start with defaults after saved
     /// settings failed): turning the check off is a privacy choice, which a
@@ -468,6 +475,12 @@ mod tests {
         store.put_value(ENGINE_SETTINGS_KEY, b"{not json").unwrap();
         assert!(EngineSettings::load(&store).is_err());
         assert_eq!(EngineSettings::saved_update_check(&store), Some(false));
+        // Saving other settings over the bad record keeps the opt-out.
+        let fallback = EngineSettings::fallback(&store);
+        assert_eq!(fallback, EngineSettings { update_check: Some(false), ..EngineSettings::default() });
+        EngineSettings { peers: Some(50), ..fallback }.save(&store).unwrap();
+        assert_eq!(EngineSettings::load(&store).unwrap().update_check, Some(false));
+        assert_eq!(EngineSettings::fallback(&MemStore::default()), EngineSettings::default());
 
         let old = MemStore::default();
         assert_eq!(EngineSettings::saved_update_check(&old), None);

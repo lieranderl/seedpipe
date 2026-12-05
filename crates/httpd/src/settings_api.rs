@@ -138,16 +138,20 @@ impl SettingsService {
     }
 
     /// The saved settings; defaults when none are saved, persistence is off or
-    /// the record is unreadable.
+    /// the record is unreadable (keeping a saved `update_check` opt-out).
     pub async fn saved(&self) -> EngineSettings {
         let Some(store) = self.store.clone() else {
             return EngineSettings::default();
         };
-        match tokio::task::spawn_blocking(move || EngineSettings::load(store.as_ref())).await {
+        let load = move || {
+            EngineSettings::load(store.as_ref())
+                .map_err(|error| (error, EngineSettings::fallback(store.as_ref())))
+        };
+        match tokio::task::spawn_blocking(load).await {
             Ok(Ok(settings)) => settings,
-            Ok(Err(error)) => {
+            Ok(Err((error, fallback))) => {
                 tracing::warn!(%error, "could not read saved engine settings");
-                EngineSettings::default()
+                fallback
             }
             Err(_) => EngineSettings::default(),
         }

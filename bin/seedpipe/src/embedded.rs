@@ -340,7 +340,7 @@ impl Server {
     /// `bt_port_failed`: the port it could not bind, or null. The engine then
     /// listens on the free port `running.bt_port` instead, or on none (0).
     pub(crate) fn settings_json(&self) -> String {
-        let saved = EngineSettings::load(self.store.as_ref()).unwrap_or_default();
+        let saved = EngineSettings::load(self.store.as_ref()).unwrap_or_else(|_| EngineSettings::fallback(self.store.as_ref()));
         let defaults = EngineSettings::of(&self.defaults, None);
         let mut running = EngineSettings::running(&self.engine);
         running.update_check = Some(self.update.enabled());
@@ -365,7 +365,7 @@ impl Server {
             serde_json::from_str(json).map_err(|error| format!("invalid settings: {error}"))?;
         let sent: serde_json::Value =
             serde_json::from_str(json).map_err(|error| format!("invalid settings: {error}"))?;
-        let saved = EngineSettings::load(self.store.as_ref()).unwrap_or_default();
+        let saved = EngineSettings::load(self.store.as_ref()).unwrap_or_else(|_| EngineSettings::fallback(self.store.as_ref()));
         if sent.get("download_limit_kib").is_none() {
             settings.download_limit_kib = saved.download_limit_kib;
         }
