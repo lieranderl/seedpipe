@@ -825,9 +825,10 @@ fn asked_gen(h: &H, slot: u32, key: BlockKey) -> seedpipe_types::Gen {
 /// of it. With `reconnect`, after two takeovers it leaves and connects again in
 /// a fresh slot (PR #6 review, round 3: on main it restarted the piece forever,
 /// 296 restarts in 5000 s), from `M_HOST`, or from a new port of its IP
-/// each time with `new_port` (as a peer that connects to us does: then its ban
-/// key is the IP anyway; one we dial may listen on a new port). Returns
-/// (seconds to verify, restarts, slots used).
+/// each time with `new_port` (a peer we dial that listens on a new port, or one
+/// that connects to us and announces a new BEP 10 `p`: each is a fresh origin,
+/// held only by the IP-wide fold). Returns (seconds to verify, restarts, slots
+/// used).
 fn restarter(reconnect: bool, new_port: bool, horizon_s: f64) -> (Option<f64>, u32, u32) {
     let pl = 4 * MIB;
     let mut h = H::new(pl as u32, 8 * pl, 256 * MIB, SchedConfig::default());
