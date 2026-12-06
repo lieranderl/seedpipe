@@ -863,11 +863,16 @@ mod tests {
         };
         let served = Some((200, Some(page.to_owned())));
 
-        let (status, view) = put(server.port(), settings(port, "localhost", &cert, &key));
+        let mut first = settings(port, "", &cert, &key);
+        first["origins"] = serde_json::json!([]);
+        let (status, view) = put(server.port(), first);
         assert_eq!(status, 200, "{view}");
+        assert_eq!(view["hostname"], "localhost");
         assert_eq!(view["https_url"], format!("https://localhost:{port}"));
         assert!(view["certificate_expires"].is_string() && view["error"].is_null(), "{view}");
         assert!(view.get("key").is_none() && !view.to_string().contains("PRIVATE"), "{view}");
+        assert_eq!(list(&client, port, page, "test-token"), Some((200, None)));
+        assert_eq!(put(server.port(), settings(port, "localhost", "", "")).0, 200);
         assert_eq!(list(&client, port, page, "test-token"), served);
         assert_eq!(list(&client, port, "https://evil.example", "test-token"), Some((200, None)));
         assert_eq!(list(&client, port, page, "").map(|(status, _)| status), Some(401));
@@ -948,6 +953,7 @@ mod tests {
     fn network_access_form_works_over_https() {
         let directory = tempfile::tempdir().expect("temporary state directory");
         let (cert, key, client) = https_pair();
+        let (replacement_cert, replacement_key, replacement_client) = https_pair();
         let port = free_port();
         let probe = Probe::new();
         let server = start(directory.path(), Surfaces::default());
@@ -970,7 +976,8 @@ mod tests {
             };
             // On the device itself: first import.
             let cookie = sign_in(&probe.1, &http).await;
-            let first = form(port).text("enabled", "on").text("certificate", cert).text("key", key);
+            let first = reqwest::multipart::Form::new().text("port", port.to_string())
+                .text("enabled", "on").text("certificate", cert).text("key", key);
             let answer = post(&probe.1, &http, &cookie, first).await;
             assert_eq!(answer.status(), 200);
             let page = answer.text().await.expect("page");
@@ -994,9 +1001,17 @@ mod tests {
             assert!(page.contains("Import both the certificate chain"), "{page}");
             // Moving the listener answers through it, with a link to the new one.
             let moved = free_port();
-            let answer = post(&client, &https, &cookie, form(moved).text("enabled", "on")).await;
+            let replacement = form(moved).text("enabled", "on")
+                .text("certificate", replacement_cert).text("key", replacement_key);
+            let answer = post(&client, &https, &cookie, replacement).await;
             assert_eq!(answer.status(), 200);
             assert!(answer.text().await.expect("page").contains(&format!("https://localhost:{moved}/ui/settings")));
+            let https_moved = format!("https://localhost:{moved}");
+            let new_cookie = sign_in(&replacement_client, &https_moved).await;
+            let page = replacement_client.get(format!("{https_moved}/ui/settings"))
+                .header("cookie", new_cookie).send().await.expect("settings after rotation")
+                .text().await.expect("page");
+            assert!(page.contains(">https://moviestracker.net\nhttps://app.example.net</textarea>"));
 
             // Another device over plain HTTP.
             if let Some(ip) = lan_address() {

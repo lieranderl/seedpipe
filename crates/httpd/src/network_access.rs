@@ -18,8 +18,9 @@ use serde::{Deserialize, Serialize};
 use tokio::{net::TcpListener, sync::{Mutex, oneshot, watch}, task::JoinHandle};
 use tokio_rustls::{
     TlsAcceptor,
-    rustls::{client::verify_server_name, pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject}, server::ParsedCertificate},
+    rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject},
 };
+use webpki::EndEntityCert;
 
 use crate::{Authenticator, CorsOrigins, auth::LoopbackPeer, settings_api::problem};
 
@@ -29,6 +30,8 @@ const API_PATH: &str = "/api/v1/network-access";
 pub(crate) const MAX_PEM: usize = 64 * 1024;
 const MAX_ORIGINS: usize = 32;
 const EXPIRED: &str = "The certificate has expired. Import a new one.";
+const HOSTNAME_REQUIRED: &str =
+    "Enter the hostname if the certificate does not have a single non-wildcard DNS name.";
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct NetworkAccessUpdate {
@@ -47,7 +50,7 @@ impl Default for NetworkAccessUpdate {
         Self {
             enabled: false,
             hostname: String::new(),
-            port: 8443,
+            port: 7374,
             origins: Vec::new(),
             certificate: String::new(),
             key: String::new(),
@@ -235,7 +238,7 @@ impl NetworkAccessUpdate {
             return Err("Enter an HTTPS port from 1 to 65535.".into());
         }
         self.hostname = self.hostname.trim().to_ascii_lowercase();
-        if !self.hostname.is_empty() || self.enabled {
+        if !self.hostname.is_empty() {
             let bare = self.hostname.strip_prefix('[')
                 .and_then(|host| host.strip_suffix(']')).unwrap_or(&self.hostname);
             ServerName::try_from(bare).map_err(|_| "Enter a hostname or IP address without a port.")?;
@@ -267,13 +270,21 @@ impl NetworkAccessUpdate {
         Ok(())
     }
 
-    fn tls(&self, check_dates: bool) -> Result<(TlsAcceptor, u64), String> {
+    fn tls(&mut self, check_dates: bool) -> Result<(TlsAcceptor, u64), String> {
         let certs = CertificateDer::pem_slice_iter(self.certificate.as_bytes())
             .collect::<Result<Vec<_>, _>>().map_err(|_| "Could not read the PEM certificate chain.")?;
         let leaf = certs.first().ok_or("Import a PEM certificate chain to enable HTTPS.")?;
+        let parsed = EndEntityCert::try_from(leaf).map_err(|_| "Could not read the leaf certificate.")?;
+        if self.hostname.is_empty() {
+            let mut names = parsed.valid_dns_names();
+            let first = names.next().ok_or(HOSTNAME_REQUIRED)?;
+            if first.starts_with("*.") || names.any(|name| !name.eq_ignore_ascii_case(first)) {
+                return Err(HOSTNAME_REQUIRED.into());
+            }
+            self.hostname = first.to_ascii_lowercase();
+        }
         let name = ServerName::try_from(self.hostname.as_str()).map_err(|_| "Enter a valid HTTPS hostname.")?;
-        let parsed = ParsedCertificate::try_from(leaf).map_err(|_| "Could not read the leaf certificate.")?;
-        verify_server_name(&parsed, &name).map_err(|_| "The certificate does not cover this hostname.")?;
+        parsed.verify_is_valid_for_subject_name(&name).map_err(|_| "The certificate does not cover this hostname.")?;
         let (start, expiry) = crate::self_signed::validity(leaf).ok_or("Could not read the leaf certificate.")?;
         if check_dates && let Some(now) = crate::auth::unix_seconds() {
             if now < start {
@@ -415,5 +426,10 @@ mod tests {
         assert_eq!(endpoint("tv.example.net", 443), "https://tv.example.net");
         assert_eq!(endpoint("fd00::1", 8443), "https://[fd00::1]:8443");
         assert_eq!(date(2_524_608_000), "2050-01-01");
+    }
+
+    #[test]
+    fn new_https_settings_use_port_7374() {
+        assert_eq!(NetworkAccessUpdate::default().port, 7374);
     }
 }

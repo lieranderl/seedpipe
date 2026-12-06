@@ -20,6 +20,7 @@ hex = "0.4.3"
 hyper = { version = "1.13.0", features = ["server", "http1"] }
 hyper-util = { version = "0.1.21", features = ["tokio", "service"] }
 ring = "0.17.14"
+rustls-webpki = { version = "0.103.17", default-features = false }
 tokio = { workspace = true, features = ["net", "rt", "macros", "time", "sync", "io-util"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 tracing.workspace = true
