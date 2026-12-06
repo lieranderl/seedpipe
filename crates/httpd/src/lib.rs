@@ -203,12 +203,16 @@ pub const HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 /// A client whose socket accepts no bytes for this long is dropped (it stopped
 /// reading; its reader would otherwise pin memory forever).
 pub const STALLED_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+/// On shutdown, how long a connection accepted just before may still take to
+/// finish its handshake, and then to send its first request.
+const FIRST_REQUEST_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Serve `engine` on `listener` until `shutdown` resolves, with the §11 limits:
 /// at most [`MAX_CONNECTIONS`] ([`MAX_CONNECTIONS_PER_CLIENT`] from one client;
 /// a connection over either is answered `503` at once), [`HEADER_READ_TIMEOUT`]
 /// for request heads (and idle keep-alive), and [`STALLED_WRITE_TIMEOUT`] for
-/// clients that stop reading. On shutdown, open connections get 3 s to finish.
+/// clients that stop reading. On shutdown, open connections get 3 s to finish;
+/// one that has sent nothing yet gets 500 ms to send its request.
 pub async fn serve(
     engine: Engine,
     listener: tokio::net::TcpListener,
@@ -317,6 +321,8 @@ where
     Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     Upgrade: std::future::Future<Output = std::io::Result<Io>> + Send + 'static,
 {
+    use std::{future::Future as _, sync::atomic::Ordering, task::Poll};
+
     let refusing = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_REFUSING));
     let mut conns = tokio::task::JoinSet::new();
     let stop = tokio_util_like::Stop::default();
@@ -376,23 +382,30 @@ where
             // The console throttles sign-in per client address.
             .layer(axum::Extension(axum::extract::ConnectInfo(peer_addr)));
         let svc = hyper_util::service::TowerToHyperService::new(connection);
-        let stopped = stop.subscribe();
+        let mut stopped = stop.subscribe();
         let upgrade = upgrade(sock);
         conns.spawn(async move {
             let _slot = slot;
-            tokio::pin!(stopped);
             let stream = tokio::select! {
-                () = stopped.as_mut() => return,
-                result = upgrade => match result {
-                    Ok(stream) => stream,
-                    Err(error) => {
-                        tracing::debug!(%error, "connection handshake failed");
-                        return;
-                    }
-                },
+                result = upgrade => result,
+                () = async {
+                    stopped.wait().await;
+                    tokio::time::sleep(FIRST_REQUEST_GRACE).await;
+                } => return,
             };
-            let io =
-                hyper_util::rt::TokioIo::new(stall::StallIo::new(stream, STALLED_WRITE_TIMEOUT));
+            let stream = match stream {
+                Ok(stream) => stream,
+                Err(error) => {
+                    tracing::debug!(%error, "connection handshake failed");
+                    return;
+                }
+            };
+            let heard = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let io = hyper_util::rt::TokioIo::new(stall::StallIo::new(
+                stream,
+                STALLED_WRITE_TIMEOUT,
+                heard.clone(),
+            ));
             let conn = hyper::server::conn::http1::Builder::new()
                 .timer(hyper_util::rt::TokioTimer::new())
                 .header_read_timeout(HEADER_READ_TIMEOUT)
@@ -405,7 +418,17 @@ where
                         tracing::debug!(error = %e, "HTTP connection ended");
                     }
                 }
-                () = stopped.as_mut() => {
+                () = stopped.wait() => {
+                    // hyper closes a connection that has sent nothing yet without
+                    // an answer, but its request may be on the way: wait for it.
+                    let first = std::future::poll_fn(|cx| match conn.as_mut().poll(cx) {
+                        Poll::Ready(_) => Poll::Ready(true),
+                        Poll::Pending if heard.load(Ordering::Relaxed) => Poll::Ready(false),
+                        Poll::Pending => Poll::Pending,
+                    });
+                    if let Ok(true) = tokio::time::timeout(FIRST_REQUEST_GRACE, first).await {
+                        return;
+                    }
                     conn.as_mut().graceful_shutdown();
                     let _ = conn.await;
                 }
@@ -436,24 +459,35 @@ mod tokio_util_like {
     }
 
     impl Stop {
-        pub fn subscribe(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
-            let mut rx = self.0.subscribe();
-            async move {
-                let _ = rx.wait_for(|v| *v).await;
-            }
+        pub fn subscribe(&self) -> Stopped {
+            Stopped(self.0.subscribe())
         }
 
         pub fn fire(&self) {
             let _ = self.0.send(true);
         }
     }
+
+    pub struct Stopped(watch::Receiver<bool>);
+
+    impl Stopped {
+        /// Resolves once stopped, every time it is called.
+        pub async fn wait(&mut self) {
+            let _ = self.0.wait_for(|v| *v).await;
+        }
+    }
 }
 
 mod stall {
-    //! Abort a connection whose writes make no progress for too long.
+    //! Abort a connection whose writes make no progress for too long, and note
+    //! when its client has sent something.
     use std::{
         io,
         pin::Pin,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
         task::{Context, Poll},
         time::Duration,
     };
@@ -467,14 +501,17 @@ mod stall {
         io: T,
         limit: Duration,
         stalled: Option<Pin<Box<Sleep>>>,
+        /// Set once the client has sent any bytes.
+        heard: Arc<AtomicBool>,
     }
 
     impl<T> StallIo<T> {
-        pub fn new(io: T, limit: Duration) -> Self {
+        pub fn new(io: T, limit: Duration, heard: Arc<AtomicBool>) -> Self {
             Self {
                 io,
                 limit,
                 stalled: None,
+                heard,
             }
         }
 
@@ -498,7 +535,12 @@ mod stall {
             cx: &mut Context<'_>,
             buf: &mut ReadBuf<'_>,
         ) -> Poll<io::Result<()>> {
-            Pin::new(&mut self.io).poll_read(cx, buf)
+            let before = buf.filled().len();
+            let read = Pin::new(&mut self.io).poll_read(cx, buf);
+            if buf.filled().len() > before {
+                self.heard.store(true, Ordering::Relaxed);
+            }
+            read
         }
     }
 
