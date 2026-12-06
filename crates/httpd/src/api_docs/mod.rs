@@ -15,13 +15,28 @@ mod render;
 use axum::{
     Router,
     extract::{Path, RawQuery, Request},
-    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header, uri::Authority},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
 };
 
 use crate::precompressed::{APP_CSS, DATASTAR_JS, DOCS_HTML, ICON_SVG, Precompressed, TRY_JS};
+
+/// Certificate hostname for an embedded HTTPS listener, updated on rotation.
+#[derive(Clone)]
+pub(crate) struct HttpsDocsHost(pub tokio::sync::watch::Receiver<String>);
+
+impl HttpsDocsHost {
+    fn allows(&self, host: &str) -> bool {
+        host.parse::<Authority>().is_ok_and(|authority| {
+            authority
+                .host()
+                .trim_end_matches('.')
+                .eq_ignore_ascii_case(self.0.borrow().trim_end_matches('.'))
+        })
+    }
+}
 
 /// The page's policy: its own scripts, stylesheet and fetches only;
 /// `unsafe-eval` for Datastar's attribute expressions, as on the console.
@@ -62,7 +77,7 @@ async fn asset(
 }
 
 /// The API's listener rules: loopback-only control refuses other peers, and
-/// only Host names no rebinding attacker can present are answered.
+/// only local, explicitly allowed, or configured HTTPS hostnames are answered.
 async fn admit(req: Request, next: Next) -> Response {
     let (parts, body) = req.into_parts();
     if crate::auth::remote_on_local_control(&parts) {
@@ -73,10 +88,14 @@ async fn admit(req: Request, next: Next) -> Response {
     if let Some(host) = parts.headers.get(header::HOST)
         && !host.to_str().is_ok_and(|host| {
             crate::auth::playback_host_allowed(host, parts.extensions.get::<crate::PlaybackHosts>())
+                || parts
+                    .extensions
+                    .get::<HttpsDocsHost>()
+                    .is_some_and(|configured| configured.allows(host))
         })
     {
         return refuse(
-            "403 host-not-allowed: the API docs answer only to IP addresses, localhost, local names and names allowed with --allow-host\n",
+            "403 host-not-allowed: use a local name, an IP address, the configured HTTPS hostname, or a name allowed with --allow-host\n",
         );
     }
     next.run(Request::from_parts(parts, body)).await
