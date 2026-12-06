@@ -13,6 +13,7 @@ mod api;
 #[cfg(feature = "api-docs")]
 mod api_docs;
 mod auth;
+mod conn;
 mod conn_limit;
 mod cors;
 #[cfg(feature = "dlna")]
@@ -62,6 +63,8 @@ pub use auth::{
 #[cfg(feature = "dlna")]
 pub use dlna::{DlnaServer, Ssdp, start_ssdp, with_dlna};
 pub use cors::{CorsOrigins, parse_cors_origin, parse_public_origin, with_cors};
+mod network_access;
+pub use network_access::{NetworkAccess, with_network_access_api};
 pub use i18n::Lang;
 pub use metrics::{HostSample, HostSampler};
 pub use pairing::{IssuedCode, PAIRING_CODE_TTL, Pairing, random_short_token, with_pairing_api};
@@ -225,10 +228,7 @@ pub async fn serve_router(
     listener: tokio::net::TcpListener,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
-    serve_with(app, listener, shutdown, false, |socket| {
-        std::future::ready(Ok(socket))
-    })
-    .await
+    serve_with(app, listener, Box::pin(shutdown), None).await
 }
 
 /// Load a PEM certificate chain and private key for the HTTPS listener.
@@ -285,46 +285,37 @@ pub async fn serve_tls_router(
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
     tls: tokio_rustls::TlsAcceptor,
 ) -> std::io::Result<()> {
-    serve_with(app, listener, shutdown, true, |socket| {
-        let tls = tls.clone();
-        async move { tokio::time::timeout(HEADER_READ_TIMEOUT, tls.accept(socket)).await? }
-    })
-    .await
+    let tls = tokio::sync::watch::channel(tls).1;
+    serve_with(app, listener, Box::pin(shutdown), Some(tls)).await
 }
 
-async fn serve_with<Io, Upgrade>(
+/// What ends a listener; boxed, so every listener shares one copy of the server.
+type Shutdown = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
+async fn serve_with(
     app: Router,
     listener: tokio::net::TcpListener,
-    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
-    tls: bool,
-    upgrade: impl Fn(tokio::net::TcpStream) -> Upgrade,
-) -> std::io::Result<()>
-where
-    Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
-    Upgrade: std::future::Future<Output = std::io::Result<Io>> + Send + 'static,
-{
+    shutdown: Shutdown,
+    tls: conn::Tls,
+) -> std::io::Result<()> {
     let limits = conn_limit::Limits::new(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_CLIENT);
-    serve_limited(app, listener, shutdown, tls, upgrade, limits).await
+    serve_limited(app, listener, shutdown, tls, limits).await
 }
 
-async fn serve_limited<Io, Upgrade>(
+async fn serve_limited(
     app: Router,
     listener: tokio::net::TcpListener,
-    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
-    tls: bool,
-    upgrade: impl Fn(tokio::net::TcpStream) -> Upgrade,
+    mut shutdown: Shutdown,
+    tls: conn::Tls,
     limits: std::sync::Arc<conn_limit::Limits>,
-) -> std::io::Result<()>
-where
-    Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
-    Upgrade: std::future::Future<Output = std::io::Result<Io>> + Send + 'static,
-{
+) -> std::io::Result<()> {
     use std::{future::Future as _, sync::atomic::Ordering, task::Poll};
 
+    let scheme = if tls.is_some() { "https" } else { "http" };
+    let upgrade = |socket| conn::Conn::accept(socket, tls.as_ref().map(|tls| tls.borrow().clone()));
     let refusing = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_REFUSING));
     let mut conns = tokio::task::JoinSet::new();
     let stop = tokio_util_like::Stop::default();
-    tokio::pin!(shutdown);
     loop {
         let (sock, peer_addr) = tokio::select! {
             () = &mut shutdown => break,
@@ -373,7 +364,7 @@ where
             .layer(axum::Extension(auth::LoopbackPeer(
                 peer_addr.ip().to_canonical().is_loopback(),
             )))
-            .layer(axum::Extension(playlist::Scheme(if tls { "https" } else { "http" })))
+            .layer(axum::Extension(playlist::Scheme(scheme)))
             // API problems in the language of Accept-Language.
             .layer(axum::middleware::from_fn(i18n::localize_problems))
             .layer(axum::middleware::from_fn(http_metrics::track))
@@ -433,6 +424,8 @@ where
             }
         });
     }
+    // Free the port now: the next listener on it need not wait for the drain.
+    drop(listener);
     stop.fire();
     let _ = tokio::time::timeout(std::time::Duration::from_secs(3), async {
         while conns.join_next().await.is_some() {}

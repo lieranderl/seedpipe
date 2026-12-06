@@ -16,6 +16,26 @@ mod tests {
     use super::embedded::Server;
 
     #[test]
+    fn embedded_network_settings_report_no_https_on_first_start() {
+        let directory = tempfile::tempdir().expect("temporary state directory");
+        let server = Server::start(directory.path(), "test-token", 0, true, None).expect("server");
+        let url = format!("http://127.0.0.1:{}/api/v1/network-access", server.port());
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(async {
+                let response = seedpipe_engine::http_client().build().expect("client")
+                    .get(url).bearer_auth("test-token").send().await.expect("response");
+                assert_eq!(response.status(), reqwest::StatusCode::OK);
+                let state: serde_json::Value = response.json().await.expect("settings JSON");
+                assert_eq!(state["enabled"], false);
+                assert!(state["https_url"].is_null());
+            });
+        server.stop();
+    }
+
+    #[test]
     fn embedded_server_keeps_management_token_private() {
         let directory = tempfile::tempdir().expect("temporary state directory");
         let server =

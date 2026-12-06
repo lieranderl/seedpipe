@@ -2,6 +2,7 @@
 
 mod actions;
 mod engine_settings;
+mod network_access;
 mod icons;
 mod reference;
 mod settings;
@@ -54,6 +55,7 @@ const RESTART_COOLDOWN_SECS: u64 = 10;
 
 #[derive(Clone)]
 struct Ui {
+    network_access: Option<std::sync::Weak<crate::NetworkAccess>>,
     auth: Arc<dyn Authenticator>,
     engine: Engine,
     session_key: Option<Arc<hmac::Key>>,
@@ -104,6 +106,7 @@ fn claim_restart(restarted_at: &AtomicU64, now: u64) -> bool {
 
 #[derive(Clone)]
 struct BrowserSession {
+    loopback: bool,
     expiry: Option<u64>,
     /// The Host, which a session cookie is signed for.
     host: String,
@@ -118,6 +121,8 @@ struct BrowserSession {
 /// Defaults and persistence for the optional browser console.
 #[derive(Default)]
 pub struct WebUiOptions {
+    /// Runtime network settings for the embedded server; daemon listeners are set at launch.
+    pub network_access: Option<std::sync::Weak<crate::NetworkAccess>>,
     pub token_required: bool,
     pub playback_origin: Option<String>,
     pub store: Option<Arc<dyn MetaStore>>,
@@ -208,6 +213,7 @@ pub async fn with_web_ui(
         ))
     });
     let state = Ui {
+        network_access: options.network_access,
         auth,
         engine,
         session_key,
@@ -239,6 +245,13 @@ pub async fn with_web_ui(
         .route("/events", get(events))
         .route("/settings", get(settings::page).post(settings::save))
         .route("/settings/engine", post(engine_settings::save))
+        .route(
+            "/settings/network-access",
+            // GET: the address a submit leaves in the browser, reloaded.
+            get(|| async { Redirect::to("/ui/settings#network-access") })
+                .post(network_access::save)
+                .layer(axum::extract::DefaultBodyLimit::max(3 * crate::network_access::MAX_PEM)),
+        )
         // The API reference moved to `/api/docs` (feature `api-docs`).
         .route("/api", get(reference::moved))
         .route("/api/openapi.yaml", get(reference::specification))
@@ -319,12 +332,8 @@ async fn browser_access(State(ui): State<Ui>, mut req: Request, next: Next) -> R
         .get::<crate::playlist::Scheme>()
         .is_some_and(|scheme| scheme.0 == "https");
     let remote = ui.lan || (secure && ui.session_key.is_some());
-    if !remote
-        && !req
-            .extensions()
-            .get::<LoopbackPeer>()
-            .is_some_and(|peer| peer.0)
-    {
+    let loopback = req.extensions().get::<LoopbackPeer>().is_some_and(|peer| peer.0);
+    if !remote && !loopback {
         return StatusCode::FORBIDDEN.into_response();
     }
     let Some(host) = browser_host(req.headers(), remote, secure, ui.local_name.as_deref()) else {
@@ -380,6 +389,7 @@ async fn browser_access(State(ui): State<Ui>, mut req: Request, next: Next) -> R
     };
     req.extensions_mut()
         .insert(BrowserSession {
+            loopback,
             expiry,
             host: host.as_str().to_owned(),
             secure,
@@ -1622,7 +1632,8 @@ mod tests {
     }
 
     /// Words a Russian page keeps in Latin letters: names, units and commands.
-    const KEPT_LATIN: [&str; 27] = [
+    const KEPT_LATIN: [&str; 29] = [
+        "seedpipe.example.net", "app.example.net",
         "http://",
         "seedpipe serve", "seedpipe pair", "seedpipe", "Seedpipe", "magnet:?xt=urn:btih:", ".torrent", "https://",
         "BitTorrent", "--token", "Ctrl", "GiB", "MiB", "KiB", "DHT", "UPnP", "NAT-PMP", "PCP", "VLC", "M3U",
@@ -1652,11 +1663,13 @@ mod tests {
         let (mkv_hash, mp4_hash) = (mkv.info_hash().as_string(), mp4.info_hash().as_string());
         mkv.prebuffer(seedpipe_types::FileIdx(0), 0, 5.0).expect("buffering");
         let auth: Arc<dyn Authenticator> = Arc::new(crate::TokenAuth::new("k"));
+        let network = crate::NetworkAccess::new(Arc::new(seedpipe_engine::MemStore::default()));
         // A newer release is out: the library's notice and the About row say so.
         let update = crate::update::UpdateCheck::new(true);
         update.record("999.0.0");
         let options = WebUiOptions {
             update: Some(update),
+            network_access: Some(Arc::downgrade(&network)),
             ..WebUiOptions::default()
         };
         let app = with_web_ui(Router::new(), engine.clone(), auth, options)

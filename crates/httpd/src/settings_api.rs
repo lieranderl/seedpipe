@@ -357,7 +357,7 @@ fn no_store(mut response: Response) -> Response {
 }
 
 /// An RFC 9457 problem like [`crate::problem::Problem`], with a dynamic detail.
-fn problem(status: StatusCode, code: &'static str, detail: String) -> Response {
+pub(crate) fn problem(status: StatusCode, code: &'static str, detail: String) -> Response {
     let body = serde_json::json!({
         "type": format!("urn:seedpipe:problem:{code}"),
         "title": status.canonical_reason().unwrap_or("Request failed"),

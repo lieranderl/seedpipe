@@ -33,10 +33,18 @@
 #   (+1.34%, +1.29%; 116048 and 77040 before the review fixes, which added the
 #   SSDP supervisor that follows the LAN address, Browse on blocking threads
 #   and the linear SOAP scanner). macOS arm64: +149152 bytes (+1.23%).
+#
+# The .so lines were raised again on 2026-12-06 (from 10478928 and 7307072)
+# when the TV app gained HTTPS (Network access): the library had no TLS server
+# before, only the client. rustls's server side, its handshake code and the
+# settings add about 535 KB on aarch64 and 378 KB on armv7 to the 10425560 and
+# 7283892 bytes of main. Sharing one HTTP server between plain and TLS
+# connections (httpd's conn.rs) saved 56 KB of that on aarch64, and keeps the
+# executables, which had TLS already, within their old lines.
 seedpipe/aarch64-linux-android 11565472
-libseedpipe.so/aarch64-linux-android 10478928
+libseedpipe.so/aarch64-linux-android 10960480
 seedpipe/armv7-linux-androideabi 8317660
-libseedpipe.so/armv7-linux-androideabi 7307072
+libseedpipe.so/armv7-linux-androideabi 7662384
 seedpipe/x86_64-unknown-linux-musl 12898680
 seedpipe/aarch64-unknown-linux-musl 11322840
 seedpipe/armv7-unknown-linux-musleabihf 11449512

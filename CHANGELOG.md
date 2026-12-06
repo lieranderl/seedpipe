@@ -14,6 +14,15 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Added
+
+- Android TV: **Settings > Phone and service > Network access** adds an HTTPS
+  listener with your own certificate and a list of allowed web origins, so a
+  web app on an `https://` page can use the TV's Seedpipe. It applies without
+  a restart, and a refused certificate or busy port leaves the working
+  listener as it was. The TV's web console has the same settings over HTTPS,
+  and apps on the TV can use `GET` and `PUT /api/v1/network-access`.
+
 ## [0.4.0] - 2026-12-06
 
 ### Added

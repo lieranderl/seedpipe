@@ -306,6 +306,15 @@ final class SeedpipeApi {
         return new JSONObject(request("GET", STATUS, null, null, POLL_TIMEOUT));
     }
 
+    JSONObject networkAccess() throws Exception {
+        return new JSONObject(request("/api/v1/network-access", null, null));
+    }
+
+    JSONObject saveNetworkAccess(JSONObject settings) throws Exception {
+        return new JSONObject(request("PUT", "/api/v1/network-access",
+                settings.toString().getBytes(StandardCharsets.UTF_8), "application/json", DEFAULT_TIMEOUT));
+    }
+
     /**
      * How many streams are open ({@code streams.active} of {@code GET /api/v1/status}), on this TV
      * or on other devices through the console: a restart would cut them off.

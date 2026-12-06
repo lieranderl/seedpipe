@@ -90,6 +90,7 @@ public final class LibraryActivity extends Activity {
     private static final int PLAYER = 2;
     /** The speech recognizer, for a spoken search. */
     private static final int SPEECH = 3;
+    private static final int OPEN_NETWORK_PEM = 4;
     /**
      * Where a Continue watching card's other choices are, the same words on screen and for a screen
      * reader, with Menu for those who cannot hold a key.
@@ -153,6 +154,7 @@ public final class LibraryActivity extends Activity {
     private FrameLayout detail;
     FrameLayout settings;
     private SettingsScreen settingsScreen;
+    private NetworkAccessDialog networkAccessDialog;
     /** The listing changed while Detail was open; rebuild the rows when Home shows again. */
     private boolean homeStale;
     private LinearLayout home;
@@ -3340,8 +3342,26 @@ public final class LibraryActivity extends Activity {
         }
     }
 
+    void chooseNetworkPem(NetworkAccessDialog dialog) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        try {
+            startActivityForResult(intent, OPEN_NETWORK_PEM);
+            networkAccessDialog = dialog;
+        } catch (ActivityNotFoundException error) {
+            dialog.showPickerUnavailable();
+        }
+    }
+
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent result) {
         super.onActivityResult(requestCode, resultCode, result);
+        if (requestCode == OPEN_NETWORK_PEM) {
+            NetworkAccessDialog dialog = networkAccessDialog;
+            networkAccessDialog = null;
+            if (dialog != null && resultCode == RESULT_OK && result != null && result.getData() != null) {
+                dialog.selectPem(result.getData());
+            }
+            return;
+        }
         if (requestCode == PLAYER) {
             playerClosed(resultCode, result);
             return;

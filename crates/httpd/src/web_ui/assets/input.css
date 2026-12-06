@@ -7,6 +7,8 @@
 @source "../actions.rs";
 @source "../settings.rs";
 @source "../engine_settings.rs";
+@source "../network_access.rs";
+@source "./network-access.html";
 @source "./layout.html";
 @source "./settings.html";
 @source "./settings-form.html";
