@@ -72,6 +72,8 @@ pub(crate) struct View {
 struct Listener {
     port: u16,
     tls: watch::Sender<TlsAcceptor>,
+    #[cfg(feature = "api-docs")]
+    docs_host: watch::Sender<String>,
     task: JoinHandle<()>,
     // Dropping the sender stops accepting connections and lets the active
     // response finish, including the form submit that moved this listener.
@@ -209,15 +211,30 @@ impl NetworkAccess {
                     let (tls, configs) = watch::channel(acceptor);
                     let (stop, stopped) = oneshot::channel();
                     let router = router.clone();
+                    #[cfg(feature = "api-docs")]
+                    let (router, docs_host) = {
+                        let (sender, receiver) = watch::channel(settings.hostname.clone());
+                        let router = router.layer(axum::Extension(crate::api_docs::HttpsDocsHost(receiver)));
+                        (router, sender)
+                    };
                     let task = tokio::spawn(async move {
                         let stopped = Box::pin(async { let _ = stopped.await; });
                         if let Err(error) = crate::serve_with(router, listener, stopped, Some(configs)).await {
                             tracing::warn!(%error, "embedded HTTPS listener stopped");
                         }
                     });
-                    current.listener = Some(Listener { port: settings.port, tls, task, stop });
+                    current.listener = Some(Listener {
+                        port: settings.port,
+                        tls,
+                        #[cfg(feature = "api-docs")]
+                        docs_host,
+                        task,
+                        stop,
+                    });
                 } else if let Some(listener) = &current.listener {
                     listener.tls.send_replace(acceptor);
+                    #[cfg(feature = "api-docs")]
+                    listener.docs_host.send_replace(settings.hostname.clone());
                 }
                 Some(expiry)
             }
@@ -431,5 +448,56 @@ mod tests {
     #[test]
     fn new_https_settings_use_port_7374() {
         assert_eq!(NetworkAccessUpdate::default().port, 7374);
+    }
+
+    #[cfg(feature = "api-docs")]
+    #[tokio::test]
+    async fn api_docs_follow_the_configured_https_hostname() -> Result<(), Box<dyn std::error::Error>> {
+        use axum::http::Request;
+        use tower::ServiceExt;
+
+        let host = "tv.example.net";
+        let replacement = "new-tv.example.net";
+        let now = SystemTime::now();
+        let (certificate, key) = crate::self_signed::pem_pair_for_name(now, host);
+        let (new_certificate, new_key) = crate::self_signed::pem_pair_for_name(now, replacement);
+        let client = seedpipe_engine::http_client().no_proxy().tls_certs_only([
+            reqwest::Certificate::from_pem(certificate.as_bytes())?,
+            reqwest::Certificate::from_pem(new_certificate.as_bytes())?,
+        ]).build()?;
+        let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+        let settings = NetworkAccessUpdate {
+            enabled: true,
+            hostname: String::new(),
+            port,
+            origins: Vec::new(),
+            certificate,
+            key,
+        };
+        let docs = crate::api_docs::routes();
+        let access = NetworkAccess::new(Arc::new(seedpipe_engine::MemStore::default()));
+        access.start(docs.clone()).await;
+        let view = access.clone().update(settings.clone()).await?;
+        assert_eq!(view.hostname, host);
+
+        let status = async |name: &str, path: &str| {
+            client.get(format!("https://127.0.0.1:{port}{path}"))
+                .header(header::HOST, format!("{name}:{port}")).send().await.map(|response| response.status())
+        };
+        assert_eq!(status(host, "/api/docs").await?, StatusCode::OK);
+        assert_eq!(status("TV.example.net.", "/api/docs/try.js").await?, StatusCode::OK);
+        assert_eq!(status("unconfigured.example.net", "/api/docs").await?, StatusCode::FORBIDDEN);
+        let plain = docs.oneshot(Request::builder().uri("/api/docs")
+            .header(header::HOST, host).body(axum::body::Body::empty())?).await?;
+        assert_eq!(plain.status(), StatusCode::FORBIDDEN);
+
+        let view = access.clone().update(NetworkAccessUpdate {
+            certificate: new_certificate, key: new_key, ..settings
+        }).await?;
+        assert_eq!(view.hostname, replacement);
+        assert_eq!(status(replacement, "/api/docs").await?, StatusCode::OK);
+        assert_eq!(status(host, "/api/docs/try.js").await?, StatusCode::FORBIDDEN);
+        access.stop().await;
+        Ok(())
     }
 }

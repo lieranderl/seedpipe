@@ -220,12 +220,21 @@ fn days_from_civil(year: u64, month: u64, day: u64) -> Option<u64> {
 /// A new certificate and key made at `made`, as PEM.
 #[cfg(test)]
 pub(crate) fn pem_pair(made: SystemTime) -> (String, String) {
-    let (cert, key) = generate(&[], made).unwrap_or_default();
+    pem_pair_for_name(made, "localhost")
+}
+
+#[cfg(test)]
+pub(crate) fn pem_pair_for_name(made: SystemTime, name: &str) -> (String, String) {
+    let (cert, key) = generate_for_name(&[], made, name).unwrap_or_default();
     (pem("CERTIFICATE", &cert), pem("PRIVATE KEY", &key))
 }
 
 /// A new key and a certificate for it, both DER (the key as PKCS#8).
 fn generate(ips: &[IpAddr], now: SystemTime) -> io::Result<(Vec<u8>, Vec<u8>)> {
+    generate_for_name(ips, now, "localhost")
+}
+
+fn generate_for_name(ips: &[IpAddr], now: SystemTime, name: &str) -> io::Result<(Vec<u8>, Vec<u8>)> {
     let rng = SystemRandom::new();
     let failed = |what: &str| io::Error::other(format!("self-signed certificate: {what}"));
     let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng)
@@ -247,6 +256,7 @@ fn generate(ips: &[IpAddr], now: SystemTime) -> io::Result<(Vec<u8>, Vec<u8>)> {
         since + VALIDITY.as_secs(),
         key.public_key().as_ref(),
         ips,
+        name,
     );
     let signature = key
         .sign(&rng, &tbs)
@@ -293,6 +303,7 @@ fn tbs_certificate(
     not_after: u64,
     public_key: &[u8],
     ips: &[IpAddr],
+    dns_name: &str,
 ) -> Vec<u8> {
     let common_name = der(
         SEQUENCE,
@@ -313,7 +324,7 @@ fn tbs_certificate(
         SEQUENCE,
         &[algorithm, der(BIT_STRING, &[vec![0], public_key.to_vec()])],
     );
-    let mut alt_names = vec![der(DNS_NAME, &[b"localhost".to_vec()])];
+    let mut alt_names = vec![der(DNS_NAME, &[dns_name.as_bytes().to_vec()])];
     let loopback = [
         IpAddr::from(Ipv4Addr::LOCALHOST),
         Ipv6Addr::LOCALHOST.into(),
@@ -567,7 +578,7 @@ mod tests {
     #[test]
     fn not_after_reads_both_time_forms_and_rejects_the_rest() {
         let cert = |not_after: u64| {
-            let tbs = tbs_certificate(&[1], 0, not_after, &[4; 65], &[]);
+            let tbs = tbs_certificate(&[1], 0, not_after, &[4; 65], &[], "localhost");
             der(
                 SEQUENCE,
                 &[tbs, ecdsa_with_sha256(), der(BIT_STRING, &[vec![0]])],
