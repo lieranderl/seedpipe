@@ -501,6 +501,7 @@ struct MediaInfo {
     duration_ms: Option<u64>,
     /// `header` (the container states it) or `player` (a player reported it).
     duration_source: Option<&'static str>,
+    tracks: Option<Vec<seedpipe_engine::MediaTrack>>,
 }
 
 async fn media_info(
@@ -533,6 +534,7 @@ async fn media_info(
         container: probed.container,
         duration_ms,
         duration_source,
+        tracks: probed.tracks,
     };
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response())
 }

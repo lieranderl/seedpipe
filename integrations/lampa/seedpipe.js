@@ -85,6 +85,12 @@
         seedpipe_resume_release: { en: 'Continue from another release', ru: 'Продолжить с позиции другой раздачи', uk: 'Продовжити з позиції іншої роздачі' },
         seedpipe_same_cut: { en: 'Use only with the same cut of the film', ru: 'Только для той же монтажной версии фильма', uk: 'Лише для тієї самої монтажної версії фільму' },
         seedpipe_duration_differs: { en: 'This release has a different duration', ru: 'У этой раздачи другая длительность', uk: 'Ця роздача має іншу тривалість' },
+        seedpipe_details: { en: 'Media details', ru: 'Что внутри файла', uk: 'Дані про файл' },
+        seedpipe_details_missing: { en: 'Embedded track details unavailable', ru: 'Данные о встроенных дорожках недоступны', uk: 'Дані про вбудовані доріжки недоступні' },
+        seedpipe_details_sidecar: { en: 'External subtitle', ru: 'Внешние субтитры', uk: 'Зовнішні субтитри' },
+        seedpipe_details_video: { en: 'Video', ru: 'Видео', uk: 'Відео' },
+        seedpipe_details_audio: { en: 'Audio', ru: 'Звук', uk: 'Звук' },
+        seedpipe_details_subtitle: { en: 'Subtitle', ru: 'Субтитры', uk: 'Субтитри' },
         seedpipe_prebuffer_off: { en: 'Off', ru: 'Выкл.', uk: 'Вимк.' },
         seedpipe_seconds: { en: 's', ru: 'с', uk: 'с' },
         seedpipe_test: { en: 'Check connection', ru: 'Проверить соединение', uk: 'Перевірити з\'єднання' },
@@ -599,6 +605,7 @@
         var enabled = Lampa.Controller.enabled().name;
         var mark = releaseResume(ctx, item);
         var menu = [
+            { title: t('seedpipe_details'), details: true },
             { title: t('seedpipe_mark_watched'), watched: true },
             { title: t('seedpipe_mark_unwatched'), reset: true }
         ];
@@ -628,6 +635,7 @@
                 }
                 Lampa.Controller.toggle(enabled);
                 if (choice.resumeRelease) confirmReleaseResume(ctx, item, mark, enabled);
+                if (choice.details) mediaDetails(ctx, item, enabled);
                 if (choice.player) {
                     Lampa.Player.runas(choice.player);
                     playItem(ctx, item);
@@ -659,6 +667,69 @@
             });
         };
         api('GET', path, undefined, offer, function () { offer(null); });
+    }
+
+    function showMediaDetails(item, info, controller) {
+        var labels = { video: 'seedpipe_details_video', audio: 'seedpipe_details_audio', subtitle: 'seedpipe_details_subtitle' };
+        var rows = [];
+        if (info && info.container) rows.push({ title: escapeHtml(info.container) });
+        (info && info.tracks || []).forEach(function (track) {
+            if (!Object.prototype.hasOwnProperty.call(labels, track.kind)) return;
+            var dimensions = track.width && track.height ? track.width + '×' + track.height : '';
+            var details = [track.codec, track.language, track.name, dimensions, track.hdr_transfer].filter(Boolean).join(' · ');
+            rows.push({ title: escapeHtml(t(labels[track.kind]) + (details ? ' · ' + details : '')) });
+        });
+        if (!info || !info.tracks || !info.tracks.length) rows.push({ title: t('seedpipe_details_missing') });
+        (item.file.subtitles || []).forEach(function (sub) {
+            rows.push({ title: escapeHtml(t('seedpipe_details_sidecar') + ' · ' + (sub.label || sub.lang || '')) });
+        });
+        var back = function () { Lampa.Controller.toggle(controller); };
+        Lampa.Select.show({ title: t('seedpipe_details'), items: rows, onBack: back, onSelect: back });
+    }
+
+    function mediaDetails(ctx, item, controller) {
+        var path = '/api/v1/torrents/' + ctx.hash + '/files/' + item.file.index;
+        var stopped = false;
+        var probe = null;
+        var timer = null;
+        var deadline = Date.now() + 8000;
+        var finish = function (info, display) {
+            if (stopped) return;
+            stopped = true;
+            clearTimeout(timer);
+            if (probe) api('DELETE', probe, undefined);
+            Lampa.Loading.stop();
+            if (display && !ctx.cancelled) showMediaDetails(item, info, controller);
+        };
+        var read = function () {
+            if (stopped) return;
+            if (ctx.cancelled) return finish(null, false);
+            api('GET', path + '/info', undefined, function (info) {
+                if (stopped) return;
+                var ext = extension(baseName(item.file));
+                if (info.tracks || (ext !== 'mkv' && ext !== 'webm') || Date.now() >= deadline) {
+                    return finish(info, true);
+                }
+                if (probe) {
+                    timer = setTimeout(read, 500);
+                    return;
+                }
+                api('POST', path + '/prebuffer', { start_bytes: 0, seconds: 1, new_session: true }, function (state) {
+                    var sessionPath = path + '/prebuffer/' + state.session_id;
+                    if (stopped) {
+                        api('DELETE', sessionPath, undefined);
+                        return;
+                    }
+                    probe = sessionPath;
+                    timer = setTimeout(read, 500);
+                }, function () { finish(info, true); }, 5000);
+            }, function () { finish(null, true); }, 5000);
+        };
+        Lampa.Loading.start(function () {
+            finish(null, false);
+            Lampa.Controller.toggle(controller);
+        });
+        read();
     }
 
     /** Ask seedpipe for a signed URL, wait for the buffer, then hand it to Lampa's player. */

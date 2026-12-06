@@ -239,6 +239,15 @@ check('player, and its playlist and subtitle menus', function () {
     });
 });
 
+check('media details escape embedded track names', function () {
+    routes['GET /api/v1/torrents/aa/files/0/info'] = {
+        json: { container: 'matroska', tracks: [{ kind: 'audio', codec: 'A_AAC', language: 'rus', name: HOSTILE }] }
+    };
+    rows[0].handlers['hover:long']();
+    select.last.onSelect(select.last.items.find(function (item) { return item.details; }));
+    assert.ok(markup.some(function (html) { return html.indexOf('A_AAC · rus · ' + SHOWN) >= 0; }));
+});
+
 check('continue a manually selected release after confirming its cut', function () {
     var files = routes['GET /api/v1/torrents/aa/files'];
     var add = routes['POST /api/v1/torrents'];

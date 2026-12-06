@@ -48,3 +48,7 @@ Torrents added from Lampa keep a link to the card's page in that Lampa (its addr
 ### Continue from another release
 
 After watching part of a single-file movie through the Lampa plugin, pick another release from the same Lampa card. Long-press its file and choose **Continue from another release**. Confirm that it is the same cut. A known duration difference greater than 30 seconds stops the transfer. Seedpipe estimates a byte offset for warming and sends the playback time separately to Lampa. This requires a player that reports and honors timeline positions. The plugin keeps positions for up to 100 movie cards in local Lampa storage.
+
+### Inspect a file before playback
+
+Long-press a selected video file and choose **Media details**. Seedpipe shows embedded video, audio and subtitle tracks from Matroska/WebM headers when present, including declared languages and HDR transfer characteristics. The plugin briefly warms the file header if needed and lists matching external subtitles separately. Other containers can still show their available container information and external subtitles.

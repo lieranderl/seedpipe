@@ -89,6 +89,7 @@ pub use adds::AddJob;
 pub use clock::MonoClock;
 pub use hash::HashPool;
 pub use health::StreamHealth;
+pub use container::MediaTrack;
 pub use media_info::MediaInfo;
 pub use meta::{FileInfo, Meta, MetaError};
 pub use metrics::{
