@@ -14,6 +14,25 @@ date when cutting the release.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-06
+
+### Added
+
+- Android TV and Lampa can prepare a selected file in the RAM cache before
+  playback, inspect media details, and continue a single-file movie from
+  another release after confirming it is the same cut. A known duration
+  difference greater than 30 seconds stops the transfer.
+- The media-info API reports embedded Matroska and WebM tracks when their
+  headers are cached, including declared languages and HDR transfer
+  characteristics when available.
+
+### Fixed
+
+- The DHT receive loop on Unix keeps running after transient ICMP errors
+  from individual datagrams, which can occur after sleep or a network change.
+- The optional Unix mDNS responder decodes compact IPv4 netmasks correctly,
+  including shortened masks returned by macOS.
+
 ## [0.3.1] - 2026-12-05
 
 ### Fixed
