@@ -10,7 +10,7 @@ use seedpipe_engine::{
     AddOptions, Engine, EngineConfig, FileReader, PrebufferStatus, StreamHealth, TorrentHandle,
 };
 use seedpipe_types::FileIdx;
-use support::{Faults, Fixture, pattern, seeder};
+use support::{Faults, Fixture, late_seeder, pattern, seeder};
 
 const MIB: u64 = 1 << 20;
 
@@ -89,7 +89,17 @@ async fn prebuffer_fills_its_target_and_its_lease_expires() {
     let len = 40 * MIB;
     let fx = Fixture::new(256 * 1024, &[len], 7);
     let eng = engine(Duration::from_secs(2)).await;
-    let t = add(&eng, &fx).await;
+    let (first_peer, first_gate) = late_seeder(&fx).await;
+    let (second_peer, second_gate) = late_seeder(&fx).await;
+    let t = eng
+        .add(
+            fx.meta(),
+            AddOptions {
+                peers: vec![first_peer, second_peer],
+                ..AddOptions::default()
+            },
+        )
+        .unwrap();
 
     let first = t.prebuffer(FileIdx(0), 0, 10.0).unwrap();
     assert_eq!(first.start, 0);
@@ -100,6 +110,9 @@ async fn prebuffer_fills_its_target_and_its_lease_expires() {
     t.prebuffer(FileIdx(0), 0, 10.0).unwrap();
     assert_eq!(prebuffers(&t), 1);
 
+    // Let the seeders serve only after checking the empty-cache state.
+    first_gate.notify_one();
+    second_gate.notify_one();
     let mut seen = vec![first.ready_bytes];
     let done: PrebufferStatus = wait_for("the prebuffer target", 20, || {
         let s = t.prebuffer_status(FileIdx(0)).unwrap();
