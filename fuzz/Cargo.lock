@@ -225,17 +225,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bstr"
-version = "1.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a680398c10c7bc0488067c4612226ea905a85f607134b69f3068d505d58c4214"
-dependencies = [
- "memchr",
- "regex-automata",
- "serde_core",
-]
-
-[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1394,28 +1383,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "librqbit-upnp"
-version = "9.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9308348f5235ab719c99c12ac40a0f03288f3469950f5906dd0ba6f202f31a66"
-dependencies = [
- "anyhow",
- "bstr",
- "futures",
- "httparse",
- "librqbit-dualstack-sockets",
- "network-interface",
- "quick-xml",
- "reqwest",
- "serde",
- "serde_derive",
- "socket2",
- "tokio",
- "tracing",
- "url",
-]
-
-[[package]]
 name = "librqbit-utp"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1716,16 +1683,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "quick-xml"
-version = "0.41.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
-dependencies = [
- "memchr",
- "serde",
-]
-
-[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1941,9 +1898,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "once_cell",
  "ring",
@@ -2103,7 +2060,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-discovery"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "futures",
  "librqbit-core",
@@ -2123,15 +2080,16 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-engine"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "bytes",
  "futures",
  "librqbit-bencode",
  "librqbit-core",
  "librqbit-sha1-wrapper",
- "librqbit-upnp",
  "network-interface",
+ "rand 0.10.4",
+ "reqwest",
  "seedpipe-discovery",
  "seedpipe-sched",
  "seedpipe-store",
@@ -2161,7 +2119,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-httpd"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "axum",
  "futures",
@@ -2169,6 +2127,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "miniz_oxide",
+ "reqwest",
  "ring",
  "seedpipe-engine",
  "seedpipe-types",
@@ -2183,7 +2142,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-sched"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "seedpipe-types",
  "smallvec",
@@ -2191,7 +2150,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-store"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -2205,11 +2164,11 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-types"
-version = "0.1.0"
+version = "0.3.1"
 
 [[package]]
 name = "seedpipe-wire"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "dontfrag",
  "futures",
