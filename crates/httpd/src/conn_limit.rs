@@ -177,9 +177,8 @@ mod tests {
         tokio::spawn(crate::serve_limited(
             app,
             listener,
-            std::future::pending(),
-            false,
-            |socket| std::future::ready(Ok(socket)),
+            Box::pin(std::future::pending()),
+            None,
             Limits::new(1, 1),
         ));
         let (held, first) = exchange(addr, true).await;
@@ -216,9 +215,8 @@ mod tests {
         tokio::spawn(crate::serve_limited(
             app,
             listener,
-            std::future::pending(),
-            false,
-            |socket| std::future::ready(Ok(socket)),
+            Box::pin(std::future::pending()),
+            None,
             limits.clone(),
         ));
         let (_held, first) = exchange(addr, true).await;
@@ -246,25 +244,25 @@ mod tests {
             .expect("bind");
         let addr = listener.local_addr().expect("address");
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-        let (accepted, mut accepts) = tokio::sync::mpsc::unbounded_channel();
+        let limits = Limits::new(4, 4);
         let server = tokio::spawn(crate::serve_limited(
             app,
             listener,
-            async move {
+            Box::pin(async move {
                 let _ = stopped.await;
-            },
-            false,
-            move |socket| {
-                let _ = accepted.send(());
-                std::future::ready(Ok(socket))
-            },
-            Limits::new(4, 4),
+            }),
+            None,
+            limits.clone(),
         ));
         let mut late = tokio::net::TcpStream::connect(addr).await.expect("connect");
         let _silent = tokio::net::TcpStream::connect(addr).await.expect("connect");
-        for _ in 0..2 {
-            accepts.recv().await.expect("accepted");
-        }
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while limits.total.available_permits() > 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("both accepted");
         stop.send(()).expect("the server runs");
         tokio::time::sleep(Duration::from_millis(50)).await;
         late.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")

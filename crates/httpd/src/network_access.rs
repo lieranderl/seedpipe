@@ -207,11 +207,8 @@ impl NetworkAccess {
                     let (stop, stopped) = oneshot::channel();
                     let router = router.clone();
                     let task = tokio::spawn(async move {
-                        let result = crate::serve_with(router, listener, async { let _ = stopped.await; }, true, move |socket| {
-                            let tls = configs.borrow().clone();
-                            async move { tokio::time::timeout(crate::HEADER_READ_TIMEOUT, tls.accept(socket)).await? }
-                        }).await;
-                        if let Err(error) = result {
+                        let stopped = Box::pin(async { let _ = stopped.await; });
+                        if let Err(error) = crate::serve_with(router, listener, stopped, Some(configs)).await {
                             tracing::warn!(%error, "embedded HTTPS listener stopped");
                         }
                     });
