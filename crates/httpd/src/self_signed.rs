@@ -495,6 +495,7 @@ mod tests {
 
     /// Whether `cert` verifies as its own trust anchor for `name` at `at`,
     /// with the WebPKI verifier rustls clients use.
+    #[allow(deprecated)] // ring's provider: see `tls_acceptor_der`
     fn verifies(cert: &[u8], name: &str, at: SystemTime) -> bool {
         use std::sync::Arc;
 

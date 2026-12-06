@@ -17,6 +17,9 @@
 pub fn install_crypto_provider() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         // Losing a race to another thread installing it is fine.
+        // rustls 0.23.48 deprecates ring for lacking post-quantum key exchange; its
+        // replacement, aws-lc-rs, is a large C build on every cross target. Keep ring.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
 }
@@ -188,10 +191,9 @@ Certificate:
                 .map(|suite| suite.suite())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(
-            suites(installed),
-            suites(&rustls::crypto::ring::default_provider())
-        );
+        #[allow(deprecated)]
+        let ring = rustls::crypto::ring::default_provider();
+        assert_eq!(suites(installed), suites(&ring));
         // Dependencies (UPnP) build plain clients; those work from now on too.
         reqwest::Client::new();
         install_crypto_provider();
