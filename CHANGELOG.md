@@ -14,6 +14,17 @@ date when cutting the release.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-06
+
+### Fixed
+
+- Android TV HTTPS setup now detects the hostname when the imported certificate
+  has one concrete DNS name. Import the certificate chain and key to enable HTTPS
+  on port 7374 by default. Allowed web origins start empty and can be added later
+  from the HTTPS console, which also lets you replace the certificate and key
+  or change the HTTPS port. Advanced settings on the TV allow manual hostname
+  and port entry for other certificates and setups.
+
 ## [0.5.0] - 2026-12-06
 
 ### Added

@@ -20,9 +20,11 @@ import org.json.JSONObject;
 /** Settings for the TV's optional HTTPS listener. The PEM inputs are write-only. */
 final class NetworkAccessDialog {
     private static final int MAX_PEM = 64 * 1024;
+    private static final int DEFAULT_HTTPS_PORT = 7374;
 
     private final LibraryActivity app;
     private final JSONObject state;
+    private final boolean firstSetup;
     private final CheckBox enabled;
     private final EditText hostname, port, origins;
     private final TextView message;
@@ -35,9 +37,12 @@ final class NetworkAccessDialog {
     NetworkAccessDialog(LibraryActivity app, JSONObject state) {
         this.app = app;
         this.state = state;
-        enabled = checkbox("Enable HTTPS", state.optBoolean("enabled"));
-        hostname = field("Certificate hostname", state.optString("hostname"), InputType.TYPE_CLASS_TEXT);
-        port = field("HTTPS port", Integer.toString(state.optInt("port", 8443)), InputType.TYPE_CLASS_NUMBER);
+        String savedHostname = state.optString("hostname");
+        firstSetup = !state.optBoolean("enabled") && savedHostname.isEmpty();
+        enabled = checkbox("Enable HTTPS", firstSetup || state.optBoolean("enabled"));
+        hostname = field("Certificate hostname", savedHostname, InputType.TYPE_CLASS_TEXT);
+        port = field("HTTPS port", Integer.toString(state.optInt("port", DEFAULT_HTTPS_PORT)),
+                InputType.TYPE_CLASS_NUMBER);
         JSONArray allowed = state.optJSONArray("origins");
         StringBuilder lines = new StringBuilder();
         for (int i = 0; allowed != null && i < allowed.length(); i++) {
@@ -63,17 +68,31 @@ final class NetworkAccessDialog {
             form.addView(app.button(I18n.t("Show management token"), LibraryActivity.SECONDARY, this::showToken));
         }
         form.addView(message);
-        form.addView(enabled);
-        addField(form, "Certificate hostname", hostname);
-        addField(form, "HTTPS port", port);
-        form.addView(app.label(I18n.t("Import both PEM files to install or replace the certificate."),
+        form.addView(app.label(I18n.t(firstSetup
+                        ? "Import both PEM files. The app uses the hostname from a certificate with one DNS name."
+                        : "Import both PEM files to install or replace the certificate."),
                 16, LibraryActivity.SOFT));
         certificateButton = app.button(I18n.t("Import certificate chain"), LibraryActivity.SECONDARY,
                 () -> select(false));
         form.addView(certificateButton);
         keyButton = app.button(I18n.t("Import private key"), LibraryActivity.SECONDARY, () -> select(true));
         form.addView(keyButton);
-        addField(form, "Allowed web origins, one per line", origins);
+        LinearLayout advanced = new LinearLayout(app);
+        advanced.setOrientation(LinearLayout.VERTICAL);
+        advanced.addView(enabled);
+        addField(advanced, "Certificate hostname", hostname);
+        addField(advanced, "HTTPS port", port);
+        addField(advanced, "Allowed web origins, one per line", origins);
+        if (firstSetup) {
+            advanced.setVisibility(View.GONE);
+            Button showAdvanced = app.button(I18n.t("Advanced settings"), LibraryActivity.SECONDARY, () -> {
+                boolean opening = advanced.getVisibility() == View.GONE;
+                advanced.setVisibility(opening ? View.VISIBLE : View.GONE);
+                if (opening) enabled.requestFocus();
+            });
+            form.addView(showAdvanced);
+        }
+        form.addView(advanced);
 
         ScrollView scroll = new ScrollView(app);
         scroll.addView(form);
@@ -83,7 +102,7 @@ final class NetworkAccessDialog {
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> save());
         // Open without focusing a text box and showing the keyboard over the form.
-        enabled.requestFocus();
+        certificateButton.requestFocus();
     }
 
     private CheckBox checkbox(String label, boolean checked) {

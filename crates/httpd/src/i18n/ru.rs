@@ -164,6 +164,7 @@ pub(super) const API: &[(&str, &str)] = &[
     ("Enter a valid HTTPS hostname.", "Введите верное имя хоста HTTPS."),
     ("Could not read the leaf certificate.", "Не удалось прочитать сертификат сервера."),
     ("The certificate does not cover this hostname.", "Сертификат не подходит для этого имени хоста."),
+    ("Enter the hostname if the certificate does not have a single non-wildcard DNS name.", "Введите имя хоста, если в сертификате нет ровно одного DNS-имени без подстановочных знаков."),
     ("Import an unencrypted PEM private key.", "Импортируйте незашифрованный закрытый ключ PEM."),
     (
         "The private key does not match the certificate or uses an unsupported algorithm.",

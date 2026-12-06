@@ -102,9 +102,8 @@ The TV app has no setting for fetching `.torrent` links from private addresses: 
 A web app on an `https://` page, such as [Moviestracker](https://moviestracker.net), can reach Seedpipe on the TV only over HTTPS with a certificate the browser trusts. **Settings > Phone and service > Network access** adds that HTTPS listener next to the plain HTTP one, which the TV's own player keeps using.
 
 1. Get a certificate for a name that leads to the TV, as PEM files: the chain (server certificate first) and its unencrypted private key. On Tailscale with HTTPS certificates on, `tailscale cert <name>.<tailnet>.ts.net` makes one for the machine it runs on. The key may be RSA, ECDSA P-256 or P-384, or Ed25519.
-2. In **Network access**, turn on **Enable HTTPS**, enter that name under **Certificate hostname** and a free **HTTPS port** (8443 by default), and import both files, from a file or as pasted text.
-3. Under **Allowed web origins**, list the web apps' origins, one per line, such as `https://moviestracker.net`. Wildcards are not accepted here.
-4. Save. The dialog then shows the **Server URL**, the certificate's expiry date and **Show management token**; enter the URL and the token in the web app.
+2. In **Network access**, import the chain and key, then select **Save network settings**. If the leaf certificate has one DNS name without a wildcard, Seedpipe uses it and starts HTTPS on port 7374 by default. Use **Advanced settings** to enter a hostname for a certificate with multiple DNS names, a wildcard, or an IP address, or to choose a different port.
+3. With **Web console** enabled, open the **Server URL** with `/ui/settings` appended from a browser. In **Network access**, you can replace the chain and key, change the HTTPS port, or set **Allowed web origins**. The allowed origins list starts empty. For a web app such as Moviestracker, add its exact origin, such as `https://moviestracker.net`, one per line. Use the **Server URL** and **Show management token** from the TV dialog to connect the web app.
 
 The certificate, key and hostname are checked and a new port is opened before anything is replaced, so a mistake leaves the working listener as it was. To renew, import the new pair; open streams go on. Seedpipe does not renew certificates itself.
 
