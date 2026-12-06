@@ -56,6 +56,14 @@ Home opens with a **Continue watching** row, newest first. Select a card to resu
 
 The engine keeps running after Back closes the app, so phones can still reach the console. **Settings > Phone and service > Stop Seedpipe** stops it and closes the app; opening Seedpipe starts it again. While it runs, Android restarts the service if it has to kill it. When Android runs low on memory, the engine gives back the part of the video cache no stream is about to read (Android 14 and later no longer tell apps, so there the app checks free memory itself, only while a video plays from the TV's own player).
 
+## File actions
+
+Open a torrent and hold **OK** on a file, or press the remote's **Menu** key while that file is focused.
+
+- **Media details** shows the container and available embedded Matroska/WebM tracks, including declared languages and HDR transfer characteristics. Matching external subtitles are listed separately.
+- **Prepare for playback** warms the file at its saved position or from the start. Close the status and press **OK** when ready to watch. Prepared bytes stay in the RAM cache subject to the normal cache limits.
+- **Continue from another release** is available for a release with a single playable file outside the series category. Choose the saved position from the previous release, then confirm that both are the same cut. A known duration difference greater than 30 seconds stops the transfer. The app estimates a byte offset for warming and tells the player to seek to the selected playback time.
+
 ## Phone and web console
 
 The app's **Phone** button shows the console's network address, a one-time pairing code such as `XXXX-XXXX`, and a QR code with both. Scan the code with a phone on the same network to open the console already signed in, or open the address in any browser there and type the code under **Or a pairing code**. A code signs in one browser, within five minutes; **New code** makes another. Changes made in the browser appear on the TV within about 5 seconds.

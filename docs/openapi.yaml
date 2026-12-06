@@ -332,7 +332,7 @@ paths:
         stream or prebuffer of its start), else the duration a player
         reported. Never fetches and never loads a stored torrent: until the
         header is in memory, header_resident is false and container is null.
-        Track lists are not reported.
+        Matroska/WebM track metadata is reported when the Tracks element is resident.
       responses:
         '200':
           description: Media info. Cache-Control is no-store.
@@ -1551,6 +1551,20 @@ components:
           description: By the file's signature; null until the header is in memory or when unrecognized.
         duration_ms: {type: [integer, 'null'], minimum: 0}
         duration_source: {type: [string, 'null'], enum: [header, player, null], description: 'header: the container states it (Matroska/WebM Info, MP4/MOV mvhd); player: a player reported it.'}
+        tracks:
+          type: [array, 'null']
+          items: {$ref: '#/components/schemas/MediaTrack'}
+          description: Null when unavailable or for containers other than Matroska/WebM.
+    MediaTrack:
+      type: object
+      properties:
+        kind: {type: string, enum: [video, audio, subtitle]}
+        codec: {type: [string, 'null']}
+        language: {type: [string, 'null']}
+        name: {type: [string, 'null']}
+        width: {type: [integer, 'null'], minimum: 0}
+        height: {type: [integer, 'null'], minimum: 0}
+        hdr_transfer: {type: [string, 'null'], enum: [PQ, HLG, null]}
     AddJob:
       type: object
       required: [info_hash, state, elapsed_ms, peers_found, peers_connected]

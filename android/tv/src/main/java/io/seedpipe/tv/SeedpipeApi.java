@@ -150,6 +150,36 @@ final class SeedpipeApi {
         return new JSONArray(request(torrent(hash) + "/files", null, null));
     }
 
+    JSONObject mediaInfo(String hash, int index) throws Exception {
+        return new JSONObject(request("GET", torrent(hash) + "/files/" + index + "/info",
+                null, null, POLL_TIMEOUT));
+    }
+
+    /** Fetch the beginning briefly without moving an existing playback buffer. */
+    JSONObject probeMediaInfo(String hash, int index) throws Exception {
+        JSONObject info = mediaInfo(hash, index);
+        if (!info.isNull("tracks")) return info;
+        String path = prebufferPath(hash, index);
+        JSONObject body = new JSONObject().put("seconds", 1).put("new_session", true);
+        JSONObject started = new JSONObject(request("POST", path,
+                body.toString().getBytes(StandardCharsets.UTF_8), "application/json", PREBUFFER_START_TIMEOUT));
+        String session = path + "/" + started.getLong("session_id");
+        try {
+            for (int attempt = 0; attempt < 12; attempt++) {
+                info = mediaInfo(hash, index);
+                if (!info.isNull("tracks")) break;
+                Thread.sleep(500);
+            }
+            return info;
+        } finally {
+            try {
+                request("DELETE", session, null, null, POLL_TIMEOUT);
+            } catch (IOException ignored) {
+                // A failed cleanup is bounded by the server's lease.
+            }
+        }
+    }
+
     /** Adds a magnet link or info hash; returns the torrent summary. */
     JSONObject addLink(String link) throws Exception {
         JSONObject payload = new JSONObject().put("link", link);
