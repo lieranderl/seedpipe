@@ -14,6 +14,8 @@ date when cutting the release.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-06
+
 ### Added
 
 - Android TV: **Settings > Phone and service > Network access** adds an HTTPS
@@ -22,11 +24,6 @@ date when cutting the release.
   a restart, and a refused certificate or busy port leaves the working
   listener as it was. The TV's web console has the same settings over HTTPS,
   and apps on the TV can use `GET` and `PUT /api/v1/network-access`.
-
-## [0.4.0] - 2026-12-06
-
-### Added
-
 - Android TV and Lampa can prepare a selected file in the RAM cache before
   playback, inspect media details, and continue a single-file movie from
   another release after confirming it is the same cut. A known duration
