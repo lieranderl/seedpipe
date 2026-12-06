@@ -252,6 +252,9 @@ pub fn tls_acceptor_der(
 ) -> std::io::Result<tokio_rustls::TlsAcceptor> {
     use tokio_rustls::rustls;
 
+    // rustls 0.23.48 deprecates ring for lacking post-quantum key exchange; its
+    // replacement, aws-lc-rs, is a large C build on every cross target. Keep ring.
+    #[allow(deprecated)]
     let provider = rustls::crypto::ring::default_provider();
     provider
         .key_provider
