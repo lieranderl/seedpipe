@@ -14,6 +14,14 @@ date when cutting the release.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-06
+
+### Fixed
+
+- Android TV now serves the API reference and its assets over HTTPS at the
+  certificate hostname configured in **Network access**. The API reference
+  link in the HTTPS console works with the TV's existing settings.
+
 ## [0.5.1] - 2026-12-06
 
 ### Fixed
