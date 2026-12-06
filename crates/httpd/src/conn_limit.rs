@@ -236,6 +236,53 @@ mod tests {
         );
     }
 
+    /// A connection accepted right before the stop still gets its first
+    /// request answered; one that stays silent does not hold the stop up.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_connection_accepted_before_the_stop_is_answered() {
+        let app = axum::Router::new().route("/", axum::routing::get(|| async { "ok" }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("address");
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let (accepted, mut accepts) = tokio::sync::mpsc::unbounded_channel();
+        let server = tokio::spawn(crate::serve_limited(
+            app,
+            listener,
+            async move {
+                let _ = stopped.await;
+            },
+            false,
+            move |socket| {
+                let _ = accepted.send(());
+                std::future::ready(Ok(socket))
+            },
+            Limits::new(4, 4),
+        ));
+        let mut late = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        let _silent = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        for _ in 0..2 {
+            accepts.recv().await.expect("accepted");
+        }
+        stop.send(()).expect("the server runs");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        late.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .expect("write");
+        let mut answer = String::new();
+        tokio::time::timeout(Duration::from_secs(2), late.read_to_string(&mut answer))
+            .await
+            .expect("closed after the answer")
+            .expect("read");
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer:?}");
+        tokio::time::timeout(Duration::from_secs(2), server)
+            .await
+            .expect("a silent connection is closed after the grace")
+            .expect("join")
+            .expect("serve");
+    }
+
     #[test]
     fn a_client_gets_its_share_and_loopback_only_the_total() {
         let limits = Limits::new(4, 2);

@@ -32,6 +32,8 @@ date when cutting the release.
   from individual datagrams, which can occur after sleep or a network change.
 - The optional Unix mDNS responder decodes compact IPv4 netmasks correctly,
   including shortened masks returned by macOS.
+- A request whose connection opened just as the engine restarts or stops is
+  answered instead of being closed without a response.
 
 ## [0.3.1] - 2026-12-05
 
