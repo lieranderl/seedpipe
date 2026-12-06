@@ -5,6 +5,8 @@
 
 use seedpipe_types::FileIdx;
 
+use crate::container::MediaTrack;
+
 use crate::{
     TorrentHandle,
     container::{self, Probed},
@@ -14,7 +16,7 @@ use crate::{
 const HEAD: usize = 64;
 
 /// A media file as far as its resident header tells.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct MediaInfo {
     /// Whether the file's first bytes are in memory (otherwise nothing below
     /// is known yet).
@@ -24,6 +26,7 @@ pub struct MediaInfo {
     pub container: Option<&'static str>,
     /// The duration the container header states, when it is in memory.
     pub duration_ms: Option<u64>,
+    pub tracks: Option<Vec<MediaTrack>>,
 }
 
 /// The container a file starting with `head` is, by its signature.
@@ -92,10 +95,16 @@ impl TorrentHandle {
                 Probed::Ms(ms) => Some(ms),
                 Probed::Absent | Probed::Later => None,
             };
+        let tracks = if matches!(container, Some("matroska" | "webm")) {
+            container::matroska_tracks(len, &mut |off, buf| self.copy_resident(file, off, buf))
+        } else {
+            None
+        };
         Some(MediaInfo {
             header_resident: true,
             container: container.filter(|kind| *kind != "mpegts" || mpeg_ts),
             duration_ms,
+            tracks,
         })
     }
 }

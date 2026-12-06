@@ -1919,7 +1919,7 @@ public final class LibraryActivity extends Activity {
         texts.addView(label("", 15, MUTED), margins(-2, -2, 0, dp(2), 0, 0));
         ((TextView) texts.getChildAt(texts.getChildCount() - 1)).setText(line);
         row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
-        row.setContentDescription(I18n.f("Play %s", video.name) + ", " + meta);
+        row.setContentDescription(I18n.f("Play %s", video.name) + ", " + meta + ". " + I18n.t("Hold OK for file actions"));
         // Full-width rows sit flush with the scroller's edges: lift without zooming, so the
         // focus ring is never cut.
         row.setOnFocusChangeListener((view, focused) -> lift(view, focused, 1f));
@@ -1928,7 +1928,131 @@ public final class LibraryActivity extends Activity {
             if (video.progress() == null) play(hash, video, title, false);
             else chooseStart(hash, video, title);
         });
+        row.setOnLongClickListener(view -> {
+            if (!busy) fileActions(hash, video, title);
+            return true;
+        });
+        row.setOnKeyListener((view, keyCode, event) -> {
+            if (keyCode != KeyEvent.KEYCODE_MENU) return false;
+            if (event.getAction() == KeyEvent.ACTION_UP && !busy) fileActions(hash, video, title);
+            return true;
+        });
         return row;
+    }
+
+    private void fileActions(String hash, Video video, String title) {
+        var labels = new ArrayList<String>();
+        var actions = new ArrayList<Runnable>();
+        labels.add(I18n.t("Media details"));
+        actions.add(() -> inspectFile(hash, video));
+        labels.add(I18n.t("Prepare for playback"));
+        actions.add(() -> prepareFile(hash, video));
+        JSONObject torrent = byHash.get(hash);
+        if (torrent != null && !"series".equals(torrent.optString("category")) && detailRows.size() == 1) {
+            labels.add(I18n.t("Continue from another release"));
+            actions.add(() -> choosePreviousRelease(hash, video, title));
+        }
+        new AlertDialog.Builder(this).setTitle(video.name)
+                .setItems(labels.toArray(new String[0]), (dialog, index) -> actions.get(index).run())
+                .setNegativeButton(I18n.t("Cancel"), null).show();
+    }
+
+    private void inspectFile(String hash, Video video) {
+        String filename = video.name.toLowerCase(Locale.ROOT);
+        request(I18n.t("Reading media details…"), () -> {
+            SeedpipeApi client = api();
+            return filename.endsWith(".mkv") || filename.endsWith(".webm")
+                    ? client.probeMediaInfo(hash, video.index) : client.mediaInfo(hash, video.index);
+        }, info -> {
+            var lines = new ArrayList<String>();
+            if (!info.isNull("container")) lines.add(info.optString("container"));
+            JSONArray tracks = info.optJSONArray("tracks");
+            if (tracks == null || tracks.length() == 0) lines.add(I18n.t("Embedded track details unavailable"));
+            else for (int i = 0; i < tracks.length(); i++) {
+                JSONObject track = tracks.optJSONObject(i);
+                if (track == null) continue;
+                String kind = switch (track.optString("kind")) {
+                    case "video" -> I18n.t("Video");
+                    case "audio" -> I18n.t("Audio");
+                    case "subtitle" -> I18n.t("Subtitles");
+                    default -> "";
+                };
+                if (kind.isEmpty()) continue;
+                var parts = new ArrayList<String>();
+                parts.add(kind);
+                for (String key : List.of("codec", "language", "name")) {
+                    if (!track.isNull(key)) parts.add(track.optString(key));
+                }
+                int width = track.optInt("width"), height = track.optInt("height");
+                if (width > 0 && height > 0) parts.add(width + "×" + height);
+                if (!track.isNull("hdr_transfer")) parts.add("HDR " + track.optString("hdr_transfer"));
+                lines.add(String.join(" · ", parts));
+            }
+            if (video.subtitles != null) {
+                for (Subtitle sub : video.subtitles) lines.add(I18n.t("External subtitle") + " · " + sub.label);
+            }
+            new AlertDialog.Builder(this).setTitle(I18n.t("Media details"))
+                    .setMessage(String.join("\n", lines)).setPositiveButton(I18n.t("Close"), null).show();
+        });
+    }
+
+    private void prepareFile(String hash, Video video) {
+        int configured = prebufferSeconds();
+        int seconds = configured == 0 ? PREBUFFER_SECONDS : configured;
+        request(I18n.t("Preparing for playback…"), () -> {
+            SeedpipeApi client = api();
+            var progress = client.prebuffer(hash, video.index, seconds, video.resumable() ? video.resumeBytes() : 0);
+            for (int attempt = 0; !progress.ready && attempt < 12; attempt++) {
+                Thread.sleep(1000);
+                progress = client.prebufferStatus(hash, video.index);
+            }
+            return progress;
+        }, progress -> new AlertDialog.Builder(this).setTitle(video.name)
+                .setMessage(progress.ready ? I18n.t("Ready to play") : I18n.t("Still waiting for data"))
+                .setPositiveButton(I18n.t("Close"), null).show());
+    }
+
+    private void choosePreviousRelease(String hash, Video video, String title) {
+        request(I18n.t("Loading…"), () -> api().continueWatching(), recent -> {
+            var choices = new ArrayList<Video>();
+            var labels = new ArrayList<String>();
+            for (int i = 0; i < recent.length(); i++) {
+                JSONObject item = recent.optJSONObject(i);
+                if (item == null || hash.equals(item.optString("info_hash"))
+                        || "series".equals(item.optString("category"))
+                        || mediaType(item.optString("file_name")) == null) continue;
+                Video source = resumeVideo(item);
+                if (!source.resumable() || source.durationMs <= source.resumeMs) continue;
+                choices.add(source);
+                labels.add(item.optString("display_title", source.name) + " · " + source.resumeClock());
+            }
+            if (choices.isEmpty()) {
+                showError(I18n.t("No saved positions in other releases"));
+                return;
+            }
+            new AlertDialog.Builder(this).setTitle(I18n.t("Choose the previous release of this film"))
+                    .setItems(labels.toArray(new String[0]), (dialog, index) ->
+                            confirmPreviousRelease(hash, video, title, choices.get(index)))
+                    .setNegativeButton(I18n.t("Cancel"), null).show();
+        });
+    }
+
+    private void confirmPreviousRelease(String hash, Video target, String title, Video source) {
+        request(I18n.t("Reading media details…"), () -> api().mediaInfo(hash, target.index), info -> {
+            long known = info.optLong("duration_ms", target.durationMs);
+            long startMs = source.startMs();
+            if (known > 0 && (Math.abs(known - source.durationMs) > 30_000 || startMs >= known)) {
+                showError(I18n.t("This release has a different duration"));
+                return;
+            }
+            long duration = known > 0 ? known : source.durationMs;
+            long approximate = target.bytes > 0
+                    ? Math.min(target.bytes - 1, (long) ((double) target.bytes * startMs / duration)) : 0;
+            new AlertDialog.Builder(this).setTitle(I18n.f("Resume from %s", source.resumeClock()))
+                    .setMessage(I18n.t("Confirm this is the same cut of the film."))
+                    .setPositiveButton(I18n.t("Resume"), (dialog, which) -> playAt(hash, target, title, startMs, approximate))
+                    .setNegativeButton(I18n.t("Cancel"), null).show();
+        });
     }
 
     /** Edit: the category or the display title. The poster and original title are set from the phone console. */
@@ -2085,8 +2209,10 @@ public final class LibraryActivity extends Activity {
     }
 
     private void play(String hash, Video video, String title, boolean resume) {
-        long startMs = resume ? video.startMs() : 0;
-        long startBytes = resume ? video.resumeBytes() : 0;
+        playAt(hash, video, title, resume ? video.startMs() : 0, resume ? video.resumeBytes() : 0);
+    }
+
+    private void playAt(String hash, Video video, String title, long startMs, long startBytes) {
         int index = video.index;
         String mime = video.mime;
         // Before buffering: without a player there is nothing to buffer for.
@@ -2096,7 +2222,7 @@ public final class LibraryActivity extends Activity {
             return;
         }
         int seconds = prebufferSeconds();
-        request(resume ? I18n.f("Preparing to resume at %s…", clock(startMs)) : I18n.t("Preparing stream…"), () -> {
+        request(startMs > 0 ? I18n.f("Preparing to resume at %s…", clock(startMs)) : I18n.t("Preparing stream…"), () -> {
             SeedpipeApi client = api();
             Uri uri = client.playback(hash, index);
             PlayerSubs subs = playerSubs(client, hash, video);

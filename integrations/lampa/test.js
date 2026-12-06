@@ -172,6 +172,7 @@ var sandbox = {
     appready: true
 };
 sandbox.window = sandbox;
+sandbox.location = { protocol: 'file:', host: '', pathname: '/' };
 vm.runInNewContext(SOURCE, sandbox, { filename: 'seedpipe.js' });
 
 // ------------------------------------------------------------- the checks
@@ -236,6 +237,65 @@ check('player, and its playlist and subtitle menus', function () {
         title: 'Subtitles',
         items: player.data.subtitles.map(function (sub, p) { return { title: (p + 1) + ' / ' + sub.label }; })
     });
+});
+
+check('media details escape embedded track names', function () {
+    routes['GET /api/v1/torrents/aa/files/0/info'] = {
+        json: { container: 'matroska', tracks: [{ kind: 'audio', codec: 'A_AAC', language: 'rus', name: HOSTILE }] }
+    };
+    rows[0].handlers['hover:long']();
+    select.last.onSelect(select.last.items.find(function (item) { return item.details; }));
+    assert.ok(markup.some(function (html) { return html.indexOf('A_AAC · rus · ' + SHOWN) >= 0; }));
+});
+
+check('preparing a selected file does not start the player', function () {
+    routes['POST /api/v1/torrents/aa/files/0/prebuffer'] = { json: { ready: true } };
+    var previous = player.data;
+    var ajax = $.ajax;
+    var sent;
+    $.ajax = function (options) {
+        if (options.url.indexOf('/prebuffer') >= 0) sent = JSON.parse(options.data);
+        ajax(options);
+    };
+    var timer = sandbox.setTimeout;
+    sandbox.setTimeout = function () {};
+    rows[0].handlers['hover:long']();
+    select.last.onSelect(select.last.items.find(function (item) { return item.prepare; }));
+    assert.strictEqual(player.data, previous);
+    assert.deepStrictEqual(sent, { start_bytes: 0, seconds: 10 });
+    sandbox.setTimeout = timer;
+    $.ajax = ajax;
+});
+
+check('continue a manually selected release after confirming its cut', function () {
+    var files = routes['GET /api/v1/torrents/aa/files'];
+    var add = routes['POST /api/v1/torrents'];
+    routes['POST /api/v1/torrents'] = { json: { info_hash: 'aa' } };
+    routes['GET /api/v1/torrents/aa/files'] = { json: [{ index: 0, path: ['Film.mkv'], bytes: 120000 }] };
+    routes['GET /api/v1/torrents/aa/files/0/info'] = { json: { duration_ms: 6000000 } };
+    store.seedpipe_movie_positions = [{ key: 'http://tv:7373|tmdb|42', hash: 'bb', time: 47 * 60 + 12, duration: 6000 }];
+    var calls = [];
+    var ajax = $.ajax;
+    $.ajax = function (options) {
+        if (options.url.indexOf('/api/v1/play') >= 0) calls.push(JSON.parse(options.data));
+        ajax(options);
+    };
+    Lampa.Torrent.start({ InfoHash: 'aa' }, { id: 42, title: 'Film' });
+    var row = rows[rows.length - 1];
+    row.handlers['hover:long']();
+    select.last.onSelect(select.last.items[0]);
+    assert.match(select.last.items[0].title, /00:47:12/);
+    select.last.onSelect(select.last.items[0]);
+    assert.strictEqual(calls[0].start_bytes, 56640);
+    assert.strictEqual(player.data.timeline.time, 2832);
+    routes['GET /api/v1/torrents/aa/files/0/info'].json.duration_ms = 6300000;
+    row.handlers['hover:long']();
+    select.last.onSelect(select.last.items[0]);
+    assert.strictEqual(calls.length, 1);
+    assert.ok(markup.includes('This release has a different duration'));
+    $.ajax = ajax;
+    routes['GET /api/v1/torrents/aa/files'] = files;
+    routes['POST /api/v1/torrents'] = add;
 });
 
 check('error from the server', function () {

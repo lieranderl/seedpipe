@@ -143,7 +143,7 @@ fn element(src: &mut Src<'_>, off: u64) -> Result<(u32, Option<u64>, u64), Stop>
     Ok((id, size, (a + c) as u64))
 }
 
-fn matroska(src: &mut Src<'_>) -> Result<u64, Stop> {
+fn matroska_child(src: &mut Src<'_>, wanted: u32) -> Result<Vec<u8>, Stop> {
     let (_, size, header) = element(src, 0)?;
     let mut off = size
         .and_then(|s| header.checked_add(s))
@@ -157,17 +157,19 @@ fn matroska(src: &mut Src<'_>) -> Result<u64, Stop> {
                 let end = size.and_then(|s| start.checked_add(s)).unwrap_or(src.len);
                 Some(Ok((start, end.min(src.len))))
             }
-            Ok((_, Some(size), header)) => match off.checked_add(header).and_then(|o| o.checked_add(size)) {
-                Some(next) => {
-                    off = next;
-                    None
+            Ok((_, Some(size), header)) => {
+                match off.checked_add(header).and_then(|o| o.checked_add(size)) {
+                    Some(next) => {
+                        off = next;
+                        None
+                    }
+                    None => Some(Err(Stop::Absent)),
                 }
-                None => Some(Err(Stop::Absent)),
-            },
+            }
             Ok(_) => Some(Err(Stop::Absent)),
         })
         .ok_or(Stop::Absent)??;
-    // Info precedes the first Cluster in practice; the SeekHead is not followed.
+    // Header metadata normally precedes the first Cluster.
     let mut off = start;
     for _ in 0..MAX_SIBLINGS {
         if off >= end {
@@ -176,16 +178,131 @@ fn matroska(src: &mut Src<'_>) -> Result<u64, Stop> {
         let (id, size, header) = element(src, off)?;
         let size = size.ok_or(Stop::Absent)?;
         let body = off.checked_add(header).ok_or(Stop::Absent)?;
-        match id {
-            INFO if size <= MAX_INFO => {
-                let info = src.exact(body, size as usize)?;
-                return info_duration(&info);
+        off = body
+            .checked_add(size)
+            .filter(|next| *next <= end)
+            .ok_or(Stop::Absent)?;
+        if id == CLUSTER {
+            break;
+        }
+        if id == wanted {
+            if size > MAX_INFO {
+                return Err(Stop::Absent);
             }
-            INFO | CLUSTER => return Err(Stop::Absent),
-            _ => off = body.checked_add(size).ok_or(Stop::Absent)?,
+            return src.exact(body, size as usize);
         }
     }
     Err(Stop::Absent)
+}
+
+fn matroska(src: &mut Src<'_>) -> Result<u64, Stop> {
+    info_duration(&matroska_child(src, INFO)?)
+}
+
+/// A Matroska/WebM track, as declared by its container metadata.
+#[derive(Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct MediaTrack {
+    pub kind: &'static str,
+    pub codec: Option<String>,
+    pub language: Option<String>,
+    pub name: Option<String>,
+    pub width: Option<u64>,
+    pub height: Option<u64>,
+    pub hdr_transfer: Option<&'static str>,
+}
+
+pub(crate) fn matroska_tracks(
+    len: u64,
+    read: &mut dyn FnMut(u64, &mut [u8]) -> usize,
+) -> Option<Vec<MediaTrack>> {
+    let tracks = matroska_child(
+        &mut Src {
+            len,
+            read,
+            reads: 0,
+        },
+        0x1654_AE6B,
+    )
+    .ok()?;
+    let mut result = Vec::new();
+    for (id, body) in children(&tracks) {
+        if id == 0xAE
+            && let Some(track) = media_track(body)
+        {
+            result.push(track);
+        }
+    }
+    Some(result)
+}
+
+fn children(mut bytes: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
+    std::iter::from_fn(move || {
+        let (id, id_len) = ebml_id(bytes)?;
+        let (size, size_len) = ebml_size(&bytes[id_len..])?;
+        let (body, remaining) =
+            bytes[id_len + size_len..].split_at_checked(usize::try_from(size?).ok()?)?;
+        bytes = remaining;
+        Some((id, body))
+    })
+    .take(MAX_SIBLINGS as usize)
+}
+
+fn track_text(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() || bytes.len() > 256 {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?.trim();
+    (!text.is_empty() && !text.chars().any(char::is_control)).then(|| text.to_owned())
+}
+
+fn track_number(bytes: &[u8]) -> Option<u64> {
+    (!bytes.is_empty() && bytes.len() <= 8).then(|| {
+        bytes
+            .iter()
+            .fold(0, |value, &byte| (value << 8) | u64::from(byte))
+    })
+}
+
+fn media_track(body: &[u8]) -> Option<MediaTrack> {
+    let mut track = MediaTrack::default();
+    let mut language_ietf = None;
+    for (id, data) in children(body) {
+        match id {
+            0x83 => {
+                track.kind = match track_number(data) {
+                    Some(1) => "video",
+                    Some(2) => "audio",
+                    Some(17) => "subtitle",
+                    _ => return None,
+                }
+            }
+            0x86 => track.codec = track_text(data),
+            0x536E => track.name = track_text(data),
+            0x22_B59C => track.language = track_text(data),
+            0x22_B59D => language_ietf = track_text(data),
+            0xE0 => {
+                for (id, data) in children(data) {
+                    match id {
+                        0xB0 => track.width = track_number(data),
+                        0xBA => track.height = track_number(data),
+                        0x55B0 => {
+                            track.hdr_transfer = children(data)
+                                .find(|(id, _)| *id == 0x55BA)
+                                .and_then(|(_, data)| match track_number(data) {
+                                    Some(16) => Some("PQ"),
+                                    Some(18) => Some("HLG"),
+                                    _ => None,
+                                });
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    track.language = language_ietf.or(track.language);
+    (!track.kind.is_empty()).then_some(track)
 }
 
 /// Duration × TimecodeScale from the body of an `Info` element, in ms.
@@ -385,6 +502,32 @@ mod tests {
         b.extend(duration.to_be_bytes());
         b.extend([0; 80]);
         mp4_box_bytes(b"mvhd", &b)
+    }
+
+    #[test]
+    fn matroska_reports_embedded_tracks_only_when_resident() {
+        let mut audio = el(&[0x83], &[2]);
+        audio.extend(el(&[0x86], b"A_AAC"));
+        audio.extend(el(&[0x22, 0xB5, 0x9C], b"eng"));
+        audio.extend(el(&[0x22, 0xB5, 0x9D], b"ru-RU"));
+        let header = mkv(&[], &el(&[0x16, 0x54, 0xAE, 0x6B], &el(&[0xAE], &audio)));
+        let read = |resident: usize| {
+            matroska_tracks(header.len() as u64, &mut |off, out| {
+                let start = off as usize;
+                let end = (start + out.len()).min(resident);
+                if end <= start {
+                    return 0;
+                }
+                out[..end - start].copy_from_slice(&header[start..end]);
+                end - start
+            })
+        };
+        let tracks = read(header.len()).unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].kind, "audio");
+        assert_eq!(tracks[0].codec.as_deref(), Some("A_AAC"));
+        assert_eq!(tracks[0].language.as_deref(), Some("ru-RU"));
+        assert!(read(16).is_none());
     }
 
     #[test]
