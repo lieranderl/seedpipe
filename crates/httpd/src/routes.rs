@@ -42,6 +42,7 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/api/v1/events", &["get"]),
     ("/api/v1/openapi.yaml", &["get"]),
     ("/api/v1/settings", &["get", "put"]),
+    ("/api/v1/network-access", &["get", "put"]),
     ("/api/v1/restart", &["post"]),
     ("/api/v1/shutdown", &["post"]),
     ("/api/v1/pairing", &["post"]),
@@ -326,9 +327,13 @@ async fn the_router_serves_exactly_the_table() {
         auth.clone(),
         settings,
     );
+    let network = crate::NetworkAccess::new(Arc::new(seedpipe_engine::MemStore::default()));
+    let app = crate::with_network_access_api(app, Arc::downgrade(&network), auth.clone());
     let app = crate::with_pairing_api(app, auth, Arc::new(crate::Pairing::new("t")))
     // Unrouted paths get a status no handler sends.
-    .fallback(|| async { StatusCode::IM_A_TEAPOT });
+    .fallback(|| async { StatusCode::IM_A_TEAPOT })
+    // Network access answers this device only.
+    .layer(axum::Extension(crate::auth::LoopbackPeer(true)));
     // A hash nothing is registered under: handlers answer 404 themselves.
     let hash = "0123456789abcdef0123456789abcdef01234567";
     let aliases = SPEC_ALIASES

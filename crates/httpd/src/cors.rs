@@ -128,11 +128,18 @@ pub(crate) struct AllowedOrigin;
 
 /// Whether CORS applies to `path`: the API and playback, not the console.
 fn covered(path: &str) -> bool {
-    path.starts_with("/api/v1/")
+    (path.starts_with("/api/v1/") && !crate::network_access::is_configuration_path(path))
         || path == "/stream"
         || path.starts_with("/stream/")
         || path.starts_with("/playlist/")
         || path == "/metrics"
+}
+
+pub(crate) fn with_live_cors(router: Router, origins: tokio::sync::watch::Receiver<CorsOrigins>) -> Router {
+    router.layer(axum::middleware::from_fn(move |req: Request, next: Next| {
+        let origins = origins.borrow().clone();
+        async move { cors(&origins, req, next).await }
+    }))
 }
 
 /// Answer preflights and mark responses for listed origins on `router`.

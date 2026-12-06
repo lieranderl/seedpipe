@@ -62,6 +62,8 @@ pub use auth::{
 #[cfg(feature = "dlna")]
 pub use dlna::{DlnaServer, Ssdp, start_ssdp, with_dlna};
 pub use cors::{CorsOrigins, parse_cors_origin, parse_public_origin, with_cors};
+mod network_access;
+pub use network_access::{NetworkAccess, with_network_access_api};
 pub use i18n::Lang;
 pub use metrics::{HostSample, HostSampler};
 pub use pairing::{IssuedCode, PAIRING_CODE_TTL, Pairing, random_short_token, with_pairing_api};
@@ -410,6 +412,8 @@ where
             }
         });
     }
+    // Free the port now: the next listener on it need not wait for the drain.
+    drop(listener);
     stop.fire();
     let _ = tokio::time::timeout(std::time::Duration::from_secs(3), async {
         while conns.join_next().await.is_some() {}

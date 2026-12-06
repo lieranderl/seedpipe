@@ -145,6 +145,12 @@ final class SettingsScreen {
         if (SeedpipeService.LAN_CONTROL.equals(focusKey)) focus = network;
         if (SeedpipeService.WEB_APPS.equals(focusKey)) focus = apps;
         if (SeedpipeService.DLNA.equals(focusKey)) focus = tvs;
+        View https = actionRow(I18n.t("Network access"),
+                I18n.t("HTTPS, certificates and allowed web origins for web apps."),
+                "", () -> app.request(I18n.t("Loading network settings…"),
+                        () -> LibraryActivity.api().networkAccess(),
+                        state -> new NetworkAccessDialog(app, state).show()));
+        page.addView(https, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
         boolean onBoot = engine.getBoolean(SeedpipeService.START_ON_BOOT, false);
         View boot = actionRow(I18n.t("Start with the TV"),
                 I18n.t("Start Seedpipe when the TV turns on, so phones reach it without opening the app first."),

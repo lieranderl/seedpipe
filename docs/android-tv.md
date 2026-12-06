@@ -86,15 +86,31 @@ The management token (also of the form `XXXX-XXXX`) is the API credential. The *
 - **Control from network** (off by default) accepts the REST API from the LAN with the token in a header, as in `seedpipe ls --server http://<tv-ip>:7373 --token XXXX-XXXX --allow-http`; the **Phone** screen then shows the API address and the token. The token crosses the network in cleartext, so turn it on only on a network you trust.
 - **Web apps** (off by default) lets web pages of any origin, such as Lampa on the TV or (with **Control from network**) on another device, call the API and read its answers. They still need the token in a header, which the **Phone** screen then shows with the address to enter. See [Lampa plugin](lampa.md).
 - **DLNA for smart TVs** (off by default); see [DLNA for smart TVs](#dlna-for-smart-tvs).
+- **Network access** sets up HTTPS and the web origins allowed to use it; see [Network access](#network-access). It applies without a restart.
 - **Start with the TV** (off by default); see [Start with the TV](#start-with-the-tv).
 - **New sign-in code** replaces the management token and restarts the engine, which signs out every phone and browser; they must scan the new code or type it.
 - **Stop Seedpipe** stops the engine and the phone console and closes the app.
 
-With **Web console**, **Control from network** and **DLNA for smart TVs** all off, the app listens on `127.0.0.1` only, so nothing on the network (`/metrics` included) can reach it.
+With **Web console**, **Control from network** and **DLNA for smart TVs** all off and no HTTPS under **Network access**, the app listens on `127.0.0.1` only, so nothing on the network (`/metrics` included) can reach it.
 
 **About.** **Version** (include it when you report a problem), **Check for updates** and **Check automatically** (see [Updating and uninstalling](#updating-and-uninstalling)), **Open-source licenses** (Seedpipe's license and the third-party notices) and **Privacy** (what stays on the TV and what others can see; see also [PRIVACY.md](../PRIVACY.md)).
 
 The TV app has no setting for fetching `.torrent` links from private addresses: it fetches them only from public addresses, so a Jackett or Prowlarr on the LAN cannot serve it `.torrent` links; magnet links work either way (see `--fetch-private` in the [guide](guide.md#configuration-and-lifecycle)).
+
+## Network access
+
+A web app on an `https://` page, such as [Moviestracker](https://moviestracker.net), can reach Seedpipe on the TV only over HTTPS with a certificate the browser trusts. **Settings > Phone and service > Network access** adds that HTTPS listener next to the plain HTTP one, which the TV's own player keeps using.
+
+1. Get a certificate for a name that leads to the TV, as PEM files: the chain (server certificate first) and its unencrypted private key. On Tailscale with HTTPS certificates on, `tailscale cert <name>.<tailnet>.ts.net` makes one for the machine it runs on. The key may be RSA, ECDSA P-256 or P-384, or Ed25519.
+2. In **Network access**, turn on **Enable HTTPS**, enter that name under **Certificate hostname** and a free **HTTPS port** (8443 by default), and import both files, from a file or as pasted text.
+3. Under **Allowed web origins**, list the web apps' origins, one per line, such as `https://moviestracker.net`. Wildcards are not accepted here.
+4. Save. The dialog then shows the **Server URL**, the certificate's expiry date and **Show management token**; enter the URL and the token in the web app.
+
+The certificate, key and hostname are checked and a new port is opened before anything is replaced, so a mistake leaves the working listener as it was. To renew, import the new pair; open streams go on. Seedpipe does not renew certificates itself.
+
+Over HTTPS the API needs the token whether or not **Control from network** is on, and the console answers under the certificate's name. The same settings are in the console under **Security & access**, opened over HTTPS or on the TV itself: over plain HTTP from another device the console shows the state but takes no private key. The private key stays in the app's private storage and is never sent back.
+
+For `seedpipe serve`, use `--https-listen`, `--tls-cert`, `--tls-key` and `--cors-origin` instead ([TLS and token auth](guide.md#tls-and-token-auth)).
 
 ## DLNA for smart TVs
 

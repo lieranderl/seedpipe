@@ -223,14 +223,24 @@ pub(super) async fn page(
     State(ui): State<Ui>,
     Extension(session): Extension<BrowserSession>,
     profile: Option<Extension<ProfileName>>,
-) -> impl IntoResponse {
+) -> Response {
+    render_page(&ui, &session, profile, &super::network_access::Outcome::default()).await
+}
+
+pub(super) async fn render_page(
+    ui: &Ui,
+    session: &BrowserSession,
+    profile: Option<Extension<ProfileName>>,
+    network: &super::network_access::Outcome,
+) -> Response {
     let input = SettingsInput::from(&*ui.settings.values.lock().await);
     let form = form(&ui.settings, &session.link_origin, &input, "", false);
-    let effective = super::engine_settings::section(&ui, profile.map(|Extension(name)| name.0)).await;
+    let effective = super::engine_settings::section(ui, profile.map(|Extension(name)| name.0)).await;
     let body = include_str!("assets/settings.html")
         .replace("{{form}}", &form)
         .replace("{{effective}}", &effective)
-        .replace("{{access}}", &access(&ui, ui.settings.store.is_some()))
+        .replace("{{access}}", &access(ui, ui.settings.store.is_some()))
+        .replace("{{network_access}}", &super::network_access::section(ui, session, network).await)
         .replace(
             "{{about}}",
             &about(
@@ -246,6 +256,7 @@ pub(super) async fn page(
             &body,
         )),
     )
+        .into_response()
 }
 
 pub(super) async fn save(

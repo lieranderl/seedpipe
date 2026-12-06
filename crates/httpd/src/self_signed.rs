@@ -133,9 +133,14 @@ fn load(dir: &Path) -> Option<(Vec<u8>, Vec<u8>)> {
     Some((cert.to_vec(), key.secret_pkcs8_der().to_vec()))
 }
 
-/// A certificate's `notAfter` in Unix seconds; `None` unless `cert` is laid
-/// out as RFC 5280 says, as far as reading that field goes.
+/// A certificate's `notAfter` in Unix seconds (see [`validity`]).
 fn not_after(cert: &[u8]) -> Option<u64> {
+    validity(cert).map(|(_, end)| end)
+}
+
+/// A certificate's `notBefore` and `notAfter` in Unix seconds; `None` unless
+/// `cert` is laid out as RFC 5280 says, as far as reading those fields goes.
+pub(crate) fn validity(cert: &[u8]) -> Option<(u64, u64)> {
     let (cert, _) = read(cert, SEQUENCE)?;
     let (tbs, _) = read(cert, SEQUENCE)?;
     let rest = match read(tbs, VERSION_TAG) {
@@ -146,17 +151,22 @@ fn not_after(cert: &[u8]) -> Option<u64> {
     let (_, rest) = read(rest, SEQUENCE)?;
     let (_, rest) = read(rest, SEQUENCE)?;
     let (validity, _) = read(rest, SEQUENCE)?;
-    let rest = read(validity, UTC_TIME)
-        .or_else(|| read(validity, GENERALIZED_TIME))?
-        .1;
-    let (year, text) = match read(rest, UTC_TIME) {
-        Some((text, _)) => {
+    let (start, rest) = read_time(validity)?;
+    let (end, _) = read_time(rest)?;
+    Some((start, end))
+}
+
+/// The time (RFC 5280 §4.1.2.5) that starts `input` in Unix seconds, and what
+/// follows it.
+fn read_time(input: &[u8]) -> Option<(u64, &[u8])> {
+    let (year, text, rest) = match read(input, UTC_TIME) {
+        Some((text, rest)) => {
             let yy = digits(text.get(..2)?)?;
-            (if yy < 50 { 2000 + yy } else { 1900 + yy }, text.get(2..)?)
+            (if yy < 50 { 2000 + yy } else { 1900 + yy }, text.get(2..)?, rest)
         }
         None => {
-            let (text, _) = read(rest, GENERALIZED_TIME)?;
-            (digits(text.get(..4)?)?, text.get(4..)?)
+            let (text, rest) = read(input, GENERALIZED_TIME)?;
+            (digits(text.get(..4)?)?, text.get(4..)?, rest)
         }
     };
     if text.len() != 11 || text[10] != b'Z' {
@@ -164,7 +174,8 @@ fn not_after(cert: &[u8]) -> Option<u64> {
     }
     let field = |at: usize| digits(&text[at..at + 2]);
     let days = days_from_civil(year, field(0)?, field(2)?)?;
-    Some(days * 86_400 + field(4)? * 3_600 + field(6)? * 60 + field(8)?)
+    let secs = days * 86_400 + field(4)? * 3_600 + field(6)? * 60 + field(8)?;
+    Some((secs, rest))
 }
 
 /// The content of the DER TLV of `tag` that starts `input`, and what follows.
@@ -204,6 +215,13 @@ fn days_from_civil(year: u64, month: u64, day: u64) -> Option<u64> {
     let doy = (153 * mp + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     (era * 146_097 + doe).checked_sub(719_468)
+}
+
+/// A new certificate and key made at `made`, as PEM.
+#[cfg(test)]
+pub(crate) fn pem_pair(made: SystemTime) -> (String, String) {
+    let (cert, key) = generate(&[], made).unwrap_or_default();
+    (pem("CERTIFICATE", &cert), pem("PRIVATE KEY", &key))
 }
 
 /// A new key and a certificate for it, both DER (the key as PKCS#8).
@@ -366,7 +384,7 @@ fn time(unix_secs: u64) -> Vec<u8> {
 
 /// The Gregorian date `days` after 1970-01-01 (Howard Hinnant's
 /// `civil_from_days`, for days on or after the epoch).
-fn civil_from_days(days: u64) -> (u64, u64, u64) {
+pub(crate) fn civil_from_days(days: u64) -> (u64, u64, u64) {
     let z = days + 719_468;
     let era = z / 146_097;
     let doe = z % 146_097;
@@ -558,6 +576,7 @@ mod tests {
         // 2049-12-31 23:59:59 (UTCTime) and 2050-01-01 00:00:00 (GeneralizedTime).
         assert_eq!(not_after(&cert(2_524_607_999)), Some(2_524_607_999));
         assert_eq!(not_after(&cert(2_524_608_000)), Some(2_524_608_000));
+        assert_eq!(validity(&cert(2_524_608_000)), Some((0, 2_524_608_000)));
         assert_eq!(days_from_civil(2000, 2, 29), Some(11_016));
         assert_eq!(not_after(b"junk"), None);
         let mut cut = cert(2_524_608_000);

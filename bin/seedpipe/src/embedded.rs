@@ -4,7 +4,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 use seedpipe_engine::{Engine, EngineConfig, EngineSettings, Locked, MetaStore};
 use seedpipe_httpd::{
-    Authenticator, TokenAuth, local_control, router_with, serve_router, with_host_metrics,
+    Authenticator, NetworkAccess, TokenAuth, local_control, router_with, serve_router, with_host_metrics,
     with_profile,
 };
 use seedpipe_persist_redb::RedbStore;
@@ -200,6 +200,7 @@ impl Server {
             }
             let auth: Arc<dyn Authenticator> =
                 Arc::new(TokenAuth::with_playback_secret(token, &secret));
+            let network = NetworkAccess::new(store.clone());
             let settings = Arc::new(
                 seedpipe_httpd::SettingsService::new(
                     Some(store.clone()),
@@ -216,6 +217,9 @@ impl Server {
                 engine.clone(),
                 auth.clone(),
                 settings.clone(),
+            );
+            let router = seedpipe_httpd::with_network_access_api(
+                router, Arc::downgrade(&network), auth.clone(),
             );
             #[cfg(not(feature = "web-ui"))]
             let _ = (settings, auth);
@@ -243,6 +247,7 @@ impl Server {
                         session_secret: None,
                         http_port: None,
                         update: Some(update.clone()),
+                        network_access: Some(Arc::downgrade(&network)),
                     },
                 )
                 .await
@@ -260,6 +265,7 @@ impl Server {
                 seedpipe_httpd::with_update_check(with_profile(router, "tv"), update.clone()),
                 crate::host::sampler(Some(directory.to_path_buf())),
             );
+            network.start(router.clone()).await;
             // The token is always set here, so LAN control is the token alone.
             let router = if surfaces.lan_control {
                 router
@@ -297,10 +303,10 @@ impl Server {
                 tokio::select! {
                     _ = &mut requested => {
                         let _ = close_listener.send(());
-                        tokio::join!(engine.shutdown(), &mut serve).1
+                        tokio::join!(engine.shutdown(), network.stop(), &mut serve).2
                     }
                     result = &mut serve => {
-                        engine.shutdown().await;
+                        tokio::join!(engine.shutdown(), network.stop());
                         result
                     }
                 }
@@ -793,6 +799,218 @@ mod tests {
         assert_eq!(cors(on.port(), &[page]).0, 401, "the token still decides");
         assert_eq!(Probe::new().get(local, on.port(), "/healthz", &[]).0, 200);
         on.stop();
+    }
+
+    /// A self-signed pair as PEM text, for `localhost` and loopback, and a
+    /// client that trusts only its certificate.
+    fn https_pair() -> (String, String, reqwest::Client) {
+        let directory = tempfile::tempdir().expect("certificate directory");
+        seedpipe_httpd::self_signed(Some(directory.path()), &[]).expect("certificate");
+        let read = |name| std::fs::read_to_string(directory.path().join(name)).expect("PEM file");
+        let cert = read(seedpipe_httpd::SELF_SIGNED_CERT_FILE);
+        let client = seedpipe_engine::http_client()
+            .tls_certs_only([reqwest::Certificate::from_pem(cert.as_bytes()).expect("root")])
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            // Every request sees the certificate served now.
+            .pool_max_idle_per_host(0)
+            .build()
+            .expect("client");
+        (cert, read(seedpipe_httpd::SELF_SIGNED_KEY_FILE), client)
+    }
+
+    fn free_port() -> u16 {
+        let socket = std::net::TcpListener::bind("0.0.0.0:0").expect("free port");
+        socket.local_addr().expect("address").port()
+    }
+
+    /// "Network access": HTTPS beside the plain listener, for the listed web
+    /// origins, kept over restarts; a refused change leaves it as it was.
+    #[test]
+    fn network_access_serves_https_and_survives_bad_changes() {
+        let directory = tempfile::tempdir().expect("temporary state directory");
+        let page = "https://moviestracker.net";
+        let (cert, key, client) = https_pair();
+        let (other_cert, other_key, other_client) = https_pair();
+        let port = free_port();
+        let probe = Probe::new();
+        let server = start(directory.path(), Surfaces { web_apps: true, ..Surfaces::default() });
+        let put = |http: u16, body: serde_json::Value| {
+            probe.0.block_on(async {
+                let response = probe.1.put(format!("http://127.0.0.1:{http}/api/v1/network-access"))
+                    .bearer_auth("test-token").header("content-type", "application/json")
+                    .body(body.to_string()).send().await.expect("response");
+                let status = response.status().as_u16();
+                (status, response.json::<serde_json::Value>().await.expect("JSON"))
+            })
+        };
+        let settings = |port: u16, hostname: &str, cert: &str, key: &str| {
+            serde_json::json!({"enabled": true, "hostname": hostname, "port": port,
+                "origins": [page], "certificate": cert, "key": key})
+        };
+        // Status and allowed origin of a listing a page on `origin` asks for.
+        let list = |client: &reqwest::Client, port: u16, origin: &str, token: &str| {
+            probe.0.block_on(async {
+                let mut request = client.get(format!("https://localhost:{port}/api/v1/torrents")).header("origin", origin);
+                if !token.is_empty() {
+                    request = request.bearer_auth(token);
+                }
+                let response = request.send().await.ok()?;
+                let allowed = response.headers().get("access-control-allow-origin")
+                    .map(|value| value.to_str().expect("ascii").to_owned());
+                Some((response.status().as_u16(), allowed))
+            })
+        };
+        let served = Some((200, Some(page.to_owned())));
+
+        let (status, view) = put(server.port(), settings(port, "localhost", &cert, &key));
+        assert_eq!(status, 200, "{view}");
+        assert_eq!(view["https_url"], format!("https://localhost:{port}"));
+        assert!(view["certificate_expires"].is_string() && view["error"].is_null(), "{view}");
+        assert!(view.get("key").is_none() && !view.to_string().contains("PRIVATE"), "{view}");
+        assert_eq!(list(&client, port, page, "test-token"), served);
+        assert_eq!(list(&client, port, "https://evil.example", "test-token"), Some((200, None)));
+        assert_eq!(list(&client, port, page, "").map(|(status, _)| status), Some(401));
+
+        // The preflight of a page on a public origin calling a LAN address, and
+        // none for the settings themselves, even with Web apps on.
+        probe.0.block_on(async {
+            let preflight = |client: &reqwest::Client, url: String| {
+                client.request(reqwest::Method::OPTIONS, url).header("origin", page)
+                    .header("access-control-request-method", "PUT")
+                    .header("access-control-request-headers", "authorization")
+                    .header("access-control-request-private-network", "true").send()
+            };
+            let answer = preflight(&client, format!("https://localhost:{port}/api/v1/torrents")).await.expect("preflight");
+            assert_eq!(answer.status(), 204);
+            assert_eq!(answer.headers()["access-control-allow-origin"], page);
+            assert_eq!(answer.headers()["access-control-allow-private-network"], "true");
+            for (client, origin) in [
+                (&client, format!("https://localhost:{port}")),
+                (&probe.1, format!("http://127.0.0.1:{}", server.port())),
+            ] {
+                let url = format!("{origin}/api/v1/network-access");
+                let answer = preflight(client, url.clone()).await.expect("preflight");
+                assert!(!answer.headers().contains_key("access-control-allow-origin"), "{url}");
+                let read = client.get(url).header("origin", page).bearer_auth("test-token").send().await.expect("read");
+                assert_eq!(read.status(), 403);
+            }
+        });
+
+        // Refused changes: the old listener, certificate and settings stay.
+        let taken = std::net::TcpListener::bind("0.0.0.0:0").expect("hold a port");
+        let held = taken.local_addr().expect("address").port();
+        let mut wildcard = settings(port, "localhost", "", "");
+        wildcard["origins"] = serde_json::json!(["*"]);
+        for (bad, why) in [
+            (settings(port, "localhost", &cert, &other_key), "does not match"),
+            (settings(port, "tv.example.net", "", ""), "does not cover"),
+            (settings(port, "localhost", &cert, ""), "Import both"),
+            (settings(port, "localhost", "junk", "junk"), "certificate chain"),
+            (settings(held, "localhost", "", ""), "Could not listen"),
+            (settings(0, "localhost", "", ""), "from 1 to 65535"),
+            (wildcard, "Wildcards"),
+            (serde_json::json!({"enabled": "yes"}), "send a JSON object"),
+        ] {
+            let (status, problem) = put(server.port(), bad);
+            assert!(matches!(status, 400 | 422), "{why}: {status}");
+            assert!(problem["detail"].as_str().is_some_and(|detail| detail.contains(why)), "{why}: {problem}");
+            assert_eq!(list(&client, port, page, "test-token"), served, "{why}");
+        }
+
+        // A new pair on the same port, then a new port with the pair kept.
+        assert_eq!(put(server.port(), settings(port, "localhost", &other_cert, &other_key)).0, 200);
+        assert_eq!(list(&other_client, port, page, "test-token"), served);
+        assert_eq!(list(&client, port, page, "test-token"), None, "the old certificate is gone");
+        let moved = free_port();
+        assert_eq!(put(server.port(), settings(moved, "localhost", "", "")).0, 200);
+        assert_eq!(list(&other_client, moved, page, "test-token"), served);
+        server.stop();
+
+        // Kept over a restart, on the same port.
+        let server = start(directory.path(), Surfaces::default());
+        assert_eq!(list(&other_client, moved, page, "test-token"), served);
+        let mut off = settings(moved, "localhost", "", "");
+        off["enabled"] = false.into();
+        let (status, view) = put(server.port(), off);
+        assert!(status == 200 && view["https_url"].is_null(), "{view}");
+        assert_eq!(list(&other_client, moved, page, "test-token"), None);
+        // On again with the kept pair.
+        assert_eq!(put(server.port(), settings(moved, "localhost", "", "")).0, 200);
+        assert_eq!(list(&other_client, moved, page, "test-token"), served);
+        server.stop();
+    }
+
+    /// The console's form over HTTPS: signed in, it saves and stays; from
+    /// another device over plain HTTP it takes no key.
+    #[cfg(feature = "web-ui")]
+    #[test]
+    fn network_access_form_works_over_https() {
+        let directory = tempfile::tempdir().expect("temporary state directory");
+        let (cert, key, client) = https_pair();
+        let port = free_port();
+        let probe = Probe::new();
+        let server = start(directory.path(), Surfaces::default());
+        let http = format!("http://127.0.0.1:{}", server.port());
+        let https = format!("https://localhost:{port}");
+        let form = |port: u16| reqwest::multipart::Form::new()
+            .text("hostname", "localhost").text("port", port.to_string())
+            .text("origins", "https://moviestracker.net\r\nhttps://app.example.net\r\n");
+        probe.0.block_on(async {
+            let sign_in = async |client: &reqwest::Client, origin: &str| {
+                let answer = client.post(format!("{origin}/ui/session")).header("origin", origin)
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body("token=test-token").send().await.expect("sign in");
+                let cookie = answer.headers()["set-cookie"].to_str().expect("cookie").to_owned();
+                cookie.split(';').next().unwrap_or_default().to_owned()
+            };
+            let post = async |client: &reqwest::Client, origin: &str, cookie: &str, form| {
+                client.post(format!("{origin}/ui/settings/network-access")).header("origin", origin)
+                    .header("cookie", cookie).multipart(form).send().await.expect("post")
+            };
+            // On the device itself: first import.
+            let cookie = sign_in(&probe.1, &http).await;
+            let first = form(port).text("enabled", "on").text("certificate", cert).text("key", key);
+            let answer = post(&probe.1, &http, &cookie, first).await;
+            assert_eq!(answer.status(), 200);
+            let page = answer.text().await.expect("page");
+            assert!(page.contains("Network settings saved.") && page.contains(&https), "{page}");
+            assert!(!page.contains("PRIVATE KEY"));
+
+            // Over HTTPS under the certificate's name.
+            let cookie = sign_in(&client, &https).await;
+            let unsigned = post(&client, &https, "", form(port)).await;
+            assert_eq!(unsigned.headers()["location"], "/ui");
+            let answer = post(&client, &https, &cookie, form(port).text("enabled", "on")).await;
+            assert_eq!(answer.headers()["location"], "/ui/settings#network-access");
+            let page = client.get(format!("{https}/ui/settings")).header("cookie", &cookie).send().await
+                .expect("settings").text().await.expect("page");
+            assert!(page.contains(">https://moviestracker.net\nhttps://app.example.net</textarea>"), "{page}");
+            // A refused form keeps what was typed.
+            let typed = form(port).text("enabled", "on").text("certificate", "junk");
+            let answer = post(&client, &https, &cookie, typed).await;
+            assert_eq!(answer.status(), 422);
+            let page = answer.text().await.expect("page");
+            assert!(page.contains("Import both the certificate chain"), "{page}");
+            // Moving the listener answers through it, with a link to the new one.
+            let moved = free_port();
+            let answer = post(&client, &https, &cookie, form(moved).text("enabled", "on")).await;
+            assert_eq!(answer.status(), 200);
+            assert!(answer.text().await.expect("page").contains(&format!("https://localhost:{moved}/ui/settings")));
+
+            // Another device over plain HTTP.
+            if let Some(ip) = lan_address() {
+                let lan = format!("http://{ip}:{}", server.port());
+                if probe.1.get(format!("{lan}/healthz")).timeout(Duration::from_secs(5)).send().await.is_ok() {
+                    let cookie = sign_in(&probe.1, &lan).await;
+                    assert_eq!(post(&probe.1, &lan, &cookie, form(port)).await.status(), 403);
+                    let page = probe.1.get(format!("{lan}/ui/settings")).header("cookie", &cookie).send().await
+                        .expect("settings").text().await.expect("page");
+                    assert!(page.contains("does not take a private key") && !page.contains(r#"name="key""#));
+                }
+            }
+        });
+        server.stop();
     }
 
     /// With neither the console nor LAN control on, nothing on the network is

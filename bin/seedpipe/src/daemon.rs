@@ -1092,6 +1092,7 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
                 engine.clone(),
                 auth.clone(),
                 seedpipe_httpd::WebUiOptions {
+                    network_access: None,
                     token_required: remote_https_control,
                     playback_origin: playback_origin.clone(),
                     store: store.clone(),

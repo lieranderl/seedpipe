@@ -45,6 +45,11 @@ const SPAWN_BLOCKING_ALLOWED: &[(&str, usize, &str)] = &[
         "DLNA Browse: sorting a library or a large torrent's file list, two at a time",
     ),
     (
+        "crates/httpd/src/network_access.rs",
+        2,
+        "network access settings load and save in the MetaStore",
+    ),
+    (
         "crates/httpd/src/settings_api.rs",
         2,
         "engine settings load and save in the MetaStore",

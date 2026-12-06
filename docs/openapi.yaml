@@ -798,6 +798,62 @@ paths:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
         default: {$ref: '#/components/responses/Problem'}
+  /api/v1/network-access:
+    get:
+      tags: [Server]
+      operationId: getNetworkAccess
+      summary: Read the TV app's HTTPS and web origin settings
+      description: >-
+        Served by the Android TV app only, and only to apps on the same device
+        (loopback, never to a page on another origin). The certificate and key
+        are write-only. Cache-Control is no-store.
+      responses:
+        '200':
+          description: The settings and the state of the HTTPS listener.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NetworkAccessView'}
+        '403':
+          description: The client is another device or a page on another origin (local-app-only).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
+    put:
+      tags: [Server]
+      operationId: saveNetworkAccess
+      summary: Replace the TV app's HTTPS and web origin settings
+      description: >-
+        Applies at once, without a restart. The certificate, its key and
+        hostname are checked and a new port is bound first: on any failure
+        the running listener and the saved settings stay as they were.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NetworkAccess'}
+      responses:
+        '200':
+          description: The settings after saving.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NetworkAccessView'}
+        '400':
+          description: Not a JSON object of these fields (invalid-network-access).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '403':
+          description: The client is another device or a page on another origin (local-app-only).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '422':
+          description: A value, the certificate or its key was refused, or the port could not be bound (invalid-network-access).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        default: {$ref: '#/components/responses/Problem'}
   /api/v1/restart:
     post:
       tags: [Server]
@@ -1652,6 +1708,31 @@ components:
         download_limit_kib: {type: [integer, 'null'], minimum: 0, maximum: 4194304, description: 'Engine-wide download limit in KiB/s: 0 for none, else at least 16. Applies at once.'}
         upload_limit_kib: {type: [integer, 'null'], minimum: 0, maximum: 4194304, description: 'Engine-wide upload limit in KiB/s: 0 for none, else at least 16. Applies at once.'}
         update_check: {type: [boolean, 'null'], description: 'Ask GitHub once a day whether a newer stable release is out (see DaemonStatus.update). On by default. Applies at once.'}
+    NetworkAccess:
+      type: object
+      required: [enabled, hostname, port, origins]
+      properties:
+        enabled: {type: boolean, description: Whether to serve HTTPS.}
+        hostname: {type: string, description: The DNS name or IP address clients use; the certificate must cover it.}
+        port: {type: integer, minimum: 1, maximum: 65535}
+        origins:
+          type: array
+          maxItems: 32
+          description: Exact web origins allowed to call the HTTPS listener (CORS); no wildcard.
+          items: {type: string, examples: ['https://moviestracker.net']}
+        certificate: {type: string, description: PEM certificate chain, leaf first, at most 64 KiB. Omit it and key to keep the saved pair.}
+        key: {type: string, description: Unencrypted PEM private key, at most 64 KiB.}
+    NetworkAccessView:
+      type: object
+      required: [enabled, hostname, port, origins, https_url, certificate_expires, error]
+      properties:
+        enabled: {type: boolean}
+        hostname: {type: string}
+        port: {type: integer}
+        origins: {type: array, items: {type: string}}
+        https_url: {type: [string, 'null'], description: The address to enter in a web app; null while HTTPS is not served.}
+        certificate_expires: {type: [string, 'null'], description: The served certificate's last day (UTC, YYYY-MM-DD).}
+        error: {type: [string, 'null'], description: Why saved settings could not be applied at start, or that the certificate has expired.}
     EngineSettingsView:
       type: object
       required: [saved, defaults, running, locked, persisted, restart_supported, restart_required]
