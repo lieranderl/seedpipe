@@ -11,7 +11,7 @@ updates:
       cargo-minor-and-patch:
         update-types: [minor, patch]
     ignore:
-      # Pinned with '=' and patched through vendor/librqbit-bencode: bump the
+      # Pinned with '=' and patched through vendor/ (bencode, dht): bump the
       # whole family by hand, together with the vendored crate.
       - dependency-name: "librqbit-*"
 
