@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/types", "crates/sched", "crates/testkit", "crates/wire", "crates/discovery", "crates/store", "crates/engine", "crates/httpd", "modules/persist-redb", "bin/seedpipe"]
-exclude = ["vendor/librqbit-bencode", "vendor/librqbit-dualstack-sockets"]
+exclude = ["vendor/librqbit-bencode", "vendor/librqbit-dht", "vendor/librqbit-dualstack-sockets"]
 
 [workspace.package]
 version = "0.3.1"
@@ -82,4 +82,5 @@ debug = true
 
 [patch.crates-io]
 librqbit-bencode = { path = "vendor/librqbit-bencode" }
+librqbit-dht = { path = "vendor/librqbit-dht" }
 librqbit-dualstack-sockets = { path = "vendor/librqbit-dualstack-sockets" }
