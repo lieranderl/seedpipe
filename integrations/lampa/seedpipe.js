@@ -91,6 +91,10 @@
         seedpipe_details_video: { en: 'Video', ru: 'Видео', uk: 'Відео' },
         seedpipe_details_audio: { en: 'Audio', ru: 'Звук', uk: 'Звук' },
         seedpipe_details_subtitle: { en: 'Subtitle', ru: 'Субтитры', uk: 'Субтитри' },
+        seedpipe_prepare: { en: 'Prepare for playback', ru: 'Подготовить к просмотру', uk: 'Підготувати до перегляду' },
+        seedpipe_preparing: { en: 'Preparing', ru: 'Подготовка', uk: 'Підготовка' },
+        seedpipe_prepared: { en: 'Ready to play', ru: 'Готово к просмотру', uk: 'Готово до перегляду' },
+        seedpipe_prepare_waiting: { en: 'Still waiting for data', ru: 'Ожидание данных', uk: 'Очікування даних' },
         seedpipe_prebuffer_off: { en: 'Off', ru: 'Выкл.', uk: 'Вимк.' },
         seedpipe_seconds: { en: 's', ru: 'с', uk: 'с' },
         seedpipe_test: { en: 'Check connection', ru: 'Проверить соединение', uk: 'Перевірити з\'єднання' },
@@ -519,13 +523,13 @@
      * Play `link` (a magnet, info hash or .torrent URL) for the Lampa card
      * `movie`: register it, list its videos, then play the chosen one.
      */
-    function play(link, movie, back, opened) {
+    function play(link, movie, back, opened, prepare) {
         if (!link) {
             Lampa.Noty.show(t('seedpipe_no_link'));
             return null;
         }
         closeSession();
-        var ctx = { movie: movie || {}, back: back, opened: opened || null, cancelled: false };
+        var ctx = { movie: movie || {}, back: back, opened: opened || null, cancelled: false, prepare: !!prepare };
         session = ctx;
         loadingModal(ctx);
         register(ctx, link, function (hash) {
@@ -584,8 +588,16 @@
                 size: escapeHtml(Lampa.Utils.bytesToSize(item.file.bytes))
             });
             row.append(Lampa.Timeline.render(item.view));
+            item.prepareLabel = $('<div class="torrent-file__size"></div>');
+            row.append(item.prepareLabel);
             row.on('hover:enter', function () {
-                playItem(ctx, item);
+                if (ctx.prepare) {
+                    ctx.prepare = false;
+                    Lampa.Modal.title(plainText(ctx.movie.title || ctx.movie.name || t('title_files')));
+                    prepareItem(ctx, item);
+                } else {
+                    playItem(ctx, item);
+                }
             }).on('hover:long', function () {
                 fileMenu(ctx, item);
             });
@@ -596,7 +608,7 @@
                 focus = row;
             }
         });
-        Lampa.Modal.title(plainText(ctx.movie.title || ctx.movie.name || t('title_files')));
+        Lampa.Modal.title(ctx.prepare ? t('seedpipe_prepare') : plainText(ctx.movie.title || ctx.movie.name || t('title_files')));
         Lampa.Modal.update(html);
         if (focus) Lampa.Controller.collectionFocus(focus, Lampa.Modal.scroll().render());
     }
@@ -606,6 +618,7 @@
         var mark = releaseResume(ctx, item);
         var menu = [
             { title: t('seedpipe_details'), details: true },
+            { title: t('seedpipe_prepare'), prepare: true },
             { title: t('seedpipe_mark_watched'), watched: true },
             { title: t('seedpipe_mark_unwatched'), reset: true }
         ];
@@ -636,6 +649,11 @@
                 Lampa.Controller.toggle(enabled);
                 if (choice.resumeRelease) confirmReleaseResume(ctx, item, mark, enabled);
                 if (choice.details) mediaDetails(ctx, item, enabled);
+                if (choice.prepare) {
+                    ctx.prepare = false;
+                    Lampa.Modal.title(plainText(ctx.movie.title || ctx.movie.name || t('title_files')));
+                    prepareItem(ctx, item);
+                }
                 if (choice.player) {
                     Lampa.Player.runas(choice.player);
                     playItem(ctx, item);
@@ -732,6 +750,47 @@
         read();
     }
 
+    function prepareItem(ctx, item) {
+        if (ctx.cancelled || ctx.starting || item.preparation) return;
+        var path = '/api/v1/torrents/' + ctx.hash + '/files/' + item.file.index + '/prebuffer';
+        var preparation = {};
+        var deadline = Date.now() + 30000;
+        item.preparation = preparation;
+        item.prepareLabel.text(t('seedpipe_preparing'));
+        var active = function () { return !ctx.cancelled && item.preparation === preparation; };
+        var show = function (state) {
+            if (!active()) return;
+            if (state.ready) {
+                item.prepareLabel.text(t('seedpipe_prepared'));
+                setTimeout(function () {
+                    if (active()) {
+                        item.preparation = null;
+                        item.prepareLabel.text('');
+                    }
+                }, 50000);
+                return;
+            }
+            if (Date.now() >= deadline) {
+                item.preparation = null;
+                item.prepareLabel.text(t('seedpipe_prepare_waiting'));
+                return;
+            }
+            var percent = Math.max(0, Math.min(100, Math.round(state.percent || 0)));
+            item.prepareLabel.text(t('seedpipe_preparing') + ' ' + percent + '%');
+            setTimeout(function () {
+                if (active()) api('GET', path, undefined, show, failed, 5000);
+            }, 1000);
+        };
+        var failed = function (problem) {
+            if (!active()) return;
+            item.preparation = null;
+            item.prepareLabel.text('');
+            notify(problem);
+        };
+        var offset = item.file.resume_in_progress ? item.file.resume_offset || 0 : 0;
+        api('POST', path, { start_bytes: offset, seconds: prebufferSeconds() || 10 }, show, failed);
+    }
+
     /** Ask seedpipe for a signed URL, wait for the buffer, then hand it to Lampa's player. */
     /** Stop the server warming a file the user no longer waits for. */
     function cancelWarm(ctx, item) {
@@ -742,6 +801,8 @@
         if (ctx.cancelled) return;
         // One start at a time: a second OK while this one runs does nothing.
         if (ctx.starting) return;
+        item.preparation = null;
+        item.prepareLabel.text('');
         var attempt = {};
         ctx.starting = attempt;
         var release = function () {
@@ -1258,6 +1319,14 @@
                     };
                 });
             }
+            e.menu.push({
+                title: t('seedpipe_prepare'),
+                onSelect: function () {
+                    var element = e.element || {};
+                    play(element.MagnetUri || element.Link || element.InfoHash,
+                        (Lampa.Activity.active() || {}).movie, undefined, undefined, true);
+                }
+            });
             e.menu.push({
                 title: t('seedpipe_play'),
                 onSelect: function () {

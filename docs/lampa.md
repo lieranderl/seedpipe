@@ -52,3 +52,7 @@ After watching part of a single-file movie through the Lampa plugin, pick anothe
 ### Inspect a file before playback
 
 Long-press a selected video file and choose **Media details**. Seedpipe shows embedded video, audio and subtitle tracks from Matroska/WebM headers when present, including declared languages and HDR transfer characteristics. The plugin briefly warms the file header if needed and lists matching external subtitles separately. Other containers can still show their available container information and external subtitles.
+
+### Prepare a selected file
+
+Long-press a release in Lampa and choose **Prepare for playback**, then select a file. You can also long-press a file in Seedpipe's file list. Seedpipe warms the normal playback buffer from the file's saved position or its start. The file stays in the list and shows preparation progress. Press OK to watch it. The prepared bytes use the existing RAM cache, and the background request expires automatically.

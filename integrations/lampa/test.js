@@ -248,6 +248,25 @@ check('media details escape embedded track names', function () {
     assert.ok(markup.some(function (html) { return html.indexOf('A_AAC · rus · ' + SHOWN) >= 0; }));
 });
 
+check('preparing a selected file does not start the player', function () {
+    routes['POST /api/v1/torrents/aa/files/0/prebuffer'] = { json: { ready: true } };
+    var previous = player.data;
+    var ajax = $.ajax;
+    var sent;
+    $.ajax = function (options) {
+        if (options.url.indexOf('/prebuffer') >= 0) sent = JSON.parse(options.data);
+        ajax(options);
+    };
+    var timer = sandbox.setTimeout;
+    sandbox.setTimeout = function () {};
+    rows[0].handlers['hover:long']();
+    select.last.onSelect(select.last.items.find(function (item) { return item.prepare; }));
+    assert.strictEqual(player.data, previous);
+    assert.deepStrictEqual(sent, { start_bytes: 0, seconds: 10 });
+    sandbox.setTimeout = timer;
+    $.ajax = ajax;
+});
+
 check('continue a manually selected release after confirming its cut', function () {
     var files = routes['GET /api/v1/torrents/aa/files'];
     var add = routes['POST /api/v1/torrents'];
