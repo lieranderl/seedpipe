@@ -66,6 +66,19 @@ async fn holding_peer(ih: Id20, stop: Arc<AtomicBool>) -> (SocketAddr, Arc<Mutex
     (addr, log)
 }
 
+/// Waits up to `limit` for `torrent` to have a connected peer.
+async fn wait_for_a_peer(
+    torrent: &seedpipe_engine::TorrentHandle,
+    limit: Duration,
+) -> Result<(), tokio::time::error::Elapsed> {
+    tokio::time::timeout(limit, async {
+        while torrent.counters().peers.load(Ordering::Relaxed) == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_peer_that_held_a_connection_is_redialled_after_restart() {
     let fx = Fixture::new(64 * 1024, &[1024 * 1024], 41);
@@ -74,7 +87,7 @@ async fn a_peer_that_held_a_connection_is_redialled_after_restart() {
     let store = Arc::new(MemStore::default());
 
     let first = Engine::start_with_store(config(), store.clone()).await;
-    first
+    let torrent = first
         .add(
             fx.meta(),
             AddOptions {
@@ -83,6 +96,11 @@ async fn a_peer_that_held_a_connection_is_redialled_after_restart() {
             },
         )
         .unwrap();
+    // The 10 s that make a peer known count from the connection, not from `add`:
+    // on a slow runner the dial alone can eat a fixed sleep's margin.
+    wait_for_a_peer(&torrent, Duration::from_secs(10))
+        .await
+        .expect("the given peer is dialled");
     // Long enough to count as known (10 s), then a clean stop saves it.
     tokio::time::sleep(Duration::from_secs(12)).await;
     first.shutdown().await;
@@ -94,13 +112,9 @@ async fn a_peer_that_held_a_connection_is_redialled_after_restart() {
     // Same torrent, no peers given and no DHT: only the saved peer can be dialled.
     let second = Engine::start_with_store(config(), store.clone()).await;
     let torrent = second.add(fx.meta(), AddOptions::default()).unwrap();
-    tokio::time::timeout(Duration::from_secs(3), async {
-        while torrent.counters().peers.load(Ordering::Relaxed) == 0 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("the saved peer is dialled at start");
+    wait_for_a_peer(&torrent, Duration::from_secs(3))
+        .await
+        .expect("the saved peer is dialled at start");
     assert!(log.lock().unwrap().len() > before);
 
     // Removing the torrent forgets its peers.
