@@ -133,9 +133,14 @@ impl Subnet {
         // freed.
         while let Some(node) = unsafe { entry.as_ref() } {
             entry = node.ifa_next;
-            if let (Some(addr), Some(mask)) = (ipv4(node.ifa_addr), ipv4(node.ifa_netmask))
-                && addr == ip
-            {
+            // SAFETY: both pointers come from the live getifaddrs list. Only
+            // decode the netmask once we know it belongs to our IPv4 address.
+            let mask = unsafe {
+                ipv4(node.ifa_addr, false)
+                    .filter(|&addr| addr == ip)
+                    .and_then(|_| ipv4(node.ifa_netmask, true))
+            };
+            if let Some(mask) = mask {
                 found = Some(Self { ip, mask });
                 break;
             }
@@ -151,17 +156,53 @@ impl Subnet {
     }
 }
 
-/// The IPv4 address in `addr`, if it is one.
+/// Decode an interface address or its netmask without borrowing a C struct.
+///
+/// # Safety
+/// `addr` must be null or a live address from `getifaddrs`. `netmask` is true
+/// only for the netmask of an interface address already identified as IPv4.
 #[allow(unsafe_code)]
-fn ipv4(addr: *const libc::sockaddr) -> Option<Ipv4Addr> {
-    // SAFETY: getifaddrs gives null or a sockaddr whose family says its type.
-    let family = i32::from(unsafe { addr.as_ref() }?.sa_family);
-    if family != libc::AF_INET {
+unsafe fn ipv4(addr: *const libc::sockaddr, netmask: bool) -> Option<Ipv4Addr> {
+    const FAMILY_OFFSET: usize = std::mem::offset_of!(libc::sockaddr, sa_family);
+    const IPV4_OFFSET: usize = std::mem::offset_of!(libc::sockaddr_in, sin_addr);
+    const IPV4_END: usize = IPV4_OFFSET + 4;
+    // On BSD-style layouts the one byte before sa_family is sa_len. Linux
+    // and Android put sa_family first and return fixed-size IPv4 addresses.
+    const HAS_SA_LEN: bool = FAMILY_OFFSET == 1;
+
+    if addr.is_null() {
         return None;
     }
-    // SAFETY: an AF_INET sockaddr is a sockaddr_in.
-    let addr = unsafe { &*addr.cast::<libc::sockaddr_in>() };
-    Some(Ipv4Addr::from(u32::from_be(addr.sin_addr.s_addr)))
+    let bytes = addr.cast::<u8>();
+    let len = if HAS_SA_LEN {
+        // SAFETY: a non-null address on this layout starts with its length.
+        usize::from(unsafe { bytes.read() })
+    } else {
+        IPV4_END
+    };
+    if len <= IPV4_OFFSET || (!netmask && len < IPV4_END) {
+        return None;
+    }
+    // SAFETY: the family is in the header, before the IPv4 payload. Reading
+    // the field alone needs neither a full sockaddr nor aligned storage.
+    let family = i32::from(unsafe {
+        bytes
+            .add(FAMILY_OFFSET)
+            .cast::<libc::sa_family_t>()
+            .read_unaligned()
+    });
+    if family != libc::AF_INET && !(HAS_SA_LEN && netmask && family == libc::AF_UNSPEC) {
+        return None;
+    }
+
+    // Compact netmasks omit trailing zeros. Read just the reported IPv4
+    // bytes and leave the omitted octets zero.
+    let mut octets = [0; 4];
+    let count = len.min(IPV4_END) - IPV4_OFFSET;
+    // SAFETY: the source is the IPv4 payload, bounded by the reported length
+    // on BSD-style layouts and by the fixed IPv4 layout elsewhere.
+    unsafe { std::ptr::copy_nonoverlapping(bytes.add(IPV4_OFFSET), octets.as_mut_ptr(), count) };
+    Some(Ipv4Addr::from(octets))
 }
 
 /// When each record was last multicast, to keep to [`MULTICAST_GAP`].
@@ -714,6 +755,24 @@ mod tests {
         };
         assert_eq!(subnet.mask, Ipv4Addr::new(255, 0, 0, 0));
         assert!(Subnet::of(Ipv4Addr::new(192, 0, 2, 200)).is_err());
+    }
+
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    #[allow(unsafe_code)]
+    fn decodes_a_compact_ipv4_netmask_without_a_family() {
+        let mask = libc::sockaddr_in {
+            sin_len: 5,
+            sin_family: libc::AF_UNSPEC as _,
+            sin_port: 0,
+            sin_addr: libc::in_addr {
+                s_addr: u32::from_ne_bytes([255, 255, 255, 255]),
+            },
+            sin_zero: [0; 8],
+        };
+        // SAFETY: the live fixture uses the getifaddrs IPv4 netmask layout.
+        let decoded = unsafe { ipv4((&raw const mask).cast(), true) };
+        assert_eq!(decoded, Some(Ipv4Addr::new(255, 0, 0, 0)));
     }
 
     #[test]
