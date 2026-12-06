@@ -257,7 +257,13 @@ async fn it_ban_spares_a_good_peer_on_the_same_ip() {
     let got = reader.await.unwrap();
     assert!(got == *fx.data, "bytes differ");
     assert_eq!(banned(), 1, "the good seeder is not banned");
-    assert_eq!(t.status().peers, 1, "the good seeder stays connected");
+    // Not `status().peers`: the banned peer keeps its slot until its task ends,
+    // which may be after the read.
+    let open_peers = t
+        .counters()
+        .peers_open
+        .load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(open_peers, 1, "the good seeder stays connected");
     eng.shutdown().await;
 }
 
