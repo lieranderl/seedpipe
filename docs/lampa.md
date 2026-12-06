@@ -44,3 +44,7 @@ Selecting a torrent in Lampa's search results then plays it through seedpipe: ma
 **Open search results in Seedpipe** off keeps Lampa's own playback, with **Play with Seedpipe** in a torrent's long-press menu. Lampa's **Torrents** page lists seedpipe's torrents as posters, what you are watching first (it opens on that file); a long press opens the movie's card or removes the torrent. With **Show in My torrents** off, Lampa's own page comes back and seedpipe's gets its own **Seedpipe** menu entry just before it.
 
 Torrents added from Lampa keep a link to the card's page in that Lampa (its address with `?card=ID&media=movie&source=SOURCE`, or `media=tv` for a series, where SOURCE is the card's catalog source such as `tmdb` or `cub`; for TMDB and CUB cards, the TMDB page where Lampa has no web address, as in an app) as their description link, shown by the console and the TV app, which is also how a poster finds its card again.
+
+### Continue from another release
+
+After watching part of a single-file movie through the Lampa plugin, pick another release from the same Lampa card. Long-press its file and choose **Continue from another release**. Confirm that it is the same cut. A known duration difference greater than 30 seconds stops the transfer. Seedpipe estimates a byte offset for warming and sends the playback time separately to Lampa. This requires a player that reports and honors timeline positions. The plugin keeps positions for up to 100 movie cards in local Lampa storage.

@@ -172,6 +172,7 @@ var sandbox = {
     appready: true
 };
 sandbox.window = sandbox;
+sandbox.location = { protocol: 'file:', host: '', pathname: '/' };
 vm.runInNewContext(SOURCE, sandbox, { filename: 'seedpipe.js' });
 
 // ------------------------------------------------------------- the checks
@@ -236,6 +237,37 @@ check('player, and its playlist and subtitle menus', function () {
         title: 'Subtitles',
         items: player.data.subtitles.map(function (sub, p) { return { title: (p + 1) + ' / ' + sub.label }; })
     });
+});
+
+check('continue a manually selected release after confirming its cut', function () {
+    var files = routes['GET /api/v1/torrents/aa/files'];
+    var add = routes['POST /api/v1/torrents'];
+    routes['POST /api/v1/torrents'] = { json: { info_hash: 'aa' } };
+    routes['GET /api/v1/torrents/aa/files'] = { json: [{ index: 0, path: ['Film.mkv'], bytes: 120000 }] };
+    routes['GET /api/v1/torrents/aa/files/0/info'] = { json: { duration_ms: 6000000 } };
+    store.seedpipe_movie_positions = [{ key: 'http://tv:7373|tmdb|42', hash: 'bb', time: 47 * 60 + 12, duration: 6000 }];
+    var calls = [];
+    var ajax = $.ajax;
+    $.ajax = function (options) {
+        if (options.url.indexOf('/api/v1/play') >= 0) calls.push(JSON.parse(options.data));
+        ajax(options);
+    };
+    Lampa.Torrent.start({ InfoHash: 'aa' }, { id: 42, title: 'Film' });
+    var row = rows[rows.length - 1];
+    row.handlers['hover:long']();
+    select.last.onSelect(select.last.items[0]);
+    assert.match(select.last.items[0].title, /00:47:12/);
+    select.last.onSelect(select.last.items[0]);
+    assert.strictEqual(calls[0].start_bytes, 56640);
+    assert.strictEqual(player.data.timeline.time, 2832);
+    routes['GET /api/v1/torrents/aa/files/0/info'].json.duration_ms = 6300000;
+    row.handlers['hover:long']();
+    select.last.onSelect(select.last.items[0]);
+    assert.strictEqual(calls.length, 1);
+    assert.ok(markup.includes('This release has a different duration'));
+    $.ajax = ajax;
+    routes['GET /api/v1/torrents/aa/files'] = files;
+    routes['POST /api/v1/torrents'] = add;
 });
 
 check('error from the server', function () {

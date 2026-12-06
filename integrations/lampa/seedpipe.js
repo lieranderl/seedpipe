@@ -82,6 +82,9 @@
             uk: 'Торент, вибраний у результатах пошуку фільму, додається до Seedpipe і відтворюється з нього. Вимк.: Lampa відкриває його як без плагіна; Seedpipe лишається в меню довгого натискання.'
         },
         seedpipe_prebuffer: { en: 'Buffer before playing', ru: 'Буфер перед воспроизведением', uk: 'Буфер перед відтворенням' },
+        seedpipe_resume_release: { en: 'Continue from another release', ru: 'Продолжить с позиции другой раздачи', uk: 'Продовжити з позиції іншої роздачі' },
+        seedpipe_same_cut: { en: 'Use only with the same cut of the film', ru: 'Только для той же монтажной версии фильма', uk: 'Лише для тієї самої монтажної версії фільму' },
+        seedpipe_duration_differs: { en: 'This release has a different duration', ru: 'У этой раздачи другая длительность', uk: 'Ця роздача має іншу тривалість' },
         seedpipe_prebuffer_off: { en: 'Off', ru: 'Выкл.', uk: 'Вимк.' },
         seedpipe_seconds: { en: 's', ru: 'с', uk: 'с' },
         seedpipe_test: { en: 'Check connection', ru: 'Проверить соединение', uk: 'Перевірити з\'єднання' },
@@ -325,8 +328,32 @@
             ? Lampa.Timeline.link(movie, ep ? ep.season : undefined, ep ? ep.episode : undefined)
             : null;
         var view = Lampa.Timeline.view(hash, link);
-        tracked[view.hash] = { hash: ctx.hash, file: file.index };
+        tracked[view.hash] = { hash: ctx.hash, file: file.index, movieKey: movieResumeKey(ctx, ep) };
         return view;
+    }
+
+    function movieResumeKey(ctx, ep) {
+        var movie = ctx.movie;
+        if (!movie.id || !ctx.single || ep || isTv(movie)) return null;
+        return [server(), movie.source || Lampa.Storage.field('source') || 'tmdb', movie.id].join('|');
+    }
+
+    function releaseResume(ctx, item) {
+        var key = movieResumeKey(ctx, item.ep);
+        var marks = Lampa.Storage.get('seedpipe_movie_positions', []);
+        var mark = key && Array.isArray(marks) && marks.filter(function (entry) {
+            return entry.key === key && entry.hash !== ctx.hash;
+        })[0];
+        return mark && mark.time >= 1 && mark.duration > mark.time && mark.time / mark.duration < 0.95 ? mark : null;
+    }
+
+    function rememberMoviePosition(target, entry) {
+        if (!target.movieKey || !entry.duration) return;
+        var marks = Lampa.Storage.get('seedpipe_movie_positions', []);
+        if (!Array.isArray(marks)) marks = [];
+        marks = marks.filter(function (mark) { return mark.key !== target.movieKey; });
+        marks.unshift({ key: target.movieKey, hash: target.hash, time: entry.time, duration: entry.duration });
+        Lampa.Storage.set('seedpipe_movie_positions', marks.slice(0, 100));
     }
 
     /** Set while the plugin itself updates Lampa's timeline: not a position to send. */
@@ -371,10 +398,11 @@
 
     function sendResume(timelineHash) {
         var entry = pending[timelineHash];
-        var target = tracked[timelineHash];
-        if (!entry || !target) return;
+        if (!entry) return;
+        var target = entry.target;
         delete pending[timelineHash];
         lastSent[timelineHash] = Date.now();
+        rememberMoviePosition(target, entry);
         var body = { position_ms: Math.max(0, Math.round(entry.time * 1000)) };
         if (entry.duration > 0) body.duration_ms = Math.round(entry.duration * 1000);
         // 409 without persistence: nothing to keep, nothing to tell.
@@ -385,7 +413,11 @@
         Lampa.Timeline.listener.follow('update', function (e) {
             var hash = e.data && e.data.hash;
             if (echoing || !tracked[hash] || !e.data.road) return;
-            pending[hash] = { time: e.data.road.time || 0, duration: e.data.road.duration || 0 };
+            pending[hash] = {
+                time: e.data.road.time || 0,
+                duration: e.data.road.duration || 0,
+                target: tracked[hash]
+            };
             if (Date.now() - (lastSent[hash] || 0) >= RESUME_EVERY_MS) sendResume(hash);
         });
         var flush = function () {
@@ -565,10 +597,12 @@
 
     function fileMenu(ctx, item) {
         var enabled = Lampa.Controller.enabled().name;
+        var mark = releaseResume(ctx, item);
         var menu = [
             { title: t('seedpipe_mark_watched'), watched: true },
             { title: t('seedpipe_mark_unwatched'), reset: true }
         ];
+        if (mark) menu.unshift({ title: t('seedpipe_resume_release'), resumeRelease: true });
         if (Lampa.Platform.is('android')) menu.push({ title: t('player_lauch') + ' - Android', player: 'android' });
         if (Lampa.Platform.is('webos')) menu.push({ title: t('player_lauch') + ' - WebOS', player: 'webos' });
         menu.push({ title: t('player_lauch') + ' - Lampa', player: 'lampa' });
@@ -593,6 +627,7 @@
                     api('DELETE', path + '/resume', undefined);
                 }
                 Lampa.Controller.toggle(enabled);
+                if (choice.resumeRelease) confirmReleaseResume(ctx, item, mark, enabled);
                 if (choice.player) {
                     Lampa.Player.runas(choice.player);
                     playItem(ctx, item);
@@ -601,13 +636,39 @@
         });
     }
 
+    function confirmReleaseResume(ctx, item, mark, controller) {
+        var path = '/api/v1/torrents/' + ctx.hash + '/files/' + item.file.index + '/info';
+        var offer = function (info) {
+            if (ctx.cancelled) return;
+            var duration = (info && info.duration_ms || item.file.duration_ms || item.file.resume_duration_ms || 0) / 1000;
+            if (duration && (Math.abs(duration - mark.duration) > 30 || mark.time >= duration)) {
+                Lampa.Noty.show(t('seedpipe_duration_differs'));
+                return;
+            }
+            var time = Math.floor(mark.time);
+            var stamp = [Math.floor(time / 3600), Math.floor(time / 60) % 60, time % 60]
+                .map(function (part) { return ('0' + part).slice(-2); }).join(':');
+            Lampa.Select.show({
+                title: t('seedpipe_same_cut'),
+                items: [{ title: t('seedpipe_resume_release') + ' ' + stamp }],
+                onBack: function () { Lampa.Controller.toggle(controller); },
+                onSelect: function () {
+                    Lampa.Controller.toggle(controller);
+                    playItem(ctx, item, { time: mark.time, duration: duration || mark.duration });
+                }
+            });
+        };
+        api('GET', path, undefined, offer, function () { offer(null); });
+    }
+
     /** Ask seedpipe for a signed URL, wait for the buffer, then hand it to Lampa's player. */
     /** Stop the server warming a file the user no longer waits for. */
     function cancelWarm(ctx, item) {
         api('DELETE', '/api/v1/torrents/' + ctx.hash + '/files/' + item.file.index + '/prebuffer', undefined);
     }
 
-    function playItem(ctx, item) {
+    function playItem(ctx, item, resume) {
+        if (ctx.cancelled) return;
         // One start at a time: a second OK while this one runs does nothing.
         if (ctx.starting) return;
         var attempt = {};
@@ -621,6 +682,9 @@
             Lampa.Loading.stop();
         });
         var body = { link: ctx.hash, file: item.file.index, prebuffer_seconds: prebufferSeconds(), ttl_seconds: LINK_TTL };
+        if (resume && item.file.bytes > 0) {
+            body.start_bytes = Math.min(item.file.bytes - 1, Math.floor(item.file.bytes * resume.time / resume.duration));
+        }
         api('POST', '/api/v1/play', body, function (play) {
             if (attempt.aborted) {
                 if (play && play.prebuffer) cancelWarm(ctx, item);
@@ -630,7 +694,7 @@
             if (ctx.cancelled) return release();
             var start = function () {
                 release();
-                launch(ctx, item, play);
+                launch(ctx, item, play, resume);
             };
             if (play.prebuffer && !play.prebuffer.ready) buffer(ctx, item, play, start, release);
             else start();
@@ -726,8 +790,20 @@
         return subs.length ? subs : false;
     }
 
-    function launch(ctx, item, play) {
+    function launch(ctx, item, play, resume) {
         if (ctx.cancelled) return;
+        var selectedTimeline = item.view;
+        if (resume || releaseResume(ctx, item)) {
+            // Lampa shares the movie timeline across releases. Use this file's
+            // position unless the user confirmed carrying over the other one.
+            var time = resume ? resume.time : play.resume_position_ms / 1000 || 0;
+            var duration = resume ? resume.duration : (item.file.duration_ms || item.file.resume_duration_ms || 0) / 1000;
+            selectedTimeline = {};
+            Object.keys(item.view).forEach(function (key) { selectedTimeline[key] = item.view[key]; });
+            selectedTimeline.time = time;
+            selectedTimeline.duration = duration;
+            selectedTimeline.percent = duration ? Math.min(100, Math.round(time / duration * 100)) : 0;
+        }
         var origin = originOf(play.url);
         // Root-relative when the server cannot tell its own origin (a proxy that names no host).
         var mainUrl = /^\//.test(play.url) ? server() + play.url : play.url;
@@ -737,7 +813,7 @@
                 url: url,
                 title: plainText(it.title),
                 card: ctx.movie,
-                timeline: it.view,
+                timeline: it === item ? selectedTimeline : it.view,
                 torrent_hash: ctx.hash,
                 subtitles: subtitlesFor(it.file, origin, query)
             };
