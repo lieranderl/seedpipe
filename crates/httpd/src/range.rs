@@ -174,6 +174,7 @@ mod tests {
             ("empty_body", RangeReq::Unsatisfiable),
             ("huge", p(u64::MAX - 1, u64::MAX - 1)),
             ("other_unit", RangeReq::Full),
+            ("mixed_case_unsatisfiable", RangeReq::Unsatisfiable),
         ];
         for (name, want) in expected {
             let seed = std::fs::read(dir.join(name)).unwrap_or_default();
