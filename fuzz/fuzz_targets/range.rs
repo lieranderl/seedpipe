@@ -17,7 +17,14 @@ fuzz_target!(|data: &[u8]| {
         RangeReq::Partial { start, end } => {
             assert!(start <= end && end < len, "{start}..={end} of {len}");
         }
-        RangeReq::Unsatisfiable => assert!(header.trim().starts_with("bytes=")),
+        // The unit is case-insensitive (RFC 9110 §14.1), as the parser reads it.
+        RangeReq::Unsatisfiable => assert!(
+            header
+                .trim()
+                .get(..6)
+                .is_some_and(|unit| unit.eq_ignore_ascii_case("bytes=")),
+            "{header:?}"
+        ),
         RangeReq::Full => {}
     }
 });
