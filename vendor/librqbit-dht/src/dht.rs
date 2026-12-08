@@ -1001,6 +1001,20 @@ fn is_datagram_error(e: &std::io::Error) -> bool {
     ) || ehostdown().is_some_and(|code| e.raw_os_error() == Some(code))
 }
 
+// A brief local address transition on macOS can surface as EADDRNOTAVAIL
+// from recv_from. Keep retries short and bounded so a persistently unusable
+// socket still reaches Seedpipe's supervisor and is rebound.
+fn retry_address_error(err: &std::io::Error, retries: &mut u8) -> bool {
+    if cfg!(target_os = "macos")
+        && err.kind() == std::io::ErrorKind::AddrNotAvailable
+        && *retries < 3
+    {
+        *retries += 1;
+        return true;
+    }
+    false
+}
+
 // std files EHOSTDOWN under no ErrorKind of its own.
 fn ehostdown() -> Option<i32> {
     if cfg!(any(target_os = "linux", target_os = "android")) {
@@ -1231,9 +1245,18 @@ impl DhtWorker {
         };
         let reader = async {
             let mut buf = vec![0u8; 16384];
+            let mut address_retries = 0;
             loop {
                 let (size, addr) = match socket.recv_from(&mut buf).await {
-                    Ok(r) => r,
+                    Ok(r) => {
+                        address_retries = 0;
+                        r
+                    }
+                    Err(e) if retry_address_error(&e, &mut address_retries) => {
+                        debug!("retrying DHT receive after a local address error: {e:#}");
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        continue;
+                    }
                     Err(e) if is_datagram_error(&e) => {
                         debug!("ignoring UDP receive error: {e:#}");
                         continue;
@@ -1530,6 +1553,24 @@ mod tests {
         // Some platforms refuse to send a datagram this large, which is fine.
         let _ = silent.send_to(&[0u8; 20_000], dht.listen_addr()).await;
         assert_answers_ping(&dht).await;
+    }
+
+    #[test]
+    fn address_retries_are_limited_to_macos_eaddrnotavail() {
+        let mut retries = 0;
+        let unavailable = std::io::Error::from(std::io::ErrorKind::AddrNotAvailable);
+        if cfg!(target_os = "macos") {
+            let darwin = std::io::Error::from_raw_os_error(49);
+            assert_eq!(darwin.kind(), unavailable.kind());
+            for _ in 0..3 {
+                assert!(super::retry_address_error(&darwin, &mut retries));
+            }
+        }
+        assert!(!super::retry_address_error(&unavailable, &mut retries));
+        assert!(!super::retry_address_error(
+            &std::io::Error::from(std::io::ErrorKind::Other),
+            &mut 0,
+        ));
     }
 
     // A pending ICMP error comes back from recv_from as the errno it stands for; seedpipe saw

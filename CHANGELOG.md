@@ -14,6 +14,11 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Fixed
+
+- On macOS, DHT discovery briefly retries a receive that reports an unavailable
+  local address. Seedpipe rebinds the socket if the address stays unavailable.
+
 ## [0.5.2] - 2026-12-06
 
 ### Fixed
