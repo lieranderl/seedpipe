@@ -42,7 +42,7 @@ runs:
         worker=target/hls-release/seedpipe-hls-worker
         clang -arch arm64 -arch x86_64 -std=c11 -O2 -Wall -Wextra -Werror \
           packaging/hls/worker.c "${flags[@]}" "-Wl,-rpath,$sdk/lib" -o "$worker"
-        lipo -verify_arch arm64 x86_64 "$worker"
+        lipo "$worker" -verify_arch arm64 x86_64
         "$worker" --check
 
     - name: Build and check the Windows worker
