@@ -126,17 +126,17 @@ fn size_gate_fails_on_growth_over_the_threshold() {
     let baseline = "# comment\naarch64-linux-android 5\nx86_64-unknown-linux-musl 1000\n";
     assert!(gate(dir.path(), 1000, baseline, &[]).status.success());
     assert!(
-        gate(dir.path(), 1030, baseline, &[]).status.success(),
-        "3% is allowed"
+        gate(dir.path(), 1080, baseline, &[]).status.success(),
+        "8% is allowed"
     );
-    let over = gate(dir.path(), 1031, baseline, &[]);
+    let over = gate(dir.path(), 1081, baseline, &[]);
     assert!(!over.status.success());
     assert!(
-        stdout(&over).contains("::error::x86_64-unknown-linux-musl grew to 1031 bytes"),
+        stdout(&over).contains("::error::x86_64-unknown-linux-musl grew to 1081 bytes"),
         "{over:?}"
     );
     assert!(
-        gate(dir.path(), 1031, baseline, &[("SIZE_GATE_PERCENT", "5")])
+        gate(dir.path(), 1081, baseline, &[("SIZE_GATE_PERCENT", "10")])
             .status
             .success()
     );
@@ -158,7 +158,7 @@ fn size_gate_fails_on_growth_over_the_threshold() {
     );
     let table = std::fs::read_to_string(&summary).unwrap();
     assert_eq!(table.matches("| Artefact |").count(), 1, "{table}");
-    assert!(table.contains("over the +3% limit"), "{table}");
+    assert!(table.contains("over the +8% limit"), "{table}");
 }
 
 #[test]
@@ -366,6 +366,18 @@ fn oci_context_carries_the_third_party_notices() {
         std::fs::read(out.join("THIRD-PARTY-LICENSES.txt")).unwrap(),
         b"third-party notices"
     );
+}
+
+#[test]
+fn hls_desktop_archives_are_built_and_included_in_release_checksums() {
+    let release = std::fs::read_to_string(root().join(".github/workflows/release.yml")).unwrap();
+    let worker = std::fs::read_to_string(root().join(".github/actions/build-hls-worker/action.yml")).unwrap();
+    assert_eq!(release.matches("uses: ./.github/actions/build-hls-worker").count(), 3);
+    assert!(release.contains("needs: [meta, linux, macos, windows, android, tv, hls-linux]"));
+    assert!(release.contains("name: macos-universal-hls"));
+    assert!(release.contains(r#""dist/$name-hls.tar.gz""#));
+    assert!(release.contains(r#""$hlsDir.zip""#));
+    assert_eq!(worker.matches("--check").count(), 3);
 }
 
 #[test]

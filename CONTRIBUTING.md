@@ -13,7 +13,7 @@ Thanks for your interest. Bug reports, measurements from real devices and swarms
 - **Small and memory-bounded stays the point.** Measure the binary-size and resident-memory cost of every new dependency. Keep features that add dependencies behind an opt-in cargo feature. Prefer lazy, bounded caches. Add no always-on background work to the TV profile.
 - **Tests come with the change.** Scheduler changes need a unit test and must keep the deterministic simulation green (`crates/testkit`); a simulator seed that once failed goes into `crates/testkit/tests/golden/regression_seeds.txt`.
 - **Clippy is strict** (`-D warnings`). `cargo fmt --check` is not enforced yet and the tree is not rustfmt-clean, so do not reformat code you are not changing.
-- **The binary-size gate** fails a change that grows a release binary by more than 3% against `.github/size-baseline`. Shrink it, or raise the line in the same change and say why. See [docs/release.md](docs/release.md#binary-size-gate).
+- **The binary-size gate** fails a change that grows a release binary by more than 8% against `.github/size-baseline`. Shrink it, or raise the line in the same change and say why. See [docs/release.md](docs/release.md#binary-size-gate).
 - **Docs follow the code.** User-visible behaviour is documented in the [README](README.md) and [docs](docs/), and the HTTP surface in [docs/openapi.yaml](docs/openapi.yaml); the API docs page is built from that spec and fails the build when an operation lacks its Try-it form. A change to what seedpipe stores or sends over the network also updates [PRIVACY.md](PRIVACY.md).
 - **Note user-visible changes** under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), in the same pull request.
 

@@ -271,7 +271,7 @@ enum Cmd {
   seedpipe serve --https-listen 127.0.0.1:8443 --tls-cert cert.pem --tls-key key.pem
   SEEDPIPE_TOKEN=... seedpipe serve --listen 0.0.0.0:7373 --lan-control --no-web-ui
   seedpipe ls --server http://192.168.1.50:7373 --token XXXX-XXXX --allow-http")]
-    Serve(daemon::ServeOptions),
+    Serve(Box<daemon::ServeOptions>),
     /// Add a torrent to a running daemon.
     ///
     /// Use a BitTorrent v1 source. If the torrent is already registered, the
@@ -855,7 +855,7 @@ fn config(common: &Common) -> Result<EngineConfig, String> {
 /// Run a command; the error carries its exit status (see docs/guide.md).
 async fn run(cmd: Cmd) -> Result<(), daemon::Failure> {
     match cmd {
-        Cmd::Serve(options) => daemon::serve(options).await.map_err(Into::into),
+        Cmd::Serve(options) => daemon::serve(*options).await.map_err(Into::into),
         Cmd::Add {
             link,
             details,

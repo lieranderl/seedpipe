@@ -289,6 +289,38 @@ async fn it_records_where_a_long_stream_was() {
     );
 }
 
+#[tokio::test]
+async fn conversion_reads_do_not_replace_the_browser_resume_position() {
+    let len = 12 * 1024 * 1024;
+    let fx = Fixture::new(256 * 1024, &[len], 23);
+    let link = Link::Torrent(swarm(&fx).await);
+    let store = Arc::new(MemStore::default());
+    let eng = Engine::start_with_store(cfg(), store.clone()).await;
+    let (torrent, _) = eng
+        .add_link_with_outcome(&link, Default::default())
+        .await
+        .unwrap();
+    eng.set_resume_time(fx.info_hash, 0, 150_000, Some(600_000))
+        .await
+        .unwrap();
+
+    let mut conversion = torrent.open_conversion_range(FileIdx(0), 0, len).unwrap();
+    let mut bytes = 0;
+    while bytes < 6 * 1024 * 1024 {
+        bytes += conversion.next().await.unwrap().unwrap().len();
+    }
+    tokio::time::pause();
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    assert_eq!(torrent.stream_statuses().len(), 1);
+    eng.shutdown().await;
+    drop(conversion);
+
+    let record = store.load_all().unwrap().torrents.remove(0);
+    let resume = record.resume_of(0).expect("browser resume position");
+    assert_eq!(resume.position_ms, Some(150_000));
+    assert_eq!(resume.offset, 0);
+}
+
 /// A player that reports nothing (VLC) leaves only a byte offset: the duration
 /// read once from the file's Matroska header, already in memory, turns it into
 /// an estimated time, and is kept with the mark.

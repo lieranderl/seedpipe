@@ -676,6 +676,17 @@ async fn serve_stream(
     method: &Method,
     headers: &HeaderMap,
 ) -> Response {
+    serve_media_range(engine, ih, file, method, headers, false).await
+}
+
+async fn serve_media_range(
+    engine: Engine,
+    ih: &str,
+    file: &str,
+    method: &Method,
+    headers: &HeaderMap,
+    conversion: bool,
+) -> Response {
     let Ok(info_hash) = Id20::from_str(ih) else {
         return status(StatusCode::NOT_FOUND, "no such torrent\n");
     };
@@ -753,11 +764,18 @@ async fn serve_stream(
             .body(Body::empty())
             .unwrap_or_else(|_| status(StatusCode::INTERNAL_SERVER_ERROR, "error\n"));
     };
-    let mut opened = t.open_range(fidx, start, end_excl);
+    let open = |t: &TorrentHandle| {
+        if conversion {
+            t.open_conversion_range(fidx, start, end_excl)
+        } else {
+            t.open_range(fidx, start, end_excl)
+        }
+    };
+    let mut opened = open(&t);
     if matches!(opened, Err(EngineError::ShuttingDown)) {
         // An idle unload may have taken the torrent since it was loaded.
         if let Ok(Ok(t)) = tokio::time::timeout(LOAD_TIMEOUT, engine.reload(&t)).await {
-            opened = t.open_range(fidx, start, end_excl);
+            opened = open(&t);
         }
     }
     let reader = match opened {

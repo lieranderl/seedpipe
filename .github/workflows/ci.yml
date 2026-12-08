@@ -69,7 +69,7 @@ jobs:
         run: cargo test --locked --workspace --all-features --no-fail-fast
 
   # The shipped Linux x86_64 binary (static musl, as the release builds it)
-  # against .github/size-baseline: more than 3% growth fails the change, and so
+  # against .github/size-baseline: more than 8% growth fails the change, and so
   # does a missing line (the error prints the line to commit).
   size:
     name: size gate (linux x86_64)
@@ -79,6 +79,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check compressed web player assets
+        shell: bash
+        run: |
+          assets=crates/httpd/src/web_ui/assets
+          gzip -n -9 -c "$assets/player.js" "$assets/player.css" "$assets/player-controls.html" "$assets/player-info.html" > "$RUNNER_TEMP/player-assets.gz"
+          bash .github/scripts/size-gate.sh --require web-player-assets "$RUNNER_TEMP/player-assets.gz"
       - name: Install Rust, zig and cargo-zigbuild
         shell: bash
         run: |

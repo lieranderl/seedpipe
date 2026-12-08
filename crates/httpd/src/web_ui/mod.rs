@@ -3,7 +3,10 @@
 mod actions;
 mod engine_settings;
 mod network_access;
+#[cfg(not(target_os = "android"))]
+mod hls;
 mod icons;
+mod player;
 mod reference;
 mod settings;
 mod views;
@@ -58,6 +61,8 @@ struct Ui {
     network_access: Option<std::sync::Weak<crate::NetworkAccess>>,
     auth: Arc<dyn Authenticator>,
     engine: Engine,
+    #[cfg(not(target_os = "android"))]
+    hls: Option<Arc<hls::Hls>>,
     session_key: Option<Arc<hmac::Key>>,
     lan: bool,
     /// This machine's own `.local` name, accepted in `Host` when `lan`.
@@ -84,6 +89,13 @@ struct Ui {
 }
 
 impl Ui {
+    fn has_hls(&self) -> bool {
+        #[cfg(not(target_os = "android"))]
+        return self.hls.is_some();
+        #[cfg(target_os = "android")]
+        false
+    }
+
     /// Whether a restart may start now: none was asked for in the last
     /// [`RESTART_COOLDOWN_SECS`]. Claims the slot when it may.
     fn claim_restart(&self) -> bool {
@@ -123,6 +135,10 @@ struct BrowserSession {
 pub struct WebUiOptions {
     /// Runtime network settings for the embedded server; daemon listeners are set at launch.
     pub network_access: Option<std::sync::Weak<crate::NetworkAccess>>,
+    /// Optional desktop worker executable. Its GStreamer plugins are checked
+    /// before the Web UI advertises conversion.
+    #[cfg(not(target_os = "android"))]
+    pub hls_worker: Option<std::path::PathBuf>,
     pub token_required: bool,
     pub playback_origin: Option<String>,
     pub store: Option<Arc<dyn MetaStore>>,
@@ -212,8 +228,15 @@ pub async fn with_web_ui(
             None,
         ))
     });
+    #[cfg(not(target_os = "android"))]
+    let hls = match options.hls_worker {
+        Some(worker) => Some(hls::Hls::new(engine.clone(), worker).await?),
+        None => None,
+    };
     let state = Ui {
         network_access: options.network_access,
+        #[cfg(not(target_os = "android"))]
+        hls,
         auth,
         engine,
         session_key,
@@ -237,6 +260,7 @@ pub async fn with_web_ui(
         pairing: options.pairing.filter(|_| options.token_required),
     };
     let routes = Router::new()
+        .merge(player::routes())
         .route("/", get(page))
         .route("/session", post(login))
         .route("/pair", post(pair))
@@ -279,8 +303,10 @@ pub async fn with_web_ui(
                 .post(actions::retry_prebuffer)
                 .delete(actions::stop_prebuffer),
         )
-        .route("/assets/{name}", get(asset))
-        .with_state(state.clone());
+        .route("/assets/{name}", get(asset));
+    #[cfg(not(target_os = "android"))]
+    let routes = if state.has_hls() { routes.merge(hls::routes()) } else { routes };
+    let routes = routes.with_state(state.clone());
     Ok(router
         .merge(
             Router::new()
@@ -387,6 +413,7 @@ async fn browser_access(State(ui): State<Ui>, mut req: Request, next: Next) -> R
         }
         _ => None,
     };
+    let hls_player = ui.has_hls() && path.starts_with("/ui/torrents/") && path.ends_with("/watch");
     req.extensions_mut()
         .insert(BrowserSession {
             loopback,
@@ -401,9 +428,12 @@ async fn browser_access(State(ui): State<Ui>, mut req: Request, next: Next) -> R
     if let Some(cookie) = renewal.and_then(|cookie| HeaderValue::from_str(&cookie).ok()) {
         headers.append(header::SET_COOKIE, cookie);
     }
-    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(
-        "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self'; img-src http: https: data:; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
-    ));
+    let csp = if hls_player {
+        "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self'; img-src http: https: data:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    } else {
+        "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self'; img-src http: https: data:; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    };
+    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(csp));
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -835,13 +865,19 @@ fn reconnect_events() -> [Result<axum::response::sse::Event, std::convert::Infal
 }
 
 /// The console's static files, gzipped at build time.
-const ASSETS: [(&str, &crate::precompressed::Precompressed); 5] = {
-    use crate::precompressed::{APP_CSS, CONSOLE_JS, DATASTAR_JS, ICON_SVG, LOGIN_JS};
-    [
+const ASSETS: &[(&str, &crate::precompressed::Precompressed)] = {
+    use crate::precompressed::{APP_CSS, CONSOLE_JS, DATASTAR_JS, ICON_SVG, LOGIN_JS, PLAYER_CSS, PLAYER_JS};
+    #[cfg(not(target_os = "android"))]
+    use crate::precompressed::HLS_MIN_JS;
+    &[
         ("app.css", &APP_CSS),
         ("console.js", &CONSOLE_JS),
         ("datastar.js", &DATASTAR_JS),
         ("login.js", &LOGIN_JS),
+        #[cfg(not(target_os = "android"))]
+        ("hls.min.js", &HLS_MIN_JS),
+        ("player.js", &PLAYER_JS),
+        ("player.css", &PLAYER_CSS),
         ("seedpipe-icon.svg", &ICON_SVG),
     ]
 };
@@ -2080,10 +2116,10 @@ mod tests {
 
         let (status, _, player) = get(format!("/ui/torrents/{hash}/watch?file=0&start_ms=61000")).await;
         assert_eq!(status, StatusCode::OK);
-        assert!(player.contains(&format!(r#"<video class="w-full max-h-[75vh] rounded-box bg-black" controls preload="metadata" src="/stream/{hash}/0/a.mp4?"#)), "{player}");
+        assert!(player.contains(&format!(r#"<video class="w-full max-h-[75vh] rounded-box bg-black" controls preload="none" src="/stream/{hash}/0/a.mp4?"#)), "{player}");
         // Only the library page loads console.js; every console page loads Datastar.
         assert!(!player.contains(&asset_url("console.js")) && player.contains(&asset_url("datastar.js")), "{player}");
-        assert!(player.contains("#t=61\">"), "{player}");
+        assert!(player.contains("#t=61\" playsinline>"), "{player}");
         assert!(player.contains(&format!(r#"<track kind="subtitles" src="/stream/{hash}/1.vtt?"#)) && player.contains(r#"srclang="en""#), "{player}");
         assert!(player.contains("<title>a.mp4 · seedpipe</title>"));
         // The console's file list links the player too.

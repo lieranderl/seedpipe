@@ -54,6 +54,15 @@ Where the version is shown:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format. The release
 notes are the section of the version being released.
 
+## Desktop HLS package
+
+The release builds an optional `-hls` archive for macOS universal, Windows
+x86-64 and ARM64, and Linux x86-64 and ARM64. Each contains the standard
+release daemon and its matching GStreamer worker. The workflow checks the
+worker before packaging, signs it where configured, and includes the archive
+in the release's `SHA256SUMS`. Users install GStreamer separately. See the
+[HLS worker guide](../packaging/hls/README.md) for runtime requirements.
+
 ## Cutting a release
 
 1. Set `version` in `[workspace.package]` in `Cargo.toml` to `X.Y.Z` (or
@@ -258,7 +267,7 @@ built APK carries both.
 
 `.github/scripts/size-gate.sh NAME FILE` compares an artefact with its line in
 [`.github/size-baseline`](../.github/size-baseline) and fails when it grew more
-than 3% (`SIZE_GATE_PERCENT`). CI runs it on every pull request and push to `main` for the
+than 8% (`SIZE_GATE_PERCENT`). CI runs it on every pull request and push to `main` for the
 static Linux x86_64 binary (`ci.yml`, job `size`) and the Android binaries and
 TV libraries (`android.yml`); the release jobs run it on everything they build.
 

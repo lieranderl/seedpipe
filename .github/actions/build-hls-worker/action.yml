@@ -1,0 +1,84 @@
+name: Build the desktop HLS worker
+description: Build and verify the companion against the platform GStreamer SDK.
+runs:
+  using: composite
+  steps:
+    - name: Build and check the Linux worker
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          libgstreamer1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+          gstreamer1.0-plugins-bad gstreamer1.0-libav
+        make hls-worker TARGET_DIR=target/hls-release CFLAGS='-Wall -Wextra -Werror'
+        target/hls-release/seedpipe-hls-worker --check
+
+    - name: Build and check the universal macOS worker
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        set -euo pipefail
+        version=1.28.9
+        base="https://gstreamer.freedesktop.org/data/pkg/osx/$version"
+        runtime="gstreamer-1.0-$version-universal.pkg"
+        devel="gstreamer-1.0-devel-$version-universal.pkg"
+        (
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 "$base/$runtime" -o "$runtime"
+          curl -fsSL --retry 3 "$base/$devel" -o "$devel"
+          shasum -a 256 -c <<SUMS
+        05d27c8e9b4374bbcf1788cf1604bb4b1a4bdcbdc13bc37b67d3a225c8aa86a6  $runtime
+        54e27ccc9af096f7f12cff32b6111b7f1b867d968cb8888e80719ad46a97c777  $devel
+        SUMS
+          sudo installer -pkg "$runtime" -target /
+          sudo installer -pkg "$devel" -target /
+        )
+        sdk=/Library/Frameworks/GStreamer.framework/Versions/1.0
+        export PKG_CONFIG_LIBDIR="$sdk/lib/pkgconfig"
+        read -r -a flags <<< "$("$sdk/bin/pkg-config" --cflags --libs gstreamer-1.0)"
+        mkdir -p target/hls-release
+        worker=target/hls-release/seedpipe-hls-worker
+        clang -arch arm64 -arch x86_64 -std=c11 -O2 -Wall -Wextra -Werror \
+          packaging/hls/worker.c "${flags[@]}" "-Wl,-rpath,$sdk/lib" -o "$worker"
+        for arch in arm64 x86_64; do lipo "$worker" -verify_arch "$arch"; done
+        "$worker" --check
+
+    - name: Build and check the Windows worker
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        GST_RUNNER_ARCH: ${{ runner.arch }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $true
+        $version = '1.28.9'
+        switch ($env:GST_RUNNER_ARCH) {
+          'X64' {
+            $arch = 'x86_64'
+            $target = 'x64'
+            $sha = 'ce4008705e8c6fe92803535b82fb3d6551e183f438e6ef26682ac4d0aca61076'
+          }
+          'ARM64' {
+            $arch = 'arm64'
+            $target = 'ARM64'
+            $sha = '53cc68ab3cd2b19af93acd0d197790ee1fd5a9f5e200afa2a48ca40fa4ae029a'
+          }
+          default { throw "Unsupported Windows architecture: $env:GST_RUNNER_ARCH" }
+        }
+        $file = "gstreamer-1.0-msvc-$arch-$version.exe"
+        $download = Join-Path $env:RUNNER_TEMP $file
+        $sdk = Join-Path $env:RUNNER_TEMP 'gstreamer'
+        curl.exe -fsSL --retry 3 "https://gstreamer.freedesktop.org/data/pkg/windows/$version/msvc/$file" -o $download
+        if ((Get-FileHash -Algorithm SHA256 $download).Hash -ne $sha) { throw 'Incorrect GStreamer SDK checksum' }
+        $setup = Start-Process -FilePath $download -ArgumentList @(
+          '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', '/TYPE=devel', "/DIR=`"$sdk`""
+        ) -Wait -PassThru
+        if ($setup.ExitCode -ne 0) { throw "GStreamer installer failed: $($setup.ExitCode)" }
+        $env:Path = "$sdk\bin;$env:Path"
+        cmake -S packaging/hls -B target/hls-build -A $target "-DSEEDPIPE_GSTREAMER_ROOT=$sdk"
+        cmake --build target/hls-build --config Release
+        New-Item -ItemType Directory -Force target/hls-release | Out-Null
+        Copy-Item target/hls-build/Release/seedpipe-hls-worker.exe target/hls-release/
+        & './target/hls-release/seedpipe-hls-worker.exe' --check

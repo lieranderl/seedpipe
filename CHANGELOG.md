@@ -14,6 +14,20 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Added
+
+- Desktop Web UI playback for supported MKV files through the optional HLS
+  worker. H.264 and HEVC video pass through, and supported incompatible audio
+  tracks convert to AAC.
+- One browser player for direct and HLS playback, with audio selection,
+  embedded text subtitles, movie-time seeking, and optional torrent
+  statistics and media details.
+- Optional desktop release archives with matching Seedpipe and HLS worker
+  executables for macOS, Windows, and Linux x86-64 and ARM64.
+
+### Changed
+
+- Library cards and Continue Watching open the file picker before playback.
 ### Fixed
 
 - On macOS, DHT discovery briefly retries a receive that reports an unavailable

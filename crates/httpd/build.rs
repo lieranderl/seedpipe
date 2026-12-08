@@ -27,9 +27,11 @@ const SHARED_ASSETS: [(&str, &str, &str); 3] = [
 ];
 /// The console's own scripts, under `src/web_ui/assets`.
 #[cfg(feature = "web-ui")]
-const WEB_ASSETS: [(&str, &str, &str); 2] = [
+const WEB_ASSETS: [(&str, &str, &str); 4] = [
     ("CONSOLE_JS", "console.js", "text/javascript; charset=utf-8"),
     ("LOGIN_JS", "login.js", "text/javascript; charset=utf-8"),
+    ("PLAYER_JS", "player.js", "text/javascript; charset=utf-8"),
+    ("PLAYER_CSS", "player.css", "text/css; charset=utf-8"),
 ];
 
 fn main() {
@@ -118,6 +120,12 @@ fn main() {
         let path = format!("src/web_ui/assets/{file}");
         println!("cargo::rerun-if-changed={path}");
         precompress(out, &mut consts, name, file, media, &read(&path));
+    }
+    #[cfg(feature = "web-ui")]
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("android") {
+        let path = "src/web_ui/assets/hls.min.js";
+        println!("cargo::rerun-if-changed={path}");
+        precompress(out, &mut consts, "HLS_MIN_JS", "hls.min.js", "text/javascript; charset=utf-8", &read(path));
     }
     write(&out.join("assets.rs"), consts.as_bytes());
 }
