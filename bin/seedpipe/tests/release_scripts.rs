@@ -391,6 +391,11 @@ fn package_manifests_render_from_the_release_sums() {
         "linux-aarch64.tar.gz",
         "windows-x86_64.zip",
         "windows-arm64.zip",
+        "macos-universal-hls.tar.gz",
+        "linux-x86_64-hls.tar.gz",
+        "linux-aarch64-hls.tar.gz",
+        "windows-x86_64-hls.zip",
+        "windows-arm64-hls.zip",
     ]
     .iter()
     .enumerate()
@@ -449,13 +454,58 @@ fn package_manifests_render_from_the_release_sums() {
     }
     assert!(!formula.contains('@'), "{formula}");
 
+    let hls_formula = std::fs::read_to_string(out.join("seedpipe-hls.rb")).unwrap();
+    assert!(hls_formula.contains("class SeedpipeHls < Formula"));
+    for (platform, checksum) in [
+        ("macos-universal", 6),
+        ("linux-x86_64", 7),
+        ("linux-aarch64", 8),
+    ] {
+        assert!(hls_formula.contains(&format!("seedpipe-1.2.3-{platform}-hls.tar.gz")));
+        assert!(hls_formula.contains(&hash(checksum)));
+    }
+    let hls_scoop: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("seedpipe-hls.json")).unwrap())
+            .unwrap();
+    assert_eq!(hls_scoop["depends"], "extras/gstreamer");
+    for (arch, platform, checksum) in [("64bit", "x86_64", 9), ("arm64", "arm64", 10)] {
+        let bundle = format!("windows-{platform}-hls");
+        let archive = &hls_scoop["architecture"][arch];
+        assert_eq!(
+            archive["url"],
+            format!(
+                "https://github.com/example/seedpipe/releases/download/v1.2.3/seedpipe-1.2.3-{bundle}.zip"
+            )
+        );
+        assert_eq!(archive["hash"], hash(checksum));
+        assert_eq!(archive["extract_dir"], format!("seedpipe-1.2.3-{bundle}"));
+        let autoupdate = &hls_scoop["autoupdate"]["architecture"][arch];
+        assert_eq!(
+            autoupdate["extract_dir"],
+            format!("seedpipe-$version-{bundle}")
+        );
+        assert_eq!(
+            autoupdate["url"],
+            format!(
+                "https://github.com/example/seedpipe/releases/download/v$version/seedpipe-$version-{bundle}.zip"
+            )
+        );
+    }
+
+    // A missing HLS archive blocks packaging before any manifests are written.
+    std::fs::write(&sums_file, sums.lines().take(9).collect::<Vec<_>>().join("\n")).unwrap();
+    std::fs::remove_dir_all(&out).unwrap();
+    let missing_hls = render();
+    assert!(!missing_hls.status.success());
+    assert!(String::from_utf8_lossy(&missing_hls.stderr).contains("seedpipe-1.2.3-windows-arm64-hls.zip"));
+    assert!(!out.exists());
+
     // A release missing an archive the templates name renders nothing.
     std::fs::write(
         &sums_file,
         sums.lines().take(3).collect::<Vec<_>>().join("\n"),
     )
     .unwrap();
-    std::fs::remove_dir_all(&out).unwrap();
     let missing = render();
     assert!(!missing.status.success());
     assert!(

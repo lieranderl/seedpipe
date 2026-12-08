@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Render the package-manager templates in packaging/ for one release: the
-# Homebrew formula (seedpipe.rb) and the Scoop manifest (seedpipe.json).
+# Homebrew formulae and Scoop manifests for Seedpipe and Seedpipe HLS.
 #
 #   render-packaging.sh VERSION SHA256SUMS REPO_URL OUT_DIR
 #
@@ -40,16 +40,23 @@ subst=(
 )
 for pair in MACOS_UNIVERSAL:macos-universal.tar.gz LINUX_X86_64:linux-x86_64.tar.gz \
   LINUX_AARCH64:linux-aarch64.tar.gz WINDOWS_X86_64:windows-x86_64.zip \
-  WINDOWS_ARM64:windows-arm64.zip; do
+  WINDOWS_ARM64:windows-arm64.zip \
+  HLS_MACOS_UNIVERSAL:macos-universal-hls.tar.gz HLS_LINUX_X86_64:linux-x86_64-hls.tar.gz \
+  HLS_LINUX_AARCH64:linux-aarch64-hls.tar.gz HLS_WINDOWS_X86_64:windows-x86_64-hls.zip \
+  HLS_WINDOWS_ARM64:windows-arm64-hls.zip; do
   hash=$(sum "seedpipe-$version-${pair#*:}")
   subst+=(-e "s|@SHA256_${pair%%:*}@|$hash|g")
 done
 
 mkdir -p "$out"
-sed "${subst[@]}" "$root/packaging/homebrew/seedpipe.rb.in" > "$out/seedpipe.rb"
-sed "${subst[@]}" "$root/packaging/scoop/seedpipe.json.in" > "$out/seedpipe.json"
-if grep -nE '@[A-Z0-9_]+@' "$out/seedpipe.rb" "$out/seedpipe.json"; then
+files=()
+for package in seedpipe seedpipe-hls; do
+  sed "${subst[@]}" "$root/packaging/homebrew/$package.rb.in" > "$out/$package.rb"
+  sed "${subst[@]}" "$root/packaging/scoop/$package.json.in" > "$out/$package.json"
+  files+=("$out/$package.rb" "$out/$package.json")
+done
+if grep -nE '@[A-Z0-9_]+@' "${files[@]}"; then
   echo "unrendered placeholders above" >&2
   exit 1
 fi
-printf '%s\n' "$out/seedpipe.rb" "$out/seedpipe.json"
+printf '%s\n' "${files[@]}"
