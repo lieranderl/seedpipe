@@ -375,14 +375,17 @@ an authenticated API call, and the refusal without a token.
 
 ## Homebrew and Scoop
 
-`packaging/homebrew/seedpipe.rb.in` and `packaging/scoop/seedpipe.json.in`
-are templates. `.github/scripts/render-packaging.sh VERSION SHA256SUMS
+The `seedpipe` and `seedpipe-hls` templates live in `packaging/homebrew/`
+and `packaging/scoop/`. `.github/scripts/render-packaging.sh VERSION SHA256SUMS
 REPO_URL OUT_DIR` fills in the version, URLs and hashes, and fails if an
 archive is missing from the sums. The `sums` job renders them on every run
 (the `packages` artifact), and the `packages` job pushes them to the
-configured tap and bucket for stable releases. The formula includes a
-`service` block, so `brew services start seedpipe` runs the daemon under
-launchd or systemd.
+configured tap and bucket for stable releases. The standard Homebrew formula
+provides `brew services start seedpipe` for launchd or systemd. The optional
+HLS packages use the matching `-hls` archives and install GStreamer as a
+dependency. The Homebrew formula points the worker at Homebrew's GStreamer
+libraries. The Scoop manifest uses `extras/gstreamer`. Both expose
+`seedpipe-hls` and `seedpipe-hls-worker`.
 
 ## Google Play checklist
 

@@ -149,7 +149,26 @@ Set `v` to the latest version and swap `linux-x86_64` for your platform's name f
 
 ### Desktop browser playback with HLS
 
-Starting with v0.6.0, choose the archive ending in `-hls.tar.gz` or `-hls.zip` from the [latest release](https://github.com/lieranderl/seedpipe/releases/latest). HLS bundles are available for macOS universal, Windows x86-64 and ARM64, and Linux x86-64 and ARM64.
+Install the optional HLS package with Homebrew on macOS or Linux:
+
+```bash
+brew install lieranderl/seedpipe/seedpipe-hls
+```
+
+On Windows, add the Seedpipe and Extras buckets if needed, then install the HLS package:
+
+```powershell
+scoop bucket add seedpipe https://github.com/lieranderl/scoop-seedpipe
+scoop bucket add extras
+scoop install seedpipe/seedpipe-hls
+```
+
+Both packages install GStreamer. Open a new terminal after Scoop installs it.
+Check the runtime with `seedpipe-hls-worker --check` and start the Web UI with
+`seedpipe-hls serve --web-ui --web-hls`. The prebuilt Linux worker requires
+glibc 2.39 or later.
+
+For a manual install, choose the archive ending in `-hls.tar.gz` or `-hls.zip` from the [latest release](https://github.com/lieranderl/seedpipe/releases/latest). HLS bundles are available for macOS universal, Windows x86-64 and ARM64, and Linux x86-64 and ARM64.
 
 1. Extract the archive and keep `seedpipe` and `seedpipe-hls-worker` in the same directory.
 2. Install GStreamer with the base, good, bad and libav plugins. Check the [HLS worker guide](packaging/hls/README.md) for platform-specific setup.

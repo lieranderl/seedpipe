@@ -936,35 +936,35 @@ jobs:
         with:
           name: packages
           path: packages
-      - name: Push the formula to the Homebrew tap
+      - name: Push the formulae to the Homebrew tap
         if: env.HOMEBREW_TAP_TOKEN != '' && env.HOMEBREW_TAP != ''
         shell: bash
         run: |
           set -euo pipefail
           git clone --depth 1 "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${HOMEBREW_TAP}.git" tap
           mkdir -p tap/Formula
-          cp packages/seedpipe.rb tap/Formula/seedpipe.rb
+          cp packages/seedpipe.rb packages/seedpipe-hls.rb tap/Formula/
           cd tap
-          git add Formula/seedpipe.rb
+          git add Formula/seedpipe.rb Formula/seedpipe-hls.rb
           if git diff --cached --quiet; then
-            echo "Formula/seedpipe.rb is already at $VERSION"
+            echo "Homebrew formulae are already at $VERSION"
             exit 0
           fi
           git -c user.name="seedpipe release" -c user.email="noreply@github.com" \
             commit -m "seedpipe $VERSION"
           git push
-      - name: Push the manifest to the Scoop bucket
+      - name: Push the manifests to the Scoop bucket
         if: env.SCOOP_BUCKET_TOKEN != '' && env.SCOOP_BUCKET != ''
         shell: bash
         run: |
           set -euo pipefail
           git clone --depth 1 "https://x-access-token:${SCOOP_BUCKET_TOKEN}@github.com/${SCOOP_BUCKET}.git" bucket
           mkdir -p bucket/bucket
-          cp packages/seedpipe.json bucket/bucket/seedpipe.json
+          cp packages/seedpipe.json packages/seedpipe-hls.json bucket/bucket/
           cd bucket
-          git add bucket/seedpipe.json
+          git add bucket/seedpipe.json bucket/seedpipe-hls.json
           if git diff --cached --quiet; then
-            echo "bucket/seedpipe.json is already at $VERSION"
+            echo "Scoop manifests are already at $VERSION"
             exit 0
           fi
           git -c user.name="seedpipe release" -c user.email="noreply@github.com" \
@@ -974,10 +974,10 @@ jobs:
         shell: bash
         run: |
           if [[ -z "$HOMEBREW_TAP_TOKEN" || -z "$HOMEBREW_TAP" ]]; then
-            echo "::notice::HOMEBREW_TAP / HOMEBREW_TAP_TOKEN not set: the rendered formula is in the packages artifact"
+            echo "::notice::HOMEBREW_TAP / HOMEBREW_TAP_TOKEN not set: the rendered formulae are in the packages artifact"
           fi
           if [[ -z "$SCOOP_BUCKET_TOKEN" || -z "$SCOOP_BUCKET" ]]; then
-            echo "::notice::SCOOP_BUCKET / SCOOP_BUCKET_TOKEN not set: the rendered manifest is in the packages artifact"
+            echo "::notice::SCOOP_BUCKET / SCOOP_BUCKET_TOKEN not set: the rendered manifests are in the packages artifact"
           fi
 
   # The OCI image from the gated Linux binaries. Always built and smoke-tested;
