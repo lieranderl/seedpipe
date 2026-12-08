@@ -369,6 +369,18 @@ fn oci_context_carries_the_third_party_notices() {
 }
 
 #[test]
+fn hls_desktop_archives_are_built_and_included_in_release_checksums() {
+    let release = std::fs::read_to_string(root().join(".github/workflows/release.yml")).unwrap();
+    let worker = std::fs::read_to_string(root().join(".github/actions/build-hls-worker/action.yml")).unwrap();
+    assert_eq!(release.matches("uses: ./.github/actions/build-hls-worker").count(), 3);
+    assert!(release.contains("needs: [meta, linux, macos, windows, android, tv, hls-linux]"));
+    assert!(release.contains("name: macos-universal-hls"));
+    assert!(release.contains(r#""dist/$name-hls.tar.gz""#));
+    assert!(release.contains(r#""$hlsDir.zip""#));
+    assert_eq!(worker.matches("--check").count(), 3);
+}
+
+#[test]
 fn package_manifests_render_from_the_release_sums() {
     let dir = tempfile::tempdir().unwrap();
     let hash = |n: u8| format!("{n:x}").repeat(64);

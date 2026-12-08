@@ -23,6 +23,7 @@ mod clock;
 pub mod container;
 #[cfg(not(feature = "fuzzing"))]
 mod container;
+pub use container::{MatroskaTrack, ProbedTracks, TrackKind};
 mod ext;
 pub mod fetch_guard;
 #[cfg(feature = "proxy")]
@@ -1663,6 +1664,7 @@ struct StreamEntry {
     end: u64,
     opened: Tick,
     state: std::sync::Weak<ReaderState>,
+    track_resume: bool,
 }
 
 /// What one open stream is doing.
@@ -1786,6 +1788,10 @@ impl TorrentHandle {
 
     /// Snapshot the open readers without scanning the piece table.
     pub fn stream_statuses(&self) -> Vec<StreamStatus> {
+        self.snapshot_streams(false)
+    }
+
+    fn snapshot_streams(&self, resume_only: bool) -> Vec<StreamStatus> {
         let meta = &self.inner.meta;
         let now = self.inner.clock.now();
         let since = |t: Tick| Duration::from_micros(now.saturating_sub(t));
@@ -1796,6 +1802,9 @@ impl TorrentHandle {
             };
             if st.prebuffer && st.is_gone() {
                 return false;
+            }
+            if resume_only && !e.track_resume {
+                return true;
             }
             let base = meta.file(e.file).map_or(0, |f| f.offset);
             let waiting = st.waiting_since.load(Ordering::Acquire);
@@ -1841,6 +1850,53 @@ impl TorrentHandle {
     /// Whether piece `p` is verified and in memory.
     pub fn has_piece(&self, p: seedpipe_types::PieceIdx) -> bool {
         self.inner.shared().has(p)
+    }
+
+    /// Read MKV track metadata without a media process. Reuse resident bytes and
+    /// request bounded ranges if playback has already released the header.
+    pub async fn probe_tracks(&self, file: FileIdx) -> ProbedTracks {
+        let Some(meta) = self.inner.meta.file(file) else {
+            return ProbedTracks::Absent;
+        };
+        let len = meta.len;
+        let mut fetched: Vec<(u64, Vec<u8>)> = Vec::new();
+        loop {
+            let mut missing = None;
+            let result = container::matroska_playback_tracks(len, &mut |off, out| {
+                for (start, bytes) in &fetched {
+                    if let Some(data) = off.checked_sub(*start)
+                        .and_then(|offset| bytes.get(offset as usize..))
+                        .and_then(|tail| tail.get(..out.len()))
+                    {
+                        out.copy_from_slice(data);
+                        return out.len();
+                    }
+                }
+                let resident = self.copy_resident(file, off, out);
+                if resident < out.len() {
+                    missing = Some((off, out.len()));
+                }
+                resident
+            });
+            if result != ProbedTracks::Later || fetched.len() == 4 {
+                return result;
+            }
+            let Some((offset, size)) = missing else {
+                return result;
+            };
+            let end = offset.saturating_add(size.max(64 << 10) as u64).min(len);
+            let Ok(mut reader) = self.open_conversion_range(file, offset, end) else {
+                return result;
+            };
+            let mut bytes = Vec::with_capacity((end - offset) as usize);
+            while let Some(Ok(chunk)) = reader.next().await {
+                bytes.extend_from_slice(&chunk);
+            }
+            if bytes.len() < size {
+                return result;
+            }
+            fetched.push((offset, bytes));
+        }
     }
 
     /// Copy bytes of `file` from file-relative `off` into `buf`, only from pieces
@@ -1889,6 +1945,27 @@ impl TorrentHandle {
         start: u64,
         end: u64,
     ) -> Result<FileReader, EngineError> {
+        self.open_file_range(file, start, end, true)
+    }
+
+    /// The converter can read ahead of the browser. Its reads are visible to
+    /// the scheduler and status API, but the browser supplies resume times.
+    pub fn open_conversion_range(
+        &self,
+        file: FileIdx,
+        start: u64,
+        end: u64,
+    ) -> Result<FileReader, EngineError> {
+        self.open_file_range(file, start, end, false)
+    }
+
+    fn open_file_range(
+        &self,
+        file: FileIdx,
+        start: u64,
+        end: u64,
+        track_resume: bool,
+    ) -> Result<FileReader, EngineError> {
         let f = self.inner.meta.file(file).ok_or(EngineError::NoSuchFile)?;
         if start > end || end > f.len {
             return Err(EngineError::BadRange);
@@ -1920,6 +1997,7 @@ impl TorrentHandle {
                 end,
                 opened: self.inner.clock.now(),
                 state: Arc::downgrade(&state),
+                track_resume,
             });
         }
         self.inner

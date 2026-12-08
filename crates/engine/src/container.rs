@@ -143,13 +143,16 @@ fn element(src: &mut Src<'_>, off: u64) -> Result<(u32, Option<u64>, u64), Stop>
     Ok((id, size, (a + c) as u64))
 }
 
-fn matroska_child(src: &mut Src<'_>, wanted: u32) -> Result<Vec<u8>, Stop> {
-    let (_, size, header) = element(src, 0)?;
+fn segment_bounds(src: &mut Src<'_>) -> Result<(u64, u64), Stop> {
+    let (id, size, header) = element(src, 0)?;
+    if id != EBML {
+        return Err(Stop::Absent);
+    }
     let mut off = size
         .and_then(|s| header.checked_add(s))
         .ok_or(Stop::Absent)?;
     // The Segment, after the EBML header (and any Void elements).
-    let (start, end) = (0..4)
+    (0..4)
         .find_map(|_| match element(src, off) {
             Err(stop) => Some(Err(stop)),
             Ok((SEGMENT, size, header)) => {
@@ -168,7 +171,11 @@ fn matroska_child(src: &mut Src<'_>, wanted: u32) -> Result<Vec<u8>, Stop> {
             }
             Ok(_) => Some(Err(Stop::Absent)),
         })
-        .ok_or(Stop::Absent)??;
+        .ok_or(Stop::Absent)?
+}
+
+fn matroska_child(src: &mut Src<'_>, wanted: u32) -> Result<Vec<u8>, Stop> {
+    let (start, end) = segment_bounds(src)?;
     // Header metadata normally precedes the first Cluster.
     let mut off = start;
     for _ in 0..MAX_SIBLINGS {
@@ -340,6 +347,193 @@ fn info_duration(mut b: &[u8]) -> Result<u64, Stop> {
         b = &rest[size..];
     }
     duration_from(duration.ok_or(Stop::Absent)? * scale as f64 / 1e6)
+}
+
+// --- Matroska track metadata ------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackKind {
+    Video,
+    Audio,
+    Subtitle,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatroskaTrack {
+    pub number: u64,
+    pub kind: TrackKind,
+    pub codec: String,
+    pub language: String,
+    pub name: Option<String>,
+    pub default: bool,
+    pub forced: bool,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProbedTracks {
+    Found(Vec<MatroskaTrack>),
+    Absent,
+    Later,
+}
+
+const TRACKS: u32 = 0x1654_AE6B;
+const SEEK_HEAD: u32 = 0x114D_9B74;
+const MAX_TRACKS_BYTES: u64 = 512 << 10;
+const MAX_TRACKS: usize = 128;
+
+pub fn matroska_playback_tracks(len: u64, read: &mut dyn FnMut(u64, &mut [u8]) -> usize) -> ProbedTracks {
+    let mut src = Src { len, read, reads: 0 };
+    match read_tracks(&mut src) {
+        Ok(tracks) => ProbedTracks::Found(tracks),
+        Err(Stop::Later) => ProbedTracks::Later,
+        Err(Stop::Absent) => ProbedTracks::Absent,
+    }
+}
+
+fn read_tracks(src: &mut Src<'_>) -> Result<Vec<MatroskaTrack>, Stop> {
+    let (start, end) = segment_bounds(src)?;
+    let mut off = start;
+    let mut indexed = None;
+    for _ in 0..MAX_SIBLINGS {
+        if off >= end {
+            break;
+        }
+        let (id, size, head) = element(src, off)?;
+        if id == CLUSTER {
+            break;
+        }
+        let size = size.ok_or(Stop::Absent)?;
+        let body = off.checked_add(head).ok_or(Stop::Absent)?;
+        off = body.checked_add(size).filter(|&next| next <= end).ok_or(Stop::Absent)?;
+        if id == TRACKS {
+            return tracks_at(src, body, size);
+        }
+        if id == SEEK_HEAD && indexed.is_none() && size <= MAX_INFO {
+            indexed = tracks_seek_position(&src.exact(body, size as usize)?)?;
+        }
+    }
+    let off = start.checked_add(indexed.ok_or(Stop::Absent)?)
+        .filter(|&off| off < end).ok_or(Stop::Absent)?;
+    let (id, size, head) = element(src, off)?;
+    let size = size.ok_or(Stop::Absent)?;
+    let body = off.checked_add(head).ok_or(Stop::Absent)?;
+    if id != TRACKS || body.checked_add(size).is_none_or(|next| next > end) {
+        return Err(Stop::Absent);
+    }
+    tracks_at(src, body, size)
+}
+
+fn tracks_seek_position(mut entries: &[u8]) -> Result<Option<u64>, Stop> {
+    for _ in 0..MAX_SIBLINGS {
+        let Some((0x4DBB, mut fields)) = pop_element(&mut entries)? else {
+            if entries.is_empty() { break; }
+            continue;
+        };
+        let mut target = false;
+        let mut offset = None;
+        for _ in 0..MAX_SIBLINGS {
+            match pop_element(&mut fields)? {
+                Some((0x53AB, id)) => target = id == TRACKS.to_be_bytes(),
+                Some((0x53AC, bytes)) => offset = Some(ebml_uint(bytes)?),
+                Some(_) => {}
+                None => break,
+            }
+        }
+        if target {
+            return Ok(offset);
+        }
+    }
+    Ok(None)
+}
+
+fn tracks_at(src: &mut Src<'_>, body: u64, size: u64) -> Result<Vec<MatroskaTrack>, Stop> {
+    if size > MAX_TRACKS_BYTES {
+        return Err(Stop::Absent);
+    }
+    let bytes = src.exact(body, size as usize)?;
+    let mut entries = bytes.as_slice();
+    let mut found = Vec::new();
+    for _ in 0..MAX_TRACKS {
+        let Some((id, fields)) = pop_element(&mut entries)? else { break };
+        if id == 0xAE && let Some(track) = track_entry(fields)? {
+            if found.iter().any(|existing: &MatroskaTrack| existing.number == track.number) {
+                return Err(Stop::Absent);
+            }
+            found.push(track);
+        }
+    }
+    if !entries.is_empty() {
+        return Err(Stop::Absent);
+    }
+    Ok(found)
+}
+
+fn track_entry(mut fields: &[u8]) -> Result<Option<MatroskaTrack>, Stop> {
+    let (mut number, mut kind, mut codec) = (None, None, None);
+    let (mut language, mut language_tag, mut name) = (None, None, None);
+    let (mut default, mut forced, mut enabled) = (true, false, true);
+    for _ in 0..MAX_SIBLINGS {
+        let Some((id, bytes)) = pop_element(&mut fields)? else { break };
+        match id {
+            0xD7 => number = Some(ebml_uint(bytes)?),
+            0x83 => kind = match ebml_uint(bytes)? {
+                1 => Some(TrackKind::Video),
+                2 => Some(TrackKind::Audio),
+                17 => Some(TrackKind::Subtitle),
+                _ => None,
+            },
+            0x86 => codec = track_string(bytes),
+            0x22_B59C => language = track_string(bytes),
+            0x22_B59D => language_tag = track_string(bytes),
+            0x536E => name = track_string(bytes),
+            0x88 => default = ebml_uint(bytes)? != 0,
+            0x55AA => forced = ebml_uint(bytes)? != 0,
+            0xB9 => enabled = ebml_uint(bytes)? != 0,
+            _ => {}
+        }
+    }
+    if !fields.is_empty() {
+        return Err(Stop::Absent);
+    }
+    let Some(kind) = kind else { return Ok(None) };
+    Ok(Some(MatroskaTrack {
+        number: number.filter(|&number| number != 0).ok_or(Stop::Absent)?,
+        kind,
+        codec: codec.ok_or(Stop::Absent)?,
+        language: language_tag.or(language).unwrap_or_else(|| "eng".to_owned()),
+        name,
+        default,
+        forced: kind == TrackKind::Subtitle && forced,
+        enabled,
+    }))
+}
+
+fn track_string(bytes: &[u8]) -> Option<String> {
+    if bytes.len() > 256 {
+        return None;
+    }
+    let value = std::str::from_utf8(bytes).ok()?.trim_end_matches('\0').trim();
+    (!value.is_empty() && !value.chars().any(char::is_control)).then(|| value.to_owned())
+}
+
+fn ebml_uint(bytes: &[u8]) -> Result<u64, Stop> {
+    if bytes.len() > 8 {
+        return Err(Stop::Absent);
+    }
+    Ok(bytes.iter().fold(0, |value, &byte| (value << 8) | u64::from(byte)))
+}
+
+fn pop_element<'a>(input: &mut &'a [u8]) -> Result<Option<(u32, &'a [u8])>, Stop> {
+    if input.is_empty() {
+        return Ok(None);
+    }
+    let (id, a) = ebml_id(input).ok_or(Stop::Absent)?;
+    let (size, b) = ebml_size(&input[a..]).ok_or(Stop::Absent)?;
+    let size = usize::try_from(size.ok_or(Stop::Absent)?).map_err(|_| Stop::Absent)?;
+    let (body, rest) = input[a + b..].split_at_checked(size).ok_or(Stop::Absent)?;
+    *input = rest;
+    Ok(Some((id, body)))
 }
 
 // --- MP4 / MOV ---------------------------------------------------------------
@@ -699,5 +893,83 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod track_tests {
+    use super::*;
+    use std::io::Read;
+
+    fn el(id: &[u8], payload: &[u8]) -> Vec<u8> {
+        assert!(payload.len() < 127);
+        [id, &[0x80 | payload.len() as u8], payload].concat()
+    }
+
+    fn header() -> Vec<u8> {
+        let audio = [
+            el(&[0xd7], &[5]),
+            el(&[0x83], &[2]),
+            el(&[0x86], b"A_EAC3"),
+            el(&[0x22, 0xb5, 0x9c], b"eng"),
+            el(&[0x22, 0xb5, 0x9d], b"fr-CA"),
+            el(&[0x53, 0x6e], b"Commentary"),
+        ].concat();
+        let subs = [
+            el(&[0xd7], &[9]),
+            el(&[0x83], &[17]),
+            el(&[0x86], b"S_TEXT/UTF8"),
+            el(&[0x88], &[0]),
+            el(&[0x55, 0xaa], &[1]),
+        ].concat();
+        let tracks = el(&[0x16, 0x54, 0xae, 0x6b], &[el(&[0xae], &audio), el(&[0xae], &subs)].concat());
+        [el(&EBML.to_be_bytes(), &[]), el(&SEGMENT.to_be_bytes(), &tracks)].concat()
+    }
+
+    fn parse(bytes: &[u8], resident: usize) -> ProbedTracks {
+        matroska_playback_tracks(bytes.len() as u64, &mut |off, out| {
+            bytes[..resident].get(off as usize..).unwrap_or_default().read(out).unwrap_or_default()
+        })
+    }
+
+    #[test]
+    fn tracks_report_ids_languages_and_selection_flags() {
+        let bytes = header();
+        let ProbedTracks::Found(tracks) = parse(&bytes, bytes.len()) else { panic!("missing tracks") };
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].number, 5);
+        assert_eq!(tracks[0].kind, TrackKind::Audio);
+        assert_eq!((&*tracks[0].codec, &*tracks[0].language), ("A_EAC3", "fr-CA"));
+        assert_eq!(tracks[0].name.as_deref(), Some("Commentary"));
+        assert!(tracks[0].default && !tracks[0].forced);
+        assert_eq!(tracks[1].number, 9);
+        assert_eq!(tracks[1].kind, TrackKind::Subtitle);
+        assert!(!tracks[1].default && tracks[1].forced);
+    }
+
+    #[test]
+    fn tracks_follow_a_seek_head_past_the_first_cluster() {
+        let header = header();
+        let ebml = el(&EBML.to_be_bytes(), &[]);
+        let tracks = &header[ebml.len() + 5..];
+        let cluster = el(&CLUSTER.to_be_bytes(), &[]);
+        let seek_head = |offset| {
+            let target = el(&[0x53, 0xab], &TRACKS.to_be_bytes());
+            let position = el(&[0x53, 0xac], &[offset]);
+            let entry = el(&[0x4d, 0xbb], &[target, position].concat());
+            el(&SEEK_HEAD.to_be_bytes(), &entry)
+        };
+        let seek_head = seek_head((seek_head(0).len() + cluster.len()) as u8);
+        let segment = el(&SEGMENT.to_be_bytes(), &[&seek_head[..], &cluster[..], tracks].concat());
+        let indexed = [ebml, segment].concat();
+        assert_eq!(parse(&indexed, indexed.len()), parse(&header, header.len()));
+    }
+
+    #[test]
+    fn tracks_distinguish_missing_bytes_from_malformed_input() {
+        let bytes = header();
+        assert_eq!(parse(&bytes, bytes.len() - 3), ProbedTracks::Later);
+        let invalid = el(&EBML.to_be_bytes(), &[]);
+        assert_eq!(parse(&invalid, invalid.len()), ProbedTracks::Absent);
     }
 }

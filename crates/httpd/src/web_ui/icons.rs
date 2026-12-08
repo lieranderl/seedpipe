@@ -11,7 +11,8 @@ pub(super) const MAGNET_ICON: &str = concat!(
 );
 
 /// Icon bodies: the elements inside Lucide's 24×24 `<svg>`.
-pub(super) const ROTATE_CCW: &str = r#"<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>"#;
+pub(super) const ROTATE_CCW: &str =
+    r#"<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>"#;
 pub(super) const X: &str = r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#;
 pub(super) const LINK: &str = r#"<path d="m11 6 1.5-1.5a5 5 0 018.415 3.51A5 5 0 0119.5 11.5L18 13"/><path d="m13 18-1.5 1.5a5 5 0 01-8.415-3.51A5 5 0 014.5 12.5L6 11"/><path d="m9 15 6-6"/>"#;
 pub(super) const ELLIPSIS: &str = r#"<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>"#;
@@ -43,6 +44,73 @@ const SPRITE: [(&str, &str); 7] = [
     ("file", FILE),
 ];
 
+const PLAYER_SPRITE: &[(&str, &str)] = &[
+    (
+        "audio-lines",
+        r#"<path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/>"#,
+    ),
+    (
+        "pause",
+        r#"<rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/>"#,
+    ),
+    (
+        "volume-2",
+        r#"<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>"#,
+    ),
+    (
+        "volume-x",
+        r#"<path d="M11 4.702a.7.7 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.7.7 0 0 0 11 19.298z"/><path d="m16.5 14.5 5-5"/><path d="m16.5 9.5 5 5"/>"#,
+    ),
+    (
+        "maximize",
+        r#"<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>"#,
+    ),
+    (
+        "minimize",
+        r#"<path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>"#,
+    ),
+    (
+        "picture-in-picture-2",
+        r#"<path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4"/><rect width="10" height="7" x="12" y="13" rx="2"/>"#,
+    ),
+    (
+        "captions",
+        r#"<rect width="18" height="14" x="3" y="5" rx="2" ry="2"/><path d="M7 15h4m4 0h2M7 11h2m4 0h4"/>"#,
+    ),
+    (
+        "settings-2",
+        r#"<path d="M14 17H5"/><path d="M19 7h-9"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>"#,
+    ),
+    (
+        "chevrons-left",
+        r#"<path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/>"#,
+    ),
+    (
+        "chevrons-right",
+        r#"<path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/>"#,
+    ),
+];
+
+fn append_symbols(out: &mut String, icons: &[(&str, &str)]) {
+    for (name, body) in icons {
+        out.push_str(r#"<symbol id="i-"#);
+        out.push_str(name);
+        out.push_str(r#"" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"#);
+        out.push_str(body);
+        out.push_str("</g></symbol>");
+    }
+}
+
+pub(super) fn player_sprite() -> &'static str {
+    static SHEET: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SHEET.get_or_init(|| {
+        let mut out = String::from(r#"<svg hidden xmlns="http://www.w3.org/2000/svg">"#);
+        append_symbols(&mut out, PLAYER_SPRITE);
+        out.push_str("</svg>");
+        out
+    })
+}
+
 /// The hidden `<svg>` of symbols that [`glyph`] uses: on every console page,
 /// with the play triangle filled. Built once, on the first page.
 pub(super) fn sprite() -> &'static str {
@@ -51,13 +119,7 @@ pub(super) fn sprite() -> &'static str {
         let mut out = String::from(
             r#"<svg hidden xmlns="http://www.w3.org/2000/svg"><symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></symbol>"#,
         );
-        for (name, body) in SPRITE {
-            out.push_str(r#"<symbol id="i-"#);
-            out.push_str(name);
-            out.push_str(r#"" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"#);
-            out.push_str(body);
-            out.push_str("</g></symbol>");
-        }
+        append_symbols(&mut out, &SPRITE);
         out.push_str("</svg>");
         out
     })
@@ -65,7 +127,9 @@ pub(super) fn sprite() -> &'static str {
 
 /// The sprite's icon `name` at `size` px, decorative.
 pub(super) fn glyph(name: &str, size: u8) -> String {
-    format!(r##"<svg width="{size}" height="{size}" aria-hidden="true"><use href="#i-{name}"/></svg>"##)
+    format!(
+        r##"<svg width="{size}" height="{size}" aria-hidden="true"><use href="#i-{name}"/></svg>"##
+    )
 }
 
 /// [`glyph`] inside an element that is already `aria-hidden`.

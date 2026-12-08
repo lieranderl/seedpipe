@@ -170,7 +170,7 @@ async fn files_dialog(
         )
     };
     let record = ui.engine.record(&hash);
-    views::files(entry, record.as_ref(), &subtitle_url, error)
+    views::files(entry, record.as_ref(), &subtitle_url, error, ui.has_hls())
 }
 
 #[derive(Deserialize)]
@@ -247,6 +247,7 @@ pub(super) async fn detail(
     let html = views::detail(
         show_logout,
         &views::Detail {
+            hls: ui.has_hls(),
             entry: &entry,
             record: record.as_ref(),
             added: ui.engine.added_at(&entry),
@@ -303,10 +304,12 @@ pub(super) async fn watch(
         return not_in_library(show_logout);
     };
     let hash = entry.info_hash();
-    let playable = entry
-        .file(input.file)
+    let name = entry.file(input.file)
         .filter(|file| !file.padding)
-        .is_some_and(|file| views::browser_playable(&file.path.join("/")));
+        .map(|file| file.path.join("/"))
+        .unwrap_or_default();
+    let hls = ui.has_hls() && views::hls_candidate(&name);
+    let playable = views::can_watch_in_browser(&name, ui.has_hls());
     if !playable {
         return (
             StatusCode::NOT_FOUND,
@@ -341,6 +344,7 @@ pub(super) async fn watch(
     let html = views::watch(
         show_logout,
         &views::Watch {
+            hls,
             entry: &entry,
             file: input.file,
             src: &link.path,

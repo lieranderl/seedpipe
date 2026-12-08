@@ -42,6 +42,8 @@ section() {
   printf '\n\nBUNDLED ASSETS\n\n'
   printf 'The web console (--web-ui, and the TV app'\''s phone console) embeds these\n'
   printf 'files in the binary.\n'
+  section "HLS.js 1.6.19 (desktop hls.min.js), Apache License 2.0"
+  cat "$assets/HLS-LICENSE.txt"
   section "Datastar (datastar.js), MIT License"
   cat "$assets/DATASTAR-LICENSE.md"
   section "daisyUI (compiled into app.css), MIT License"

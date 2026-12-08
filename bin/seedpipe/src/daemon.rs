@@ -266,6 +266,12 @@ pub(crate) struct ServeOptions {
     #[cfg(feature = "web-ui")]
     #[arg(long, conflicts_with = "web_ui", help_heading = "Web console")]
     no_web_ui: bool,
+    /// Enable desktop Web UI HLS. Find the worker beside seedpipe, then on PATH.
+    #[cfg(all(feature = "web-ui", not(target_os = "android")))]
+    #[arg(long, value_name = "WORKER", require_equals = true, num_args = 0..=1,
+          default_missing_value = "seedpipe-hls-worker", env = "SEEDPIPE_HLS_WORKER",
+          help_heading = "Web console")]
+    web_hls: Option<PathBuf>,
     /// Default HTTP(S) playback origin reachable by external players.
     ///
     /// Set a scheme, host, and optional port, e.g. https://seedbox.example:8091.
@@ -747,6 +753,10 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
     )));
     #[cfg(feature = "web-ui")]
     let web_ui = options.web_ui_flag().unwrap_or(file.web_ui);
+    #[cfg(all(feature = "web-ui", not(target_os = "android")))]
+    if options.web_hls.is_some() && !web_ui {
+        return Err("--web-hls requires the Web UI; use --web-ui".to_owned());
+    }
     let lan_control = options.lan_control_flag().unwrap_or(file.lan_control);
     let token = options.token.or(file.token);
     let remote_https_control = token.is_some();
@@ -1093,6 +1103,8 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
                 auth.clone(),
                 seedpipe_httpd::WebUiOptions {
                     network_access: None,
+                    #[cfg(not(target_os = "android"))]
+                    hls_worker: options.web_hls.clone(),
                     token_required: remote_https_control,
                     playback_origin: playback_origin.clone(),
                     store: store.clone(),

@@ -24,5 +24,6 @@ fuzz/seeds/*.py text eol=lf
 Cargo.lock linguist-generated
 crates/httpd/src/web_ui/assets/app.css linguist-generated
 crates/httpd/src/web_ui/assets/datastar.js linguist-vendored
+crates/httpd/src/web_ui/assets/hls.min.js linguist-vendored
 crates/httpd/src/web_ui/assets/package-lock.json linguist-generated
 vendor/** linguist-vendored

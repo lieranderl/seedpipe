@@ -203,6 +203,7 @@ impl TorrentHandle {
                 end: f.len,
                 opened: now,
                 state: Arc::downgrade(&state),
+                track_resume: true,
             });
         }
         tracing::info!(

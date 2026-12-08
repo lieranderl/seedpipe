@@ -807,7 +807,7 @@ impl Engine {
             let Some(s) = records.get_mut(&t.info_hash()) else {
                 continue;
             };
-            let streams = t.stream_statuses();
+            let streams = t.snapshot_streams(true);
             s.cleared
                 .retain(|id| streams.iter().any(|st| st.id == *id));
             for st in streams {

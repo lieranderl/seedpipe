@@ -603,6 +603,7 @@ pub(super) fn files(
     record: Option<&seedpipe_engine::TorrentRecord>,
     subtitle_url: &dyn Fn(&crate::Subtitle) -> String,
     error: Option<&str>,
+    hls: bool,
 ) -> String {
     let hash = entry.info_hash().as_string();
     let all = entry.files();
@@ -692,7 +693,7 @@ pub(super) fn files(
         } else {
             String::new()
         };
-        let watch = if media && browser_playable(&path) {
+        let watch = if media && can_watch_in_browser(&path, hls) {
             let start = at.map(|at| format!("&amp;start_ms={at}")).unwrap_or_default();
             format!(
                 r#"<a class="btn btn-sm btn-ghost" href="/ui/torrents/{hash}/watch?file={index}{start}" aria-label="Watch in browser: {name}">Watch in browser</a>"#
@@ -724,10 +725,15 @@ pub(super) fn debug_unavailable(show_logout: bool, reason: &str) -> String {
     notice(show_logout, "No debug report", reason)
 }
 
-/// Whether browsers play `name` themselves (WEB-1): MP4, WebM and Ogg video
-/// and common audio. Matroska, AVI, QuickTime (which Firefox refuses) and
-/// others play in an app, from the stream link; the console does not
-/// transcode (MARKET-10).
+pub(super) fn can_watch_in_browser(name: &str, hls: bool) -> bool {
+    browser_playable(name) || (hls && hls_candidate(name))
+}
+
+pub(super) fn hls_candidate(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("mkv"))
+}
+
+/// Containers and audio files admitted by the direct browser player.
 pub(super) fn browser_playable(name: &str) -> bool {
     const PLAYABLE: [&str; 12] = [
         "mp4", "m4v", "webm", "ogv", "mp3", "m4a", "aac", "oga", "ogg", "opus", "flac", "wav",
@@ -777,6 +783,7 @@ pub(super) fn date(secs: u64) -> String {
 
 /// What the detail page shows of a torrent.
 pub(super) struct Detail<'a> {
+    pub hls: bool,
     pub entry: &'a Entry,
     pub record: Option<&'a seedpipe_engine::TorrentRecord>,
     /// When it was added (Unix seconds).
@@ -874,7 +881,7 @@ pub(super) fn detail(show_logout: bool, page: &Detail) -> String {
         } else {
             format!(r#"<p class="text-xs text-base-content/70">Subtitles: {}</p>"#, subs.join(" · "))
         };
-        let watch = if media && browser_playable(&path) {
+        let watch = if media && can_watch_in_browser(&path, page.hls) {
             format!(
                 r#"<a class="btn btn-sm btn-primary" href="/ui/torrents/{hash}/watch?file={index}" aria-label="Watch in browser: {file_name}">Watch in browser</a>"#
             )
@@ -946,6 +953,7 @@ fn titled(page: String, escaped: &str) -> String {
 
 /// What the in-browser player plays.
 pub(super) struct Watch<'a> {
+    pub hls: bool,
     pub entry: &'a Entry,
     pub file: u32,
     /// The stream, root-relative (same origin: the page's `media-src 'self'`).
@@ -973,16 +981,12 @@ pub(super) fn watch(show_logout: bool, page: &Watch) -> String {
         .details()
         .title
         .unwrap_or_else(|| page.entry.name().to_owned());
-    let fragment = page
-        .start_ms
-        .map(|ms| format!("#t={}", ms / 1000))
-        .unwrap_or_default();
     let mut tracks = String::new();
     for (src, lang, label) in page.tracks {
         let lang = lang.map(|lang| format!(r#" srclang="{lang}""#)).unwrap_or_default();
         let _ = write!(
             tracks,
-            r#"<track kind="subtitles" src="{}"{lang} label="{}">"#,
+            r#"<track kind="subtitles" src="{}"{lang} label="{}" data-sidecar>"#,
             escape(src),
             escape(label)
         );
@@ -992,24 +996,44 @@ pub(super) fn watch(show_logout: bool, page: &Watch) -> String {
     } else {
         ("video", "w-full max-h-[75vh] rounded-box bg-black")
     };
-    let start = page
-        .start_ms
-        .map(|ms| format!(r#"<p class="text-sm text-base-content/75">Resumes at <strong>{}</strong>.</p>"#, clock(ms)))
-        .unwrap_or_default();
+    let start = page.start_ms.unwrap_or_default();
+    let container = escape(&path.rsplit_once('.').map_or_else(String::new, |(_, ext)| ext.to_ascii_uppercase()));
+    let player_route = format!("/ui/player/{hash}/{}", page.file);
+    let source = if page.hls {
+        format!(r#" data-hls-start="/ui/torrents/{hash}/hls""#)
+    } else {
+        format!(r#" data-direct="{player_route}/media""#)
+    };
+    let fallback_source = if page.hls {
+        String::new()
+    } else {
+        let fragment = page.start_ms.map(|ms| format!("#t={}", ms / 1000)).unwrap_or_default();
+        format!(r#" src="{}{fragment}""#, escape(page.src))
+    };
+    let hls_script = if page.hls {
+        format!(r#"<script defer src="{}"></script>"#, super::asset_url("hls.min.js"))
+    } else {
+        String::new()
+    };
     let body = format!(
-        r#"<main id="main" class="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5 sm:px-6 sm:py-8">
-  <p><a class="underline" href="/ui/torrents/{hash}" translate="no">{title}</a></p>
-  <h1 class="text-xl font-semibold wrap-anywhere" translate="no">{name}</h1>
-  <{element} class="{class}" controls preload="metadata" src="{src}{fragment}">{tracks}<p>This browser cannot play it here. <a class="underline" href="{link}">Open the stream</a>.</p></{element}>
-  {start}
-  <p class="text-sm text-base-content/75">Not playing, or no sound? Some codecs play only in an app such as VLC: give it the <a class="underline" href="{link}">stream link</a>.</p>
+        r#"<main id="main" class="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5 sm:px-6 sm:py-8"
+  data-movie-player data-player-route="{player_route}" data-file="{}" data-start-ms="{start}" data-container="{container}"{source}>
+  <p><a class="underline" href="/ui/torrents/{hash}" translate="no">{}</a></p>
+  <h1 class="text-xl font-semibold wrap-anywhere" translate="no">{}</h1>
+  <section class="movie-player" data-stage tabindex="0" aria-label="Media player">
+    <{element} class="{class}" controls preload="none"{fallback_source} playsinline>{tracks}</{element}>
+    {}{}
+    <p class="movie-loading" role="status" data-player-status></p>
+  </section>
+  {}
+  <p><a class="underline" href="{}">Open the original stream in an app</a></p>
+  {hls_script}<script defer src="{}"></script>
 </main>"#,
-        title = escape(&title),
-        name = escape(&path),
-        src = escape(page.src),
-        link = escape(page.link),
+        page.file, escape(&title), escape(&path), icons::player_sprite(), include_str!("assets/player-controls.html"),
+        include_str!("assets/player-info.html"), escape(page.link), super::asset_url("player.js"),
     );
-    titled(layout(Page::Torrents, show_logout, &body), &escape(&path))
+    let stylesheet = format!(r#"<link rel="stylesheet" href="{}"></head>"#, super::asset_url("player.css"));
+    titled(layout(Page::Torrents, show_logout, &body).replacen("</head>", &stylesheet, 1), &escape(&path))
 }
 
 /// The Edit details form; `name` (the torrent's own) is the title placeholder.
@@ -1498,12 +1522,9 @@ fn marked_new(html: &str) -> String {
 const CONTINUE_WATCHING: usize = 12;
 const NOTHING_TO_CONTINUE: &str = r#"<section id="continue-watching" hidden></section>"#;
 
-/// The "Continue watching" strip above the torrent list: each file that
-/// stopped part-way, newest first, opens its playback dialog at the resume
-/// time (from the start, with the dialog's way back to the file list, when
-/// only a byte share is known); the small button forgets the mark, in place
-/// (WEB-14). A button's name is its visible text, which names the episode of
-/// a pack (CDX-14).
+/// The "Continue watching" strip lists unfinished files, newest first. Each
+/// entry opens its torrent's file picker. The small button forgets the mark in
+/// place (WEB-14). The visible text names the episode of a pack (CDX-14).
 fn continue_watching(items: &[seedpipe_engine::ResumeItem]) -> String {
     let mut rows = String::new();
     for item in items {
@@ -1518,14 +1539,7 @@ fn continue_watching(items: &[seedpipe_engine::ResumeItem]) -> String {
             .as_ref()
             .map(|leaf| format!(r#"<span class="block truncate text-xs text-base-content/70" translate="no">{leaf}</span>"#))
             .unwrap_or_default();
-        let (start, state, action) = match (stopped.start_ms(), stopped.clock()) {
-            (Some(at), Some(time)) => (format!(r#" data-start="{at}""#), format!("Resume {time}"), ""),
-            _ => (
-                String::new(),
-                stopped.text.clone(),
-                r#"<span class="sr-only">, play from the start</span>"#,
-            ),
-        };
+        let state = stopped.text;
         let percent = item.mark.percent(item.len).unwrap_or(0);
         let cover = poster(
             item.info_hash,
@@ -1542,18 +1556,18 @@ fn continue_watching(items: &[seedpipe_engine::ResumeItem]) -> String {
             rows,
             r#"
 <li class="card card-border border-base-300 w-72 max-w-[85vw] shrink-0 snap-start flex-row items-center gap-1 bg-base-100 p-2" data-ih="{hash}">
-  <button type="button" class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-field text-left focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-primary" data-act="play" data-file="{index}"{start}>
+  <button type="button" class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-field text-left focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-primary" data-act="files">
     {cover}
     <span class="min-w-0 flex-1">
       <span class="block truncate text-sm font-semibold" translate="no">{title}</span>
       {file}
-      <span class="flex items-center gap-1 text-xs text-primary [&>svg]:size-3.5 [&>svg]:shrink-0">{play}<span class="truncate">{state}</span>{action}</span>
+      <span class="flex items-center gap-1 text-xs text-primary [&>svg]:size-3.5 [&>svg]:shrink-0">{files}<span class="truncate">{state}</span></span>
       <progress class="progress progress-primary mt-1 h-1 w-full" value="{percent}" max="100" aria-hidden="true"></progress>
     </span>
   </button>
   <button type="button" class="btn btn-ghost btn-sm btn-square shrink-0 touch:size-11" aria-label="Forget where {named} stopped" title="Forget where it stopped" data-act="dismiss" data-file="{index}">{x}</button>
 </li>"#,
-            play = icons::glyph("play", 20),
+            files = icons::glyph("file", 20),
             x = icons::glyph("x", 16),
         );
     }
@@ -1899,17 +1913,15 @@ fn card_parts(entry: &Entry, details: &TorrentDetails, file: Option<&SingleFile>
         .map(|url| format!(r#" data-description="{}""#, escape(url)))
         .unwrap_or_default();
     let size = bytes(entry.total_len());
-    // A single file plays at once, unless it stopped part-way: then the file
-    // list offers Resume, Start over and Forget.
     // Watched sticks (as in the file list): beside a rewatch, or alone.
     let mark = |text: &str| format!(r#"<p class="sp-sub text-primary">{text}</p>"#);
-    let (action, action_label, stopped) = match file {
+    let choose = || format!("Choose a file to play from {name}");
+    let (action_label, stopped) = match file {
         Some(SingleFile {
             stopped: Some(stopped),
             watched,
             ..
         }) => (
-            r#"data-act="files""#.to_owned(),
             format!("Resume or start over {name}"),
             if *watched && stopped.text != "Watched" {
                 mark(&format!("{} · Watched", stopped.text))
@@ -1917,24 +1929,8 @@ fn card_parts(entry: &Entry, details: &TorrentDetails, file: Option<&SingleFile>
                 mark(&stopped.text)
             },
         ),
-        Some(SingleFile {
-            index,
-            stopped: None,
-            watched,
-        }) => (
-            format!(r#"data-act="play" data-file="{index}""#),
-            format!("Play {name}"),
-            if *watched {
-                mark("Watched")
-            } else {
-                String::new()
-            },
-        ),
-        None => (
-            r#"data-act="files""#.to_owned(),
-            format!("Choose a file to play from {name}"),
-            String::new(),
-        ),
+        Some(SingleFile { watched: true, .. }) => (choose(), mark("Watched")),
+        _ => (choose(), String::new()),
     };
     let cover = poster(
         info_hash,
@@ -1958,8 +1954,8 @@ fn card_parts(entry: &Entry, details: &TorrentDetails, file: Option<&SingleFile>
     };
     [
         format!(
-            r#"<li id="torrent-{hash}" class="sp-card" data-category="{category}" data-search="{search}" data-magnet="{magnet}"{description} data-preserve-attr="hidden data-new"><button type="button" class="sp-cover" aria-label="{action_label}" {action}>{cover}<span class="sp-veil" aria-hidden="true"><span class="btn btn-circle btn-primary btn-sm pointer-events-none sm:btn-lg">{play}</span></span></button><div class="sp-body"><div class="sp-text"><p class="sp-title"><a href="/ui/torrents/{hash}" translate="no">{name}</a>{new}</p>{original}<p class="sp-meta">"#,
-            play = icons::glyph_in_hidden("play", 20),
+            r#"<li id="torrent-{hash}" class="sp-card" data-category="{category}" data-search="{search}" data-magnet="{magnet}"{description} data-preserve-attr="hidden data-new"><button type="button" class="sp-cover" aria-label="{action_label}" data-act="files">{cover}<span class="sp-veil" aria-hidden="true"><span class="btn btn-circle btn-primary btn-sm pointer-events-none sm:btn-lg">{files}</span></span></button><div class="sp-body"><div class="sp-text"><p class="sp-title"><a href="/ui/torrents/{hash}" translate="no">{name}</a>{new}</p>{original}<p class="sp-meta">"#,
+            files = icons::glyph_in_hidden("file", 20),
         ),
         // The status has its own line, so no separator dot is needed after it.
         format!(r#"<span>{category_label}{size}</span>"#),
@@ -2411,10 +2407,18 @@ mod tests {
     }
 
     #[test]
+    fn desktop_hls_adds_only_matroska_to_browser_playback() {
+        assert!(!can_watch_in_browser("movie.mkv", false));
+        assert!(can_watch_in_browser("movie.MKV", true));
+        assert!(can_watch_in_browser("movie.mp4", false));
+        assert!(!can_watch_in_browser("movie.avi", true));
+    }
+
+    #[test]
     fn files_list_media_first_in_episode_order() {
         let id = Id20::new([0x05; 20]);
         let files_of =
-            |names: &[&str]| files(&stored(id, names, Vec::new()), None, &no_subtitles, None);
+            |names: &[&str]| files(&stored(id, names, Vec::new()), None, &no_subtitles, None, false);
         let list = files_of(&[
             "readme.nfo",
             "Show.S01E10.mkv",
@@ -2435,7 +2439,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_media_file_plays_from_the_card() {
+    fn single_file_detection_ignores_padding_and_sidecars() {
         let names = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
         let single = |files: &[String], padding: &[bool]| {
             single_file_index(
@@ -2486,7 +2490,7 @@ mod tests {
         let url = |sub: &crate::Subtitle| {
             format!("http://tv:7373/stream/x/{}.vtt?playback=a&b", sub.file)
         };
-        let html = files(&entry, Some(&record), &url, None);
+        let html = files(&entry, Some(&record), &url, None, false);
         let row = |name: &str| {
             html.split("<li")
                 .find(|row| row.contains(name))
@@ -2524,7 +2528,7 @@ mod tests {
             duration_ms: position_ms.map(|_| 5_400_000),
             container_duration_ms: None,
         };
-        // Under 1% without a time: nothing to resume, the card plays at once.
+        // Under 1% without a time: the card opens the picker without a resume action.
         record.resume = vec![mark(1000, None)];
         let plain = SingleFile {
             index: 0,
@@ -2534,7 +2538,7 @@ mod tests {
         assert!(plain.stopped.is_none());
         let html = card(&entry, Some(&plain));
         assert!(html.starts_with(&format!(r#"<li id="torrent-{hash}" class="sp-card" data-category="none" data-search="name more" "#)), "{html}");
-        assert!(html.contains(r#"aria-label="Play Name &amp; &lt;More&gt;" data-act="play" data-file="0">"#), "{html}");
+        assert!(html.contains(r#"aria-label="Choose a file to play from Name &amp; &lt;More&gt;" data-act="files">"#), "{html}");
         // About 1.5 KB a card, where inline handlers made it about 7.7 KB
         // (with the title's translate="no", which keeps it from translation).
         let bare = card(&stored(id, &["movie.mkv"], Vec::new()), Some(&plain));
@@ -2573,8 +2577,7 @@ mod tests {
         assert!(html.contains("Stopped at 41:10 of 1:30:00"));
         assert!(html.contains(r#"aria-label="Resume or start over Name &amp; &lt;More&gt;" data-act="files">"#));
 
-        // Watched, its mark cleared (as finishing does): the card says so and
-        // still plays at once; beside a rewatch it shows both.
+        // Watched, its mark cleared: the card still opens the file list.
         let watched = SingleFile {
             index: 0,
             stopped: None,
@@ -2585,7 +2588,7 @@ mod tests {
             html.contains(r#"<p class="sp-sub text-primary">Watched</p>"#),
             "{html}"
         );
-        assert!(html.contains(r#"data-act="play" data-file="0">"#));
+        assert!(html.contains(r#"data-act="files">"#) && !html.contains(r#"data-act="play""#));
         let details = entry.details();
         assert_ne!(
             card_key(&entry, &details, Some(&plain), false),
@@ -2620,6 +2623,7 @@ mod tests {
             }),
             &no_subtitles,
             None,
+            false,
         );
         assert!(
             list.contains("Resume 41:10")
@@ -2655,6 +2659,7 @@ mod tests {
             }),
             &no_subtitles,
             None,
+            false,
         );
         assert!(
             list.contains("Resume ~45:00") && list.contains(r#"data-start="2690000""#),
@@ -2666,6 +2671,7 @@ mod tests {
             None,
             &no_subtitles,
             Some("Could not forget <where>"),
+            false,
         );
         assert!(
             failed.contains(r#"role="alert""#) && failed.contains("Could not forget &lt;where&gt;")
@@ -2687,7 +2693,7 @@ mod tests {
     }
 
     #[test]
-    fn continue_watching_resumes_or_plays_and_forgets() {
+    fn continue_watching_opens_the_file_picker_and_forgets() {
         use seedpipe_engine::{Resume, ResumeItem};
         assert_eq!(continue_watching(&[]), NOTHING_TO_CONTINUE);
         let id = Id20::new([0x04; 20]);
@@ -2712,18 +2718,12 @@ mod tests {
         assert!(html.contains(r#"aria-labelledby="continue-heading""#) && html.contains(">Continue watching</h2>"));
         assert_eq!(html.matches("<li ").count(), 3);
         assert_eq!(html.matches(&format!(r#" data-ih="{hash}">"#)).count(), 3);
-        // An estimate resumes 10 s early and shows ~; the file is named for a pack.
-        assert!(html.contains(r#"data-act="play" data-file="3" data-start="1790000">"#));
-        assert!(html.contains(">Resume ~30:00<") && html.contains(">E03.mkv<"));
-        // A player's time resumes exactly; a single file is not named again.
-        assert!(html.contains(r#"data-act="play" data-file="0" data-start="4141000">"#));
-        assert!(html.contains(">Resume 1:09:01<") && !html.contains(">E00.mkv<"));
-        // Only a share of the bytes: the dialog plays from the start.
-        assert!(html.contains(r#"data-act="play" data-file="5">"#));
+        assert_eq!(html.matches(r#"data-act="files">"#).count(), 3);
+        assert!(!html.contains(r#"data-act="play""#) && !html.contains("data-start"));
+        assert!(html.contains(">Stopped at ~30:00 of 1:00:00<") && html.contains(">E03.mkv<"));
+        assert!(html.contains(">Stopped at 1:09:01 of 1:40:00<") && !html.contains(">E00.mkv<"));
         assert!(html.contains(">Watched to about 40%<") && html.contains(r#"value="40""#));
-        assert!(html.contains("play from the start"));
-        // The play buttons are named by what they show, episode included
-        // (CDX-14): no aria-label that would name only the torrent.
+        // The picker buttons are named by what they show, episode included.
         assert_eq!(html.matches("aria-label=").count(), 3);
         // Dismissing forgets the mark in place: no dialog opens (WEB-14).
         assert!(html.contains(r#"data-act="dismiss" data-file="3">"#));

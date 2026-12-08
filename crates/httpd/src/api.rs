@@ -169,16 +169,26 @@ pub(crate) fn magnet_uri(entry: &Entry) -> String {
     uri
 }
 
+pub(crate) fn torrent_rates(entry: &Entry) -> (u64, u64) {
+    match entry {
+        Entry::Active(torrent) => {
+            let counters = torrent.counters();
+            (
+                counters.download_bps.load(Ordering::Relaxed),
+                counters.upload_bps.load(Ordering::Relaxed),
+            )
+        }
+        Entry::Stored(_) => (0, 0),
+    }
+}
+
 fn summary(engine: &Engine, entry: &Entry) -> TorrentSummary {
     let status = entry.status();
-    let rate = |pick: fn(&seedpipe_engine::TorrentCounters) -> u64| match entry {
-        Entry::Active(t) => pick(t.counters()),
-        Entry::Stored(_) => 0,
-    };
+    let (download_bytes_per_sec, upload_bytes_per_sec) = torrent_rates(entry);
     TorrentSummary {
         added_at: engine.added_at(entry),
-        download_bytes_per_sec: rate(|c| c.download_bps.load(Ordering::Relaxed)),
-        upload_bytes_per_sec: rate(|c| c.upload_bps.load(Ordering::Relaxed)),
+        download_bytes_per_sec,
+        upload_bytes_per_sec,
         file_count: entry.file_count(),
         magnet_uri: magnet_uri(entry),
         info_hash: status.info_hash.as_string(),
