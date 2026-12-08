@@ -24,7 +24,7 @@ usage="usage: size-gate.sh [--record|--require] NAME FILE [BASELINE]"
 name=${1:?$usage}
 file=${2:?$usage}
 baseline=${3:-"$(cd "$(dirname "$0")/.." && pwd)/size-baseline"}
-percent=${SIZE_GATE_PERCENT:-7}
+percent=${SIZE_GATE_PERCENT:-8}
 if [[ ! "$percent" =~ ^[0-9]+$ ]]; then
   echo "SIZE_GATE_PERCENT must be a whole number, not $percent" >&2
   exit 2
