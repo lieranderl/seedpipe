@@ -1,5 +1,5 @@
 # Release artefact sizes in bytes, checked by .github/scripts/size-gate.sh.
-# CI fails when an artefact grows more than 3% over its line. Raise a line in
+# CI fails when an artefact grows more than 8% over its line. Raise a line in
 # the same change as the growth and say why in the commit; lower it when a
 # change shrinks the artefact, so the gate keeps the savings. An artefact with
 # no line passes with a warning that prints the line to add, except where a

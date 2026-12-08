@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fail when a release artefact grew more than SIZE_GATE_PERCENT (default 3)
+# Fail when a release artefact grew more than SIZE_GATE_PERCENT (default 8)
 # percent over its committed baseline.
 #
 #   size-gate.sh [--require] NAME FILE [BASELINE]  check FILE against NAME's entry
