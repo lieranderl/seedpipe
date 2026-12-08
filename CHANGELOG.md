@@ -28,6 +28,10 @@ date when cutting the release.
 ### Changed
 
 - Library cards and Continue Watching open the file picker before playback.
+### Fixed
+
+- On macOS, DHT discovery briefly retries a receive that reports an unavailable
+  local address. Seedpipe rebinds the socket if the address stays unavailable.
 
 ## [0.5.2] - 2026-12-06
 

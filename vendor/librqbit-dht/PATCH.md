@@ -13,14 +13,19 @@ went away while a Mac slept or changed networks was enough to stop the DHT
 rebound it. The patch skips those errors on Unix as well; the socket's pending
 error is cleared by reporting it, so the loop goes on receiving.
 
+On macOS, a socket may also report EADDRNOTAVAIL while receiving. The worker
+waits briefly and retries up to three times. A successful receive resets the
+budget. A persistent receive error still ends the worker so the supervisor
+can replace the socket.
+
 ## Modified files
 
 Compared with the published librqbit-dht 9.1.0 crate, this file differs. It
 starts with a "Modified by the seedpipe authors" line, as the Apache License,
 Version 2.0, section 4(b) asks.
 
-- `src/dht.rs`: `is_datagram_error` also accepts those errors off Windows; a
-  test for which errors it accepts.
+- `src/dht.rs`: classifies Unix datagram errors and bounds retries for macOS
+  address errors, with tests for both decisions.
 
 `LICENSE`, `NOTICE` and this file were added; `.cargo_vcs_info.json`,
 `.cargo-ok` and `Cargo.toml.orig` from the published package were left out.
