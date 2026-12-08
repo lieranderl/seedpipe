@@ -14,6 +14,8 @@ date when cutting the release.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-08
+
 ### Added
 
 - Desktop Web UI playback for supported MKV files through the optional HLS
@@ -28,6 +30,7 @@ date when cutting the release.
 ### Changed
 
 - Library cards and Continue Watching open the file picker before playback.
+
 ### Fixed
 
 - On macOS, DHT discovery briefly retries a receive that reports an unavailable
