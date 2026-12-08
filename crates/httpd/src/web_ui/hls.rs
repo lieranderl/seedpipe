@@ -609,9 +609,16 @@ fn playable_manifest(text: String) -> Option<String> {
 }
 
 fn is_segment(file: &str) -> bool {
-    file.strip_prefix("segment")
-        .and_then(|tail| tail.strip_suffix(".ts"))
-        .is_some_and(|n| (5..=10).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+    segment_index(file).is_some()
+}
+
+/// The index and zero-padded width of a generated segment name.
+fn segment_index(file: &str) -> Option<(u64, usize)> {
+    let n = file.strip_prefix("segment")?.strip_suffix(".ts")?;
+    if !(5..=10).contains(&n.len()) || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((n.parse().ok()?, n.len()))
 }
 
 async fn asset(
@@ -631,10 +638,10 @@ async fn asset(
         )
             .into_response());
     }
-    if !is_segment(&file) {
-        return Err(StatusCode::NOT_FOUND);
-    }
-    let data = fs::File::open(session.directory.path().join(file))
+    // Rebuilt from the parsed index, so no request text reaches the path.
+    let (index, width) = segment_index(&file).ok_or(StatusCode::NOT_FOUND)?;
+    let name = format!("segment{index:0width$}.ts");
+    let data = fs::File::open(session.directory.path().join(name))
         .await
         .map_err(|_| StatusCode::NOT_FOUND)?;
     let length = data
@@ -868,5 +875,8 @@ exec sleep 30
         assert!(!is_segment("segment00000.ts.tmp"));
         assert!(!is_segment("segment../index.ts"));
         assert!(!is_segment("timing.json"));
+        assert!(!is_segment("segment+0001.ts"));
+        assert_eq!(segment_index("segment00042.ts"), Some((42, 5)));
+        assert_eq!(segment_index("segment0000000007.ts"), Some((7, 10)));
     }
 }
