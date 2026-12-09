@@ -24,10 +24,10 @@ The same engine runs as a single command-line binary, as a daemon with a REST AP
 Torrent streaming is usually a sequential mode added to a general-purpose client, or a large server built for a NAS. seedpipe is designed only for playback, and for small devices:
 
 - **Playback starts sooner.** A deadline-driven scheduler fetches the bytes the player needs next before anything else, and races slow peers for the first blocks after a seek.
-- **It stays light.** The standard binary has no runtime dependencies and is about 11–13 MiB on desktop and under 10 MiB on Android. RAM use is capped by design, so it suits TV boxes with 1–2 GiB of memory, single-board computers and small home servers.
+- **It stays light.** The standard binary has no runtime dependencies and is about 12–14 MiB on Linux, macOS and Android (18 MiB on Windows); the engine inside the TV app is 7–11 MiB. RAM use is capped by design, so it suits TV boxes with 1–2 GiB of memory, single-board computers and small home servers.
 - **It works with your player.** Plain HTTP byte ranges and M3U playlists, with no player or browser plugin to install.
 
-Measured on one Android TV box against TorrServer, the server that torrent catalog apps such as Lampa usually play through ([full benchmark](docs/vs-torrserver.md)):
+Measured with the 0.1.0 TV app on one Android TV box against TorrServer, the server that torrent catalog apps such as Lampa usually play through ([full benchmark](docs/vs-torrserver.md)):
 
 | Same box, same torrent, same 64 MiB cache | seedpipe | TorrServer |
 |---|---|---|
@@ -238,7 +238,7 @@ run steps 2 to 4 from the extracted directory with `./seedpipe-hls-worker` and
 
 H.264 and HEVC video stay at source quality; HEVC also needs browser and
 system decoder support (Safari on a Mac has it). AAC audio passes through, and
-AC-3, E-AC-3 and DTS are converted to stereo AAC. Embedded SRT and ASS/SSA
+AC-3, E-AC-3 and supported DTS are converted to stereo AAC. Embedded SRT and ASS/SSA
 subtitles are shown as plain text. The [HLS worker guide](packaging/hls/README.md)
 has the details.
 
@@ -279,7 +279,7 @@ Prebuilt downloads start with version 0.1.0. Every release on the [Releases page
 | Android (command line) | arm64-v8a, armeabi-v7a | `seedpipe-X.Y.Z-android-arm64-v8a.tar.gz`, `-android-armeabi-v7a.tar.gz`: a standalone binary for Termux or adb |
 | Docker | amd64, arm64, arm/v7 | `ghcr.io/lieranderl/seedpipe:X.Y.Z`, and `latest` for the newest stable release |
 
-Each archive holds one directory, `seedpipe-X.Y.Z-NAME/`, with the binary, README, LICENSE, NOTICE and THIRD-PARTY-LICENSES.txt. The [release workflow](docs/release.md) builds, size-gates and checksums every artefact, and signs them where keys are configured; [Artefacts](docs/release.md#artefacts) describes every file.
+Each archive holds one directory, `seedpipe-X.Y.Z-NAME/`, with the binary, README, LICENSE, NOTICE and THIRD-PARTY-LICENSES.txt; an `-hls` archive also holds `seedpipe-hls-worker` and HLS.md. The [release workflow](docs/release.md) builds, size-gates and checksums every artefact, and signs them where keys are configured; [Artefacts](docs/release.md#artefacts) describes every file.
 
 #### Linux, FreeBSD and macOS archives
 
