@@ -267,9 +267,13 @@ enum Cmd {
     /// Ctrl-C, SIGTERM or SIGHUP, or on Windows by closing its console window.
     /// Run it in the background with seedpipe service install.
     #[command(after_long_help = "Examples
+  seedpipe serve --web-ui
   seedpipe serve --profile tv
   seedpipe serve --https-listen 127.0.0.1:8443 --tls-cert cert.pem --tls-key key.pem
   SEEDPIPE_TOKEN=... seedpipe serve --listen 0.0.0.0:7373 --lan-control --no-web-ui
+
+  # Then, from another device (--allow-http is an option of the client
+  # commands, such as ls and status, not of serve):
   seedpipe ls --server http://192.168.1.50:7373 --token XXXX-XXXX --allow-http")]
     Serve(Box<daemon::ServeOptions>),
     /// Add a torrent to a running daemon.

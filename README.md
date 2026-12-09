@@ -24,10 +24,10 @@ The same engine runs as a single command-line binary, as a daemon with a REST AP
 Torrent streaming is usually a sequential mode added to a general-purpose client, or a large server built for a NAS. seedpipe is designed only for playback, and for small devices:
 
 - **Playback starts sooner.** A deadline-driven scheduler fetches the bytes the player needs next before anything else, and races slow peers for the first blocks after a seek.
-- **It stays light.** The standard binary has no runtime dependencies and is about 11–13 MiB on desktop and under 10 MiB on Android. RAM use is capped by design, so it suits TV boxes with 1–2 GiB of memory, single-board computers and small home servers.
+- **It stays light.** The standard binary has no runtime dependencies and is about 12–14 MiB on Linux, macOS and Android (18 MiB on Windows); the engine inside the TV app is 7–11 MiB. RAM use is capped by design, so it suits TV boxes with 1–2 GiB of memory, single-board computers and small home servers.
 - **It works with your player.** Plain HTTP byte ranges and M3U playlists, with no player or browser plugin to install.
 
-Measured on one Android TV box against TorrServer, the server that torrent catalog apps such as Lampa usually play through ([full benchmark](docs/vs-torrserver.md)):
+Measured with the 0.1.0 TV app on one Android TV box against TorrServer, the server that torrent catalog apps such as Lampa usually play through ([full benchmark](docs/vs-torrserver.md)):
 
 | Same box, same torrent, same 64 MiB cache | seedpipe | TorrServer |
 |---|---|---|
@@ -119,81 +119,128 @@ The scheduler and memory pool are checked by a deterministic swarm simulator run
 
 ## Install
 
-Prebuilt downloads start with version 0.1.0. Every release on the [Releases page](https://github.com/lieranderl/seedpipe/releases) carries the files below, a `SHA256SUMS` file, and `THIRD-PARTY-LICENSES.txt`. `X.Y.Z` stands for the release's version, such as 0.6.1.
+The quickest way is a package manager. Each one puts `seedpipe` on your
+`PATH` and updates it with the rest of your packages.
 
-| Platform | Targets | Download |
-|---|---|---|
-| Linux | x86_64, aarch64, armv7, i686, riscv64 | `seedpipe-X.Y.Z-linux-ARCH.tar.gz`: a static musl binary, no dependencies |
-| macOS | Apple silicon and Intel | `seedpipe-X.Y.Z-macos-universal.tar.gz`: a universal binary |
-| Windows | x86_64, ARM64 | `seedpipe-X.Y.Z-windows-x86_64.zip`, `-windows-arm64.zip`: `seedpipe.exe`, C runtime linked in |
-| FreeBSD | x86_64 | `seedpipe-X.Y.Z-freebsd-x86_64.tar.gz` |
-| Android TV | arm64-v8a, armeabi-v7a | `seedpipe-tv-X.Y.Z.apk`: the TV app with the engine built in |
-| Android (command line) | arm64-v8a, armeabi-v7a | `seedpipe-X.Y.Z-android-arm64-v8a.tar.gz`, `-android-armeabi-v7a.tar.gz`: a standalone binary for Termux or adb |
-| Docker | amd64, arm64, arm/v7 | `ghcr.io/lieranderl/seedpipe:X.Y.Z`, and `latest` for the newest stable release |
-
-Each archive holds one directory, `seedpipe-X.Y.Z-NAME/`, with the binary, README, LICENSE, NOTICE and THIRD-PARTY-LICENSES.txt. The [release workflow](docs/release.md) builds, size-gates and checksums every artefact, and signs them where keys are configured; [Artefacts](docs/release.md#artefacts) describes every file.
-
-### Linux, FreeBSD and macOS archives
-
-```bash
-v=0.6.1   # set this to the version you want from the Releases page
-base=https://github.com/lieranderl/seedpipe/releases/download/v$v
-curl -LO "$base/seedpipe-$v-linux-x86_64.tar.gz" -LO "$base/SHA256SUMS"
-sha256sum -c SHA256SUMS --ignore-missing
-tar -xzf "seedpipe-$v-linux-x86_64.tar.gz"
-sudo install "seedpipe-$v-linux-x86_64/seedpipe" /usr/local/bin/
-seedpipe --version
-```
-
-Set `v` to the latest version and swap `linux-x86_64` for your platform's name from the table. On macOS, where `sha256sum` may be missing, compare `shasum -a 256 FILE` with the file's line in `SHA256SUMS`. `gh attestation verify FILE --repo lieranderl/seedpipe` (GitHub CLI 2.49 or later) also checks that a file was built by this repository's release workflow; see [Checking a download](docs/release.md#checking-a-download).
-
-### Desktop browser playback with HLS
-
-Install the optional HLS package with Homebrew on macOS or Linux:
-
-```bash
-brew install lieranderl/seedpipe/seedpipe-hls
-```
-
-On Windows, add the Seedpipe and Extras buckets if needed, then install the HLS package:
-
-```powershell
-scoop bucket add seedpipe https://github.com/lieranderl/scoop-seedpipe
-scoop bucket add extras
-scoop install seedpipe/seedpipe-hls
-```
-
-Both packages install GStreamer. Open a new terminal after Scoop installs it.
-Check the runtime with `seedpipe-hls-worker --check` and start the Web UI with
-`seedpipe-hls serve --web-ui --web-hls`. The prebuilt Linux worker requires
-glibc 2.39 or later.
-
-For a manual install, choose the archive ending in `-hls.tar.gz` or `-hls.zip` from the [latest release](https://github.com/lieranderl/seedpipe/releases/latest). HLS bundles are available for macOS universal, Windows x86-64 and ARM64, and Linux x86-64 and ARM64.
-
-1. Extract the archive and keep `seedpipe` and `seedpipe-hls-worker` in the same directory.
-2. Install GStreamer with the base, good, bad and libav plugins. Check the [HLS worker guide](packaging/hls/README.md) for platform-specific setup.
-3. From the extracted directory, run `./seedpipe-hls-worker --check` and start `./seedpipe serve --web-ui --web-hls`. On Windows, use `.\seedpipe-hls-worker.exe` and `.\seedpipe.exe` with the same arguments.
-4. Open `http://localhost:7373/ui`, select a supported MKV file and choose **Watch in browser**.
-
-H.264 and HEVC video stay at source quality. HEVC requires browser and system decoder support. The player supports audio track selection and embedded text subtitles.
-
-### Homebrew (macOS and Linux)
+**macOS and Linux (Homebrew):**
 
 ```bash
 brew install lieranderl/seedpipe/seedpipe
-brew services start seedpipe      # optional: run the daemon in the background
 ```
 
-The formula covers macOS (universal) and Linux on x86_64 and aarch64.
-
-### Scoop (Windows)
+**Windows (Scoop):**
 
 ```powershell
 scoop bucket add seedpipe https://github.com/lieranderl/scoop-seedpipe
 scoop install seedpipe
 ```
 
-Or unpack the Windows zip and put `seedpipe.exe` on your `PATH`; `Get-FileHash seedpipe-X.Y.Z-windows-x86_64.zip` prints the SHA-256 to compare with `SHA256SUMS`.
+**Docker** (amd64, arm64, arm/v7): `ghcr.io/lieranderl/seedpipe`; see
+[Docker](#docker) below.
+
+To play MKV files in a desktop browser, install `seedpipe-hls` instead of
+`seedpipe` (same commands, other package name); see
+[Desktop browser playback with HLS](#desktop-browser-playback-with-hls).
+For the TV, see [Android TV](#android-tv).
+
+Check the install with `seedpipe --version`, then go on to the
+[Quick start](#quick-start).
+
+### Homebrew (macOS and Linux)
+
+```bash
+brew install lieranderl/seedpipe/seedpipe
+brew upgrade seedpipe             # later, to update
+```
+
+The formula covers macOS (universal) and Linux on x86_64 and aarch64.
+`brew services start seedpipe` runs the daemon in the background with no
+options: the API only, for this computer only, without the web console (set
+`"web_ui": true` in the [config file](docs/guide.md#configuration-and-lifecycle)
+to add it). `seedpipe service install -- --web-ui` instead runs it with the
+options you give; see [Run as a service](#run-as-a-service).
+
+### Scoop (Windows)
+
+```powershell
+scoop bucket add seedpipe https://github.com/lieranderl/scoop-seedpipe
+scoop install seedpipe
+scoop update seedpipe             # later, to update
+```
+
+The manifest covers x86_64 and ARM64. To run the daemon in the background on
+Windows, use a service wrapper such as NSSM; see
+[Run as a service](docs/guide.md#run-as-a-service).
+
+### Desktop browser playback with HLS
+
+The web console plays MP4 and WebM directly. To also play supported MKV files
+in a desktop browser, install the HLS package instead of the plain one. It
+holds the same daemon, installed as `seedpipe-hls`, plus the
+`seedpipe-hls-worker` that remuxes MKV for the browser, and it installs
+GStreamer for the worker. You do not need the plain `seedpipe` package as well.
+
+`seedpipe-hls` uses the same configuration, state directory and port (7373) as
+`seedpipe`, so it opens your existing library. Run one daemon at a time: if
+the plain one runs as a service, stop it first (`brew services stop seedpipe`).
+The HLS package has no `brew services` entry. To run it in the background,
+install it as a service of your user (a launchd agent on macOS, a systemd
+user unit on Linux) with the options it needs:
+
+```bash
+seedpipe-hls service install -- --web-ui --web-hls
+```
+
+1. Install it.
+
+   macOS or Linux, with Homebrew:
+
+   ```bash
+   brew install lieranderl/seedpipe/seedpipe-hls
+   ```
+
+   Windows, with Scoop (the Extras bucket provides GStreamer; open a new
+   terminal after the install):
+
+   ```powershell
+   scoop bucket add seedpipe https://github.com/lieranderl/scoop-seedpipe
+   scoop bucket add extras
+   scoop install seedpipe/seedpipe-hls
+   ```
+
+2. Check that the worker finds GStreamer and its plugins. It prints nothing
+   and exits 0 when everything is there:
+
+   ```bash
+   seedpipe-hls-worker --check
+   ```
+
+3. Start the daemon with the web console and HLS:
+
+   ```bash
+   seedpipe-hls serve --web-ui --web-hls
+   ```
+
+4. Open [http://127.0.0.1:7373/ui](http://127.0.0.1:7373/ui) (sign in with
+   the token only if you configured one), open a torrent, pick an MKV file
+   and choose **Watch in browser**.
+
+The prebuilt Linux worker requires glibc 2.39 or later.
+
+**Manual install.** Download the `-hls` archive for your platform from the
+[latest release](https://github.com/lieranderl/seedpipe/releases/latest).
+Keep `seedpipe` and `seedpipe-hls-worker` in the same directory: the daemon
+looks for the worker beside itself, then on `PATH`. Install GStreamer with the
+base, good, bad and libav plugins, as the
+[HLS worker guide](packaging/hls/README.md) describes for each platform. Then
+run steps 2 to 4 from the extracted directory with `./seedpipe-hls-worker` and
+`./seedpipe` (`.\seedpipe-hls-worker.exe` and `.\seedpipe.exe` on Windows).
+
+H.264 and HEVC video stay at source quality; HEVC also needs browser and
+system decoder support (Safari on a Mac has it). AAC audio passes through, and
+AC-3, E-AC-3 and supported DTS are converted to stereo AAC. Embedded SRT and ASS/SSA
+subtitles are shown as plain text. The [HLS worker guide](packaging/hls/README.md)
+has the details.
 
 ### Docker
 
@@ -216,6 +263,43 @@ Download `seedpipe-tv-X.Y.Z.apk` from the latest release and sideload it: copy i
 ### Android command line (Termux, adb)
 
 The Android archives hold a standalone `seedpipe` for Android's own libc. Pick the archive that matches the device's userspace ABI (`adb shell getprop ro.product.cpu.abilist`) and run it from Termux or from `adb shell`; see [Standalone binary](docs/android-tv.md#standalone-binary).
+
+### Release archives
+
+Prebuilt downloads start with version 0.1.0. Every release on the [Releases page](https://github.com/lieranderl/seedpipe/releases) carries the files below, a `SHA256SUMS` file, and `THIRD-PARTY-LICENSES.txt`. `X.Y.Z` stands for the release's version, such as 0.6.1.
+
+| Platform | Targets | Download |
+|---|---|---|
+| Linux | x86_64, aarch64, armv7, i686, riscv64 | `seedpipe-X.Y.Z-linux-ARCH.tar.gz`: a static musl binary, no dependencies |
+| macOS | Apple silicon and Intel | `seedpipe-X.Y.Z-macos-universal.tar.gz`: a universal binary |
+| Windows | x86_64, ARM64 | `seedpipe-X.Y.Z-windows-x86_64.zip`, `-windows-arm64.zip`: `seedpipe.exe`, C runtime linked in |
+| FreeBSD | x86_64 | `seedpipe-X.Y.Z-freebsd-x86_64.tar.gz` |
+| Desktop HLS (optional) | macOS universal; Linux x86_64, aarch64; Windows x86_64, ARM64 | `seedpipe-X.Y.Z-NAME-hls.tar.gz` (Windows: `.zip`): `seedpipe` plus `seedpipe-hls-worker`, for [browser playback of MKV](#desktop-browser-playback-with-hls); needs GStreamer |
+| Android TV | arm64-v8a, armeabi-v7a | `seedpipe-tv-X.Y.Z.apk`: the TV app with the engine built in |
+| Android (command line) | arm64-v8a, armeabi-v7a | `seedpipe-X.Y.Z-android-arm64-v8a.tar.gz`, `-android-armeabi-v7a.tar.gz`: a standalone binary for Termux or adb |
+| Docker | amd64, arm64, arm/v7 | `ghcr.io/lieranderl/seedpipe:X.Y.Z`, and `latest` for the newest stable release |
+
+Each archive holds one directory, `seedpipe-X.Y.Z-NAME/`, with the binary, README, LICENSE, NOTICE and THIRD-PARTY-LICENSES.txt; an `-hls` archive also holds `seedpipe-hls-worker` and HLS.md. The [release workflow](docs/release.md) builds, size-gates and checksums every artefact, and signs them where keys are configured; [Artefacts](docs/release.md#artefacts) describes every file.
+
+#### Linux, FreeBSD and macOS archives
+
+```bash
+v=0.6.1   # set this to the version you want from the Releases page
+base=https://github.com/lieranderl/seedpipe/releases/download/v$v
+curl -LO "$base/seedpipe-$v-linux-x86_64.tar.gz" -LO "$base/SHA256SUMS"
+sha256sum -c SHA256SUMS --ignore-missing
+tar -xzf "seedpipe-$v-linux-x86_64.tar.gz"
+sudo install "seedpipe-$v-linux-x86_64/seedpipe" /usr/local/bin/
+seedpipe --version
+```
+
+Set `v` to the latest version and swap `linux-x86_64` for your platform's name from the table. On macOS, where `sha256sum` may be missing, compare `shasum -a 256 FILE` with the file's line in `SHA256SUMS`. `gh attestation verify FILE --repo lieranderl/seedpipe` (GitHub CLI 2.49 or later) also checks that a file was built by this repository's release workflow; see [Checking a download](docs/release.md#checking-a-download).
+
+#### Windows archive
+
+Unpack the Windows zip and put `seedpipe.exe` on your `PATH`;
+`Get-FileHash seedpipe-X.Y.Z-windows-x86_64.zip` prints the SHA-256 to
+compare with `SHA256SUMS`.
 
 ### From source
 
@@ -289,6 +373,55 @@ seedpipe play 'part of the title' --exec mpv
 
 **Which version is this?** `seedpipe --version` prints it with the platform (and the commit and date in release builds); the web console's footer and the TV app's **Settings > About** show it too. Include it when you report a problem.
 
+## Run the daemon
+
+`seedpipe serve` starts the daemon. Out of the box it listens on
+`127.0.0.1:7373` and answers this computer only:
+
+| Surface | Default | Turn it on or change it |
+|---|---|---|
+| REST API at `/api/v1`, reference at `/api/docs` | Always on | Nothing to enable; see [HTTP API](#http-api) |
+| Playback links (`/stream`, `/playlist`) and `/metrics` | Always on | |
+| Web console at `/ui` | Off | `--web-ui`, then open [http://127.0.0.1:7373/ui](http://127.0.0.1:7373/ui) |
+| MKV playback in the console | Off | `--web-hls`, with the [HLS package](#desktop-browser-playback-with-hls) |
+| Management from other devices | Off (this computer only) | A token plus `--lan-control` and `--listen 0.0.0.0:7373`, or HTTPS |
+| Library, resume marks and settings | Saved between runs | `--state-dir` moves them, `--no-state` turns saving off |
+
+Without a token nothing asks you to sign in, because only this computer can
+reach management. Set one (`SEEDPIPE_TOKEN` in the environment, or `--token`)
+before you open the daemon to the network; the console and the API then ask
+for it.
+
+**Common `serve` options**
+
+| Option | Default | What it does |
+|---|---|---|
+| `--web-ui` | off | The web console at `/ui` |
+| `--web-hls` | off | MKV playback in the console (`seedpipe-hls` package) |
+| `--listen IP:PORT` | `127.0.0.1:7373` | The HTTP address; `0.0.0.0:7373` makes it reachable from the LAN |
+| `--token TOKEN`, `SEEDPIPE_TOKEN` | none | The shared secret for the API, the console and the client commands |
+| `--lan-control` | off | Accept management from the LAN over plain HTTP (needs a token) |
+| `--https-listen IP:PORT`, `--tls-self-signed` | off | An HTTPS listener, with your certificate (`--tls-cert`, `--tls-key`) or a self-signed one |
+| `--cache SIZE` | `64MiB` (`32MiB` with `--profile tv`) | The RAM cache for torrent data |
+| `--profile desktop\|tv` | `desktop` | Smaller cache, fewer peers and one hashing thread for small devices |
+| `--bt-port PORT` | picked automatically, then kept | The BitTorrent port to forward on your router |
+
+For example, a daemon that phones and other computers on your network can use:
+
+```bash
+export SEEDPIPE_TOKEN="$(openssl rand -hex 16)"; echo "$SEEDPIPE_TOKEN"
+seedpipe serve --web-ui --listen 0.0.0.0:7373 --lan-control
+```
+
+Every option can also come from an environment variable or from the config
+file (`seedpipe config show` prints its path and where each setting comes
+from). `seedpipe serve --help` lists them all, and the
+[configuration table](docs/guide.md#configuration-and-lifecycle) in the user
+guide gives each one's flag, variable and config key. The client commands
+(`ls`, `add`, `play`, `status` and the rest) reach a daemon on another device
+with `--server URL --token TOKEN`, plus `--allow-http` to send the token over
+plain HTTP.
+
 ## Coming from TorrServer
 
 - seedpipe has its own REST API and does not speak TorrServer's, so apps that call TorrServer directly do not work with it. Lampa works with seedpipe through the [Lampa plugin](docs/lampa.md) that seedpipe serves itself.
@@ -299,7 +432,7 @@ seedpipe play 'part of the title' --exec mpv
 
 ## HTTP API
 
-The daemon exposes a REST API under `/api/v1`, described by an [OpenAPI spec](docs/openapi.yaml). A running daemon also serves an interactive reference with "Try it" at `/api/docs`. Responses are JSON, and errors are `application/problem+json`.
+The daemon exposes a REST API under `/api/v1`, described by an [OpenAPI spec](docs/openapi.yaml). A running daemon also serves an interactive reference with "Try it" at `/api/docs`. Responses are JSON, and errors are `application/problem+json`. The API is always on. From this computer it needs no token unless one is set; from other devices it needs the token and `--lan-control` or HTTPS (see [Run the daemon](#run-the-daemon)). Send the token as `Authorization: Bearer TOKEN`; drop that header when no token is set.
 
 One call takes a link to a playable URL:
 

@@ -291,7 +291,8 @@ fn hidden_by_protect_home<'a>(exe: &'a str, args: &'a [String]) -> Option<&'a st
 
 /// The Homebrew `opt` link for an executable inside a seedpipe keg:
 /// `<prefix>/Cellar/seedpipe/<version>/bin/seedpipe` becomes
-/// `<prefix>/opt/seedpipe/bin/seedpipe`. `brew upgrade` repoints that link at
+/// `<prefix>/opt/seedpipe/bin/seedpipe`, and likewise for the `seedpipe-hls`
+/// formula, whose daemon is `bin/seedpipe-hls`. `brew upgrade` repoints that link at
 /// the new keg, and `brew cleanup` deletes the old one. `None` for any other
 /// path.
 fn homebrew_opt(exe: &Path) -> Option<PathBuf> {
@@ -301,12 +302,11 @@ fn homebrew_opt(exe: &Path) -> Option<PathBuf> {
     let formula = keg.parent()?;
     let cellar = formula.parent()?;
     let prefix = cellar.parent()?;
-    (named(exe, "seedpipe")
-        && named(bin, "bin")
-        && keg.file_name().is_some()
-        && named(formula, "seedpipe")
-        && named(cellar, "Cellar"))
-    .then(|| prefix.join("opt/seedpipe/bin/seedpipe"))
+    let name = ["seedpipe", "seedpipe-hls"]
+        .into_iter()
+        .find(|name| named(exe, name) && named(formula, name))?;
+    (named(bin, "bin") && keg.file_name().is_some() && named(cellar, "Cellar"))
+        .then(|| prefix.join(format!("opt/{name}/bin/{name}")))
 }
 
 /// The path the service should run: `exe` (canonical), or its Homebrew `opt`
@@ -718,6 +718,10 @@ mod tests {
                 "/srv/brew/Cellar/seedpipe/1.0 rc.2+build/bin/seedpipe",
                 "/srv/brew/opt/seedpipe/bin/seedpipe",
             ),
+            (
+                "/opt/homebrew/Cellar/seedpipe-hls/0.6.1/bin/seedpipe-hls",
+                "/opt/homebrew/opt/seedpipe-hls/bin/seedpipe-hls",
+            ),
         ] {
             assert_eq!(opt(exe), Some(PathBuf::from(link)), "{exe}");
         }
@@ -728,6 +732,9 @@ mod tests {
             "/opt/homebrew/Cellar/seedpipe-tools/0.4.0/bin/seedpipe",
             "/opt/homebrew/Cellar/other/0.4.0/bin/seedpipe",
             "/opt/homebrew/Cellar/seedpipe/0.4.0/bin/other",
+            "/opt/homebrew/Cellar/seedpipe-hls/0.6.1/bin/seedpipe",
+            "/opt/homebrew/Cellar/seedpipe/0.6.1/bin/seedpipe-hls",
+            "/opt/homebrew/Cellar/seedpipe-hls/0.6.1/bin/seedpipe-hls-worker",
             "/opt/homebrew/Cellar/seedpipe/0.4.0/libexec/seedpipe",
             "/opt/homebrew/Cellar/seedpipe/bin/seedpipe",
             "Cellar/seedpipe/bin/seedpipe",
