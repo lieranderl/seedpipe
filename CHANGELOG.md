@@ -14,6 +14,20 @@ date when cutting the release.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-09
+
+### Added
+
+- Opt-in `seedpipe-hls` packages for Homebrew and Scoop, built from the desktop
+  HLS archives. Homebrew installs the GStreamer the worker links against;
+  Scoop installs GStreamer from the Extras bucket.
+
+### Fixed
+
+- A torrent actor's panic is counted once its restart has finished, so a
+  message sent right after the count moves reaches the restarted actor
+  instead of being dropped with the old one's inbox.
+
 ## [0.6.0] - 2026-12-08
 
 ### Added
