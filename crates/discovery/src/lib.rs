@@ -1,8 +1,8 @@
 //! Parallel peer discovery and magnet metadata retrieval.
 
-mod lsd;
 #[cfg(feature = "blocklist")]
 mod blocklist;
+mod lsd;
 mod network;
 mod peer_book;
 mod tls;

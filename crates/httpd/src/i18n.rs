@@ -71,7 +71,9 @@ impl Lang {
             .flat_map(|value| value.split(';'))
             .find_map(|pair| {
                 let (name, value) = pair.trim().split_once('=')?;
-                (name == LANG_COOKIE).then(|| Self::from_tag(value)).flatten()
+                (name == LANG_COOKIE)
+                    .then(|| Self::from_tag(value))
+                    .flatten()
             })
     }
 
@@ -117,7 +119,9 @@ impl Hole {
     fn admits(self, capture: &str) -> bool {
         let number = |text: &str| {
             text.bytes().any(|b| b.is_ascii_digit())
-                && text.chars().all(|c| c.is_ascii_digit() || ".,:~≥ ".contains(c))
+                && text
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || ".,:~≥ ".contains(c))
         };
         match self {
             Self::Text => true,
@@ -159,7 +163,11 @@ impl Pattern {
             });
             rest = &rest[at + hole.len()..];
         }
-        (!holes.is_empty()).then_some(Self { literals, holes, ru })
+        (!holes.is_empty()).then_some(Self {
+            literals,
+            holes,
+            ru,
+        })
     }
 }
 
@@ -293,7 +301,11 @@ fn fill(ru: &str, caps: &[&str]) -> String {
             Some(index) => (index, true),
             None => (index, false),
         };
-        match index.parse::<usize>().ok().and_then(|index| caps.get(index)) {
+        match index
+            .parse::<usize>()
+            .ok()
+            .and_then(|index| caps.get(index))
+        {
             Some(cap) if !forms.is_empty() => out.push_str(plural(cap, forms)),
             Some(cap) => match translated.then(|| phrase(cap)).flatten() {
                 Some(ru) => out.push_str(&ru),
@@ -316,7 +328,9 @@ fn plural<'a>(number: &str, forms: &'a str) -> &'a str {
         forms.next().unwrap_or_default(),
     );
     let digits = number.trim().trim_start_matches(['~', '≥', ' ']);
-    let whole_len = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
+    let whole_len = digits
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(digits.len());
     // A fraction takes the genitive singular, as "few" does.
     if digits[whole_len..].starts_with(['.', ',']) {
         return few;
@@ -358,8 +372,8 @@ mod page {
 
     /// Elements with no end tag.
     const VOID: [&str; 14] = [
-        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track",
-        "wbr", "!doctype",
+        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source",
+        "track", "wbr", "!doctype",
     ];
     /// Attributes whose value is text for people.
     const TEXT_ATTRIBUTES: [&str; 5] = ["aria-label", "title", "placeholder", "alt", "data-all"];
@@ -489,7 +503,9 @@ mod page {
         let mut i = name_end;
         while i < tag.len() {
             let start = i;
-            while i < tag.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/' || bytes[i] == b'>') {
+            while i < tag.len()
+                && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/' || bytes[i] == b'>')
+            {
                 i += 1;
             }
             out.push_str(&tag[start..i]);
@@ -497,7 +513,10 @@ mod page {
                 break;
             }
             let name_start = i;
-            while i < tag.len() && !matches!(bytes[i], b'=' | b'>' | b'/') && !bytes[i].is_ascii_whitespace() {
+            while i < tag.len()
+                && !matches!(bytes[i], b'=' | b'>' | b'/')
+                && !bytes[i].is_ascii_whitespace()
+            {
                 i += 1;
             }
             let name = &tag[name_start..i];
@@ -509,7 +528,9 @@ mod page {
             i += 1;
             let (value, quote) = match bytes.get(i) {
                 Some(&q @ (b'"' | b'\'')) => {
-                    let end = tag[i + 1..].find(q as char).map_or(tag.len(), |end| i + 1 + end);
+                    let end = tag[i + 1..]
+                        .find(q as char)
+                        .map_or(tag.len(), |end| i + 1 + end);
                     let value = &tag[i + 1..end];
                     i = (end + 1).min(tag.len());
                     (value, Some(q as char))
@@ -557,7 +578,8 @@ mod page {
             };
             out.push_str(&rest[..=open]);
             let literal = &rest[open + 1..close];
-            let words = literal.contains(' ') || !literal.is_ascii() || matches!(literal, "On" | "Off");
+            let words =
+                literal.contains(' ') || !literal.is_ascii() || matches!(literal, "On" | "Off");
             match exact(literal).filter(|_| words) {
                 Some(ru) => {
                     changed = true;
@@ -631,10 +653,10 @@ mod page {
     }
 }
 
-#[cfg(feature = "web-ui")]
-pub use page::{html, sse};
 #[cfg(all(test, feature = "web-ui"))]
 pub use page::untranslated;
+#[cfg(feature = "web-ui")]
+pub use page::{html, sse};
 
 /// An `application/problem+json` body with its `title` and `detail` in Russian.
 pub fn problem(json: &[u8]) -> Option<Vec<u8>> {
@@ -719,12 +741,12 @@ pub async fn localize_page(lang: Lang, response: Response) -> Response {
     } else {
         // axum's Sse sends each event (and keep-alive) as one frame.
         Body::from_stream(body.into_data_stream().map(|frame| {
-            frame.map(|bytes| {
-                match std::str::from_utf8(&bytes).ok().and_then(sse) {
+            frame.map(
+                |bytes| match std::str::from_utf8(&bytes).ok().and_then(sse) {
                     Some(ru) => axum::body::Bytes::from(ru),
                     None => bytes,
-                }
-            })
+                },
+            )
         }))
     };
     Response::from_parts(parts, body)
@@ -745,16 +767,37 @@ mod tests {
     #[test]
     fn the_language_is_the_cookie_then_accept_language() {
         assert_eq!(Lang::of(&HeaderMap::new()), Lang::En);
-        assert_eq!(Lang::of(&headers(&[("accept-language", "ru-RU,ru;q=0.9,en;q=0.8")])), Lang::Ru);
-        assert_eq!(Lang::of(&headers(&[("accept-language", "de-DE, en;q=0.5, ru;q=0.4")])), Lang::En);
-        assert_eq!(Lang::of(&headers(&[("accept-language", "de, ru;q=0.3")])), Lang::Ru);
-        assert_eq!(Lang::of(&headers(&[("accept-language", "ru;q=0, en")])), Lang::En);
-        assert_eq!(Lang::of(&headers(&[("accept-language", "uk")])), Lang::En);
         assert_eq!(
-            Lang::of(&headers(&[("accept-language", "ru"), ("cookie", "a=b; seedpipe_lang=en")])),
+            Lang::of(&headers(&[("accept-language", "ru-RU,ru;q=0.9,en;q=0.8")])),
+            Lang::Ru
+        );
+        assert_eq!(
+            Lang::of(&headers(&[(
+                "accept-language",
+                "de-DE, en;q=0.5, ru;q=0.4"
+            )])),
             Lang::En
         );
-        assert_eq!(Lang::of(&headers(&[("cookie", "seedpipe_lang=ru")])), Lang::Ru);
+        assert_eq!(
+            Lang::of(&headers(&[("accept-language", "de, ru;q=0.3")])),
+            Lang::Ru
+        );
+        assert_eq!(
+            Lang::of(&headers(&[("accept-language", "ru;q=0, en")])),
+            Lang::En
+        );
+        assert_eq!(Lang::of(&headers(&[("accept-language", "uk")])), Lang::En);
+        assert_eq!(
+            Lang::of(&headers(&[
+                ("accept-language", "ru"),
+                ("cookie", "a=b; seedpipe_lang=en")
+            ])),
+            Lang::En
+        );
+        assert_eq!(
+            Lang::of(&headers(&[("cookie", "seedpipe_lang=ru")])),
+            Lang::Ru
+        );
     }
 
     #[test]
@@ -781,29 +824,53 @@ mod tests {
     #[test]
     #[cfg(feature = "web-ui")]
     fn patterns_capture_translate_and_pluralize() {
-        assert_eq!(text("3 torrents · 1.5 GiB").as_deref(), Some("3 торрента · 1.5 GiB"));
-        assert_eq!(text("21 torrent · 512 B").as_deref(), Some("21 торрент · 512 B"));
-        assert_eq!(text("Movie · 1.0 GiB · 2 seeders").as_deref(), Some("Фильм · 1.0 GiB · 2 сида"));
+        assert_eq!(
+            text("3 torrents · 1.5 GiB").as_deref(),
+            Some("3 торрента · 1.5 GiB")
+        );
+        assert_eq!(
+            text("21 torrent · 512 B").as_deref(),
+            Some("21 торрент · 512 B")
+        );
+        assert_eq!(
+            text("Movie · 1.0 GiB · 2 seeders").as_deref(),
+            Some("Фильм · 1.0 GiB · 2 сида")
+        );
         assert_eq!(text("1.0 MiB ·").as_deref(), None);
         assert_eq!(text("· no trackers").as_deref(), Some("· нет трекеров"));
         assert_eq!(
             text("Buffering 40% · 1.0 MiB of 5.0 MiB · about 3 s left").as_deref(),
             Some("Буферизация 40% · 1.0 MiB из 5.0 MiB · осталось около 3 с")
         );
-        assert_eq!(text("Stopped at ~1:02:03 of 1:30:00").as_deref(), Some("Остановлено на ~1:02:03 из 1:30:00"));
+        assert_eq!(
+            text("Stopped at ~1:02:03 of 1:30:00").as_deref(),
+            Some("Остановлено на ~1:02:03 из 1:30:00")
+        );
         // A name in a pattern stays as it is, and counts need numbers.
-        assert_eq!(text("Play Lord of the Rings").as_deref(), Some("Смотреть Lord of the Rings"));
+        assert_eq!(
+            text("Play Lord of the Rings").as_deref(),
+            Some("Смотреть Lord of the Rings")
+        );
         assert_eq!(text("Many torrents"), None);
         assert_eq!(
             text("Stall timeout must be between 5 and 120 seconds.").as_deref(),
             Some("Тайм-аут простоя: значение должно быть от 5 до 120 секунд.")
         );
         assert_eq!(text("  Library \n").as_deref(), Some("  Библиотека \n"));
-        assert_eq!(text("Play Big Buck Bunny").as_deref(), Some("Смотреть Big Buck Bunny"));
+        assert_eq!(
+            text("Play Big Buck Bunny").as_deref(),
+            Some("Смотреть Big Buck Bunny")
+        );
         assert_eq!(text("12:34"), None);
         assert_eq!(text("Some torrent name"), None);
-        assert_eq!(text("Expires in 5 minutes.").as_deref(), Some("Истекает через 5 минут."));
-        assert_eq!(text("Expires in 1 minute.").as_deref(), Some("Истекает через 1 минуту."));
+        assert_eq!(
+            text("Expires in 5 minutes.").as_deref(),
+            Some("Истекает через 5 минут.")
+        );
+        assert_eq!(
+            text("Expires in 1 minute.").as_deref(),
+            Some("Истекает через 1 минуту.")
+        );
     }
 
     #[test]
@@ -823,10 +890,13 @@ mod tests {
     #[test]
     #[cfg(feature = "web-ui")]
     fn events_translate_elements_and_text_signals() {
-        let frame = "event: datastar-patch-elements\ndata: elements <p>\ndata: elements Library</p>\n\n";
+        let frame =
+            "event: datastar-patch-elements\ndata: elements <p>\ndata: elements Library</p>\n\n";
         assert_eq!(
             sse(frame).as_deref(),
-            Some("event: datastar-patch-elements\ndata: elements <p>\ndata: elements Библиотека</p>\n\n")
+            Some(
+                "event: datastar-patch-elements\ndata: elements <p>\ndata: elements Библиотека</p>\n\n"
+            )
         );
         let signal = "event: datastar-patch-signals\ndata: signals {\"_toast\":\"Torrent added.\",\"_search\":\"Library\"}\n\n";
         let ru = sse(signal).unwrap_or_default();
@@ -838,7 +908,8 @@ mod tests {
     #[test]
     fn problems_translate_title_and_detail() {
         let body = br#"{"type":"urn:seedpipe:problem:torrent-not-found","title":"Not Found","status":404,"detail":"torrent not found"}"#;
-        let ru: serde_json::Value = serde_json::from_slice(&problem(body).unwrap_or_default()).unwrap_or_default();
+        let ru: serde_json::Value =
+            serde_json::from_slice(&problem(body).unwrap_or_default()).unwrap_or_default();
         assert_eq!(ru["title"], "Не найдено");
         assert_eq!(ru["detail"], "торрент не найден");
         assert_eq!(ru["type"], "urn:seedpipe:problem:torrent-not-found");
@@ -857,7 +928,10 @@ mod tests {
             assert!(!en.contains("}{"), "{en:?} has adjacent holes");
             let holes = Pattern::parse(en, ru).map_or(0, |pattern| pattern.holes.len());
             for i in 0..holes {
-                assert!(ru.contains(&format!("{{{i}")), "{en:?} → {ru:?} drops capture {i}");
+                assert!(
+                    ru.contains(&format!("{{{i}")),
+                    "{en:?} → {ru:?} drops capture {i}"
+                );
             }
             if holes == 0 {
                 assert!(!ru.contains("{0"), "{en:?} → {ru:?}");

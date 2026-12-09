@@ -849,8 +849,14 @@ mod tests {
     #[tokio::test]
     async fn remote_playback_ignores_header_tokens_on_local_control() {
         assert_eq!(playback_status(true, "AURJ-78DD").await, StatusCode::OK);
-        assert_eq!(playback_status(true, "WRNG-0000").await, StatusCode::UNAUTHORIZED);
-        assert_eq!(playback_status(false, "AURJ-78DD").await, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            playback_status(true, "WRNG-0000").await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            playback_status(false, "AURJ-78DD").await,
+            StatusCode::UNAUTHORIZED
+        );
     }
 
     async fn control_app() -> (seedpipe_engine::Engine, axum::Router) {
@@ -866,7 +872,12 @@ mod tests {
         (engine, app)
     }
 
-    async fn scrape(loopback: bool, client: &str, uri: &str, headers: &[(&str, &str)]) -> StatusCode {
+    async fn scrape(
+        loopback: bool,
+        client: &str,
+        uri: &str,
+        headers: &[(&str, &str)],
+    ) -> StatusCode {
         let (engine, app) = control_app().await;
         let status = scrape_on(app, loopback, client, uri, headers).await;
         engine.shutdown().await;
@@ -881,7 +892,9 @@ mod tests {
         headers: &[(&str, &str)],
     ) -> StatusCode {
         use tower::ServiceExt;
-        let peer: SocketAddr = client.parse().unwrap_or_else(|_| SocketAddr::from(([0; 4], 0)));
+        let peer: SocketAddr = client
+            .parse()
+            .unwrap_or_else(|_| SocketAddr::from(([0; 4], 0)));
         let app = app
             .layer(axum::Extension(LoopbackPeer(loopback)))
             .layer(axum::Extension(axum::extract::ConnectInfo(peer)));
@@ -904,9 +917,18 @@ mod tests {
     async fn remote_metrics_scrape_needs_a_bearer_header() {
         let bearer = [("authorization", "Bearer AURJ-78DD")];
         let lan = "192.168.1.20:5000";
-        assert_eq!(scrape(false, lan, "/metrics", &bearer).await, StatusCode::OK);
-        assert_eq!(scrape(true, "127.0.0.1:1", "/metrics", &bearer).await, StatusCode::OK);
-        assert_eq!(scrape(false, lan, "/metrics", &[]).await, StatusCode::FORBIDDEN);
+        assert_eq!(
+            scrape(false, lan, "/metrics", &bearer).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            scrape(true, "127.0.0.1:1", "/metrics", &bearer).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            scrape(false, lan, "/metrics", &[]).await,
+            StatusCode::FORBIDDEN
+        );
         assert_eq!(
             scrape(false, lan, "/metrics", &[("x-seedpipe-token", "AURJ-78DD")]).await,
             StatusCode::FORBIDDEN
@@ -936,8 +958,13 @@ mod tests {
         }
         // A query token never stands in for a wrong header.
         assert_eq!(
-            scrape(false, lan, "/metrics?token=AURJ-78DD", &[("authorization", "Bearer WRNG-0000")])
-                .await,
+            scrape(
+                false,
+                lan,
+                "/metrics?token=AURJ-78DD",
+                &[("authorization", "Bearer WRNG-0000")]
+            )
+            .await,
             StatusCode::UNAUTHORIZED
         );
     }
@@ -980,8 +1007,14 @@ mod tests {
             scrape_on(app.clone(), false, a, "/metrics", &right).await,
             StatusCode::TOO_MANY_REQUESTS
         );
-        assert_eq!(scrape_on(app.clone(), false, b, "/metrics", &right).await, StatusCode::OK);
-        assert_eq!(scrape_on(app, false, b, "/metrics", &right).await, StatusCode::OK);
+        assert_eq!(
+            scrape_on(app.clone(), false, b, "/metrics", &right).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            scrape_on(app, false, b, "/metrics", &right).await,
+            StatusCode::OK
+        );
         engine.shutdown().await;
     }
 
@@ -993,13 +1026,18 @@ mod tests {
         let auth: Arc<dyn Authenticator> = token.clone();
         let app = crate::local_control(crate::router_with(engine.clone(), auth));
         let wrong = [("authorization", "Bearer WRNG-0000")];
-        let client: SocketAddr = "10.0.0.7:1".parse().unwrap_or_else(|_| SocketAddr::from(([0; 4], 0)));
+        let client: SocketAddr = "10.0.0.7:1"
+            .parse()
+            .unwrap_or_else(|_| SocketAddr::from(([0; 4], 0)));
         assert_eq!(
             scrape_on(app, false, "10.0.0.7:1", "/metrics", &wrong).await,
             StatusCode::UNAUTHORIZED
         );
         let throttle = token.guess_throttle();
-        assert!(throttle.is_some_and(|t| !t.try_begin(LoginThrottle::client(Some(client)), Instant::now())));
+        assert!(
+            throttle
+                .is_some_and(|t| !t.try_begin(LoginThrottle::client(Some(client)), Instant::now()))
+        );
         engine.shutdown().await;
     }
 
@@ -1018,25 +1056,58 @@ mod tests {
         let auth: Arc<dyn Authenticator> = Arc::new(TokenAuth::new("AURJ-78DD"));
         let app = crate::router_with(engine.clone(), auth);
         let torrents = "/api/v1/torrents";
-        let (a, b, c) = ("192.168.1.20:5000", "192.168.1.21:5000", "192.168.1.22:5000");
+        let (a, b, c) = (
+            "192.168.1.20:5000",
+            "192.168.1.21:5000",
+            "192.168.1.22:5000",
+        );
         let bearer = [("authorization", "Bearer AURJ-78DD")];
-        assert_eq!(scrape_on(app.clone(), false, a, torrents, &bearer).await, StatusCode::OK);
-        // Correct tokens are never throttled, however close together.
-        assert_eq!(scrape_on(app.clone(), false, a, torrents, &bearer).await, StatusCode::OK);
         assert_eq!(
-            scrape_on(app.clone(), false, a, torrents, &[("x-seedpipe-token", "AURJ-78DD")]).await,
+            scrape_on(app.clone(), false, a, torrents, &bearer).await,
             StatusCode::OK
         );
-        assert_eq!(scrape_on(app.clone(), false, a, torrents, &[]).await, StatusCode::UNAUTHORIZED);
+        // Correct tokens are never throttled, however close together.
         assert_eq!(
-            scrape_on(app.clone(), false, a, "/api/v1/torrents?token=AURJ-78DD", &[]).await,
+            scrape_on(app.clone(), false, a, torrents, &bearer).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            scrape_on(
+                app.clone(),
+                false,
+                a,
+                torrents,
+                &[("x-seedpipe-token", "AURJ-78DD")]
+            )
+            .await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            scrape_on(app.clone(), false, a, torrents, &[]).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            scrape_on(
+                app.clone(),
+                false,
+                a,
+                "/api/v1/torrents?token=AURJ-78DD",
+                &[]
+            )
+            .await,
             StatusCode::UNAUTHORIZED
         );
         // Requests without a credential are not guesses: the client is not held up.
-        assert_eq!(scrape_on(app.clone(), false, a, torrents, &bearer).await, StatusCode::OK);
+        assert_eq!(
+            scrape_on(app.clone(), false, a, torrents, &bearer).await,
+            StatusCode::OK
+        );
         // A wrong token makes that client wait, even with the right one next.
         let wrong = [("authorization", "Bearer WRNG-0000")];
-        assert_eq!(scrape_on(app.clone(), false, b, torrents, &wrong).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            scrape_on(app.clone(), false, b, torrents, &wrong).await,
+            StatusCode::UNAUTHORIZED
+        );
         assert_eq!(
             scrape_on(app.clone(), false, b, torrents, &bearer).await,
             StatusCode::TOO_MANY_REQUESTS
@@ -1052,15 +1123,24 @@ mod tests {
             scrape_on(app.clone(), false, b, stream, &bearer).await,
             StatusCode::TOO_MANY_REQUESTS
         );
-        assert_eq!(scrape_on(app.clone(), false, c, stream, &wrong).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            scrape_on(app.clone(), false, c, stream, &wrong).await,
+            StatusCode::UNAUTHORIZED
+        );
         assert_eq!(
             scrape_on(app.clone(), false, c, torrents, &bearer).await,
             StatusCode::TOO_MANY_REQUESTS
         );
         // Loopback clients (the CLI, the TV app) are never throttled.
         let local = "127.0.0.1:1";
-        assert_eq!(scrape_on(app.clone(), true, local, torrents, &wrong).await, StatusCode::UNAUTHORIZED);
-        assert_eq!(scrape_on(app.clone(), true, local, torrents, &bearer).await, StatusCode::OK);
+        assert_eq!(
+            scrape_on(app.clone(), true, local, torrents, &wrong).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            scrape_on(app.clone(), true, local, torrents, &bearer).await,
+            StatusCode::OK
+        );
         engine.shutdown().await;
     }
 
@@ -1076,21 +1156,37 @@ mod tests {
         let local = "127.0.0.1:1";
         let status = "/api/v1/status";
         let page = |origin, token| {
-            [("host", "127.0.0.1:7373"), ("origin", origin), ("x-seedpipe-token", token)]
+            [
+                ("host", "127.0.0.1:7373"),
+                ("origin", origin),
+                ("x-seedpipe-token", token),
+            ]
         };
         let evil = page("https://evil.example", "WRNG-0000");
-        assert_eq!(scrape_on(app.clone(), true, local, status, &evil).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            scrape_on(app.clone(), true, local, status, &evil).await,
+            StatusCode::UNAUTHORIZED
+        );
         assert_eq!(
             scrape_on(app.clone(), true, local, status, &evil).await,
             StatusCode::TOO_MANY_REQUESTS
         );
         let lampa = page("http://lampa.mx", "AURJ-78DD");
-        assert_eq!(scrape_on(app.clone(), true, local, status, &lampa).await, StatusCode::OK);
+        assert_eq!(
+            scrape_on(app.clone(), true, local, status, &lampa).await,
+            StatusCode::OK
+        );
         let null = page("null", "WRNG-0000");
-        assert_eq!(scrape_on(app.clone(), true, local, status, &null).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            scrape_on(app.clone(), true, local, status, &null).await,
+            StatusCode::UNAUTHORIZED
+        );
         let cli = [("x-seedpipe-token", "WRNG-0000")];
         for _ in 0..2 {
-            assert_eq!(scrape_on(app.clone(), true, local, status, &cli).await, StatusCode::UNAUTHORIZED);
+            assert_eq!(
+                scrape_on(app.clone(), true, local, status, &cli).await,
+                StatusCode::UNAUTHORIZED
+            );
         }
         engine.shutdown().await;
     }
@@ -1102,13 +1198,25 @@ mod tests {
         let token = Arc::new(TokenAuth::new("AURJ-78DD"));
         let auth: Arc<dyn Authenticator> = token.clone();
         let app = crate::router_with(engine.clone(), auth);
-        let client: SocketAddr = "10.0.0.8:1".parse().unwrap_or_else(|_| SocketAddr::from(([0; 4], 0)));
+        let client: SocketAddr = "10.0.0.8:1"
+            .parse()
+            .unwrap_or_else(|_| SocketAddr::from(([0; 4], 0)));
         assert_eq!(
-            scrape_on(app, false, "10.0.0.8:1", "/api/v1/status", &[("x-seedpipe-token", "WRNG-0000")]).await,
+            scrape_on(
+                app,
+                false,
+                "10.0.0.8:1",
+                "/api/v1/status",
+                &[("x-seedpipe-token", "WRNG-0000")]
+            )
+            .await,
             StatusCode::UNAUTHORIZED
         );
         let throttle = token.guess_throttle();
-        assert!(throttle.is_some_and(|t| !t.try_begin(LoginThrottle::client(Some(client)), Instant::now())));
+        assert!(
+            throttle
+                .is_some_and(|t| !t.try_begin(LoginThrottle::client(Some(client)), Instant::now()))
+        );
         engine.shutdown().await;
     }
 
@@ -1121,9 +1229,18 @@ mod tests {
         assert_eq!(throttle.check(client, now, || true), Some(true));
         assert_eq!(throttle.check(client, now, || false), Some(false));
         let mut called = false;
-        assert_eq!(throttle.check(client, now, || { called = true; true }), None);
+        assert_eq!(
+            throttle.check(client, now, || {
+                called = true;
+                true
+            }),
+            None
+        );
         assert!(!called, "a waiting client's credential is not checked");
-        assert_eq!(throttle.check(client, now + FAILED_LOGIN_DELAY, || true), Some(true));
+        assert_eq!(
+            throttle.check(client, now + FAILED_LOGIN_DELAY, || true),
+            Some(true)
+        );
         // Past LOGIN_CLIENTS failing clients, a client that gave the right token
         // keeps its own limit, and new clients share one attempt per delay.
         let good = LoginThrottle::client("10.9.0.1:1".parse().ok());
@@ -1137,12 +1254,26 @@ mod tests {
         flood(now);
         assert_eq!(throttle.check(good, now, || true), Some(true));
         let guess = LoginThrottle::client("10.3.0.9:1".parse().ok());
-        assert_eq!(throttle.check(guess, now, || false), Some(false), "the shared attempt");
+        assert_eq!(
+            throttle.check(guess, now, || false),
+            Some(false),
+            "the shared attempt"
+        );
         let late = LoginThrottle::client("10.3.0.1:1".parse().ok());
         let mut called = false;
-        assert_eq!(throttle.check(late, now, || { called = true; true }), None);
+        assert_eq!(
+            throttle.check(late, now, || {
+                called = true;
+                true
+            }),
+            None
+        );
         assert!(!called);
-        assert_eq!(throttle.check(guess, now, || false), None, "one shared attempt per delay");
+        assert_eq!(
+            throttle.check(guess, now, || false),
+            None,
+            "one shared attempt per delay"
+        );
         // A second later the flood goes on, and the shared attempt goes to
         // whoever asks first: here the right token, which is then trusted.
         let next = now + FAILED_LOGIN_DELAY;
@@ -1152,7 +1283,11 @@ mod tests {
         assert_eq!(throttle.check(late, next, || true), Some(true));
         assert_eq!(throttle.check(good, next, || true), Some(true));
         // The map stays bounded, since shared-attempt failures are not recorded.
-        let recent = throttle.0.lock().map(|t| t.recent.len()).unwrap_or(usize::MAX);
+        let recent = throttle
+            .0
+            .lock()
+            .map(|t| t.recent.len())
+            .unwrap_or(usize::MAX);
         assert!(recent <= LOGIN_CLIENTS, "{recent}");
     }
 
@@ -1162,11 +1297,22 @@ mod tests {
         let now = Instant::now();
         for i in 0..=TRUSTED_CLIENTS {
             let client = LoginThrottle::client(Some(SocketAddr::from(([10, 4, 0, i as u8], 1))));
-            assert_eq!(throttle.check(client, now + FAILED_LOGIN_DELAY * i as u32, || true), Some(true));
+            assert_eq!(
+                throttle.check(client, now + FAILED_LOGIN_DELAY * i as u32, || true),
+                Some(true)
+            );
         }
-        let trusted = throttle.0.lock().map(|t| t.trusted.clone()).unwrap_or_default();
+        let trusted = throttle
+            .0
+            .lock()
+            .map(|t| t.trusted.clone())
+            .unwrap_or_default();
         assert_eq!(trusted.len(), TRUSTED_CLIENTS);
-        assert!(!trusted.iter().any(|t| t.0 == LoginThrottle::client("10.4.0.0:1".parse().ok())));
+        assert!(
+            !trusted
+                .iter()
+                .any(|t| t.0 == LoginThrottle::client("10.4.0.0:1".parse().ok()))
+        );
     }
 
     #[test]

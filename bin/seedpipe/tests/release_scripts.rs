@@ -254,7 +254,10 @@ fn release_workflow_ships_the_license_and_requires_the_size_gate() {
     let license = std::fs::read_to_string(root().join("LICENSE")).unwrap();
     let vendored_license =
         std::fs::read_to_string(root().join("vendor/librqbit-bencode/LICENSE")).unwrap();
-    assert_eq!(license, vendored_license, "LICENSE must be the Apache-2.0 text");
+    assert_eq!(
+        license, vendored_license,
+        "LICENSE must be the Apache-2.0 text"
+    );
     let notice = std::fs::read_to_string(root().join("NOTICE")).unwrap();
     let vendored = std::fs::read_to_string(root().join("vendor/librqbit-bencode/NOTICE")).unwrap();
     assert!(
@@ -262,8 +265,8 @@ fn release_workflow_ships_the_license_and_requires_the_size_gate() {
         "NOTICE must carry vendor/librqbit-bencode/NOTICE"
     );
     let release = std::fs::read_to_string(root().join(".github/workflows/release.yml")).unwrap();
-    let archives =
-        release.matches(r#"README.md "dist/$dir/""#).count() + release.matches("'README.md',").count();
+    let archives = release.matches(r#"README.md "dist/$dir/""#).count()
+        + release.matches("'README.md',").count();
     assert_eq!(archives, 4, "linux, macos, windows and android packages");
     // Each archive carries the license, the notices and the third-party
     // notices, generated once by the licenses job every packaging job waits for.
@@ -291,13 +294,16 @@ fn release_workflow_ships_the_license_and_requires_the_size_gate() {
     assert!(release.contains("for asset in LICENSE NOTICE THIRD-PARTY-LICENSES.txt; do"));
     let dockerfile = std::fs::read_to_string(root().join("Dockerfile")).unwrap();
     assert!(
-        dockerfile.contains("COPY LICENSE NOTICE THIRD-PARTY-LICENSES.txt /usr/share/doc/seedpipe/"),
+        dockerfile
+            .contains("COPY LICENSE NOTICE THIRD-PARTY-LICENSES.txt /usr/share/doc/seedpipe/"),
         "{dockerfile}"
     );
     let formula =
         std::fs::read_to_string(root().join("packaging/homebrew/seedpipe.rb.in")).unwrap();
     assert!(
-        formula.contains(r#"doc.install "README.md", "LICENSE", "NOTICE", "THIRD-PARTY-LICENSES.txt""#),
+        formula.contains(
+            r#"doc.install "README.md", "LICENSE", "NOTICE", "THIRD-PARTY-LICENSES.txt""#
+        ),
         "{formula}"
     );
     // CI generates the notices too, so an unaccepted license fails a push.
@@ -371,8 +377,15 @@ fn oci_context_carries_the_third_party_notices() {
 #[test]
 fn hls_desktop_archives_are_built_and_included_in_release_checksums() {
     let release = std::fs::read_to_string(root().join(".github/workflows/release.yml")).unwrap();
-    let worker = std::fs::read_to_string(root().join(".github/actions/build-hls-worker/action.yml")).unwrap();
-    assert_eq!(release.matches("uses: ./.github/actions/build-hls-worker").count(), 3);
+    let worker =
+        std::fs::read_to_string(root().join(".github/actions/build-hls-worker/action.yml"))
+            .unwrap();
+    assert_eq!(
+        release
+            .matches("uses: ./.github/actions/build-hls-worker")
+            .count(),
+        3
+    );
     assert!(release.contains("needs: [meta, linux, macos, windows, android, tv, hls-linux]"));
     assert!(release.contains("name: macos-universal-hls"));
     assert!(release.contains(r#""dist/$name-hls.tar.gz""#));
@@ -493,11 +506,18 @@ fn package_manifests_render_from_the_release_sums() {
     }
 
     // A missing HLS archive blocks packaging before any manifests are written.
-    std::fs::write(&sums_file, sums.lines().take(9).collect::<Vec<_>>().join("\n")).unwrap();
+    std::fs::write(
+        &sums_file,
+        sums.lines().take(9).collect::<Vec<_>>().join("\n"),
+    )
+    .unwrap();
     std::fs::remove_dir_all(&out).unwrap();
     let missing_hls = render();
     assert!(!missing_hls.status.success());
-    assert!(String::from_utf8_lossy(&missing_hls.stderr).contains("seedpipe-1.2.3-windows-arm64-hls.zip"));
+    assert!(
+        String::from_utf8_lossy(&missing_hls.stderr)
+            .contains("seedpipe-1.2.3-windows-arm64-hls.zip")
+    );
     assert!(!out.exists());
 
     // A release missing an archive the templates name renders nothing.

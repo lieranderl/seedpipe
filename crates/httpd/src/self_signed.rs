@@ -162,7 +162,11 @@ fn read_time(input: &[u8]) -> Option<(u64, &[u8])> {
     let (year, text, rest) = match read(input, UTC_TIME) {
         Some((text, rest)) => {
             let yy = digits(text.get(..2)?)?;
-            (if yy < 50 { 2000 + yy } else { 1900 + yy }, text.get(2..)?, rest)
+            (
+                if yy < 50 { 2000 + yy } else { 1900 + yy },
+                text.get(2..)?,
+                rest,
+            )
         }
         None => {
             let (text, rest) = read(input, GENERALIZED_TIME)?;
@@ -234,7 +238,11 @@ fn generate(ips: &[IpAddr], now: SystemTime) -> io::Result<(Vec<u8>, Vec<u8>)> {
     generate_for_name(ips, now, "localhost")
 }
 
-fn generate_for_name(ips: &[IpAddr], now: SystemTime, name: &str) -> io::Result<(Vec<u8>, Vec<u8>)> {
+fn generate_for_name(
+    ips: &[IpAddr],
+    now: SystemTime,
+    name: &str,
+) -> io::Result<(Vec<u8>, Vec<u8>)> {
     let rng = SystemRandom::new();
     let failed = |what: &str| io::Error::other(format!("self-signed certificate: {what}"));
     let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng)

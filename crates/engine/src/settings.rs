@@ -227,7 +227,11 @@ impl EngineSettings {
             (self.dht.is_some(), locked.dht, "dht"),
             (self.upnp.is_some(), locked.upnp, "upnp"),
             (self.natpmp.is_some(), locked.natpmp, "natpmp"),
-            (self.stall_timeout_secs.is_some(), locked.stall_timeout, "stall_timeout_secs"),
+            (
+                self.stall_timeout_secs.is_some(),
+                locked.stall_timeout,
+                "stall_timeout_secs",
+            ),
             (
                 self.download_limit_kib.is_some(),
                 locked.download_limit,
@@ -238,7 +242,11 @@ impl EngineSettings {
                 locked.upload_limit,
                 "upload_limit_kib",
             ),
-            (self.update_check.is_some(), locked.update_check, "update_check"),
+            (
+                self.update_check.is_some(),
+                locked.update_check,
+                "update_check",
+            ),
         ] {
             if set && fixed {
                 out.push(name);
@@ -254,8 +262,8 @@ impl EngineSettings {
         let Some(bytes) = store.get_value(ENGINE_SETTINGS_KEY)? else {
             return Ok(Self::default());
         };
-        let mut settings: Self = serde_json::from_slice(&bytes)
-            .map_err(|error| StoreError(error.to_string()))?;
+        let mut settings: Self =
+            serde_json::from_slice(&bytes).map_err(|error| StoreError(error.to_string()))?;
         if settings.natpmp.is_none()
             && let Some(natpmp) = store.get_value(NATPMP_SETTING_KEY)?
         {
@@ -273,7 +281,11 @@ impl EngineSettings {
         if let Some(mib) = settings.cache_mib
             && mib > *CACHE_MIB_RANGE.end()
         {
-            tracing::warn!(saved = mib, max = *CACHE_MIB_RANGE.end(), "clamping saved cache to this build's ceiling");
+            tracing::warn!(
+                saved = mib,
+                max = *CACHE_MIB_RANGE.end(),
+                "clamping saved cache to this build's ceiling"
+            );
             settings.cache_mib = Some(*CACHE_MIB_RANGE.end());
         }
         settings.validate().map_err(StoreError)?;
@@ -284,7 +296,10 @@ impl EngineSettings {
     /// the defaults, but with the saved `update_check`, which has its own key,
     /// so saving other settings over a bad record keeps the opt-out.
     pub fn fallback(store: &dyn MetaStore) -> Self {
-        Self { update_check: Self::saved_update_check(store), ..Self::default() }
+        Self {
+            update_check: Self::saved_update_check(store),
+            ..Self::default()
+        }
     }
 
     /// The saved `update_check` alone, read even when the rest of the record
@@ -338,7 +353,10 @@ mod tests {
         let store = MemStore::default();
         let over = u64::from(*CACHE_MIB_RANGE.end()) + 1;
         store
-            .put_value(ENGINE_SETTINGS_KEY, format!(r#"{{"cache_mib":{over},"peers":77}}"#).as_bytes())
+            .put_value(
+                ENGINE_SETTINGS_KEY,
+                format!(r#"{{"cache_mib":{over},"peers":77}}"#).as_bytes(),
+            )
             .unwrap_or_default();
         let loaded = EngineSettings::load(&store).unwrap_or_default();
         assert_eq!(loaded.cache_mib, Some(*CACHE_MIB_RANGE.end()));
@@ -370,7 +388,10 @@ mod tests {
             },
         );
         assert_eq!(cfg.cache_bytes, 96 << 20);
-        assert_eq!(cfg.peer_target, before.peer_target, "locked by a launch option");
+        assert_eq!(
+            cfg.peer_target, before.peer_target,
+            "locked by a launch option"
+        );
         assert_eq!(cfg.listen.map(|a| a.port()), Some(51413));
         assert!(!cfg.dht);
         assert!(cfg.upnp);
@@ -465,10 +486,18 @@ mod tests {
         );
         assert_eq!(EngineSettings::load(&store).unwrap(), saved);
         let mut cfg = EngineConfig::default();
-        EngineSettings::load(&store).unwrap().apply(&mut cfg, Locked::default());
+        EngineSettings::load(&store)
+            .unwrap()
+            .apply(&mut cfg, Locked::default());
         assert!(!cfg.update_check);
         let mut locked = EngineConfig::default();
-        saved.apply(&mut locked, Locked { update_check: true, ..Locked::default() });
+        saved.apply(
+            &mut locked,
+            Locked {
+                update_check: true,
+                ..Locked::default()
+            },
+        );
         assert!(locked.update_check, "a launch option wins");
 
         // Read on its own when the main record is unreadable.
@@ -477,14 +506,32 @@ mod tests {
         assert_eq!(EngineSettings::saved_update_check(&store), Some(false));
         // Saving other settings over the bad record keeps the opt-out.
         let fallback = EngineSettings::fallback(&store);
-        assert_eq!(fallback, EngineSettings { update_check: Some(false), ..EngineSettings::default() });
-        EngineSettings { peers: Some(50), ..fallback }.save(&store).unwrap();
-        assert_eq!(EngineSettings::load(&store).unwrap().update_check, Some(false));
-        assert_eq!(EngineSettings::fallback(&MemStore::default()), EngineSettings::default());
+        assert_eq!(
+            fallback,
+            EngineSettings {
+                update_check: Some(false),
+                ..EngineSettings::default()
+            }
+        );
+        EngineSettings {
+            peers: Some(50),
+            ..fallback
+        }
+        .save(&store)
+        .unwrap();
+        assert_eq!(
+            EngineSettings::load(&store).unwrap().update_check,
+            Some(false)
+        );
+        assert_eq!(
+            EngineSettings::fallback(&MemStore::default()),
+            EngineSettings::default()
+        );
 
         let old = MemStore::default();
         assert_eq!(EngineSettings::saved_update_check(&old), None);
-        old.put_value(ENGINE_SETTINGS_KEY, br#"{"peers":40}"#).unwrap();
+        old.put_value(ENGINE_SETTINGS_KEY, br#"{"peers":40}"#)
+            .unwrap();
         let loaded = EngineSettings::load(&old).unwrap();
         assert_eq!(loaded.update_check, None);
         let mut cfg = EngineConfig::tv();
@@ -495,7 +542,10 @@ mod tests {
     #[test]
     fn round_trips_and_rejects_out_of_range() {
         let store = MemStore::default();
-        assert_eq!(EngineSettings::load(&store).unwrap(), EngineSettings::default());
+        assert_eq!(
+            EngineSettings::load(&store).unwrap(),
+            EngineSettings::default()
+        );
         let saved = EngineSettings {
             cache_mib: Some(128),
             ..EngineSettings::default()
@@ -514,7 +564,10 @@ mod tests {
             ..EngineSettings::default()
         };
         let error = over.validate().expect_err("above the host's cache ceiling");
-        assert!(error.contains(&format!("{} MiB", CACHE_MIB_RANGE.end())), "{error}");
+        assert!(
+            error.contains(&format!("{} MiB", CACHE_MIB_RANGE.end())),
+            "{error}"
+        );
         store
             .put_value(ENGINE_SETTINGS_KEY, br#"{"stall_timeout_secs":5}"#)
             .unwrap();

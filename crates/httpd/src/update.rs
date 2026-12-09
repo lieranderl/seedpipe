@@ -231,7 +231,10 @@ async fn latest(client: &reqwest::Client) -> Result<String, String> {
     if !response.status().is_success() {
         return Err(format!("GitHub answered {}", response.status().as_u16()));
     }
-    if response.content_length().is_some_and(|n| n > MAX_BODY as u64) {
+    if response
+        .content_length()
+        .is_some_and(|n| n > MAX_BODY as u64)
+    {
         return Err("GitHub's answer is too large".to_owned());
     }
     let mut body = Vec::new();
@@ -304,12 +307,24 @@ mod tests {
         assert!(newer("0.3.0", "0.1.0"));
         assert!(newer("0.10.0", "0.9.9"), "numerically, not as text");
         assert!(newer("1.0.0", "0.99.99"));
-        assert!(newer("0.3.0", "0.3.0-rc.2"), "a release after its candidates");
+        assert!(
+            newer("0.3.0", "0.3.0-rc.2"),
+            "a release after its candidates"
+        );
         assert!(newer("0.3.0-rc.2", "0.3.0-rc.1"));
         assert!(!newer("0.3.0", "0.3.0"));
         assert!(!newer("0.2.9", "0.3.0"));
         assert!(!newer("0.3.0-rc.1", "0.3.0"));
-        for bad in ["", "0.3", "0.3.0.1", "v0.3.0", "0.3.0-beta", "0.3.x", "+1.0.0", "0.3.0-rc."] {
+        for bad in [
+            "",
+            "0.3",
+            "0.3.0.1",
+            "v0.3.0",
+            "0.3.0-beta",
+            "0.3.x",
+            "+1.0.0",
+            "0.3.0-rc.",
+        ] {
             assert!(!newer(bad, "0.1.0"), "{bad:?}");
             assert!(!newer("9.9.9", bad), "{bad:?}");
         }
@@ -319,8 +334,14 @@ mod tests {
     fn answers_are_read_strictly() {
         let release = br#"{"tag_name":"v0.3.0","draft":false,"prerelease":false,"html_url":"https://evil.example/"}"#;
         assert_eq!(parse_latest(release).as_deref(), Some("0.3.0"));
-        assert_eq!(parse_latest(br#"{"tag_name":"0.4.1"}"#).as_deref(), Some("0.4.1"));
-        assert_eq!(parse_latest(br#"{"tag_name":"v0.3.0","prerelease":true}"#), None);
+        assert_eq!(
+            parse_latest(br#"{"tag_name":"0.4.1"}"#).as_deref(),
+            Some("0.4.1")
+        );
+        assert_eq!(
+            parse_latest(br#"{"tag_name":"v0.3.0","prerelease":true}"#),
+            None
+        );
         assert_eq!(parse_latest(br#"{"tag_name":"v0.3.0","draft":true}"#), None);
         assert_eq!(parse_latest(br#"{"tag_name":"v0.3.0<script>"}"#), None);
         assert_eq!(parse_latest(br#"{"message":"Not Found"}"#), None);
@@ -350,7 +371,11 @@ mod tests {
         assert_eq!(status["available"], true);
         assert_eq!(status["latest"], "999.0.0");
         assert_eq!(status["url"], release_url("999.0.0"));
-        assert!(status["checked_at_unix_ms"].as_u64().is_some_and(|ms| ms > 0));
+        assert!(
+            status["checked_at_unix_ms"]
+                .as_u64()
+                .is_some_and(|ms| ms > 0)
+        );
         check.set_enabled(false);
         assert_eq!(check.available(), None);
         assert_eq!(check.status()["available"], false);
@@ -358,7 +383,11 @@ mod tests {
         check.failed("GitHub answered 403".to_owned());
         check.set_enabled(true);
         assert_eq!(check.status()["error"], "GitHub answered 403");
-        assert_eq!(check.available(), Some(Release::of("999.0.0")), "a failure keeps the last answer");
+        assert_eq!(
+            check.available(),
+            Some(Release::of("999.0.0")),
+            "a failure keeps the last answer"
+        );
     }
 
     /// The checker sends nothing while off, and checks once turned on.
@@ -372,7 +401,11 @@ mod tests {
             .unwrap_or_default();
         let task = check.spawn(client);
         tokio::time::sleep(FIRST_DELAY + Duration::from_secs(60)).await;
-        assert_eq!(check.status()["checked_at_unix_ms"], Value::Null, "nothing sent while off");
+        assert_eq!(
+            check.status()["checked_at_unix_ms"],
+            Value::Null,
+            "nothing sent while off"
+        );
         check.set_enabled(true);
         // Longer than TIMEOUT: on Windows a refused connection takes a while,
         // and the request may end by timing out.

@@ -112,7 +112,10 @@ fn refuse(message: &'static str) -> Response {
 
 async fn secure_headers(mut response: Response) -> Response {
     let headers = response.headers_mut();
-    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(CSP),
+    );
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -159,13 +162,21 @@ mod tests {
         let datastar = versioned(&DATASTAR_JS, "datastar.js");
         let js = versioned(&TRY_JS, "try.js");
         let icon = versioned(&ICON_SVG, "icon.svg");
-        let urls = render::Urls { css: &css, datastar: &datastar, icon: &icon, js: &js };
+        let urls = render::Urls {
+            css: &css,
+            datastar: &datastar,
+            icon: &icon,
+            js: &js,
+        };
         assert_eq!(page, render::render(&spec, &urls));
         let operations = render::operation_count(&spec);
         assert!(operations > 40, "{operations} operations");
         assert_eq!(page.matches("<form data-try ").count(), operations);
         for (path, resource) in spec["paths"].as_object().into_iter().flatten() {
-            for method in render::METHODS.iter().filter(|m| resource.get(**m).is_some()) {
+            for method in render::METHODS
+                .iter()
+                .filter(|m| resource.get(**m).is_some())
+            {
                 let form = format!(
                     r#"data-method="{}" data-path="{}""#,
                     method.to_ascii_uppercase(),
@@ -175,13 +186,19 @@ mod tests {
             }
         }
         // No inline script or style: the policy allows neither.
-        assert!(!page.contains("<script>") && !page.contains("style="), "inline code");
+        assert!(
+            !page.contains("<script>") && !page.contains("style="),
+            "inline code"
+        );
         assert!(page.contains(&format!(r#"<script src="{js}" defer>"#)));
         assert!(page.contains(&format!(r#"<script type="module" src="{datastar}">"#)));
         assert!(page.contains(&format!(r#"<link rel="stylesheet" href="{css}">"#)));
         assert!(page.contains(r#"href="/api/v1/openapi.yaml""#));
         // The API contract's version (info.version) and the product's are told apart.
-        let versions = format!("API v1 · seedpipe {} · OpenAPI 3.", env!("CARGO_PKG_VERSION"));
+        let versions = format!(
+            "API v1 · seedpipe {} · OpenAPI 3.",
+            env!("CARGO_PKG_VERSION")
+        );
         assert!(page.contains(&versions), "{versions}");
         // Spec text is escaped: path templates cannot form markup or placeholders.
         let path = r#">/<wbr>stream/<wbr><span class="text-primary">&#123;ih}</span>/<wbr><span class="text-primary">&#123;file}</span></code>"#;
@@ -189,10 +206,15 @@ mod tests {
         assert!(!page.contains("{{"), "a placeholder was left");
         // fetch drops Accept-Encoding: described, no field; If-None-Match is one.
         assert!(!page.contains(r#"name="Accept-Encoding""#));
-        assert!(page.contains(r#"break-all">Accept-Encoding</code>"#), "Accept-Encoding label");
+        assert!(
+            page.contains(r#"break-all">Accept-Encoding</code>"#),
+            "Accept-Encoding label"
+        );
         assert!(page.contains(r#"badge-xs">set by the browser</span>"#));
         assert!(page.contains(r#"name="If-None-Match" data-in="header""#));
-        assert!(render::browser_sets("Sec-Fetch-Mode") && render::browser_sets("proxy-authorization"));
+        assert!(
+            render::browser_sets("Sec-Fetch-Mode") && render::browser_sets("proxy-authorization")
+        );
         assert!(!render::browser_sets("Range") && !render::browser_sets("Authorization"));
     }
 
@@ -206,17 +228,41 @@ mod tests {
         for tag in spec["tags"].as_array().into_iter().flatten() {
             let name = tag["name"].as_str().unwrap_or_default();
             let heading = format!(">{name}</h2>");
-            let at = page.find(&heading).unwrap_or_else(|| panic!("no section for {name}"));
+            let at = page
+                .find(&heading)
+                .unwrap_or_else(|| panic!("no section for {name}"));
             assert!(at > last, "{name} is out of the spec's tag order");
             last = at;
         }
-        for resource in spec["paths"].as_object().into_iter().flatten().map(|(_, r)| r) {
-            for method in render::METHODS.iter().filter(|m| resource.get(**m).is_some()) {
-                let id = resource[*method]["operationId"].as_str().unwrap_or_default();
-                assert!(page.contains(&format!(r#"<li data-op="{id}" data-g="#)), "no side link for {id}");
-                assert!(page.contains(&format!(r##" href="#{id}" title="##)), "no side link for {id}");
-                assert!(page.contains(&format!(r#"<details id="{id}" class="collapse"#)), "no section for {id}");
-                assert!(page.contains(&format!(r#"data-m="{method}" data-q="#)), "no method for {id}");
+        for resource in spec["paths"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(_, r)| r)
+        {
+            for method in render::METHODS
+                .iter()
+                .filter(|m| resource.get(**m).is_some())
+            {
+                let id = resource[*method]["operationId"]
+                    .as_str()
+                    .unwrap_or_default();
+                assert!(
+                    page.contains(&format!(r#"<li data-op="{id}" data-g="#)),
+                    "no side link for {id}"
+                );
+                assert!(
+                    page.contains(&format!(r##" href="#{id}" title="##)),
+                    "no side link for {id}"
+                );
+                assert!(
+                    page.contains(&format!(r#"<details id="{id}" class="collapse"#)),
+                    "no section for {id}"
+                );
+                assert!(
+                    page.contains(&format!(r#"data-m="{method}" data-q="#)),
+                    "no method for {id}"
+                );
             }
         }
         let spec = serde_json::json!({
@@ -227,7 +273,12 @@ mod tests {
                 "/c": {"get": {"operationId": "c", "tags": ["Watch-Progress"]}}
             }
         });
-        let urls = render::Urls { css: "c", datastar: "d", icon: "i", js: "j" };
+        let urls = render::Urls {
+            css: "c",
+            datastar: "d",
+            icon: "i",
+            js: "j",
+        };
         let page = render::render(&spec, &urls);
         assert!(page.contains(r#"id="tag-watch-progress""#) && page.contains(">Marks</p>"));
         // Colliding names get their own ids; untagged operations come last.
@@ -251,9 +302,15 @@ mod tests {
         let media = serde_json::json!({"schema": {"$ref": "#/components/schemas/Add"}});
         let body: Value =
             serde_json::from_str(&render::body_example(&spec, &media)).unwrap_or_default();
-        assert_eq!(body, serde_json::json!({"link": "", "seconds": 10, "tags": ["a"]}));
+        assert_eq!(
+            body,
+            serde_json::json!({"link": "", "seconds": 10, "tags": ["a"]})
+        );
         let media = serde_json::json!({"example": {"code": "X"}, "schema": {"$ref": "#/components/schemas/Add"}});
-        assert_eq!(render::body_example(&spec, &media), "{\n  \"code\": \"X\"\n}");
+        assert_eq!(
+            render::body_example(&spec, &media),
+            "{\n  \"code\": \"X\"\n}"
+        );
         let media = serde_json::json!({"examples": {"one": {"value": [1]}}});
         assert_eq!(render::body_example(&spec, &media), "[\n  1\n]");
     }
@@ -350,11 +407,20 @@ mod tests {
         let script = get(app.clone(), &versioned(&TRY_JS, "try.js"), &gzip).await;
         assert_eq!(script.status(), StatusCode::OK);
         let headers = script.headers();
-        assert_eq!(headers[header::CONTENT_TYPE], "text/javascript; charset=utf-8");
+        assert_eq!(
+            headers[header::CONTENT_TYPE],
+            "text/javascript; charset=utf-8"
+        );
         assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
-        assert_eq!(headers[header::CACHE_CONTROL], "public, max-age=31536000, immutable");
+        assert_eq!(
+            headers[header::CACHE_CONTROL],
+            "public, max-age=31536000, immutable"
+        );
         assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
-        let etag = headers[header::ETAG].to_str().unwrap_or_default().to_owned();
+        let etag = headers[header::ETAG]
+            .to_str()
+            .unwrap_or_default()
+            .to_owned();
         assert_eq!(etag, format!("\"{}-gzip\"", TRY_JS.tag));
         let body = axum::body::to_bytes(script.into_body(), 1 << 20)
             .await
@@ -365,9 +431,15 @@ mod tests {
             ("accept-encoding", "gzip"),
             ("if-none-match", etag.as_str()),
         ];
-        assert_eq!(status(&app, "/api/docs/try.js", &again).await, StatusCode::NOT_MODIFIED);
+        assert_eq!(
+            status(&app, "/api/docs/try.js", &again).await,
+            StatusCode::NOT_MODIFIED
+        );
         let style = get(app.clone(), "/api/docs/app.css", &gzip).await;
-        assert_eq!(style.headers()[header::CONTENT_TYPE], "text/css; charset=utf-8");
+        assert_eq!(
+            style.headers()[header::CONTENT_TYPE],
+            "text/css; charset=utf-8"
+        );
         assert_eq!(style.headers()[header::CACHE_CONTROL], "no-cache");
         // The project icon is served by the page itself, so it shows without the console.
         let icon = get(app.clone(), &versioned(&ICON_SVG, "icon.svg"), &gzip).await;
@@ -375,15 +447,30 @@ mod tests {
         assert_eq!(icon.headers()[header::CONTENT_TYPE], "image/svg+xml");
         assert!(DOCS_HTML.text().contains(&versioned(&ICON_SVG, "icon.svg")));
         let page = get(app.clone(), "/api/docs", &gzip).await;
-        let etag = page.headers()[header::ETAG].to_str().unwrap_or_default().to_owned();
+        let etag = page.headers()[header::ETAG]
+            .to_str()
+            .unwrap_or_default()
+            .to_owned();
         let again = [
             ("host", "127.0.0.1"),
             ("accept-encoding", "gzip"),
             ("if-none-match", etag.as_str()),
         ];
-        assert_eq!(status(&app, "/api/docs", &again).await, StatusCode::NOT_MODIFIED);
-        for uri in ["/api/docs/docs.css", "/api/docs/console.js", "/api/docs/docs.html", "/api/docs/..%2Fopenapi.yaml"] {
-            assert_eq!(status(&app, uri, &gzip).await, StatusCode::NOT_FOUND, "{uri}");
+        assert_eq!(
+            status(&app, "/api/docs", &again).await,
+            StatusCode::NOT_MODIFIED
+        );
+        for uri in [
+            "/api/docs/docs.css",
+            "/api/docs/console.js",
+            "/api/docs/docs.html",
+            "/api/docs/..%2Fopenapi.yaml",
+        ] {
+            assert_eq!(
+                status(&app, uri, &gzip).await,
+                StatusCode::NOT_FOUND,
+                "{uri}"
+            );
         }
         engine.shutdown().await;
     }
@@ -395,15 +482,28 @@ mod tests {
     async fn admitted_on_the_apis_listener_rules() {
         let engine = engine().await;
         let base = token_router(&engine);
-        let on = |router: Router, loopback: bool| router.layer(axum::Extension(LoopbackPeer(loopback)));
+        let on =
+            |router: Router, loopback: bool| router.layer(axum::Extension(LoopbackPeer(loopback)));
         let local = base.clone().layer(axum::Extension(LocalControl));
         let lan_host = [("host", "192.168.1.5:7373")];
-        let token = [("host", "192.168.1.5:7373"), ("authorization", "Bearer AURJ-78DD")];
+        let token = [
+            ("host", "192.168.1.5:7373"),
+            ("authorization", "Bearer AURJ-78DD"),
+        ];
         // Loopback-only control (the default HTTP listener).
         let remote = on(local.clone(), false);
-        assert_eq!(status(&remote, "/api/docs", &lan_host).await, StatusCode::FORBIDDEN);
-        assert_eq!(status(&remote, "/api/docs/try.js", &lan_host).await, StatusCode::FORBIDDEN);
-        assert_eq!(status(&remote, "/api/v1/torrents", &token).await, StatusCode::FORBIDDEN);
+        assert_eq!(
+            status(&remote, "/api/docs", &lan_host).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            status(&remote, "/api/docs/try.js", &lan_host).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            status(&remote, "/api/v1/torrents", &token).await,
+            StatusCode::FORBIDDEN
+        );
         let refused = get(remote.clone(), "/api/docs", &lan_host).await;
         assert_eq!(refused.headers()[header::CONTENT_SECURITY_POLICY], CSP);
         let loopback = on(local, true);
@@ -414,15 +514,37 @@ mod tests {
         // LAN control, or the HTTPS listener: other devices too, as for the API.
         let lan = on(base.clone(), false);
         assert_eq!(status(&lan, "/api/docs", &lan_host).await, StatusCode::OK);
-        assert_eq!(status(&lan, "/api/v1/torrents", &token).await, StatusCode::OK);
+        assert_eq!(
+            status(&lan, "/api/v1/torrents", &token).await,
+            StatusCode::OK
+        );
         // Host names: IP literals, localhost and local-only names, else refused.
-        for host in ["127.0.0.1:7373", "[::1]:7373", "localhost:7373", "tvbox", "nas.local:7373", "box.home.arpa"] {
-            assert_eq!(status(&lan, "/api/docs", &[("host", host)]).await, StatusCode::OK, "{host}");
+        for host in [
+            "127.0.0.1:7373",
+            "[::1]:7373",
+            "localhost:7373",
+            "tvbox",
+            "nas.local:7373",
+            "box.home.arpa",
+        ] {
+            assert_eq!(
+                status(&lan, "/api/docs", &[("host", host)]).await,
+                StatusCode::OK,
+                "{host}"
+            );
         }
         for host in ["evil.example", "evil.example:7373", "127.0.0.1.nip.io"] {
             let host = [("host", host)];
-            assert_eq!(status(&lan, "/api/docs", &host).await, StatusCode::FORBIDDEN, "{host:?}");
-            assert_eq!(status(&lan, "/api/docs/try.js", &host).await, StatusCode::FORBIDDEN, "{host:?}");
+            assert_eq!(
+                status(&lan, "/api/docs", &host).await,
+                StatusCode::FORBIDDEN,
+                "{host:?}"
+            );
+            assert_eq!(
+                status(&lan, "/api/docs/try.js", &host).await,
+                StatusCode::FORBIDDEN,
+                "{host:?}"
+            );
         }
         // A name the operator allowed (--allow-host) is answered.
         let hosts = crate::PlaybackHosts::new(["media.example.org".to_owned()]);
@@ -430,7 +552,10 @@ mod tests {
         let named = [("host", "media.example.org")];
         assert_eq!(status(&allowed, "/api/docs", &named).await, StatusCode::OK);
         let evil = [("host", "evil.example")];
-        assert_eq!(status(&allowed, "/api/docs", &evil).await, StatusCode::FORBIDDEN);
+        assert_eq!(
+            status(&allowed, "/api/docs", &evil).await,
+            StatusCode::FORBIDDEN
+        );
         engine.shutdown().await;
     }
 
@@ -442,16 +567,30 @@ mod tests {
         let local = [("host", "127.0.0.1")];
         let evil = [("host", "evil.example")];
         assert_eq!(status(&open, "/api/docs", &local).await, StatusCode::OK);
-        assert_eq!(status(&open, "/api/docs", &evil).await, StatusCode::FORBIDDEN);
-        assert_eq!(status(&open, "/api/v1/torrents", &evil).await, StatusCode::FORBIDDEN);
-        let origins = crate::CorsOrigins::new(["https://player.example".to_owned()]).unwrap_or_default();
+        assert_eq!(
+            status(&open, "/api/docs", &evil).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            status(&open, "/api/v1/torrents", &evil).await,
+            StatusCode::FORBIDDEN
+        );
+        let origins =
+            crate::CorsOrigins::new(["https://player.example".to_owned()]).unwrap_or_default();
         let cors = crate::with_cors(open, origins);
         let from = [("host", "127.0.0.1"), ("origin", "https://player.example")];
         let page = get(cors.clone(), "/api/docs", &from).await;
         assert_eq!(page.status(), StatusCode::OK);
-        assert!(page.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
+        assert!(
+            page.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .is_none()
+        );
         let api = get(cors, "/api/v1/torrents", &from).await;
-        assert_eq!(api.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "https://player.example");
+        assert_eq!(
+            api.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+            "https://player.example"
+        );
         engine.shutdown().await;
     }
 

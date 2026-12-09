@@ -17,7 +17,8 @@ pub(super) async fn moved() -> Response {
 }
 
 pub(super) async fn specification(method: axum::http::Method, headers: HeaderMap) -> Response {
-    let mut response = crate::precompressed::OPENAPI_YAML.respond(&method, &headers, false, "no-store");
+    let mut response =
+        crate::precompressed::OPENAPI_YAML.respond(&method, &headers, false, "no-store");
     response.headers_mut().insert(
         header::CONTENT_DISPOSITION,
         HeaderValue::from_static("attachment; filename=seedpipe-openapi.yaml"),

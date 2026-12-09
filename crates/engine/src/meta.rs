@@ -82,7 +82,11 @@ impl Meta {
         let raw_lens: Vec<u64> = match (parsed.length, parsed.files.as_ref()) {
             (Some(len), None) => vec![len],
             (None, Some(fs)) => fs.iter().map(|f| f.length).collect(),
-            _ => return Err(MetaError::Invalid("needs exactly one of length or files".into())),
+            _ => {
+                return Err(MetaError::Invalid(
+                    "needs exactly one of length or files".into(),
+                ));
+            }
         };
         Geometry::new(piece_len, &raw_lens).map_err(|e| MetaError::Invalid(format!("{e:?}")))?;
         let valid = parsed
@@ -144,8 +148,10 @@ mod tests {
     use super::*;
 
     fn info(piece_len: u32, body: &str, extra: &str) -> Vec<u8> {
-        format!("d{body}4:name1:x12:piece lengthi{piece_len}e6:pieces20:aaaaaaaaaaaaaaaaaaaa{extra}e")
-            .into_bytes()
+        format!(
+            "d{body}4:name1:x12:piece lengthi{piece_len}e6:pieces20:aaaaaaaaaaaaaaaaaaaa{extra}e"
+        )
+        .into_bytes()
     }
 
     fn build(bytes: &[u8]) -> Result<Meta, MetaError> {
@@ -168,7 +174,11 @@ mod tests {
 
     #[test]
     fn length_and_files_together_are_rejected() {
-        let r = build(&info(16384, "5:filesld6:lengthi1e4:pathl1:aeee6:lengthi1e", ""));
+        let r = build(&info(
+            16384,
+            "5:filesld6:lengthi1e4:pathl1:aeee6:lengthi1e",
+            "",
+        ));
         assert!(matches!(r, Err(MetaError::Invalid(_))), "{r:?}");
     }
 

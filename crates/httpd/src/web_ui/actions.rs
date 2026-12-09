@@ -236,12 +236,23 @@ pub(super) async fn detail(
     let settings = ui.settings.playback(&session.link_origin).await;
     let hash = entry.info_hash();
     let link = |file: Option<u32>| {
-        api::playback_link(&ui.engine, ui.auth.as_ref(), &hash.as_string(), file, settings.ttl_secs)
-            .ok()
-            .map(|link| format!("{}{}", settings.origin, link.path))
+        api::playback_link(
+            &ui.engine,
+            ui.auth.as_ref(),
+            &hash.as_string(),
+            file,
+            settings.ttl_secs,
+        )
+        .ok()
+        .map(|link| format!("{}{}", settings.origin, link.path))
     };
     let subtitle_url = |sub: &crate::Subtitle| {
-        format!("{}{}{}", settings.origin, crate::subtitle_path(&entry, sub), signed(&ui, hash, sub.file, settings.ttl_secs))
+        format!(
+            "{}{}{}",
+            settings.origin,
+            crate::subtitle_path(&entry, sub),
+            signed(&ui, hash, sub.file, settings.ttl_secs)
+        )
     };
     let record = ui.engine.record(&hash);
     let html = views::detail(
@@ -255,7 +266,11 @@ pub(super) async fn detail(
             subtitle_url: &subtitle_url,
         },
     );
-    ([(header::CACHE_CONTROL, "no-store")], axum::response::Html(html)).into_response()
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        axum::response::Html(html),
+    )
+        .into_response()
 }
 
 /// `?` and the signed playback query for `file`, or nothing without a token.
@@ -304,7 +319,8 @@ pub(super) async fn watch(
         return not_in_library(show_logout);
     };
     let hash = entry.info_hash();
-    let name = entry.file(input.file)
+    let name = entry
+        .file(input.file)
         .filter(|file| !file.padding)
         .map(|file| file.path.join("/"))
         .unwrap_or_default();
@@ -323,7 +339,13 @@ pub(super) async fn watch(
             .into_response();
     }
     let settings = ui.settings.playback(&session.link_origin).await;
-    let Ok(link) = api::playback_link(&ui.engine, ui.auth.as_ref(), &hash.as_string(), Some(input.file), settings.ttl_secs) else {
+    let Ok(link) = api::playback_link(
+        &ui.engine,
+        ui.auth.as_ref(),
+        &hash.as_string(),
+        Some(input.file),
+        settings.ttl_secs,
+    ) else {
         return not_in_library(show_logout);
     };
     let all = entry.files();
@@ -332,13 +354,20 @@ pub(super) async fn watch(
         .into_iter()
         .filter(crate::Subtitle::webvtt)
         .map(|sub| {
-            let src = format!("{}{}", crate::vtt_path(hash, sub.file), signed(&ui, hash, sub.file, settings.ttl_secs));
+            let src = format!(
+                "{}{}",
+                crate::vtt_path(hash, sub.file),
+                signed(&ui, hash, sub.file, settings.ttl_secs)
+            );
             (src, sub.lang, sub.label)
         })
         .collect();
     let start_ms = input.start_ms.or_else(|| {
         let len = entry.file(input.file).map_or(0, |file| file.len);
-        let mark = ui.engine.record(&hash).and_then(|record| record.resume_of(input.file));
+        let mark = ui
+            .engine
+            .record(&hash)
+            .and_then(|record| record.resume_of(input.file));
         views::stopped(mark, len).and_then(|stopped| stopped.start_ms())
     });
     let html = views::watch(
@@ -353,16 +382,17 @@ pub(super) async fn watch(
             start_ms,
         },
     );
-    ([(header::CACHE_CONTROL, "no-store")], axum::response::Html(html)).into_response()
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        axum::response::Html(html),
+    )
+        .into_response()
 }
 
 /// `GET /ui/torrents/{ih}/debug`: the scheduler's report as a text download,
 /// for attaching to a bug report. A torrent that is not running has none, so
 /// that gets a page saying so (the link is a plain navigation).
-pub(super) async fn debug_report(
-    State(ui): State<Ui>,
-    Path(ih): Path<String>,
-) -> Response {
+pub(super) async fn debug_report(State(ui): State<Ui>, Path(ih): Path<String>) -> Response {
     const NOT_LOADED: &str = "This torrent is not loaded right now, so there is no report. Play something from it, then try again.";
     let show_logout = ui.session_key.is_some();
     let unavailable = |status: StatusCode, reason: &str| {
@@ -375,7 +405,9 @@ pub(super) async fn debug_report(
     };
     let torrent = match api::get_entry(&ui.engine, &ih) {
         Ok(seedpipe_engine::Entry::Active(torrent)) => torrent,
-        Ok(seedpipe_engine::Entry::Stored(_)) => return unavailable(StatusCode::CONFLICT, NOT_LOADED),
+        Ok(seedpipe_engine::Entry::Stored(_)) => {
+            return unavailable(StatusCode::CONFLICT, NOT_LOADED);
+        }
         Err(_) => return unavailable(StatusCode::NOT_FOUND, "This torrent is not in the library."),
     };
     match torrent.debug_report().await {
@@ -394,7 +426,9 @@ pub(super) async fn debug_report(
             )
                 .into_response()
         }
-        Err(seedpipe_engine::EngineError::NotFound) => unavailable(StatusCode::CONFLICT, NOT_LOADED),
+        Err(seedpipe_engine::EngineError::NotFound) => {
+            unavailable(StatusCode::CONFLICT, NOT_LOADED)
+        }
         Err(_) => unavailable(
             StatusCode::SERVICE_UNAVAILABLE,
             "The torrent is busy. Go back and try again in a moment.",
@@ -511,18 +545,16 @@ pub(super) async fn playback(
         .parse::<axum::http::Uri>()
         .is_ok_and(|uri| matches!(uri.host(), Some("127.0.0.1" | "localhost" | "[::1]")));
     let buffering = input.file.filter(|_| seconds > 0);
-    let content = views::playback_link(
-        &views::PlaybackDialog {
-            url: &url,
-            hash,
-            entry: &entry,
-            file: input.file,
-            expires_in: link.expires_in_seconds,
-            loopback,
-            prebuffer: buffering.map(|_| views::PREBUFFER_STARTING),
-            start_ms,
-        },
-    );
+    let content = views::playback_link(&views::PlaybackDialog {
+        url: &url,
+        hash,
+        entry: &entry,
+        file: input.file,
+        expires_in: link.expires_in_seconds,
+        loopback,
+        prebuffer: buffering.map(|_| views::PREBUFFER_STARTING),
+        start_ms,
+    });
     // The signals first, so the dialog's content is shown when it lands and
     // its data-init can focus a control (see `dialog`).
     let shown = [
@@ -701,7 +733,10 @@ pub(super) async fn prebuffer(
     };
     let progress = api::prebuffer_progress(&ui.engine, &ih, &file.to_string(), None).ok();
     let no_peers = views::prebuffer_without_peers(&ui.engine, &hash, file);
-    patches(views::prebuffer_progress(hash, file, progress.as_ref(), no_peers), None)
+    patches(
+        views::prebuffer_progress(hash, file, progress.as_ref(), no_peers),
+        None,
+    )
 }
 
 /// Retry starting the dialog's buffering session (the torrent was still loading).
@@ -732,7 +767,10 @@ pub(super) async fn retry_prebuffer(
 /// The magnet link in a dialog with the text selected, for browsers that block
 /// clipboard writes (a plain-HTTP LAN address is not a secure context).
 pub(super) async fn magnet(State(ui): State<Ui>, Path(ih): Path<String>) -> Response {
-    dialog(api::get_entry(&ui.engine, &ih).map(|entry| views::magnet(&entry, &api::magnet_uri(&entry))))
+    dialog(
+        api::get_entry(&ui.engine, &ih)
+            .map(|entry| views::magnet(&entry, &api::magnet_uri(&entry))),
+    )
 }
 
 /// Opens the torrent dialog and ends its loading shell (`_dialogLoading`, set
@@ -749,7 +787,10 @@ fn dialog(result: Result<String, Problem>) -> Response {
     // The signals before the content: the content is hidden while the loading
     // shell shows, and its data-init focuses a control only if it is visible.
     let signal = PatchSignals::new(DIALOG_OPEN).write_as_axum_sse_event();
-    response([signal, PatchElements::new(&content).write_as_axum_sse_event()])
+    response([
+        signal,
+        PatchElements::new(&content).write_as_axum_sse_event(),
+    ])
 }
 
 pub(super) fn patches(html: String, signals: Option<&str>) -> Response {
@@ -807,8 +848,17 @@ mod tests {
 
     #[test]
     fn prebuffer_problems_read_as_user_text() {
-        let p = |code| Problem::new(StatusCode::BAD_REQUEST, code, "send no body or a JSON object");
-        assert_eq!(prebuffer_problem(&p("invalid-prebuffer-request")), Some("This file is empty."));
+        let p = |code| {
+            Problem::new(
+                StatusCode::BAD_REQUEST,
+                code,
+                "send no body or a JSON object",
+            )
+        };
+        assert_eq!(
+            prebuffer_problem(&p("invalid-prebuffer-request")),
+            Some("This file is empty.")
+        );
         assert_eq!(prebuffer_problem(&p("torrent-unavailable")), None);
         for code in ["file-not-found", "torrent-not-found", "anything-else"] {
             let text = prebuffer_problem(&p(code)).unwrap();

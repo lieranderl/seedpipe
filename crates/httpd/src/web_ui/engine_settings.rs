@@ -20,7 +20,6 @@ use serde::Deserialize;
 use super::{Ui, actions, views};
 use crate::settings_api::SaveError;
 
-
 /// Raw form fields: blank numbers mean "default"; an unchecked box is absent.
 #[derive(Default, Deserialize)]
 pub(super) struct EngineInput {
@@ -91,7 +90,11 @@ impl EngineInput {
                 previous.cache_mib,
                 number(&self.cache_mib, "Memory cache")?,
             ),
-            peers: keep(locked.peers, previous.peers, number(&self.peers, "Peers per torrent")?),
+            peers: keep(
+                locked.peers,
+                previous.peers,
+                number(&self.peers, "Peers per torrent")?,
+            ),
             bt_port: keep(
                 locked.bt_port,
                 previous.bt_port,
@@ -143,7 +146,14 @@ pub(super) async fn save(
     let saved = settings.saved().await;
     let Ok(Form(input)) = input else {
         let input = EngineInput::from_saved(&saved, settings.defaults());
-        return patch(form(&ui, profile, &input, &saved, "Could not read the settings form.", true));
+        return patch(form(
+            &ui,
+            profile,
+            &input,
+            &saved,
+            "Could not read the settings form.",
+            true,
+        ));
     };
     let new = match input.parse(&saved, settings.locked()) {
         Ok(new) => new,
@@ -151,7 +161,9 @@ pub(super) async fn save(
     };
     let failure = match settings.save(new).await {
         Ok(()) => None,
-        Err(SaveError::NoStore) => Some("Persistence is off, so engine settings cannot be saved.".to_owned()),
+        Err(SaveError::NoStore) => {
+            Some("Persistence is off, so engine settings cannot be saved.".to_owned())
+        }
         Err(SaveError::Invalid(error)) => Some(error),
         Err(SaveError::Store(error)) => {
             tracing::warn!(%error, "could not save engine settings");
@@ -237,7 +249,13 @@ fn form(
     // What the next start will use, to flag rows that are saved but not running yet.
     let next = settings.next_config(saved);
     let persisted = settings.persisted();
-    let disabled = |locked: bool| if locked || !persisted { " disabled" } else { "" };
+    let disabled = |locked: bool| {
+        if locked || !persisted {
+            " disabled"
+        } else {
+            ""
+        }
+    };
     let pending = |differs: bool| {
         if differs {
             r#" <span class="badge badge-xs badge-info badge-soft">Saved · restart to apply</span>"#
@@ -247,7 +265,9 @@ fn form(
     };
     let lock_note = |locked: bool, flag: &str| {
         if locked {
-            format!(r#" Set by <kbd class="kbd kbd-xs">{flag}</kbd> at launch, so it cannot be changed here."#)
+            format!(
+                r#" Set by <kbd class="kbd kbd-xs">{flag}</kbd> at launch, so it cannot be changed here."#
+            )
         } else {
             String::new()
         }
@@ -305,7 +325,11 @@ fn form(
             values = values(is_locked, &default, &running),
             disabled = disabled(is_locked),
             // A locked field is empty and disabled: show what runs, not "Default".
-            placeholder = if is_locked { views::escape(&running) } else { "Default".to_owned() },
+            placeholder = if is_locked {
+                views::escape(&running)
+            } else {
+                "Default".to_owned()
+            },
         )
     };
     // The On/Off text follows the switch through a signal; it is hidden from
@@ -340,7 +364,10 @@ fn form(
         "Memory cache for video data",
         &input.cache_mib,
         format!("{} MiB (auto)", defaults.cache_bytes >> 20),
-        (u64::from(*CACHE_MIB_RANGE.start()), u64::from(*CACHE_MIB_RANGE.end())),
+        (
+            u64::from(*CACHE_MIB_RANGE.start()),
+            u64::from(*CACHE_MIB_RANGE.end()),
+        ),
         "MiB",
         format!(
             "How far ahead seedpipe can buffer. More smooths out slow peers but uses more RAM.{}",
@@ -356,7 +383,10 @@ fn form(
         "Peers per torrent",
         &input.peers,
         defaults.peer_target.to_string(),
-        (u64::from(*PEERS_RANGE.start()), u64::from(*PEERS_RANGE.end())),
+        (
+            u64::from(*PEERS_RANGE.start()),
+            u64::from(*PEERS_RANGE.end()),
+        ),
         "peers",
         format!(
             "Connected peers to aim for.{}",
@@ -529,9 +559,15 @@ fn form(
         true,
     ));
     let hint = match (persisted, settings.can_restart()) {
-        (false, _) => "Persistence is off, so these settings cannot be saved. Use launch options instead.",
-        (true, true) => "Saved on this device. They apply when the engine restarts; restarting stops playback for a few seconds.",
-        (true, false) => "Saved with the library. Launch options win over saved values. Restart seedpipe to apply.",
+        (false, _) => {
+            "Persistence is off, so these settings cannot be saved. Use launch options instead."
+        }
+        (true, true) => {
+            "Saved on this device. They apply when the engine restarts; restarting stops playback for a few seconds."
+        }
+        (true, false) => {
+            "Saved with the library. Launch options win over saved values. Restart seedpipe to apply."
+        }
     };
     let not_listening = listen_error.map_or_else(String::new, |error| {
         // A port set at launch is locked here; only the launch option can change it.

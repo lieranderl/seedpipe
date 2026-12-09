@@ -2,10 +2,10 @@
 
 mod actions;
 mod engine_settings;
-mod network_access;
 #[cfg(not(target_os = "android"))]
 mod hls;
 mod icons;
+mod network_access;
 mod player;
 mod reference;
 mod settings;
@@ -270,7 +270,9 @@ pub async fn with_web_ui(
             // GET: the address a submit leaves in the browser, reloaded.
             get(|| async { Redirect::to("/ui/settings#network-access") })
                 .post(network_access::save)
-                .layer(axum::extract::DefaultBodyLimit::max(3 * crate::network_access::MAX_PEM)),
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    3 * crate::network_access::MAX_PEM,
+                )),
         )
         // The API reference moved to `/api/docs` (feature `api-docs`).
         .route("/api", get(reference::moved))
@@ -278,9 +280,14 @@ pub async fn with_web_ui(
         // .torrent uploads: the same 16 MiB limit as the REST add route.
         .route(
             "/torrents",
-            post(actions::add).layer(axum::extract::DefaultBodyLimit::max(crate::api::MAX_TORRENT_BODY)),
+            post(actions::add).layer(axum::extract::DefaultBodyLimit::max(
+                crate::api::MAX_TORRENT_BODY,
+            )),
         )
-        .route("/torrents/{ih}", get(actions::detail).delete(actions::remove))
+        .route(
+            "/torrents/{ih}",
+            get(actions::detail).delete(actions::remove),
+        )
         .route("/torrents/{ih}/watch", get(actions::watch))
         .route("/torrents/{ih}/files", get(actions::files))
         .route(
@@ -301,7 +308,11 @@ pub async fn with_web_ui(
         )
         .route("/assets/{name}", get(asset));
     #[cfg(not(target_os = "android"))]
-    let routes = if state.has_hls() { routes.merge(hls::routes()) } else { routes };
+    let routes = if state.has_hls() {
+        routes.merge(hls::routes())
+    } else {
+        routes
+    };
     let routes = routes.with_state(state.clone());
     Ok(router
         .merge(
@@ -354,7 +365,10 @@ async fn browser_access(State(ui): State<Ui>, mut req: Request, next: Next) -> R
         .get::<crate::playlist::Scheme>()
         .is_some_and(|scheme| scheme.0 == "https");
     let remote = ui.lan || (secure && ui.session_key.is_some());
-    let loopback = req.extensions().get::<LoopbackPeer>().is_some_and(|peer| peer.0);
+    let loopback = req
+        .extensions()
+        .get::<LoopbackPeer>()
+        .is_some_and(|peer| peer.0);
     if !remote && !loopback {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -405,19 +419,23 @@ async fn browser_access(State(ui): State<Ui>, mut req: Request, next: Next) -> R
             if current < now + SESSION_SECONDS / 2 && path != "/ui/sign-out" =>
         {
             expiry = Some(now + SESSION_SECONDS);
-            Some(session_cookie(key, host.as_str(), now + SESSION_SECONDS, secure))
+            Some(session_cookie(
+                key,
+                host.as_str(),
+                now + SESSION_SECONDS,
+                secure,
+            ))
         }
         _ => None,
     };
     let hls_player = ui.has_hls() && path.starts_with("/ui/torrents/") && path.ends_with("/watch");
-    req.extensions_mut()
-        .insert(BrowserSession {
-            loopback,
-            expiry,
-            host: host.as_str().to_owned(),
-            secure,
-            link_origin,
-        });
+    req.extensions_mut().insert(BrowserSession {
+        loopback,
+        expiry,
+        host: host.as_str().to_owned(),
+        secure,
+        link_origin,
+    });
     let lang = crate::i18n::Lang::of(req.headers());
     let mut response = crate::i18n::localize_page(lang, next.run(req).await).await;
     let headers = response.headers_mut();
@@ -429,7 +447,10 @@ async fn browser_access(State(ui): State<Ui>, mut req: Request, next: Next) -> R
     } else {
         "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self'; img-src http: https: data:; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     };
-    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(csp));
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(csp),
+    );
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -492,7 +513,11 @@ async fn switch_language(headers: HeaderMap) -> Response {
 
 /// The session cookie's name: a separate one over TLS (`secure`).
 fn cookie_name(secure: bool) -> &'static str {
-    if secure { SECURE_SESSION_COOKIE } else { SESSION_COOKIE }
+    if secure {
+        SECURE_SESSION_COOKIE
+    } else {
+        SESSION_COOKIE
+    }
 }
 
 /// A signed session cookie for `host` that expires at `expiry` (Unix
@@ -512,7 +537,12 @@ fn session_cookie(key: &hmac::Key, host: &str, expiry: u64, secure: bool) -> Str
 /// names could be an attacker's, rebound to this machine (DNS rebinding),
 /// except over TLS (`tls`), where the browser has checked the certificate
 /// against the name, so a DNS name with a real `--tls-cert` works.
-fn browser_host(headers: &HeaderMap, lan: bool, tls: bool, local_name: Option<&str>) -> Option<Authority> {
+fn browser_host(
+    headers: &HeaderMap,
+    lan: bool,
+    tls: bool,
+    local_name: Option<&str>,
+) -> Option<Authority> {
     let host: Authority = headers.get(header::HOST)?.to_str().ok()?.parse().ok()?;
     let name = host.host();
     (matches!(name, "127.0.0.1" | "localhost" | "[::1]")
@@ -572,7 +602,10 @@ async fn login(
     if !throttle.try_begin(client, Instant::now()) {
         return (
             StatusCode::TOO_MANY_REQUESTS,
-            [(header::RETRY_AFTER, "1"), (header::CACHE_CONTROL, "no-store")],
+            [
+                (header::RETRY_AFTER, "1"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
             Html(views::login(
                 Some(views::SignInError::Busy),
                 ui.pairing.is_some(),
@@ -707,8 +740,19 @@ async fn page(
         // snapshot can be far behind.
         let library = views::library(&ui.engine, &ui.adding);
         let playback = views::playback(&ui.engine).await;
-        let notice = views::update_notice(ui.update.as_ref().and_then(|check| check.available()).as_ref());
-        views::page(ui.session_key.is_some(), &library.html(sort), &playback, sort, &notice)
+        let notice = views::update_notice(
+            ui.update
+                .as_ref()
+                .and_then(|check| check.available())
+                .as_ref(),
+        );
+        views::page(
+            ui.session_key.is_some(),
+            &library.html(sort),
+            &playback,
+            sort,
+            &notice,
+        )
     };
     ([(header::CACHE_CONTROL, "no-store")], Html(body))
 }
@@ -757,9 +801,8 @@ async fn events(
             };
             match library {
                 Some(changes) => patches.extend(changes.into_iter().map(library_event)),
-                None => patches.push(
-                    PatchElements::new(current.library.html(sort)).write_as_axum_sse_event(),
-                ),
+                None => patches
+                    .push(PatchElements::new(current.library.html(sort)).write_as_axum_sse_event()),
             }
             if previous
                 .as_ref()
@@ -862,9 +905,11 @@ fn reconnect_events() -> [Result<axum::response::sse::Event, std::convert::Infal
 
 /// The console's static files, gzipped at build time.
 const ASSETS: &[(&str, &crate::precompressed::Precompressed)] = {
-    use crate::precompressed::{APP_CSS, CONSOLE_JS, DATASTAR_JS, ICON_SVG, LOGIN_JS, PLAYER_CSS, PLAYER_JS};
     #[cfg(not(target_os = "android"))]
     use crate::precompressed::HLS_MIN_JS;
+    use crate::precompressed::{
+        APP_CSS, CONSOLE_JS, DATASTAR_JS, ICON_SVG, LOGIN_JS, PLAYER_CSS, PLAYER_JS,
+    };
     &[
         ("app.css", &APP_CSS),
         ("console.js", &CONSOLE_JS),
@@ -1157,7 +1202,10 @@ mod tests {
         for n in 0..LOGIN_CLIENTS - 1 {
             let _ = throttle.try_begin(ip(&format!("10.1.{}.{}:1", n / 250, n % 250)), later);
         }
-        assert!(throttle.try_begin(ip("10.9.9.8:1"), later), "the shared attempt");
+        assert!(
+            throttle.try_begin(ip("10.9.9.8:1"), later),
+            "the shared attempt"
+        );
         assert!(!throttle.try_begin(ip("10.9.9.9:1"), later));
         assert!(throttle.try_begin(ip("10.9.9.9:1"), later + FAILED_LOGIN_DELAY));
     }
@@ -1167,8 +1215,14 @@ mod tests {
         let restarted_at = AtomicU64::new(0);
         let now = 1_000_000;
         assert!(claim_restart(&restarted_at, now));
-        assert!(!claim_restart(&restarted_at, now), "a double click restarts once");
-        assert!(!claim_restart(&restarted_at, now + RESTART_COOLDOWN_SECS - 1));
+        assert!(
+            !claim_restart(&restarted_at, now),
+            "a double click restarts once"
+        );
+        assert!(!claim_restart(
+            &restarted_at,
+            now + RESTART_COOLDOWN_SECS - 1
+        ));
         assert!(claim_restart(&restarted_at, now + RESTART_COOLDOWN_SECS));
     }
 
@@ -1177,8 +1231,14 @@ mod tests {
         let engine = Engine::start(seedpipe_engine::EngineConfig::default()).await;
         let store = Arc::new(seedpipe_engine::MemStore::default());
         let app = console(&engine, &store).await;
-        let secret = store.get_value(SESSION_KEY).ok().flatten().unwrap_or_default();
-        let binding = crate::TokenAuth::new("AURJ-78DD").session_binding().unwrap_or_default();
+        let secret = store
+            .get_value(SESSION_KEY)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let binding = crate::TokenAuth::new("AURJ-78DD")
+            .session_binding()
+            .unwrap_or_default();
         let derived = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, &secret), &binding);
         let key = hmac::Key::new(hmac::HMAC_SHA256, derived.as_ref());
         let now = crate::auth::unix_seconds().unwrap_or_default();
@@ -1226,7 +1286,11 @@ mod tests {
         console_with(engine, store, "AURJ-78DD").await
     }
 
-    async fn console_with(engine: &Engine, store: &Arc<seedpipe_engine::MemStore>, token: &str) -> Router {
+    async fn console_with(
+        engine: &Engine,
+        store: &Arc<seedpipe_engine::MemStore>,
+        token: &str,
+    ) -> Router {
         let auth: Arc<dyn Authenticator> = Arc::new(crate::TokenAuth::new(token));
         let options = WebUiOptions {
             token_required: true,
@@ -1249,17 +1313,28 @@ mod tests {
         // Pages redirect to sign-in; Datastar requests get an event that goes there.
         let page = send(&app, "/ui/settings", None, false).await;
         assert_eq!(page.status(), StatusCode::SEE_OTHER);
-        assert_eq!(page.headers().get(header::LOCATION).map(|v| v.as_bytes()), Some(&b"/ui"[..]));
+        assert_eq!(
+            page.headers().get(header::LOCATION).map(|v| v.as_bytes()),
+            Some(&b"/ui"[..])
+        );
         let fetch = send(&app, "/ui/events", Some("seedpipe_ui=1.00"), true).await;
         assert_eq!(fetch.status(), StatusCode::OK);
-        let body = axum::body::to_bytes(fetch.into_body(), 1 << 16).await.unwrap_or_default();
+        let body = axum::body::to_bytes(fetch.into_body(), 1 << 16)
+            .await
+            .unwrap_or_default();
         assert!(String::from_utf8_lossy(&body).contains("location.assign('/ui')"));
 
         // The signing key is stored, so a rebuilt console (an engine restart)
         // accepts the same cookie.
-        let secret = store.get_value(SESSION_KEY).ok().flatten().unwrap_or_default();
+        let secret = store
+            .get_value(SESSION_KEY)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         assert_eq!(secret.len(), 32);
-        let binding = crate::TokenAuth::new("AURJ-78DD").session_binding().unwrap_or_default();
+        let binding = crate::TokenAuth::new("AURJ-78DD")
+            .session_binding()
+            .unwrap_or_default();
         let derived = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, &secret), &binding);
         let key = hmac::Key::new(hmac::HMAC_SHA256, derived.as_ref());
         let now = crate::auth::unix_seconds().unwrap_or_default();
@@ -1283,8 +1358,11 @@ mod tests {
             .get(header::SET_COOKIE)
             .and_then(|v| v.to_str().ok())
             .unwrap_or_default();
-        assert!(renewed.starts_with(&format!("{SESSION_COOKIE}={}.", now + SESSION_SECONDS))
-            || renewed.starts_with(&format!("{SESSION_COOKIE}={}.", now + 1 + SESSION_SECONDS)), "{renewed}");
+        assert!(
+            renewed.starts_with(&format!("{SESSION_COOKIE}={}.", now + SESSION_SECONDS))
+                || renewed.starts_with(&format!("{SESSION_COOKIE}={}.", now + 1 + SESSION_SECONDS)),
+            "{renewed}"
+        );
         engine.shutdown().await;
     }
 
@@ -1307,7 +1385,9 @@ mod tests {
             .await
             .unwrap_or_default()
             .layer(Extension(LoopbackPeer(false)));
-        let https = console.clone().layer(Extension(crate::playlist::Scheme("https")));
+        let https = console
+            .clone()
+            .layer(Extension(crate::playlist::Scheme("https")));
         let http = console.layer(Extension(crate::playlist::Scheme("http")));
         let send = |app: Router, method: Method, uri: &str, origin: Option<&str>, body: &str| {
             let mut request = axum::http::Request::builder()
@@ -1318,7 +1398,9 @@ mod tests {
             if let Some(origin) = origin {
                 request = request.header(header::ORIGIN, origin);
             }
-            let request = request.body(axum::body::Body::from(body.to_owned())).unwrap_or_default();
+            let request = request
+                .body(axum::body::Body::from(body.to_owned()))
+                .unwrap_or_default();
             async move {
                 match app.oneshot(request).await {
                     Ok(response) => response,
@@ -1326,14 +1408,44 @@ mod tests {
                 }
             }
         };
-        assert_eq!(send(https.clone(), Method::GET, "/ui", None, "").await.status(), StatusCode::OK);
-        assert_eq!(send(http.clone(), Method::GET, "/ui", None, "").await.status(), StatusCode::FORBIDDEN);
-        let plain_origin = send(https.clone(), Method::POST, "/ui/session", Some("http://192.168.0.9:8443"), "token=AURJ-78DD").await;
+        assert_eq!(
+            send(https.clone(), Method::GET, "/ui", None, "")
+                .await
+                .status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            send(http.clone(), Method::GET, "/ui", None, "")
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        let plain_origin = send(
+            https.clone(),
+            Method::POST,
+            "/ui/session",
+            Some("http://192.168.0.9:8443"),
+            "token=AURJ-78DD",
+        )
+        .await;
         assert_eq!(plain_origin.status(), StatusCode::FORBIDDEN);
-        let signed_in = send(https.clone(), Method::POST, "/ui/session", Some("https://192.168.0.9:8443"), "token=AURJ-78DD").await;
+        let signed_in = send(
+            https.clone(),
+            Method::POST,
+            "/ui/session",
+            Some("https://192.168.0.9:8443"),
+            "token=AURJ-78DD",
+        )
+        .await;
         assert_eq!(signed_in.status(), StatusCode::SEE_OTHER);
-        let cookie = signed_in.headers()[header::SET_COOKIE].to_str().unwrap_or_default().to_owned();
-        assert!(cookie.starts_with("__Secure-seedpipe_ui=") && cookie.ends_with("; Secure"), "{cookie}");
+        let cookie = signed_in.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(
+            cookie.starts_with("__Secure-seedpipe_ui=") && cookie.ends_with("; Secure"),
+            "{cookie}"
+        );
         let value = cookie.split(';').next().unwrap_or_default().to_owned();
         // Plain HTTP neither reads nor overwrites the HTTPS session cookie: a
         // browser signed in to both consoles on one host keeps both.
@@ -1341,22 +1453,41 @@ mod tests {
             Router::new(),
             engine.clone(),
             Arc::new(crate::TokenAuth::new("AURJ-78DD")),
-            WebUiOptions { token_required: true, lan: true, ..WebUiOptions::default() },
+            WebUiOptions {
+                token_required: true,
+                lan: true,
+                ..WebUiOptions::default()
+            },
         )
         .await
         .unwrap_or_default()
         .layer(Extension(LoopbackPeer(false)))
         .layer(Extension(crate::playlist::Scheme("http")));
-        let http_in = send(http_lan.clone(), Method::POST, "/ui/session", Some("http://192.168.0.9:8443"), "token=AURJ-78DD").await;
-        let http_cookie = http_in.headers()[header::SET_COOKIE].to_str().unwrap_or_default().to_owned();
-        assert!(http_cookie.starts_with("seedpipe_ui=") && !http_cookie.contains("Secure"), "{http_cookie}");
+        let http_in = send(
+            http_lan.clone(),
+            Method::POST,
+            "/ui/session",
+            Some("http://192.168.0.9:8443"),
+            "token=AURJ-78DD",
+        )
+        .await;
+        let http_cookie = http_in.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(
+            http_cookie.starts_with("seedpipe_ui=") && !http_cookie.contains("Secure"),
+            "{http_cookie}"
+        );
         let mut request = axum::http::Request::builder()
             .uri("/ui/settings")
             .header(header::HOST, "192.168.0.9:8443")
             .header(header::COOKIE, value.replacen("__Secure-", "", 1))
             .body(axum::body::Body::empty())
             .unwrap_or_default();
-        request.extensions_mut().insert(crate::playlist::Scheme("https"));
+        request
+            .extensions_mut()
+            .insert(crate::playlist::Scheme("https"));
         let renamed = match https.clone().oneshot(request).await {
             Ok(response) => response,
             Err(never) => match never {},
@@ -1370,20 +1501,29 @@ mod tests {
             .header(header::COOKIE, value.clone())
             .body(axum::body::Body::empty())
             .unwrap_or_default();
-        request.extensions_mut().insert(crate::playlist::Scheme("https"));
+        request
+            .extensions_mut()
+            .insert(crate::playlist::Scheme("https"));
         let signed_out = match https.clone().oneshot(request).await {
             Ok(response) => response,
             Err(never) => match never {},
         };
-        let cleared = signed_out.headers()[header::SET_COOKIE].to_str().unwrap_or_default();
-        assert!(cleared.starts_with("__Secure-seedpipe_ui=;") && cleared.ends_with("; Secure"), "{cleared}");
+        let cleared = signed_out.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap_or_default();
+        assert!(
+            cleared.starts_with("__Secure-seedpipe_ui=;") && cleared.ends_with("; Secure"),
+            "{cleared}"
+        );
         let mut request = axum::http::Request::builder()
             .uri("/ui/settings")
             .header(header::HOST, "192.168.0.9:8443")
             .header(header::COOKIE, value)
             .body(axum::body::Body::empty())
             .unwrap_or_default();
-        request.extensions_mut().insert(crate::playlist::Scheme("https"));
+        request
+            .extensions_mut()
+            .insert(crate::playlist::Scheme("https"));
         let page = match https.clone().oneshot(request).await {
             Ok(response) => response,
             Err(never) => match never {},
@@ -1391,7 +1531,9 @@ mod tests {
         assert_eq!(page.status(), StatusCode::OK);
         // Links for other players default to the plain-HTTP listener, as
         // players often refuse the self-signed certificate.
-        let body = axum::body::to_bytes(page.into_body(), 1 << 20).await.unwrap_or_default();
+        let body = axum::body::to_bytes(page.into_body(), 1 << 20)
+            .await
+            .unwrap_or_default();
         let body = String::from_utf8_lossy(&body);
         assert!(body.contains("Default: http://192.168.0.9:7373<"), "{body}");
         // Over TLS a DNS name works (the certificate vouches for it); over
@@ -1402,7 +1544,9 @@ mod tests {
                 .header(header::HOST, "nas.example.com:8443")
                 .body(axum::body::Body::empty())
                 .unwrap_or_default();
-            request.extensions_mut().insert(crate::playlist::Scheme(scheme));
+            request
+                .extensions_mut()
+                .insert(crate::playlist::Scheme(scheme));
             async move {
                 match app.oneshot(request).await {
                     Ok(response) => response.status(),
@@ -1441,21 +1585,34 @@ mod tests {
             }
         };
         let login = send(&app, "/ui", None, false).await;
-        let login = axum::body::to_bytes(login.into_body(), 1 << 20).await.unwrap_or_default();
+        let login = axum::body::to_bytes(login.into_body(), 1 << 20)
+            .await
+            .unwrap_or_default();
         let login = String::from_utf8_lossy(&login).into_owned();
         let css = asset_url("app.css");
         assert!(login.contains(&format!(r#"href="{css}""#)), "{login}");
-        assert!(css.starts_with("/ui/assets/app.css?v=") && css.len() == "/ui/assets/app.css?v=".len() + 16);
+        assert!(
+            css.starts_with("/ui/assets/app.css?v=")
+                && css.len() == "/ui/assets/app.css?v=".len() + 16
+        );
 
         let gzip = || vec![(header::ACCEPT_ENCODING, "gzip, deflate, br".to_owned())];
         let response = get(css.clone(), gzip()).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[header::CONTENT_ENCODING], "gzip");
         assert_eq!(response.headers()[header::VARY], "accept-encoding");
-        assert_eq!(response.headers()[header::CONTENT_TYPE], "text/css; charset=utf-8");
-        assert_eq!(response.headers()[header::CACHE_CONTROL], "public, max-age=31536000, immutable");
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "text/css; charset=utf-8"
+        );
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "public, max-age=31536000, immutable"
+        );
         let etag = response.headers()[header::ETAG].clone();
-        let body = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap_or_default();
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap_or_default();
         assert_eq!(&body[..2], [0x1f, 0x8b]);
         assert!(body.len() * 4 < include_str!("assets/app.css").len());
 
@@ -1463,16 +1620,29 @@ mod tests {
         let plain = get("/ui/assets/app.css?v=0".to_owned(), vec![]).await;
         assert_eq!(plain.headers()[header::CACHE_CONTROL], "no-cache");
         assert!(plain.headers().get(header::CONTENT_ENCODING).is_none());
-        let body = axum::body::to_bytes(plain.into_body(), 1 << 20).await.unwrap_or_default();
+        let body = axum::body::to_bytes(plain.into_body(), 1 << 20)
+            .await
+            .unwrap_or_default();
         assert_eq!(&body[..], include_str!("assets/app.css").as_bytes());
         let mut revalidate = gzip();
-        revalidate.push((header::IF_NONE_MATCH, etag.to_str().unwrap_or_default().to_owned()));
+        revalidate.push((
+            header::IF_NONE_MATCH,
+            etag.to_str().unwrap_or_default().to_owned(),
+        ));
         let unchanged = get("/ui/assets/app.css".to_owned(), revalidate).await;
         assert_eq!(unchanged.status(), StatusCode::NOT_MODIFIED);
 
         let script = get(asset_url("datastar.js"), gzip()).await;
-        assert_eq!(script.headers()[header::CONTENT_TYPE], "text/javascript; charset=utf-8");
-        assert_eq!(get("/ui/assets/input.css".to_owned(), gzip()).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            script.headers()[header::CONTENT_TYPE],
+            "text/javascript; charset=utf-8"
+        );
+        assert_eq!(
+            get("/ui/assets/input.css".to_owned(), gzip())
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
         engine.shutdown().await;
     }
 
@@ -1514,7 +1684,10 @@ mod tests {
         let page = page_text(&app, "/ui/settings", &cookie).await;
         let moved = send(&app, "/ui/api", Some(&cookie), false).await;
         if cfg!(feature = "api-docs") {
-            assert!(page.contains(r#"<li><a href="/api/docs">API reference</a></li>"#), "{page}");
+            assert!(
+                page.contains(r#"<li><a href="/api/docs">API reference</a></li>"#),
+                "{page}"
+            );
             assert_eq!(moved.status(), StatusCode::SEE_OTHER);
             assert_eq!(moved.headers()[header::LOCATION], "/api/docs");
         } else {
@@ -1524,7 +1697,10 @@ mod tests {
         // Signed-in browsers still download the document here.
         let spec = send(&app, "/ui/api/openapi.yaml", Some(&cookie), false).await;
         assert_eq!(spec.status(), StatusCode::OK);
-        assert_eq!(spec.headers()[header::CONTENT_TYPE], "application/yaml; charset=utf-8");
+        assert_eq!(
+            spec.headers()[header::CONTENT_TYPE],
+            "application/yaml; charset=utf-8"
+        );
         engine.shutdown().await;
     }
 
@@ -1603,7 +1779,8 @@ mod tests {
         use tower::ServiceExt;
         let engine = Engine::start(seedpipe_engine::EngineConfig::default()).await;
         // A one-file torrent: 1 MiB in four 256 KiB pieces.
-        let mut torrent = b"d4:infod6:lengthi1048576e4:name5:a.mkv12:piece lengthi262144e6:pieces80:".to_vec();
+        let mut torrent =
+            b"d4:infod6:lengthi1048576e4:name5:a.mkv12:piece lengthi262144e6:pieces80:".to_vec();
         torrent.extend_from_slice(&[7; 80]);
         torrent.extend_from_slice(b"ee");
         let meta = seedpipe_engine::Meta::from_torrent(&torrent).expect("valid torrent");
@@ -1638,25 +1815,40 @@ mod tests {
                     .and_then(|v| v.to_str().ok())
                     .unwrap_or_default()
                     .to_owned();
-                let body = axum::body::to_bytes(response.into_body(), 1 << 16).await.unwrap_or_default();
+                let body = axum::body::to_bytes(response.into_body(), 1 << 16)
+                    .await
+                    .unwrap_or_default();
                 (status, kind, String::from_utf8_lossy(&body).into_owned())
             }
         };
 
         // A file's stream link and the torrent's playlist, as plain text.
-        let (status, kind, link) = call(Method::GET, format!("/ui/torrents/{hash}/link?file=0")).await;
+        let (status, kind, link) =
+            call(Method::GET, format!("/ui/torrents/{hash}/link?file=0")).await;
         assert_eq!(status, StatusCode::OK);
         assert!(kind.starts_with("text/plain"), "{kind}");
-        assert!(link.starts_with("http://127.0.0.1:7373/") && link.contains('?'), "{link}");
+        assert!(
+            link.starts_with("http://127.0.0.1:7373/") && link.contains('?'),
+            "{link}"
+        );
         let (_, _, playlist) = call(Method::GET, format!("/ui/torrents/{hash}/link")).await;
-        assert!(playlist.starts_with(&format!("http://127.0.0.1:7373/playlist/{hash}.m3u?")), "{playlist}");
+        assert!(
+            playlist.starts_with(&format!("http://127.0.0.1:7373/playlist/{hash}.m3u?")),
+            "{playlist}"
+        );
         let (status, _, _) = call(Method::GET, format!("/ui/torrents/{hash}/link?file=9")).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
 
         // Stop ends a buffering session and returns the panel without it.
-        torrent.prebuffer(seedpipe_types::FileIdx(0), 0, 5.0).expect("buffering");
+        torrent
+            .prebuffer(seedpipe_types::FileIdx(0), 0, 5.0)
+            .expect("buffering");
         assert!(torrent.prebuffer_peek(seedpipe_types::FileIdx(0)).is_some());
-        let (status, _, body) = call(Method::DELETE, format!("/ui/torrents/{hash}/prebuffer?file=0")).await;
+        let (status, _, body) = call(
+            Method::DELETE,
+            format!("/ui/torrents/{hash}/prebuffer?file=0"),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK);
         assert!(torrent.prebuffer_peek(seedpipe_types::FileIdx(0)).is_none());
         assert!(body.contains("data-streams-idle"), "{body}");
@@ -1665,11 +1857,35 @@ mod tests {
 
     /// Words a Russian page keeps in Latin letters: names, units and commands.
     const KEPT_LATIN: [&str; 29] = [
-        "seedpipe.example.net", "app.example.net",
+        "seedpipe.example.net",
+        "app.example.net",
         "http://",
-        "seedpipe serve", "seedpipe pair", "seedpipe", "Seedpipe", "magnet:?xt=urn:btih:", ".torrent", "https://",
-        "BitTorrent", "--token", "Ctrl", "GiB", "MiB", "KiB", "DHT", "UPnP", "NAT-PMP", "PCP", "VLC", "M3U",
-        ".m3u", "HTTP", "API", "loopback", "XXXX-XXXX", "TCP", "custom",
+        "seedpipe serve",
+        "seedpipe pair",
+        "seedpipe",
+        "Seedpipe",
+        "magnet:?xt=urn:btih:",
+        ".torrent",
+        "https://",
+        "BitTorrent",
+        "--token",
+        "Ctrl",
+        "GiB",
+        "MiB",
+        "KiB",
+        "DHT",
+        "UPnP",
+        "NAT-PMP",
+        "PCP",
+        "VLC",
+        "M3U",
+        ".m3u",
+        "HTTP",
+        "API",
+        "loopback",
+        "XXXX-XXXX",
+        "TCP",
+        "custom",
     ];
 
     /// Every console page, dialog and update reads in Russian for a Russian
@@ -1683,17 +1899,23 @@ mod tests {
         use tower::ServiceExt;
         let engine = Engine::start(seedpipe_engine::EngineConfig::default()).await;
         let add = |name: &str| {
-            let mut torrent = format!("d4:infod6:lengthi1048576e4:name{}:{name}12:piece lengthi262144e6:pieces80:", name.len())
-                .into_bytes();
+            let mut torrent = format!(
+                "d4:infod6:lengthi1048576e4:name{}:{name}12:piece lengthi262144e6:pieces80:",
+                name.len()
+            )
+            .into_bytes();
             torrent.extend_from_slice(&[name.len() as u8; 80]);
             torrent.extend_from_slice(b"ee");
             let meta = seedpipe_engine::Meta::from_torrent(&torrent).expect("valid torrent");
-            engine.add(meta, seedpipe_engine::AddOptions::default()).expect("added")
+            engine
+                .add(meta, seedpipe_engine::AddOptions::default())
+                .expect("added")
         };
         let mkv = add("Big Buck Bunny.mkv");
         let mp4 = add("clip.mp4");
         let (mkv_hash, mp4_hash) = (mkv.info_hash().as_string(), mp4.info_hash().as_string());
-        mkv.prebuffer(seedpipe_types::FileIdx(0), 0, 5.0).expect("buffering");
+        mkv.prebuffer(seedpipe_types::FileIdx(0), 0, 5.0)
+            .expect("buffering");
         let auth: Arc<dyn Authenticator> = Arc::new(crate::TokenAuth::new("k"));
         let network = crate::NetworkAccess::new(Arc::new(seedpipe_engine::MemStore::default()));
         // A newer release is out: the library's notice and the About row say so.
@@ -1754,10 +1976,19 @@ mod tests {
             (Method::GET, format!("/ui/torrents/{mkv_hash}/edit")),
             (Method::GET, format!("/ui/torrents/{mkv_hash}/remove")),
             (Method::GET, format!("/ui/torrents/{mkv_hash}/magnet")),
-            (Method::GET, format!("/ui/torrents/{mkv_hash}/prebuffer?file=0")),
-            (Method::POST, format!("/ui/torrents/{mp4_hash}/playback?file=0")),
+            (
+                Method::GET,
+                format!("/ui/torrents/{mkv_hash}/prebuffer?file=0"),
+            ),
+            (
+                Method::POST,
+                format!("/ui/torrents/{mp4_hash}/playback?file=0"),
+            ),
             (Method::POST, format!("/ui/torrents/{mp4_hash}/playback")),
-            (Method::GET, "/ui/torrents/0000000000000000000000000000000000000000".to_owned()),
+            (
+                Method::GET,
+                "/ui/torrents/0000000000000000000000000000000000000000".to_owned(),
+            ),
         ];
         let mut missed = Vec::new();
         for (method, uri) in pages {
@@ -1771,22 +2002,40 @@ mod tests {
         let store = Arc::new(seedpipe_engine::MemStore::default());
         let signed = console(&engine, &store).await;
         let login = send(&signed, "/ui", None, false).await;
-        let login = axum::body::to_bytes(login.into_body(), 1 << 20).await.unwrap_or_default();
+        let login = axum::body::to_bytes(login.into_body(), 1 << 20)
+            .await
+            .unwrap_or_default();
         for text in crate::i18n::untranslated(&String::from_utf8_lossy(&login), &KEPT_LATIN) {
             missed.push(format!("login: {text}"));
         }
-        assert!(missed.is_empty(), "English left on Russian pages:\n{}", missed.join("\n"));
+        assert!(
+            missed.is_empty(),
+            "English left on Russian pages:\n{}",
+            missed.join("\n")
+        );
         // The build is named in the console's footer, never to a visitor who
         // has not signed in.
         let login = String::from_utf8_lossy(&login);
-        assert!(!login.contains("<footer") && !login.contains(seedpipe_types::build::VERSION), "{login}");
+        assert!(
+            !login.contains("<footer") && !login.contains(seedpipe_types::build::VERSION),
+            "{login}"
+        );
 
         let russian = call(Method::GET, "/ui".to_owned(), "ru-RU,ru;q=0.9").await;
         assert!(russian.contains(r#"<html lang="ru">"#), "{russian}");
-        assert!(russian.contains("Библиотека") && russian.contains(">English</a>"), "{russian}");
-        assert!(russian.contains("Big Buck Bunny.mkv"), "names stay: {russian}");
+        assert!(
+            russian.contains("Библиотека") && russian.contains(">English</a>"),
+            "{russian}"
+        );
+        assert!(
+            russian.contains("Big Buck Bunny.mkv"),
+            "names stay: {russian}"
+        );
         let english = call(Method::GET, "/ui".to_owned(), "de, en;q=0.5").await;
-        assert!(english.contains(">Library<") && english.contains(">Русский</a>"), "{english}");
+        assert!(
+            english.contains(">Library<") && english.contains(">Русский</a>"),
+            "{english}"
+        );
         let footer = format!(
             r#"<footer class="mx-auto max-w-6xl px-4 py-6 text-xs text-base-content/70 sm:px-6"><span translate="no">seedpipe {}</span></footer>"#,
             seedpipe_types::build::describe()
@@ -1794,12 +2043,21 @@ mod tests {
         assert!(english.contains(&footer), "{english}");
         let settings = call(Method::GET, "/ui/settings".to_owned(), "en").await;
         assert!(settings.contains(">About</h2>"), "{settings}");
-        let version = format!(r#"<dd><span class="font-mono" translate="no">{}</span></dd>"#, seedpipe_types::build::VERSION);
+        let version = format!(
+            r#"<dd><span class="font-mono" translate="no">{}</span></dd>"#,
+            seedpipe_types::build::VERSION
+        );
         assert!(settings.contains(&version), "{settings}");
         assert!(settings.contains(r#"<a class="link" href="https://github.com/lieranderl/seedpipe/blob/main/LICENSE" rel="noopener" translate="no">Apache-2.0</a>"#), "{settings}");
-        assert!(settings.contains(">Updates</dt>") && settings.contains("999.0.0</span> is available."), "{settings}");
+        assert!(
+            settings.contains(">Updates</dt>") && settings.contains("999.0.0</span> is available."),
+            "{settings}"
+        );
         let library = call(Method::GET, "/ui".to_owned(), "en").await;
-        assert!(library.contains(r#"<div id="update-notice" role="status""#), "{library}");
+        assert!(
+            library.contains(r#"<div id="update-notice" role="status""#),
+            "{library}"
+        );
         engine.shutdown().await;
     }
 
@@ -1831,7 +2089,9 @@ mod tests {
                     Err(never) => match never {},
                 };
                 assert_eq!(page.status(), StatusCode::OK);
-                let page = axum::body::to_bytes(page.into_body(), 1 << 20).await.unwrap_or_default();
+                let page = axum::body::to_bytes(page.into_body(), 1 << 20)
+                    .await
+                    .unwrap_or_default();
                 String::from_utf8_lossy(&page).into_owned()
             }
         };
@@ -1848,7 +2108,11 @@ mod tests {
 
         // No update: the check has not found one, found none newer, or is off.
         assert!(!library(None, false).await.contains("update-notice"));
-        assert!(!library(Some(crate::update::UpdateCheck::new(true)), false).await.contains("update-notice"));
+        assert!(
+            !library(Some(crate::update::UpdateCheck::new(true)), false)
+                .await
+                .contains("update-notice")
+        );
         let older = crate::update::UpdateCheck::new(true);
         older.record("0.0.1");
         assert!(!library(Some(older), false).await.contains("update-notice"));
@@ -1857,7 +2121,12 @@ mod tests {
         assert!(!library(Some(off), false).await.contains("update-notice"));
         // The sign-in page never shows it.
         let login = library(Some(newer()), true).await;
-        assert!(login.contains("Sign in") && !login.contains("update-notice") && !login.contains("999.0.0"), "{login}");
+        assert!(
+            login.contains("Sign in")
+                && !login.contains("update-notice")
+                && !login.contains("999.0.0"),
+            "{login}"
+        );
         engine.shutdown().await;
     }
 
@@ -1879,7 +2148,10 @@ mod tests {
                 if let Some(cookie) = cookie {
                     request = request.header(header::COOKIE, cookie);
                 }
-                let response = match app.oneshot(request.body(axum::body::Body::empty()).unwrap_or_default()).await {
+                let response = match app
+                    .oneshot(request.body(axum::body::Body::empty()).unwrap_or_default())
+                    .await
+                {
                     Ok(response) => response,
                     Err(never) => match never {},
                 };
@@ -1891,20 +2163,30 @@ mod tests {
                         .unwrap_or_default()
                         .to_owned()
                 };
-                (response.status(), header(header::LOCATION), header(header::SET_COOKIE))
+                (
+                    response.status(),
+                    header(header::LOCATION),
+                    header(header::SET_COOKIE),
+                )
             }
         };
-        let (status, location, cookie) = switch("http://192.168.0.9:7373/ui/settings?x=1", None).await;
+        let (status, location, cookie) =
+            switch("http://192.168.0.9:7373/ui/settings?x=1", None).await;
         assert_eq!(status, StatusCode::SEE_OTHER);
         assert_eq!(location, "/ui/settings?x=1");
-        assert!(cookie.starts_with("seedpipe_lang=ru;") && cookie.contains("Path=/ui"), "{cookie}");
+        assert!(
+            cookie.starts_with("seedpipe_lang=ru;") && cookie.contains("Path=/ui"),
+            "{cookie}"
+        );
         let (_, _, cookie) = switch("http://192.168.0.9:7373/ui", Some("seedpipe_lang=ru")).await;
         assert!(cookie.starts_with("seedpipe_lang=en;"), "{cookie}");
         let (_, location, _) = switch("https://evil.example/elsewhere", None).await;
         assert_eq!(location, "/ui");
         // The sign-in page is in the cookie's language.
         let login = send(&app, "/ui", Some("seedpipe_lang=ru"), false).await;
-        let login = axum::body::to_bytes(login.into_body(), 1 << 20).await.unwrap_or_default();
+        let login = axum::body::to_bytes(login.into_body(), 1 << 20)
+            .await
+            .unwrap_or_default();
         assert!(String::from_utf8_lossy(&login).contains("Вход в seedpipe"));
         engine.shutdown().await;
     }
@@ -1925,7 +2207,9 @@ mod tests {
         // One after another, as the sort menu swaps them.
         for sort in ["name", "size", "newest"] {
             let request = axum::http::Request::builder()
-                .uri(format!("/ui/events?datastar=%7B%22sort%22%3A%22{sort}%22%7D"))
+                .uri(format!(
+                    "/ui/events?datastar=%7B%22sort%22%3A%22{sort}%22%7D"
+                ))
                 .header(header::HOST, "127.0.0.1:7373")
                 .header("datastar-request", "true")
                 .body(axum::body::Body::empty())
@@ -1938,11 +2222,16 @@ mod tests {
             let mut events = String::new();
             let read = tokio::time::timeout(Duration::from_secs(5), async {
                 while !events.contains("No torrents yet") {
-                    let Some(Ok(chunk)) = body.next().await else { break };
+                    let Some(Ok(chunk)) = body.next().await else {
+                        break;
+                    };
                     events.push_str(&String::from_utf8_lossy(&chunk));
                 }
             });
-            assert!(read.await.is_ok() && events.contains(r#"id="library""#), "{sort}: {events}");
+            assert!(
+                read.await.is_ok() && events.contains(r#"id="library""#),
+                "{sort}: {events}"
+            );
         }
         engine.shutdown().await;
     }
@@ -1955,10 +2244,15 @@ mod tests {
     async fn the_library_sorts_and_dismisses_in_place() {
         use tower::ServiceExt;
         let store: Arc<dyn MetaStore> = Arc::new(seedpipe_engine::MemStore::default());
-        let engine = Engine::start_with_store(seedpipe_engine::EngineConfig::default(), store).await;
+        let engine =
+            Engine::start_with_store(seedpipe_engine::EngineConfig::default(), store).await;
         let mut hashes = Vec::new();
         for (name, len) in [("b.mkv", 1_u64 << 20), ("a.mkv", 2 << 20)] {
-            let mut torrent = format!("d4:infod6:lengthi{len}e4:name5:{name}12:piece lengthi262144e6:pieces{}:", len / 262_144 * 20).into_bytes();
+            let mut torrent = format!(
+                "d4:infod6:lengthi{len}e4:name5:{name}12:piece lengthi262144e6:pieces{}:",
+                len / 262_144 * 20
+            )
+            .into_bytes();
             torrent.extend(std::iter::repeat_n(7_u8, (len / 262_144 * 20) as usize));
             torrent.extend_from_slice(b"ee");
             // Through the store, so a resume mark can be kept.
@@ -1991,16 +2285,23 @@ mod tests {
                     Ok(response) => response,
                     Err(never) => match never {},
                 };
-                let body = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap_or_default();
+                let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+                    .await
+                    .unwrap_or_default();
                 String::from_utf8_lossy(&body).into_owned()
             }
         };
-        let at = |page: &str, hash: &str| page.find(&format!(r#"<li id="torrent-{hash}""#)).unwrap_or(usize::MAX);
+        let at = |page: &str, hash: &str| {
+            page.find(&format!(r#"<li id="torrent-{hash}""#))
+                .unwrap_or(usize::MAX)
+        };
         let (b, a) = (&hashes[0], &hashes[1]);
         let by_name = call(Method::GET, "/ui?sort=name".into()).await;
         assert!(at(&by_name, a) < at(&by_name, b), "a.mkv first");
         assert!(by_name.contains(r#"<option value="name" selected>Name</option>"#));
-        assert!(by_name.contains(r#"<form class="flex items-center gap-2" action="/ui" method="get">"#));
+        assert!(
+            by_name.contains(r#"<form class="flex items-center gap-2" action="/ui" method="get">"#)
+        );
         let by_size = call(Method::GET, "/ui?sort=size".into()).await;
         assert!(at(&by_size, a) < at(&by_size, b), "the larger first");
         // Choosing a sort on the page swaps its update stream for one in the
@@ -2010,9 +2311,16 @@ mod tests {
         // stream ends the one before; the second finds itself the only viewer
         // and used to wait for a change.
         // (Both were added in the same second, so newest has no expected order.)
-        for (sort, first) in [("name", Some(a)), ("size", Some(a)), ("newest", None), ("name", Some(a))] {
+        for (sort, first) in [
+            ("name", Some(a)),
+            ("size", Some(a)),
+            ("newest", None),
+            ("name", Some(a)),
+        ] {
             let request = axum::http::Request::builder()
-                .uri(format!("/ui/events?datastar=%7B%22sort%22%3A%22{sort}%22%7D"))
+                .uri(format!(
+                    "/ui/events?datastar=%7B%22sort%22%3A%22{sort}%22%7D"
+                ))
                 .header(header::HOST, "127.0.0.1:7373")
                 .header("datastar-request", "true")
                 .body(axum::body::Body::empty())
@@ -2025,11 +2333,16 @@ mod tests {
             let mut events = String::new();
             let read = tokio::time::timeout(Duration::from_secs(5), async {
                 while !events.contains(r#"id="library-list""#) {
-                    let Some(Ok(chunk)) = body.next().await else { break };
+                    let Some(Ok(chunk)) = body.next().await else {
+                        break;
+                    };
                     events.push_str(&String::from_utf8_lossy(&chunk));
                 }
             });
-            assert!(read.await.is_ok(), "no library in the {sort} stream: {events}");
+            assert!(
+                read.await.is_ok(),
+                "no library in the {sort} stream: {events}"
+            );
             if let Some(first) = first {
                 let other = if first == a { b } else { a };
                 assert!(at(&events, first) < at(&events, other), "{sort}: {events}");
@@ -2037,21 +2350,51 @@ mod tests {
         }
         let newest = call(Method::GET, "/ui".into()).await;
         // One click handler for the page, and the script it calls.
-        assert_eq!(newest.matches("data-on:click=\"const a = seedpipe.act(evt);").count(), 1);
-        assert!(newest.contains(&asset_url("console.js")) && newest.contains(r#"<template id="card-menu">"#));
+        assert_eq!(
+            newest
+                .matches("data-on:click=\"const a = seedpipe.act(evt);")
+                .count(),
+            1
+        );
+        assert!(
+            newest.contains(&asset_url("console.js"))
+                && newest.contains(r#"<template id="card-menu">"#)
+        );
         assert!(newest.contains(r##"<symbol id="i-play""##) && newest.contains(r##"<a class="btn btn-sm absolute left-4 -top-16 z-60 bg-base-100 focus:top-2" href="#main">"##));
 
-        let hash = engine.entries().iter().map(seedpipe_engine::Entry::info_hash).find(|h| h.as_string() == *a);
+        let hash = engine
+            .entries()
+            .iter()
+            .map(seedpipe_engine::Entry::info_hash)
+            .find(|h| h.as_string() == *a);
         engine
             .set_resume_time(hash.expect("added"), 0, 600_000, Some(2_400_000))
             .await
             .expect("resume saved");
-        assert!(call(Method::GET, "/ui".into()).await.contains(r#"data-act="dismiss" data-file="0""#));
-        let dismissed = call(Method::POST, format!("/ui/torrents/{a}/resume?file=0&from=continue")).await;
-        assert!(dismissed.contains(r#"<section id="continue-watching" hidden></section>"#), "{dismissed}");
-        assert!(dismissed.contains("Removed from Continue watching.") && !dismissed.contains("_dialogOpen"), "{dismissed}");
+        assert!(
+            call(Method::GET, "/ui".into())
+                .await
+                .contains(r#"data-act="dismiss" data-file="0""#)
+        );
+        let dismissed = call(
+            Method::POST,
+            format!("/ui/torrents/{a}/resume?file=0&from=continue"),
+        )
+        .await;
+        assert!(
+            dismissed.contains(r#"<section id="continue-watching" hidden></section>"#),
+            "{dismissed}"
+        );
+        assert!(
+            dismissed.contains("Removed from Continue watching.")
+                && !dismissed.contains("_dialogOpen"),
+            "{dismissed}"
+        );
         let in_dialog = call(Method::POST, format!("/ui/torrents/{a}/resume?file=0")).await;
-        assert!(in_dialog.contains("dialog-content") && in_dialog.contains("_dialogOpen"), "{in_dialog}");
+        assert!(
+            in_dialog.contains("dialog-content") && in_dialog.contains("_dialogOpen"),
+            "{in_dialog}"
+        );
         engine.shutdown().await;
     }
 
@@ -2068,7 +2411,9 @@ mod tests {
         torrent.extend_from_slice(&[7; 100]);
         torrent.extend_from_slice(b"ee");
         let meta = seedpipe_engine::Meta::from_torrent(&torrent).expect("valid torrent");
-        let torrent = engine.add(meta, seedpipe_engine::AddOptions::default()).expect("added");
+        let torrent = engine
+            .add(meta, seedpipe_engine::AddOptions::default())
+            .expect("added");
         let hash = torrent.info_hash().as_string();
         let auth: Arc<dyn Authenticator> = Arc::new(crate::TokenAuth::new("k"));
         let app = with_web_ui(Router::new(), engine.clone(), auth, WebUiOptions::default())
@@ -2094,7 +2439,9 @@ mod tests {
                     .and_then(|v| v.to_str().ok())
                     .unwrap_or_default()
                     .to_owned();
-                let body = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap_or_default();
+                let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+                    .await
+                    .unwrap_or_default();
                 (status, csp, String::from_utf8_lossy(&body).into_owned())
             }
         };
@@ -2104,27 +2451,70 @@ mod tests {
         assert!(page.contains("<title>pack · seedpipe</title>"));
         assert!(page.contains("1.0 MiB in 2 files"), "{page}");
         assert!(page.contains(&format!(r#"href="/ui/torrents/{hash}/watch?file=0" aria-label="Watch in browser: a.mp4">Watch in browser</a>"#)), "{page}");
-        assert_eq!(page.matches("Watch in browser</a>").count(), 1, "not for the subtitle file");
-        assert!(page.contains(&format!(r#"href="http://127.0.0.1:7373/stream/{hash}/0/a.mp4?"#)), "{page}");
-        assert!(page.contains(&format!(r#"href="http://127.0.0.1:7373/stream/{hash}/1.vtt?"#)), "{page}");
-        assert!(page.contains("Saved in the library") || page.contains("connected"), "the state in words");
-        assert!(page.contains(&format!("magnet:?xt=urn:btih:{hash}")) && !page.contains("data-on:"));
+        assert_eq!(
+            page.matches("Watch in browser</a>").count(),
+            1,
+            "not for the subtitle file"
+        );
+        assert!(
+            page.contains(&format!(
+                r#"href="http://127.0.0.1:7373/stream/{hash}/0/a.mp4?"#
+            )),
+            "{page}"
+        );
+        assert!(
+            page.contains(&format!(
+                r#"href="http://127.0.0.1:7373/stream/{hash}/1.vtt?"#
+            )),
+            "{page}"
+        );
+        assert!(
+            page.contains("Saved in the library") || page.contains("connected"),
+            "the state in words"
+        );
+        assert!(
+            page.contains(&format!("magnet:?xt=urn:btih:{hash}")) && !page.contains("data-on:")
+        );
 
-        let (status, _, player) = get(format!("/ui/torrents/{hash}/watch?file=0&start_ms=61000")).await;
+        let (status, _, player) =
+            get(format!("/ui/torrents/{hash}/watch?file=0&start_ms=61000")).await;
         assert_eq!(status, StatusCode::OK);
         assert!(player.contains(&format!(r#"<video class="w-full max-h-[75vh] rounded-box bg-black" controls preload="none" src="/stream/{hash}/0/a.mp4?"#)), "{player}");
         // Only the library page loads console.js; every console page loads Datastar.
-        assert!(!player.contains(&asset_url("console.js")) && player.contains(&asset_url("datastar.js")), "{player}");
+        assert!(
+            !player.contains(&asset_url("console.js"))
+                && player.contains(&asset_url("datastar.js")),
+            "{player}"
+        );
         assert!(player.contains("#t=61\" playsinline>"), "{player}");
-        assert!(player.contains(&format!(r#"<track kind="subtitles" src="/stream/{hash}/1.vtt?"#)) && player.contains(r#"srclang="en""#), "{player}");
+        assert!(
+            player.contains(&format!(
+                r#"<track kind="subtitles" src="/stream/{hash}/1.vtt?"#
+            )) && player.contains(r#"srclang="en""#),
+            "{player}"
+        );
         assert!(player.contains("<title>a.mp4 · seedpipe</title>"));
         // The console's file list links the player too.
         let (_, _, list) = get(format!("/ui/torrents/{hash}/files")).await;
-        assert_eq!(list.matches(&format!(r#"href="/ui/torrents/{hash}/watch?file=0""#)).count(), 1, "{list}");
+        assert_eq!(
+            list.matches(&format!(r#"href="/ui/torrents/{hash}/watch?file=0""#))
+                .count(),
+            1,
+            "{list}"
+        );
         // Not a file a browser plays, or not a file: a page that says so.
-        assert_eq!(get(format!("/ui/torrents/{hash}/watch?file=1")).await.0, StatusCode::NOT_FOUND);
-        assert_eq!(get(format!("/ui/torrents/{hash}/watch?file=7")).await.0, StatusCode::NOT_FOUND);
-        assert_eq!(get(format!("/ui/torrents/{}", "0".repeat(40))).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(
+            get(format!("/ui/torrents/{hash}/watch?file=1")).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            get(format!("/ui/torrents/{hash}/watch?file=7")).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            get(format!("/ui/torrents/{}", "0".repeat(40))).await.0,
+            StatusCode::NOT_FOUND
+        );
         engine.shutdown().await;
     }
 
@@ -2140,7 +2530,8 @@ mod tests {
             ..Default::default()
         })
         .await;
-        let mut torrent = b"d4:infod6:lengthi1048576e4:name5:a.mkv12:piece lengthi262144e6:pieces80:".to_vec();
+        let mut torrent =
+            b"d4:infod6:lengthi1048576e4:name5:a.mkv12:piece lengthi262144e6:pieces80:".to_vec();
         torrent.extend_from_slice(&[7; 80]);
         torrent.extend_from_slice(b"ee");
         let meta = seedpipe_engine::Meta::from_torrent(&torrent).expect("valid torrent");
@@ -2170,7 +2561,9 @@ mod tests {
                         .header(header::ORIGIN, format!("http://{host}"))
                         .header("datastar-request", "true")
                         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
-                    let request = request.body(axum::body::Body::from(form)).unwrap_or_default();
+                    let request = request
+                        .body(axum::body::Body::from(form))
+                        .unwrap_or_default();
                     return app.oneshot(request).await;
                 }
                 app.oneshot(request.body(axum::body::Body::empty()).unwrap_or_default())
@@ -2183,12 +2576,19 @@ mod tests {
                 Err(never) => match never {},
             };
             let status = response.status();
-            let body = axum::body::to_bytes(response.into_body(), 1 << 16).await.unwrap_or_default();
+            let body = axum::body::to_bytes(response.into_body(), 1 << 16)
+                .await
+                .unwrap_or_default();
             (status, String::from_utf8_lossy(&body).into_owned())
         };
         let stream = format!("/stream/{hash}/0");
-        let (status, _) = text(call(Method::HEAD, stream.clone(), "media.example.org:7373", None).await).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "a public name is refused at first");
+        let (status, _) =
+            text(call(Method::HEAD, stream.clone(), "media.example.org:7373", None).await).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "a public name is refused at first"
+        );
         let (status, body) = text(
             call(
                 Method::POST,
@@ -2202,12 +2602,25 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert!(body.contains("Playback settings saved."), "{body}");
         let (_, link) = text(
-            call(Method::GET, format!("/ui/torrents/{hash}/link?file=0"), "127.0.0.1:7373", None).await,
+            call(
+                Method::GET,
+                format!("/ui/torrents/{hash}/link?file=0"),
+                "127.0.0.1:7373",
+                None,
+            )
+            .await,
         )
         .await;
-        assert!(link.starts_with("http://media.example.org:7373/stream/"), "{link}");
-        let path = link.trim_start_matches("http://media.example.org:7373").trim().to_owned();
-        let (status, body) = text(call(Method::HEAD, path, "media.example.org:7373", None).await).await;
+        assert!(
+            link.starts_with("http://media.example.org:7373/stream/"),
+            "{link}"
+        );
+        let path = link
+            .trim_start_matches("http://media.example.org:7373")
+            .trim()
+            .to_owned();
+        let (status, body) =
+            text(call(Method::HEAD, path, "media.example.org:7373", None).await).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         engine.shutdown().await;
     }
@@ -2306,7 +2719,9 @@ mod tests {
 
     #[test]
     fn lan_requires_a_token() {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build();
         let Ok(runtime) = runtime else { return };
         runtime.block_on(async {
             let engine = Engine::start(seedpipe_engine::EngineConfig::default()).await;
@@ -2318,7 +2733,11 @@ mod tests {
                 lan: true,
                 ..WebUiOptions::default()
             };
-            assert!(with_web_ui(Router::new(), engine.clone(), auth, options).await.is_err());
+            assert!(
+                with_web_ui(Router::new(), engine.clone(), auth, options)
+                    .await
+                    .is_err()
+            );
             engine.shutdown().await;
         });
     }

@@ -8,14 +8,14 @@
 //! per peer connection and one connector task that dials discovered peers.
 
 mod actor;
-mod choke;
+mod adds;
+mod banlist;
 #[cfg(feature = "blocklist")]
 mod blocklist;
 #[cfg(not(feature = "blocklist"))]
 #[path = "blocklist_off.rs"]
 mod blocklist;
-mod adds;
-mod banlist;
+mod choke;
 mod clock;
 /// Public only with the `fuzzing` feature, for the `container` fuzz target.
 #[cfg(feature = "fuzzing")]
@@ -24,12 +24,14 @@ pub mod container;
 #[cfg(not(feature = "fuzzing"))]
 mod container;
 pub use container::{MatroskaTrack, ProbedTracks, TrackKind};
-mod ext;
-pub mod fetch_guard;
 #[cfg(feature = "proxy")]
 mod egress;
+mod ext;
+pub mod fetch_guard;
 mod hash;
 mod health;
+mod known_peers;
+mod listen;
 mod media_info;
 mod meta;
 pub mod metrics;
@@ -44,8 +46,6 @@ mod rate;
 mod reader;
 mod settings;
 mod smartban;
-mod known_peers;
-mod listen;
 mod store;
 mod supervisor;
 mod telemetry;
@@ -62,6 +62,10 @@ use std::{
 };
 
 use futures::StreamExt;
+/// A `reqwest` client builder with working HTTPS roots on every target (Android too).
+pub use seedpipe_discovery::http_client;
+/// Make ring the rustls crypto provider; needed before any `reqwest` client is built.
+pub use seedpipe_discovery::install_crypto_provider;
 use seedpipe_discovery::{
     DhtNodes, DhtSource, LsdSource, Magnet, ManualSource, MetadataProgress, PeerBook, PeerSource,
     SourceCtx, TrackerClients, TrackerSource, Transfer, TransferStats, WarmSource, discover,
@@ -70,15 +74,11 @@ use seedpipe_discovery::{
 use seedpipe_sched::SchedConfig;
 use seedpipe_store::{PoolConfig, SlabPool, TorrentShared};
 use seedpipe_types::{Clock, FileIdx, ReaderId, Tick};
-pub use seedpipe_wire::{Encryption, Id20};
-/// A `reqwest` client builder with working HTTPS roots on every target (Android too).
-pub use seedpipe_discovery::http_client;
-/// Make ring the rustls crypto provider; needed before any `reqwest` client is built.
-pub use seedpipe_discovery::install_crypto_provider;
 use seedpipe_wire::{
-    Capabilities, Dialer, Handshake, Patience, PeerConnection, Role, SocketSupervisor, TcpTransport,
-    Transport, TransportKind,
+    Capabilities, Dialer, Handshake, Patience, PeerConnection, Role, SocketSupervisor,
+    TcpTransport, Transport, TransportKind,
 };
+pub use seedpipe_wire::{Encryption, Id20};
 use tokio::{
     sync::{Notify, Semaphore, mpsc, oneshot, watch},
     task::JoinHandle,
@@ -88,9 +88,9 @@ use tokio_util::sync::CancellationToken;
 pub use actor::TorrentCounters;
 pub use adds::AddJob;
 pub use clock::MonoClock;
+pub use container::MediaTrack;
 pub use hash::HashPool;
 pub use health::StreamHealth;
-pub use container::MediaTrack;
 pub use media_info::MediaInfo;
 pub use meta::{FileInfo, Meta, MetaError};
 pub use metrics::{
@@ -100,13 +100,13 @@ pub use persist::{Entry, ResumeItem, Summary};
 pub use prebuffer::{DEFAULT_PREBUFFER_SECS, PrebufferStatus};
 pub use rate::MIN_RATE as MIN_RATE_LIMIT;
 pub use reader::{FileReader, ReadError};
-pub use store::{
-    FINISHED_OFFSET_PERCENT, FINISHED_TIME_PERCENT, MemStore, MetaStore, NoStore, Restored,
-    Resume, StoreError, StoredFile, TorrentCategory, TorrentDetails, TorrentRecord, Watched,
-};
 pub use settings::{
     CACHE_MIB_RANGE, ENGINE_SETTINGS_KEY, EngineSettings, Locked, PEERS_RANGE, RATE_KIB_RANGE,
     STALL_TIMEOUT_RANGE,
+};
+pub use store::{
+    FINISHED_OFFSET_PERCENT, FINISHED_TIME_PERCENT, MemStore, MetaStore, NoStore, Restored, Resume,
+    StoreError, StoredFile, TorrentCategory, TorrentDetails, TorrentRecord, Watched,
 };
 pub use telemetry::{StreamTelemetry, TorrentTelemetry};
 
@@ -1140,7 +1140,10 @@ impl Engine {
                 .map_err(|e| EngineError::Metadata(e.to_string()))?;
                 // The peers that just answered, for the torrent to dial first.
                 let reached = lookup.take_reached();
-                Ok((Meta::from_info(*info_hash, &info, trackers.clone())?, reached))
+                Ok((
+                    Meta::from_info(*info_hash, &info, trackers.clone())?,
+                    reached,
+                ))
             }
         }
     }
@@ -1588,11 +1591,7 @@ impl Engine {
         // Cancelled above, they delete their mappings meanwhile; bounded in
         // case a gateway exchange was under way.
         let mappers = std::mem::take(&mut *lock(&self.inner.mappers));
-        let _ = tokio::time::timeout(
-            MAPPING_RELEASE,
-            futures::future::join_all(mappers),
-        )
-        .await;
+        let _ = tokio::time::timeout(MAPPING_RELEASE, futures::future::join_all(mappers)).await;
     }
 }
 
@@ -1864,7 +1863,8 @@ impl TorrentHandle {
             let mut missing = None;
             let result = container::matroska_playback_tracks(len, &mut |off, out| {
                 for (start, bytes) in &fetched {
-                    if let Some(data) = off.checked_sub(*start)
+                    if let Some(data) = off
+                        .checked_sub(*start)
                         .and_then(|offset| bytes.get(offset as usize..))
                         .and_then(|tail| tail.get(..out.len()))
                     {
@@ -1912,7 +1912,9 @@ impl TorrentHandle {
         let mut done = 0;
         while done < want {
             let pos = f.offset + off + done as u64;
-            let Some(piece) = geom.piece_at(pos) else { break };
+            let Some(piece) = geom.piece_at(pos) else {
+                break;
+            };
             let Some(v) = shared.get(piece) else { break };
             let in_piece = (pos - geom.piece_range(piece).start) as u32;
             let max = u32::try_from(want - done).unwrap_or(u32::MAX);
@@ -2182,14 +2184,17 @@ async fn save_known(
 ) {
     let Some(store) = store.clone() else { return };
     {
-        let banned = banned.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let banned = banned
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         known.retain(|addr| !banned.refuses(addr, true));
     }
     if !known.take_changed() {
         return;
     }
     let bytes = known.encode();
-    let write = tokio::task::spawn_blocking(move || store.put_value(&known_peers::key(&info_hash), &bytes));
+    let write =
+        tokio::task::spawn_blocking(move || store.put_value(&known_peers::key(&info_hash), &bytes));
     if !wait {
         // Not retried if this fails: the next change saves again.
         return;
@@ -2235,7 +2240,9 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<SocketAddr>) {
                 continue;
             }
             book.add(addr);
-            let when = now.checked_sub(Duration::from_millis(i as u64)).unwrap_or(now);
+            let when = now
+                .checked_sub(Duration::from_millis(i as u64))
+                .unwrap_or(now);
             book.record_success(addr, when);
         }
         // The metadata lookup's peers answered moments ago: ahead of known peers.
@@ -2515,21 +2522,20 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<SocketAddr>) {
             let done_tx = done_tx.clone();
             tokio::spawn(async move {
                 let attempt = async {
-                    let (conn, encrypted) =
-                        dialer
-                            .connect_peer_with(addr, info_hash, patience)
-                            .await
-                            .map_err(|e| match e.kind() {
-                                std::io::ErrorKind::TimedOut if patience == Patience::Probe => {
-                                    "probe timeout"
-                                }
-                                std::io::ErrorKind::TimedOut => "connect timeout",
-                                std::io::ErrorKind::ConnectionRefused => "refused",
-                                std::io::ErrorKind::ConnectionReset => "reset",
-                                std::io::ErrorKind::HostUnreachable
-                                | std::io::ErrorKind::NetworkUnreachable => "unreachable",
-                                _ => "connect other",
-                            })?;
+                    let (conn, encrypted) = dialer
+                        .connect_peer_with(addr, info_hash, patience)
+                        .await
+                        .map_err(|e| match e.kind() {
+                            std::io::ErrorKind::TimedOut if patience == Patience::Probe => {
+                                "probe timeout"
+                            }
+                            std::io::ErrorKind::TimedOut => "connect timeout",
+                            std::io::ErrorKind::ConnectionRefused => "refused",
+                            std::io::ErrorKind::ConnectionReset => "reset",
+                            std::io::ErrorKind::HostUnreachable
+                            | std::io::ErrorKind::NetworkUnreachable => "unreachable",
+                            _ => "connect other",
+                        })?;
                     if encrypted {
                         engine_totals.encrypted_peers.inc(crate::metrics::OUTBOUND);
                     }
@@ -2770,7 +2776,9 @@ mod private_tests {
         let mut parts = version.split(['.', '-', '+']);
         let mut digit = || {
             let part: u32 = parts.next().unwrap().parse().unwrap();
-            char::from_digit(part.min(35), 36).unwrap().to_ascii_uppercase()
+            char::from_digit(part.min(35), 36)
+                .unwrap()
+                .to_ascii_uppercase()
         };
         let expected = format!("-SE{}{}{}0-", digit(), digit(), digit());
         assert_eq!(std::str::from_utf8(&PEER_ID_PREFIX).unwrap(), expected);
@@ -2867,7 +2875,10 @@ mod private_tests {
             eng.inner.trackers.lock().await.is_none(),
             "no trackers, no client"
         );
-        assert!(lock(&eng.inner.dht).is_none(), "the DHT was not even started");
+        assert!(
+            lock(&eng.inner.dht).is_none(),
+            "the DHT was not even started"
+        );
     }
 
     /// BEP 27 again, for LSD: a reachable listener with LSD on still gives a

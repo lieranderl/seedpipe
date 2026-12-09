@@ -47,7 +47,11 @@ const DURATION: u32 = 0x4489;
 /// file bytes from `offset` into `buf` and returns how many it copied: fewer than
 /// asked when the rest is not in memory (or past the end).
 pub fn duration_ms(len: u64, read: &mut dyn FnMut(u64, &mut [u8]) -> usize) -> Probed {
-    let mut src = Src { len, read, reads: 0 };
+    let mut src = Src {
+        len,
+        read,
+        reads: 0,
+    };
     let found = match src.upto(0, 12) {
         Ok(head) if head.starts_with(&EBML.to_be_bytes()) => matroska(&mut src),
         Ok(head) if head.len() >= 8 && opens_mp4(&head[4..8]) => mp4(&mut src),
@@ -382,8 +386,15 @@ const SEEK_HEAD: u32 = 0x114D_9B74;
 const MAX_TRACKS_BYTES: u64 = 512 << 10;
 const MAX_TRACKS: usize = 128;
 
-pub fn matroska_playback_tracks(len: u64, read: &mut dyn FnMut(u64, &mut [u8]) -> usize) -> ProbedTracks {
-    let mut src = Src { len, read, reads: 0 };
+pub fn matroska_playback_tracks(
+    len: u64,
+    read: &mut dyn FnMut(u64, &mut [u8]) -> usize,
+) -> ProbedTracks {
+    let mut src = Src {
+        len,
+        read,
+        reads: 0,
+    };
     match read_tracks(&mut src) {
         Ok(tracks) => ProbedTracks::Found(tracks),
         Err(Stop::Later) => ProbedTracks::Later,
@@ -405,7 +416,10 @@ fn read_tracks(src: &mut Src<'_>) -> Result<Vec<MatroskaTrack>, Stop> {
         }
         let size = size.ok_or(Stop::Absent)?;
         let body = off.checked_add(head).ok_or(Stop::Absent)?;
-        off = body.checked_add(size).filter(|&next| next <= end).ok_or(Stop::Absent)?;
+        off = body
+            .checked_add(size)
+            .filter(|&next| next <= end)
+            .ok_or(Stop::Absent)?;
         if id == TRACKS {
             return tracks_at(src, body, size);
         }
@@ -413,8 +427,10 @@ fn read_tracks(src: &mut Src<'_>) -> Result<Vec<MatroskaTrack>, Stop> {
             indexed = tracks_seek_position(&src.exact(body, size as usize)?)?;
         }
     }
-    let off = start.checked_add(indexed.ok_or(Stop::Absent)?)
-        .filter(|&off| off < end).ok_or(Stop::Absent)?;
+    let off = start
+        .checked_add(indexed.ok_or(Stop::Absent)?)
+        .filter(|&off| off < end)
+        .ok_or(Stop::Absent)?;
     let (id, size, head) = element(src, off)?;
     let size = size.ok_or(Stop::Absent)?;
     let body = off.checked_add(head).ok_or(Stop::Absent)?;
@@ -427,7 +443,9 @@ fn read_tracks(src: &mut Src<'_>) -> Result<Vec<MatroskaTrack>, Stop> {
 fn tracks_seek_position(mut entries: &[u8]) -> Result<Option<u64>, Stop> {
     for _ in 0..MAX_SIBLINGS {
         let Some((0x4DBB, mut fields)) = pop_element(&mut entries)? else {
-            if entries.is_empty() { break; }
+            if entries.is_empty() {
+                break;
+            }
             continue;
         };
         let mut target = false;
@@ -455,9 +473,16 @@ fn tracks_at(src: &mut Src<'_>, body: u64, size: u64) -> Result<Vec<MatroskaTrac
     let mut entries = bytes.as_slice();
     let mut found = Vec::new();
     for _ in 0..MAX_TRACKS {
-        let Some((id, fields)) = pop_element(&mut entries)? else { break };
-        if id == 0xAE && let Some(track) = track_entry(fields)? {
-            if found.iter().any(|existing: &MatroskaTrack| existing.number == track.number) {
+        let Some((id, fields)) = pop_element(&mut entries)? else {
+            break;
+        };
+        if id == 0xAE
+            && let Some(track) = track_entry(fields)?
+        {
+            if found
+                .iter()
+                .any(|existing: &MatroskaTrack| existing.number == track.number)
+            {
                 return Err(Stop::Absent);
             }
             found.push(track);
@@ -474,15 +499,19 @@ fn track_entry(mut fields: &[u8]) -> Result<Option<MatroskaTrack>, Stop> {
     let (mut language, mut language_tag, mut name) = (None, None, None);
     let (mut default, mut forced, mut enabled) = (true, false, true);
     for _ in 0..MAX_SIBLINGS {
-        let Some((id, bytes)) = pop_element(&mut fields)? else { break };
+        let Some((id, bytes)) = pop_element(&mut fields)? else {
+            break;
+        };
         match id {
             0xD7 => number = Some(ebml_uint(bytes)?),
-            0x83 => kind = match ebml_uint(bytes)? {
-                1 => Some(TrackKind::Video),
-                2 => Some(TrackKind::Audio),
-                17 => Some(TrackKind::Subtitle),
-                _ => None,
-            },
+            0x83 => {
+                kind = match ebml_uint(bytes)? {
+                    1 => Some(TrackKind::Video),
+                    2 => Some(TrackKind::Audio),
+                    17 => Some(TrackKind::Subtitle),
+                    _ => None,
+                }
+            }
             0x86 => codec = track_string(bytes),
             0x22_B59C => language = track_string(bytes),
             0x22_B59D => language_tag = track_string(bytes),
@@ -501,7 +530,9 @@ fn track_entry(mut fields: &[u8]) -> Result<Option<MatroskaTrack>, Stop> {
         number: number.filter(|&number| number != 0).ok_or(Stop::Absent)?,
         kind,
         codec: codec.ok_or(Stop::Absent)?,
-        language: language_tag.or(language).unwrap_or_else(|| "eng".to_owned()),
+        language: language_tag
+            .or(language)
+            .unwrap_or_else(|| "eng".to_owned()),
         name,
         default,
         forced: kind == TrackKind::Subtitle && forced,
@@ -513,7 +544,10 @@ fn track_string(bytes: &[u8]) -> Option<String> {
     if bytes.len() > 256 {
         return None;
     }
-    let value = std::str::from_utf8(bytes).ok()?.trim_end_matches('\0').trim();
+    let value = std::str::from_utf8(bytes)
+        .ok()?
+        .trim_end_matches('\0')
+        .trim();
     (!value.is_empty() && !value.chars().any(char::is_control)).then(|| value.to_owned())
 }
 
@@ -521,7 +555,9 @@ fn ebml_uint(bytes: &[u8]) -> Result<u64, Stop> {
     if bytes.len() > 8 {
         return Err(Stop::Absent);
     }
-    Ok(bytes.iter().fold(0, |value, &byte| (value << 8) | u64::from(byte)))
+    Ok(bytes
+        .iter()
+        .fold(0, |value, &byte| (value << 8) | u64::from(byte)))
 }
 
 fn pop_element<'a>(input: &mut &'a [u8]) -> Result<Option<(u32, &'a [u8])>, Stop> {
@@ -643,7 +679,9 @@ mod tests {
     /// Probe bytes, with only the first `resident` of them in memory.
     fn probe_with(file: &[u8], resident: usize) -> Probed {
         duration_ms(file.len() as u64, &mut |off, buf| {
-            let Ok(off) = usize::try_from(off) else { return 0 };
+            let Ok(off) = usize::try_from(off) else {
+                return 0;
+            };
             let end = (off + buf.len()).min(resident).min(file.len());
             let n = end.saturating_sub(off);
             buf[..n].copy_from_slice(&file[off..off + n]);
@@ -776,7 +814,11 @@ mod tests {
         assert_eq!(probe(&file(mvhd_v0(1000, 0))), Probed::Absent);
         assert_eq!(probe(&file(mvhd_v0(1000, u32::MAX))), Probed::Absent);
         assert_eq!(probe(&file(mvhd_v1(1, u64::MAX))), Probed::Absent);
-        assert_eq!(probe(&file(mvhd_v1(1, u64::MAX - 1))), Probed::Absent, "beyond 1000 h");
+        assert_eq!(
+            probe(&file(mvhd_v1(1, u64::MAX - 1))),
+            Probed::Absent,
+            "beyond 1000 h"
+        );
         let mut v2 = mvhd_v0(1000, 1000);
         v2[8] = 2;
         assert_eq!(probe(&file(v2)), Probed::Absent);
@@ -808,7 +850,10 @@ mod tests {
                 assert_ne!(probe(&file[..n]), Probed::Later, "cut at {n}");
                 // Bytes not in memory yet: try later, or the answer.
                 let partial = probe_with(&file, n);
-                assert!(matches!(partial, Probed::Later) || partial == Probed::Ms(ms), "{n}: {partial:?}");
+                assert!(
+                    matches!(partial, Probed::Later) || partial == Probed::Ms(ms),
+                    "{n}: {partial:?}"
+                );
             }
         }
     }
@@ -914,32 +959,50 @@ mod track_tests {
             el(&[0x22, 0xb5, 0x9c], b"eng"),
             el(&[0x22, 0xb5, 0x9d], b"fr-CA"),
             el(&[0x53, 0x6e], b"Commentary"),
-        ].concat();
+        ]
+        .concat();
         let subs = [
             el(&[0xd7], &[9]),
             el(&[0x83], &[17]),
             el(&[0x86], b"S_TEXT/UTF8"),
             el(&[0x88], &[0]),
             el(&[0x55, 0xaa], &[1]),
-        ].concat();
-        let tracks = el(&[0x16, 0x54, 0xae, 0x6b], &[el(&[0xae], &audio), el(&[0xae], &subs)].concat());
-        [el(&EBML.to_be_bytes(), &[]), el(&SEGMENT.to_be_bytes(), &tracks)].concat()
+        ]
+        .concat();
+        let tracks = el(
+            &[0x16, 0x54, 0xae, 0x6b],
+            &[el(&[0xae], &audio), el(&[0xae], &subs)].concat(),
+        );
+        [
+            el(&EBML.to_be_bytes(), &[]),
+            el(&SEGMENT.to_be_bytes(), &tracks),
+        ]
+        .concat()
     }
 
     fn parse(bytes: &[u8], resident: usize) -> ProbedTracks {
         matroska_playback_tracks(bytes.len() as u64, &mut |off, out| {
-            bytes[..resident].get(off as usize..).unwrap_or_default().read(out).unwrap_or_default()
+            bytes[..resident]
+                .get(off as usize..)
+                .unwrap_or_default()
+                .read(out)
+                .unwrap_or_default()
         })
     }
 
     #[test]
     fn tracks_report_ids_languages_and_selection_flags() {
         let bytes = header();
-        let ProbedTracks::Found(tracks) = parse(&bytes, bytes.len()) else { panic!("missing tracks") };
+        let ProbedTracks::Found(tracks) = parse(&bytes, bytes.len()) else {
+            panic!("missing tracks")
+        };
         assert_eq!(tracks.len(), 2);
         assert_eq!(tracks[0].number, 5);
         assert_eq!(tracks[0].kind, TrackKind::Audio);
-        assert_eq!((&*tracks[0].codec, &*tracks[0].language), ("A_EAC3", "fr-CA"));
+        assert_eq!(
+            (&*tracks[0].codec, &*tracks[0].language),
+            ("A_EAC3", "fr-CA")
+        );
         assert_eq!(tracks[0].name.as_deref(), Some("Commentary"));
         assert!(tracks[0].default && !tracks[0].forced);
         assert_eq!(tracks[1].number, 9);
@@ -960,7 +1023,10 @@ mod track_tests {
             el(&SEEK_HEAD.to_be_bytes(), &entry)
         };
         let seek_head = seek_head((seek_head(0).len() + cluster.len()) as u8);
-        let segment = el(&SEGMENT.to_be_bytes(), &[&seek_head[..], &cluster[..], tracks].concat());
+        let segment = el(
+            &SEGMENT.to_be_bytes(),
+            &[&seek_head[..], &cluster[..], tracks].concat(),
+        );
         let indexed = [ebml, segment].concat();
         assert_eq!(parse(&indexed, indexed.len()), parse(&header, header.len()));
     }

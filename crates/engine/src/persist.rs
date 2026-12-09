@@ -631,7 +631,9 @@ impl Engine {
         duration_ms: Option<u64>,
     ) -> Result<(), EngineError> {
         let finished = duration_ms.is_some_and(|d| {
-            d > 0 && (position_ms.saturating_mul(50) >= d.saturating_mul(49) || d.saturating_sub(position_ms) < 60_000)
+            d > 0
+                && (position_ms.saturating_mul(50) >= d.saturating_mul(49)
+                    || d.saturating_sub(position_ms) < 60_000)
         });
         let position_ms = duration_ms.map_or(position_ms, |d| position_ms.min(d));
         let now = unix_now();
@@ -759,7 +761,12 @@ impl Engine {
         let metadata = if persisted {
             None
         } else {
-            Some(self.get(&info_hash).ok_or(EngineError::NotFound)?.meta().clone())
+            Some(
+                self.get(&info_hash)
+                    .ok_or(EngineError::NotFound)?
+                    .meta()
+                    .clone(),
+            )
         };
         let saved = record.clone();
         let written = self
@@ -808,8 +815,7 @@ impl Engine {
                 continue;
             };
             let streams = t.snapshot_streams(true);
-            s.cleared
-                .retain(|id| streams.iter().any(|st| st.id == *id));
+            s.cleared.retain(|id| streams.iter().any(|st| st.id == *id));
             for st in streams {
                 if st.age >= RESUME_MIN_AGE
                     && !s.cleared.contains(&st.id)
@@ -844,7 +850,13 @@ impl Engine {
                         .resume
                         .iter()
                         .filter(|m| m.duration_ms.is_none() && m.container_duration_ms.is_none())
-                        .filter_map(|m| Some((s.rec.info_hash, m.file, s.rec.files.get(m.file as usize)?.len)))
+                        .filter_map(|m| {
+                            Some((
+                                s.rec.info_hash,
+                                m.file,
+                                s.rec.files.get(m.file as usize)?.len,
+                            ))
+                        })
                 })
                 .collect()
         };
@@ -856,9 +868,8 @@ impl Engine {
             // A torrent not loaded has nothing in memory.
             let Some(t) = self.get(&ih) else { continue };
             let idx = seedpipe_types::FileIdx(file);
-            let probed = crate::container::duration_ms(len, &mut |off, buf| {
-                t.copy_resident(idx, off, buf)
-            });
+            let probed =
+                crate::container::duration_ms(len, &mut |off, buf| t.copy_resident(idx, off, buf));
             match probed {
                 crate::container::Probed::Ms(ms) => found.push((ih, file, ms)),
                 crate::container::Probed::Absent => found.push((ih, file, 0)),

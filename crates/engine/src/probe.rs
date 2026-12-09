@@ -195,7 +195,11 @@ fn mkv_duration(b: &[u8]) -> Option<f64> {
 /// Walk sibling elements of `b` from `pos`; `f` gets each one and its offset and
 /// returns `Some` to stop. Ends at the data's end, an unknown-size element (whose
 /// end cannot be known) that `f` passed over, or malformed bytes.
-fn loop_elements<T>(b: &[u8], mut pos: usize, mut f: impl FnMut(&Element, usize) -> Option<T>) -> Option<T> {
+fn loop_elements<T>(
+    b: &[u8],
+    mut pos: usize,
+    mut f: impl FnMut(&Element, usize) -> Option<T>,
+) -> Option<T> {
     for _ in 0..MAX_ELEMENTS {
         let e = element(b.get(pos..)?)?;
         if let Some(found) = f(&e, pos) {
@@ -505,7 +509,10 @@ mod tests {
         g.extend_from_slice(b"mdat");
         g.extend((5u64 << 32).to_be_bytes());
         g.extend([0u8; 100]);
-        assert_eq!(mp4_tail_offset(&g), Some(g.len() as u64 - 116 + (5u64 << 32)));
+        assert_eq!(
+            mp4_tail_offset(&g),
+            Some(g.len() as u64 - 116 + (5u64 << 32))
+        );
         // mdat to the end of the file (size 0): nothing after it.
         let mut h = ftyp();
         h.extend(0u32.to_be_bytes());
@@ -567,7 +574,11 @@ mod tests {
             match round % 3 {
                 0 => {}
                 1 => {
-                    let magic: &[u8] = if round % 2 == 0 { &EBML_MAGIC } else { b"\0\0\0\x20ftyp" };
+                    let magic: &[u8] = if round % 2 == 0 {
+                        &EBML_MAGIC
+                    } else {
+                        b"\0\0\0\x20ftyp"
+                    };
                     buf.splice(0..0, magic.iter().copied());
                 }
                 _ => {
@@ -586,7 +597,9 @@ mod tests {
         // Adversarial sizes: all-ones, huge, zero-length elements.
         let mut f = EBML_MAGIC.to_vec();
         f.push(0xFF);
-        f.extend([0x18, 0x53, 0x80, 0x67, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
+        f.extend([
+            0x18, 0x53, 0x80, 0x67, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        ]);
         assert_eq!(duration(&f), None);
         let zeros = vec![0u8; 4096];
         assert_eq!(duration(&zeros), None);

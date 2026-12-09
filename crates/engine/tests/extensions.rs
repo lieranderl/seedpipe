@@ -261,7 +261,10 @@ async fn a_private_torrent_exchanges_no_peers() {
 
 /// Send an extended handshake whose bencoded dictionary is `dict`.
 async fn send_hello(wr: &mut Writer, dict: &[u8]) {
-    let mut out = u32::try_from(dict.len() + 2).unwrap().to_be_bytes().to_vec();
+    let mut out = u32::try_from(dict.len() + 2)
+        .unwrap()
+        .to_be_bytes()
+        .to_vec();
     out.extend_from_slice(&[20, 0]);
     out.extend_from_slice(dict);
     wr.write(&out, &[]).await.unwrap();

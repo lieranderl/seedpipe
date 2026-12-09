@@ -87,7 +87,14 @@ async fn stream_buffers_before_starting_the_player() {
             .envs(isolated::env())
             .arg("stream")
             .arg(&file)
-            .args(["--listen", "127.0.0.1:0", "--no-dht", "--no-upnp", "--file", "0"])
+            .args([
+                "--listen",
+                "127.0.0.1:0",
+                "--no-dht",
+                "--no-upnp",
+                "--file",
+                "0",
+            ])
             .args(["--peer", &peer.to_string(), "--prebuffer", "5"])
             // The "player" fails at once, which ends the stream (one that
             // succeeds at once is a launcher, and the stream would outlive it).
@@ -127,7 +134,10 @@ async fn playback_prints_the_url_once_buffered() {
         .read_line(&mut line)
         .unwrap();
     let base = line.trim().to_owned();
-    assert!(base.starts_with("http://"), "unexpected first line {line:?}");
+    assert!(
+        base.starts_with("http://"),
+        "unexpected first line {line:?}"
+    );
 
     let client = seedpipe_engine::http_client()
         .timeout(Duration::from_secs(20))
@@ -202,7 +212,9 @@ async fn fake_daemon(
                 let mut chunk = [0u8; 4096];
                 // Read the head, then the body by Content-Length.
                 let head_end = loop {
-                    let Ok(n) = s.read(&mut chunk).await else { return };
+                    let Ok(n) = s.read(&mut chunk).await else {
+                        return;
+                    };
                     if n == 0 {
                         return;
                     }
@@ -221,7 +233,9 @@ async fn fake_daemon(
                     })
                     .unwrap_or(0);
                 while buf.len() < head_end + len {
-                    let Ok(n) = s.read(&mut chunk).await else { return };
+                    let Ok(n) = s.read(&mut chunk).await else {
+                        return;
+                    };
                     if n == 0 {
                         break;
                     }
@@ -231,9 +245,14 @@ async fn fake_daemon(
                 let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
                 let key = format!("{method} {path}");
                 if method == "POST" && path.ends_with("/prebuffer") {
-                    let json = head.to_ascii_lowercase().contains("content-type: application/json");
+                    let json = head
+                        .to_ascii_lowercase()
+                        .contains("content-type: application/json");
                     let body = String::from_utf8_lossy(&buf[head_end..]).to_string();
-                    assert!(json && body.contains("\"seconds\""), "prebuffer POST: {head}{body}");
+                    assert!(
+                        json && body.contains("\"seconds\""),
+                        "prebuffer POST: {head}{body}"
+                    );
                 }
                 let nth = {
                     let mut log = log.lock().unwrap();
@@ -302,12 +321,14 @@ async fn playback_prints_the_link_when_buffering_fails() {
         format!("{base}/stream/{FAKE_IH}/0")
     );
     assert!(
-        stderr.contains("buffering unavailable: ") && stderr.contains("boom; printing the link anyway"),
+        stderr.contains("buffering unavailable: ")
+            && stderr.contains("boom; printing the link anyway"),
         "stderr: {stderr}"
     );
     let log = log.lock().unwrap();
     assert!(
-        log.iter().any(|k| k.starts_with("DELETE ") && k.ends_with("/files/0/prebuffer")),
+        log.iter()
+            .any(|k| k.starts_with("DELETE ") && k.ends_with("/files/0/prebuffer")),
         "no DELETE: {log:?}"
     );
 }
@@ -354,7 +375,11 @@ async fn playback_retries_503_with_retry_after() {
 
 /// Spawn `stream` on a torrent nobody seeds, so buffering never finishes, and
 /// collect stderr lines until `want` all appear (or time out).
-async fn stream_without_peers(name: &str, extra: &'static [&'static str], want: &'static [&'static str]) -> (String, String) {
+async fn stream_without_peers(
+    name: &str,
+    extra: &'static [&'static str],
+    want: &'static [&'static str],
+) -> (String, String) {
     let fx = Fixture::new(256 * 1024, &[3 * 1024 * 1024 + 7], 43);
     let file = temp_path(name);
     std::fs::write(&file, torrent_bytes(&fx, None)).unwrap();
@@ -363,7 +388,14 @@ async fn stream_without_peers(name: &str, extra: &'static [&'static str], want: 
             .envs(isolated::env())
             .arg("stream")
             .arg(&file)
-            .args(["--listen", "127.0.0.1:0", "--no-dht", "--no-upnp", "--file", "0"])
+            .args([
+                "--listen",
+                "127.0.0.1:0",
+                "--no-dht",
+                "--no-upnp",
+                "--file",
+                "0",
+            ])
             .args(["--prebuffer", "5", "--exec", "true"])
             .args(extra)
             .env_remove("SEEDPIPE_TOKEN")
@@ -410,11 +442,18 @@ async fn stream_without_peers(name: &str, extra: &'static [&'static str], want: 
 async fn quiet_exec_explains_the_wait() {
     const NOTICE: &str = "buffering before starting the player; Ctrl-C to stop";
     const HINT: &str = "still buffering: no data yet";
-    let (stdout, stderr) = stream_without_peers("quiet.torrent", &["--quiet"], &[NOTICE, HINT]).await;
+    let (stdout, stderr) =
+        stream_without_peers("quiet.torrent", &["--quiet"], &[NOTICE, HINT]).await;
     assert!(stdout.starts_with("http://127.0.0.1:"), "stdout: {stdout}");
-    assert!(stderr.contains(NOTICE) && stderr.contains(HINT), "stderr: {stderr}");
+    assert!(
+        stderr.contains(NOTICE) && stderr.contains(HINT),
+        "stderr: {stderr}"
+    );
     assert_eq!(stderr.matches(NOTICE).count(), 1, "stderr: {stderr}");
-    assert!(!stderr.contains("buffering 0%"), "quiet shows no progress: {stderr}");
+    assert!(
+        !stderr.contains("buffering 0%"),
+        "quiet shows no progress: {stderr}"
+    );
 }
 
 /// Without a terminal, progress lines give way to the same notice and hint.
@@ -438,6 +477,9 @@ async fn piped_exec_explains_the_wait_without_progress_lines() {
 async fn print_url_exec_explains_the_wait() {
     const NOTICE: &str = "buffering before starting the player; Ctrl-C to stop";
     let (stdout, stderr) = stream_without_peers("print.torrent", &["--print-url"], &[NOTICE]).await;
-    assert!(stdout.starts_with("http://127.0.0.1:") && stdout.ends_with('\n'), "stdout: {stdout}");
+    assert!(
+        stdout.starts_with("http://127.0.0.1:") && stdout.ends_with('\n'),
+        "stdout: {stdout}"
+    );
     assert!(stderr.contains(NOTICE), "stderr: {stderr}");
 }

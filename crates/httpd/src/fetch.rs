@@ -81,8 +81,14 @@ fn next_hop(
         .join(location)
         .ok()
         .filter(|next| matches!(next.scheme(), "http" | "https") && redirects <= MAX_REDIRECTS)
-        .ok_or(failed("the .torrent link made too many redirects, or one off HTTP"))?;
-    if allowed(&next, private) { Ok(next) } else { Err(PRIVATE) }
+        .ok_or(failed(
+            "the .torrent link made too many redirects, or one off HTTP",
+        ))?;
+    if allowed(&next, private) {
+        Ok(next)
+    } else {
+        Err(PRIVATE)
+    }
 }
 
 /// GET `url` and read it as a `.torrent`, or as the magnet it redirects to.
@@ -168,7 +174,9 @@ pub(crate) async fn fetch(engine: &Engine, url: &str) -> Result<Link, Problem> {
     }
     // A bencoded dictionary; an HTML login or error page is not one.
     if bytes.first() != Some(&b'd') {
-        return Err(failed("the .torrent link did not answer with a .torrent file"));
+        return Err(failed(
+            "the .torrent link did not answer with a .torrent file",
+        ));
     }
     Ok(Link::Torrent(bytes))
 }
@@ -199,7 +207,10 @@ mod tests {
             "//10.0.0.1/a.torrent",
         ] {
             assert_eq!(next_hop(&from, to, 1, false), Err(PRIVATE), "{to}");
-            assert!(next_hop(&from, to, 1, true).is_ok(), "allowed with --fetch-private: {to}");
+            assert!(
+                next_hop(&from, to, 1, true).is_ok(),
+                "allowed with --fetch-private: {to}"
+            );
         }
         assert!(next_hop(&from, "/dl/2", 1, false).is_ok());
         assert!(next_hop(&from, "https://mirror.example/1", MAX_REDIRECTS, false).is_ok());

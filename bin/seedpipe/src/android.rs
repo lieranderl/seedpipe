@@ -92,9 +92,22 @@ fn start_server(
     name: &str,
     ports: &[u16],
 ) -> Result<Server, String> {
-    let restart = restart_hook(directory.to_owned(), token.to_owned(), surfaces, name.to_owned());
+    let restart = restart_hook(
+        directory.to_owned(),
+        token.to_owned(),
+        surfaces,
+        name.to_owned(),
+    );
     *RESTART.lock().unwrap_or_else(|error| error.into_inner()) = Some(restart.clone());
-    Server::start_on(directory, token, ports, saved, surfaces, name, Some(restart))
+    Server::start_on(
+        directory,
+        token,
+        ports,
+        saved,
+        surfaces,
+        name,
+        Some(restart),
+    )
 }
 
 /// Start with the saved settings, or without them if they keep the engine from
@@ -220,7 +233,12 @@ extern "system" fn Java_io_seedpipe_tv_SeedpipeService_startNative<'local>(
             let token = token.try_to_string(env)?;
             let name = dlna_name.try_to_string(env)?;
             let mut current = SERVER.lock().unwrap_or_else(|error| error.into_inner());
-            let surfaces = Surfaces { web_console, lan_control, web_apps, dlna };
+            let surfaces = Surfaces {
+                web_console,
+                lan_control,
+                web_apps,
+                dlna,
+            };
             let ports = start_ports(preferred_port);
             let result = match current.as_ref() {
                 Some(_) => Err("Seedpipe is already running".to_owned()),
@@ -229,8 +247,11 @@ extern "system" fn Java_io_seedpipe_tv_SeedpipeService_startNative<'local>(
                     // from network) stop the old server just before this start.
                     let deadline = std::time::Instant::now() + STORE_WAIT;
                     loop {
-                        match start_with_fallback(Path::new(&path), &token, surfaces, &name, &ports) {
-                            Err(error) if store_in_use(&error) && std::time::Instant::now() < deadline => {
+                        match start_with_fallback(Path::new(&path), &token, surfaces, &name, &ports)
+                        {
+                            Err(error)
+                                if store_in_use(&error) && std::time::Instant::now() < deadline =>
+                            {
                                 tracing::warn!(%error, "engine start: store still open, retrying");
                                 std::thread::sleep(Duration::from_millis(200));
                             }
@@ -388,7 +409,11 @@ extern "system" fn Java_io_seedpipe_tv_SeedpipeService_restartNative<'local>(
 ) {
     unowned
         .with_env(|_| -> jni::errors::Result<()> {
-            if let Some(restart) = RESTART.lock().unwrap_or_else(|error| error.into_inner()).clone() {
+            if let Some(restart) = RESTART
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone()
+            {
                 restart();
             }
             Ok(())
@@ -407,7 +432,10 @@ extern "system" fn Java_io_seedpipe_tv_SeedpipeService_restartStateNative<'local
 ) -> JString<'local> {
     unowned
         .with_env(|env| -> jni::errors::Result<_> {
-            let json = STATE.lock().unwrap_or_else(|error| error.into_inner()).json();
+            let json = STATE
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .json();
             JString::from_str(env, json)
         })
         .resolve::<ThrowRuntimeExAndDefault>()

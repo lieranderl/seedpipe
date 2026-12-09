@@ -21,7 +21,10 @@ async fn read_all(mut r: FileReader) -> Vec<u8> {
         // rescue a reader whose wakeup was lost: a frame that took this long
         // is a stall all the same.
         let waited = asked.elapsed();
-        assert!(waited < Duration::from_secs(15), "stream stalled for {waited:?}");
+        assert!(
+            waited < Duration::from_secs(15),
+            "stream stalled for {waited:?}"
+        );
         let Some(frame) = next else { break };
         out.extend_from_slice(&frame.expect("stream error"));
     }

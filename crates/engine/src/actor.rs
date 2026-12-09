@@ -25,6 +25,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     StreamHealth,
+    banlist::{BanList, offender, parole_key},
     choke::{self, OPTIMISTIC_EVERY, RECHOKE_EVERY, UPLOAD_SLOTS},
     clock::MonoClock,
     hash::{self, HashDone, HashJob, HashPool},
@@ -34,7 +35,6 @@ use crate::{
     peer::{self, PeerCtx, PeerEv},
     probe,
     reader::ReaderState,
-    banlist::{BanList, offender, parole_key},
     smartban::{SmartBan, Suspect},
     telemetry::{SchedulerTelemetry, TransferRates},
 };
@@ -944,7 +944,15 @@ impl Actor {
             crit += p.critical_on_wire as u64;
             rate += p.rate;
             if !p.choked {
-                top.push((p.rate, p.depth, p.on_wire, p.rtt, p.base_lat, p.critical_on_wire, p.snubbed));
+                top.push((
+                    p.rate,
+                    p.depth,
+                    p.on_wire,
+                    p.rtt,
+                    p.base_lat,
+                    p.critical_on_wire,
+                    p.snubbed,
+                ));
             }
         }
         top.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -998,7 +1006,10 @@ impl Actor {
             .map(|&id| format!("stall r{}: {}", id.0, self.sched.stall_debug(id)))
             .collect();
         lines.push(format!("readers {}", readers.join(" ; ")));
-        lines.push(format!("pieces partials={partials} resident={resident} first {}", detail.join(" ")));
+        lines.push(format!(
+            "pieces partials={partials} resident={resident} first {}",
+            detail.join(" ")
+        ));
         lines.push(format!(
             "sched peers={peers} unchoked={unchoked} snubbed={snubbed} sampled={sampled} on_wire={on_wire} crit={crit} depth={depth} est={:.1}MB/s{} timeouts={} dups={} reserved={} cap={}MiB",
             rate / 1e6,
@@ -1456,8 +1467,10 @@ impl Actor {
             return;
         };
         entry.cancel.cancel();
-        self.smart
-            .departed(SmartBan::id(entry.epoch), offender(entry.addr, entry.outbound));
+        self.smart.departed(
+            SmartBan::id(entry.epoch),
+            offender(entry.addr, entry.outbound),
+        );
         let was_unchoked = entry.unchoked.load(Ordering::Acquire);
         self.count_peers();
         if was_unchoked {
@@ -1536,9 +1549,15 @@ impl Actor {
                         .sent(key.piece.get(), key.block, blocks, SmartBan::id(epoch));
                 }
                 let (counter, total) = if dup {
-                    (&self.counters.dup_bytes, &self.counters.engine.duplicate_bytes)
+                    (
+                        &self.counters.dup_bytes,
+                        &self.counters.engine.duplicate_bytes,
+                    )
                 } else {
-                    (&self.counters.bytes_received, &*self.counters.engine.downloaded_bytes)
+                    (
+                        &self.counters.bytes_received,
+                        &*self.counters.engine.downloaded_bytes,
+                    )
                 };
                 counter.fetch_add(len, Ordering::Relaxed);
                 total.fetch_add(len, Ordering::Relaxed);
@@ -1842,7 +1861,11 @@ impl Actor {
                     return;
                 };
                 if why == DropReason::BadData {
-                    add_ban(&self.banned, &self.counters.banned_ips, offender(e.addr, e.outbound));
+                    add_ban(
+                        &self.banned,
+                        &self.counters.banned_ips,
+                        offender(e.addr, e.outbound),
+                    );
                 }
                 tracing::debug!(addr = %e.addr, ?why, "peer dropped");
                 e.closing = true;

@@ -591,10 +591,7 @@ fn metrics_build(metrics: &str) -> Option<(&str, Option<&str>)> {
 
 /// The doctor's verdict on the daemon's build against this client's: the
 /// versions must match, and so must the commits when both builds know theirs.
-fn version_check(
-    theirs: (&str, Option<&str>),
-    ours: (&str, Option<&str>),
-) -> (Level, String) {
+fn version_check(theirs: (&str, Option<&str>), ours: (&str, Option<&str>)) -> (Level, String) {
     let show = |(version, commit): (&str, Option<&str>)| match commit {
         Some(commit) => format!("{version} ({commit})"),
         None => version.to_owned(),
@@ -698,7 +695,10 @@ async fn check_daemon(remote: &Remote, explicit: bool, report: &mut Report) -> b
             return true;
         }
     }
-    let ours = (seedpipe_types::build::VERSION, seedpipe_types::build::COMMIT);
+    let ours = (
+        seedpipe_types::build::VERSION,
+        seedpipe_types::build::COMMIT,
+    );
     let metrics = match remote.request(reqwest::Method::GET, "/metrics") {
         Ok(request) => match request.timeout(REQUEST_TIMEOUT).send().await {
             Ok(r) if r.status().is_success() => r.text().await.ok(),
@@ -849,8 +849,12 @@ mod tests {
     fn version_from_metrics() {
         let metrics = "# HELP x\nseedpipe_build_info{version=\"0.1.0\",profile=\"tv\"} 1\n";
         assert_eq!(metrics_build(metrics), Some(("0.1.0", None)));
-        let metrics = "seedpipe_build_info{version=\"0.1.0\",commit=\"3f2a9c1d0b7e\",profile=\"tv\"} 1\n";
-        assert_eq!(metrics_build(metrics), Some(("0.1.0", Some("3f2a9c1d0b7e"))));
+        let metrics =
+            "seedpipe_build_info{version=\"0.1.0\",commit=\"3f2a9c1d0b7e\",profile=\"tv\"} 1\n";
+        assert_eq!(
+            metrics_build(metrics),
+            Some(("0.1.0", Some("3f2a9c1d0b7e")))
+        );
         let metrics = "seedpipe_build_info{version=\"0.1.0\",commit=\"\",profile=\"tv\"} 1\n";
         assert_eq!(metrics_build(metrics), Some(("0.1.0", None)));
         assert_eq!(metrics_build("seedpipe_up 1\n"), None);
@@ -997,7 +1001,13 @@ mod tests {
         };
         apply_saved(&mut local, &serve, Ok(Some(saved)), &mut report);
         assert_eq!(
-            (local.dht, local.upnp, local.natpmp, local.lsd, local.update_check),
+            (
+                local.dht,
+                local.upnp,
+                local.natpmp,
+                local.lsd,
+                local.update_check
+            ),
             (false, false, false, false, false),
             "saved settings apply except where the config turned one off"
         );

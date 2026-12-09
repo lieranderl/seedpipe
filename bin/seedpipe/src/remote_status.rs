@@ -315,11 +315,15 @@ mod tests {
     fn stream_health_text() {
         assert_eq!(stream_health(&json!({})), "");
         assert_eq!(
-            stream_health(&json!({"health": "unknown", "needed_bytes_per_sec": null, "buffer_seconds": null})),
+            stream_health(
+                &json!({"health": "unknown", "needed_bytes_per_sec": null, "buffer_seconds": null})
+            ),
             ""
         );
         assert_eq!(
-            stream_health(&json!({"health": "too_slow", "needed_bytes_per_sec": 2_621_440, "buffer_seconds": 3.25})),
+            stream_health(
+                &json!({"health": "too_slow", "needed_bytes_per_sec": 2_621_440, "buffer_seconds": 3.25})
+            ),
             "  too slow  needs 2.5 MiB/s  buffer 3.2 s"
         );
         assert_eq!(stream_health(&json!({"health": "marginal"})), "  marginal");
@@ -381,7 +385,8 @@ mod tests {
     #[test]
     fn daemon_update_line() {
         let url = "https://github.com/lieranderl/seedpipe/releases/tag/v9.0.0";
-        let s = json!({"update": {"enabled": true, "latest": "9.0.0", "available": true, "url": url}});
+        let s =
+            json!({"update": {"enabled": true, "latest": "9.0.0", "available": true, "url": url}});
         assert!(
             daemon_text(&s).ends_with(&format!("  update seedpipe 9.0.0 is available: {url}\n")),
             "{}",

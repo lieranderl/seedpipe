@@ -163,40 +163,71 @@ mod tests {
     #[tokio::test]
     async fn gzip_identity_and_not_modified() {
         let asset = &OPENAPI_YAML;
-        let gz = asset.respond(&Method::GET, &headers(&[(header::ACCEPT_ENCODING, "gzip")]), false, "no-cache");
+        let gz = asset.respond(
+            &Method::GET,
+            &headers(&[(header::ACCEPT_ENCODING, "gzip")]),
+            false,
+            "no-cache",
+        );
         assert_eq!(gz.status(), StatusCode::OK);
         assert_eq!(gz.headers()[header::CONTENT_ENCODING], "gzip");
         assert_eq!(gz.headers()[header::VARY], "accept-encoding");
         assert_eq!(gz.headers()[header::CACHE_CONTROL], "no-cache");
-        let etag = gz.headers()[header::ETAG].to_str().unwrap_or_default().to_owned();
+        let etag = gz.headers()[header::ETAG]
+            .to_str()
+            .unwrap_or_default()
+            .to_owned();
         assert_eq!(etag, format!("\"{}-gzip\"", asset.tag));
-        let body = axum::body::to_bytes(gz.into_body(), usize::MAX).await.unwrap_or_default();
+        let body = axum::body::to_bytes(gz.into_body(), usize::MAX)
+            .await
+            .unwrap_or_default();
         assert_eq!(&body[..], asset.gz);
 
         let plain = asset.respond(&Method::GET, &HeaderMap::new(), true, "no-cache");
         assert!(plain.headers().get(header::CONTENT_ENCODING).is_none());
         assert_eq!(plain.headers()[header::CACHE_CONTROL], IMMUTABLE);
-        assert_eq!(plain.headers()[header::ETAG], format!("\"{}\"", asset.tag).as_str());
-        let body = axum::body::to_bytes(plain.into_body(), usize::MAX).await.unwrap_or_default();
+        assert_eq!(
+            plain.headers()[header::ETAG],
+            format!("\"{}\"", asset.tag).as_str()
+        );
+        let body = axum::body::to_bytes(plain.into_body(), usize::MAX)
+            .await
+            .unwrap_or_default();
         assert_eq!(body.len(), asset.len);
         // A HEAD without gzip says the length without inflating the asset.
         let head = asset.respond(&Method::HEAD, &HeaderMap::new(), false, "no-cache");
         assert_eq!(head.status(), StatusCode::OK);
-        assert_eq!(head.headers()[header::CONTENT_LENGTH], asset.len.to_string().as_str());
-        assert_eq!(head.headers()[header::ETAG], format!("\"{}\"", asset.tag).as_str());
-        let body = axum::body::to_bytes(head.into_body(), usize::MAX).await.unwrap_or_default();
+        assert_eq!(
+            head.headers()[header::CONTENT_LENGTH],
+            asset.len.to_string().as_str()
+        );
+        assert_eq!(
+            head.headers()[header::ETAG],
+            format!("\"{}\"", asset.tag).as_str()
+        );
+        let body = axum::body::to_bytes(head.into_body(), usize::MAX)
+            .await
+            .unwrap_or_default();
         assert!(body.is_empty());
 
         let again = asset.respond(
             &Method::GET,
-            &headers(&[(header::ACCEPT_ENCODING, "gzip"), (header::IF_NONE_MATCH, &format!("W/{etag}"))]),
+            &headers(&[
+                (header::ACCEPT_ENCODING, "gzip"),
+                (header::IF_NONE_MATCH, &format!("W/{etag}")),
+            ]),
             false,
             "no-cache",
         );
         assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
         assert_eq!(again.headers()[header::ETAG], etag.as_str());
         // The identity representation's tag does not match the gzip one.
-        let other = asset.respond(&Method::GET, &headers(&[(header::IF_NONE_MATCH, &etag)]), false, "no-cache");
+        let other = asset.respond(
+            &Method::GET,
+            &headers(&[(header::IF_NONE_MATCH, &etag)]),
+            false,
+            "no-cache",
+        );
         assert_eq!(other.status(), StatusCode::OK);
     }
 }

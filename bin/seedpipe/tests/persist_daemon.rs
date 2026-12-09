@@ -872,7 +872,13 @@ async fn settings_change_generated_links_and_persist_alongside_api_reference() {
             .header("content-type", "application/x-www-form-urlencoded")
             .body(body)
     };
-    let rejected = engine("cache_mib=8&dht=on").send().await.unwrap().text().await.unwrap();
+    let rejected = engine("cache_mib=8&dht=on")
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
     assert!(rejected.contains("between 16 and 4096 MiB"));
     let saved = engine("cache_mib=96&peers=&bt_port=&stall_timeout_secs=45&dht=on")
         .send()
@@ -1005,10 +1011,12 @@ async fn settings_change_generated_links_and_persist_alongside_api_reference() {
             .await
             .unwrap();
         assert_eq!(api.status(), 200);
-        assert!(api.headers()["content-security-policy"]
-            .to_str()
-            .unwrap()
-            .starts_with("default-src 'none'; script-src 'self' 'unsafe-eval';"));
+        assert!(
+            api.headers()["content-security-policy"]
+                .to_str()
+                .unwrap()
+                .starts_with("default-src 'none'; script-src 'self' 'unsafe-eval';")
+        );
         let api = api.text().await.unwrap();
         assert!(api.contains(r#"data-method="POST" data-path="/api/v1/torrents""#));
         assert!(api.contains("<form data-try "));
@@ -1051,7 +1059,10 @@ async fn settings_change_generated_links_and_persist_alongside_api_reference() {
     assert!(page.contains("value=\"35\""));
     assert!(page.contains("{_prebuffer: 20}"));
     assert!(page.contains(r#"name="cache_mib" class="grow" type="number""#));
-    assert!(page.contains("Running: 96.0 MiB<"), "saved cache applies after restart");
+    assert!(
+        page.contains("Running: 96.0 MiB<"),
+        "saved cache applies after restart"
+    );
     assert!(page.contains("Running: 45 seconds<"));
     let status = client
         .get(format!("{}/api/v1/status", d.base))
@@ -1241,7 +1252,13 @@ async fn player_resume_positions_survive_restart_and_clear() {
     add(&d, &body).await;
     let client = client();
     let resume = format!("{}/api/v1/torrents/{hash}/files/0/resume", d.base);
-    let put = |body: &'static str| client.put(&resume).bearer_auth(TOKEN).json_body(body).send();
+    let put = |body: &'static str| {
+        client
+            .put(&resume)
+            .bearer_auth(TOKEN)
+            .json_body(body)
+            .send()
+    };
     let files = |base: String| {
         let client = client.clone();
         let hash = hash.clone();
@@ -1258,8 +1275,17 @@ async fn player_resume_positions_survive_restart_and_clear() {
                 .clone()
         }
     };
-    assert_eq!(put(r#"{"position_ms":"soon"}"#).await.unwrap().status(), 400);
-    assert_eq!(put(r#"{"position_ms":1,"duration_ms":0}"#).await.unwrap().status(), 400);
+    assert_eq!(
+        put(r#"{"position_ms":"soon"}"#).await.unwrap().status(),
+        400
+    );
+    assert_eq!(
+        put(r#"{"position_ms":1,"duration_ms":0}"#)
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
     let missing = client
         .put(format!("{}/api/v1/torrents/{hash}/files/9/resume", d.base))
         .bearer_auth(TOKEN)
@@ -1268,7 +1294,9 @@ async fn player_resume_positions_survive_restart_and_clear() {
         .await
         .unwrap();
     assert_eq!(missing.status(), 404);
-    let saved = put(r#"{"position_ms":754000,"duration_ms":3600000}"#).await.unwrap();
+    let saved = put(r#"{"position_ms":754000,"duration_ms":3600000}"#)
+        .await
+        .unwrap();
     assert_eq!(saved.status(), 204);
     let file = files(d.base.clone()).await;
     assert_eq!(file["resume_position_ms"], 754_000);
@@ -1288,7 +1316,12 @@ async fn player_resume_positions_survive_restart_and_clear() {
         .await
         .unwrap();
     assert_eq!(finished.status(), 204);
-    assert!(files(d.base.clone()).await.get("resume_position_ms").is_none());
+    assert!(
+        files(d.base.clone())
+            .await
+            .get("resume_position_ms")
+            .is_none()
+    );
     client
         .put(&resume)
         .bearer_auth(TOKEN)
@@ -1297,7 +1330,12 @@ async fn player_resume_positions_survive_restart_and_clear() {
         .await
         .unwrap();
     assert_eq!(files(d.base.clone()).await["resume_position_ms"], 60_000);
-    let cleared = client.delete(&resume).bearer_auth(TOKEN).send().await.unwrap();
+    let cleared = client
+        .delete(&resume)
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
     assert_eq!(cleared.status(), 204);
     let file = files(d.base.clone()).await;
     assert!(file.get("resume_position_ms").is_none());
@@ -1315,7 +1353,11 @@ async fn player_resume_positions_survive_restart_and_clear() {
     let cli = |args: &[&str]| {
         let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_seedpipe"));
         command.envs(isolated::env());
-        command.arg("resume").args(args).args(["--server", &d.base]).env("SEEDPIPE_TOKEN", TOKEN);
+        command
+            .arg("resume")
+            .args(args)
+            .args(["--server", &d.base])
+            .env("SEEDPIPE_TOKEN", TOKEN);
         async move {
             let out = command.output().await.unwrap();
             assert!(out.status.success(), "{out:?}");
@@ -1326,13 +1368,19 @@ async fn player_resume_positions_survive_restart_and_clear() {
     let mut lines = table.lines();
     assert!(lines.next().unwrap().starts_with("INFO HASH"), "{table}");
     let row = lines.next().unwrap();
-    assert!(row.starts_with(&hash) && row.contains("2:05 / 1:00:00"), "{table}");
-    let json: serde_json::Value = serde_json::from_str(&cli(&["--json", "--limit", "5"]).await).unwrap();
+    assert!(
+        row.starts_with(&hash) && row.contains("2:05 / 1:00:00"),
+        "{table}"
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&cli(&["--json", "--limit", "5"]).await).unwrap();
     assert_eq!(json[0]["info_hash"], hash.as_str());
     assert_eq!(json[0]["resume_position_ms"], 125_000);
     let mut clear = tokio::process::Command::new(env!("CARGO_BIN_EXE_seedpipe"));
     clear.envs(isolated::env());
-    clear.args(["resume", "clear", &hash, "0", "--server", &d.base]).env("SEEDPIPE_TOKEN", TOKEN);
+    clear
+        .args(["resume", "clear", &hash, "0", "--server", &d.base])
+        .env("SEEDPIPE_TOKEN", TOKEN);
     let cleared = clear.output().await.unwrap();
     assert!(cleared.status.success(), "{cleared:?}");
     assert_eq!(cli(&[]).await, "Nothing to continue watching.\n");
@@ -1381,7 +1429,16 @@ async fn status_of(request: reqwest::RequestBuilder) -> (u16, String) {
 async fn cors_for_any_origin_without_a_token_refuses_to_start() {
     let output = Command::new(env!("CARGO_BIN_EXE_seedpipe"))
         .envs(isolated::env())
-        .args(["serve", "--listen", "127.0.0.1:0", "--no-dht", "--no-upnp", "--no-state", "--cors-origin", "*"])
+        .args([
+            "serve",
+            "--listen",
+            "127.0.0.1:0",
+            "--no-dht",
+            "--no-upnp",
+            "--no-state",
+            "--cors-origin",
+            "*",
+        ])
         .env_remove("SEEDPIPE_TOKEN")
         .env_remove("SEEDPIPE_CONFIG")
         .output()
@@ -1389,14 +1446,25 @@ async fn cors_for_any_origin_without_a_token_refuses_to_start() {
     assert!(!output.status.success());
     assert!(output.stdout.is_empty(), "no listener was announced");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("--cors-origin '*' requires a token"), "{stderr}");
+    assert!(
+        stderr.contains("--cors-origin '*' requires a token"),
+        "{stderr}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn lan_control_without_a_token_refuses_to_start() {
     let output = Command::new(env!("CARGO_BIN_EXE_seedpipe"))
         .envs(isolated::env())
-        .args(["serve", "--listen", "127.0.0.1:0", "--no-dht", "--no-upnp", "--no-state", "--lan-control"])
+        .args([
+            "serve",
+            "--listen",
+            "127.0.0.1:0",
+            "--no-dht",
+            "--no-upnp",
+            "--no-state",
+            "--lan-control",
+        ])
         .env_remove("SEEDPIPE_TOKEN")
         .env_remove("SEEDPIPE_CONFIG")
         .env_remove("SEEDPIPE_LAN_CONTROL")
@@ -1405,7 +1473,10 @@ async fn lan_control_without_a_token_refuses_to_start() {
     assert!(!output.status.success());
     assert!(output.stdout.is_empty(), "no listener was announced");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("--lan-control requires a token"), "{stderr}");
+    assert!(
+        stderr.contains("--lan-control requires a token"),
+        "{stderr}"
+    );
     // The environment variable and the config key mean the same.
     let config = state_dir("lan-control-config");
     std::fs::create_dir_all(&config).unwrap();
@@ -1415,7 +1486,14 @@ async fn lan_control_without_a_token_refuses_to_start() {
         let mut command = Command::new(env!("CARGO_BIN_EXE_seedpipe"));
         command.envs(isolated::env());
         command
-            .args(["serve", "--listen", "127.0.0.1:0", "--no-dht", "--no-upnp", "--no-state"])
+            .args([
+                "serve",
+                "--listen",
+                "127.0.0.1:0",
+                "--no-dht",
+                "--no-upnp",
+                "--no-state",
+            ])
             .env_remove("SEEDPIPE_TOKEN")
             .env_remove("SEEDPIPE_CONFIG")
             .env_remove("SEEDPIPE_LAN_CONTROL");
@@ -1431,11 +1509,22 @@ async fn lan_control_without_a_token_refuses_to_start() {
     }
     // The command line and the environment turn the config file's LAN control
     // off again, so the same tokenless server starts.
-    for (env, flag) in [(Some("0"), None), (Some("1"), Some("--no-lan-control")), (None, Some("--lan-control=false"))] {
+    for (env, flag) in [
+        (Some("0"), None),
+        (Some("1"), Some("--no-lan-control")),
+        (None, Some("--lan-control=false")),
+    ] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_seedpipe"));
         command.envs(isolated::env());
         command
-            .args(["serve", "--listen", "127.0.0.1:0", "--no-dht", "--no-upnp", "--no-state"])
+            .args([
+                "serve",
+                "--listen",
+                "127.0.0.1:0",
+                "--no-dht",
+                "--no-upnp",
+                "--no-state",
+            ])
             .arg("--config")
             .arg(&path)
             .args(flag)
@@ -1481,7 +1570,12 @@ async fn lan_control_admits_lan_clients_with_the_token() {
     assert!(body.contains("local-control-only"), "{body}");
     d.sigterm();
 
-    let d = Daemon::start_on(&state_dir("lan"), TOKEN, "0.0.0.0:0", &["--no-state", "--lan-control"]);
+    let d = Daemon::start_on(
+        &state_dir("lan"),
+        TOKEN,
+        "0.0.0.0:0",
+        &["--no-state", "--lan-control"],
+    );
     let lan = lan_base(&d, ip);
     assert!(reachable(&client, &lan).await, "{lan}");
     let (status, body) = status_of(client.get(torrents(&lan)).bearer_auth(TOKEN)).await;

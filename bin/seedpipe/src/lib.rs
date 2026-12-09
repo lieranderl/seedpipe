@@ -2,9 +2,9 @@
 
 #[cfg(all(target_os = "android", feature = "persist"))]
 mod android;
+pub mod awake;
 #[cfg(all(any(target_os = "android", test), feature = "persist"))]
 mod embedded;
-pub mod awake;
 pub mod host;
 #[cfg(any(all(target_os = "android", feature = "persist"), test))]
 mod logcat;
@@ -25,8 +25,14 @@ mod tests {
             .build()
             .expect("runtime")
             .block_on(async {
-                let response = seedpipe_engine::http_client().build().expect("client")
-                    .get(url).bearer_auth("test-token").send().await.expect("response");
+                let response = seedpipe_engine::http_client()
+                    .build()
+                    .expect("client")
+                    .get(url)
+                    .bearer_auth("test-token")
+                    .send()
+                    .await
+                    .expect("response");
                 assert_eq!(response.status(), reqwest::StatusCode::OK);
                 let state: serde_json::Value = response.json().await.expect("settings JSON");
                 assert_eq!(state["enabled"], false);
@@ -38,8 +44,8 @@ mod tests {
     #[test]
     fn embedded_server_keeps_management_token_private() {
         let directory = tempfile::tempdir().expect("temporary state directory");
-        let server =
-            Server::start(directory.path(), "test-token", 0, true, None).expect("start embedded server");
+        let server = Server::start(directory.path(), "test-token", 0, true, None)
+            .expect("start embedded server");
         let endpoint = format!("http://127.0.0.1:{}/api/v1/torrents", server.port());
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -68,8 +74,8 @@ mod tests {
     #[test]
     fn embedded_web_console_requires_sign_in() {
         let directory = tempfile::tempdir().expect("temporary state directory");
-        let server =
-            Server::start(directory.path(), "test-token", 0, true, None).expect("start embedded server");
+        let server = Server::start(directory.path(), "test-token", 0, true, None)
+            .expect("start embedded server");
         let origin = format!("http://127.0.0.1:{}", server.port());
         tokio::runtime::Builder::new_current_thread()
             .enable_all()

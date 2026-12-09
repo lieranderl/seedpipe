@@ -333,7 +333,12 @@ mod tests {
         let token = random_short_token().expect("random source");
         assert_eq!(token.len(), 9);
         assert_eq!(token.as_bytes()[4], b'-');
-        assert!(token.bytes().filter(|&c| c != b'-').all(|c| ALPHABET.contains(&c)));
+        assert!(
+            token
+                .bytes()
+                .filter(|&c| c != b'-')
+                .all(|c| ALPHABET.contains(&c))
+        );
         assert_ne!(token, random_short_token().expect("random source"));
     }
 

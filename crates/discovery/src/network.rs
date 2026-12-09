@@ -526,7 +526,10 @@ impl TrackerSource {
         urls: impl IntoIterator<Item = Url>,
         via: &TrackerEgress,
     ) -> io::Result<Self> {
-        Ok(Self::with_clients(urls, TrackerClients::new_via(via).await?))
+        Ok(Self::with_clients(
+            urls,
+            TrackerClients::new_via(via).await?,
+        ))
     }
 
     /// A source announcing through shared `clients`.
@@ -1053,7 +1056,13 @@ mod tests {
         let on_host: Url = "udp://127.0.0.1:1".parse().unwrap();
         let kept: Vec<_> = vetted(&hostile, candidates()).collect().await;
         assert_eq!(kept, ["198.51.100.7:6881".parse::<SocketAddr>().unwrap()]);
-        assert_eq!(vetted(&on_host, candidates()).collect::<Vec<_>>().await.len(), 5);
+        assert_eq!(
+            vetted(&on_host, candidates())
+                .collect::<Vec<_>>()
+                .await
+                .len(),
+            5
+        );
 
         // The source as a whole vouches for its candidates, but is no configured
         // source: PEX peers still may not name local addresses.

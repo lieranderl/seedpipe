@@ -22,7 +22,11 @@ const OPENAPI: &str = "../../docs/openapi.yaml";
 #[cfg(any(feature = "web-ui", feature = "api-docs"))]
 const SHARED_ASSETS: [(&str, &str, &str); 3] = [
     ("APP_CSS", "app.css", "text/css; charset=utf-8"),
-    ("DATASTAR_JS", "datastar.js", "text/javascript; charset=utf-8"),
+    (
+        "DATASTAR_JS",
+        "datastar.js",
+        "text/javascript; charset=utf-8",
+    ),
     ("ICON_SVG", "seedpipe-icon.svg", "image/svg+xml"),
 ];
 /// The console's own scripts, under `src/web_ui/assets`.
@@ -59,7 +63,11 @@ fn main() {
             println!("cargo::rerun-if-changed={path}");
             let bytes = read(&path);
             precompress(out, &mut consts, name, file, media, &bytes);
-            let served = if *file == "seedpipe-icon.svg" { "icon.svg" } else { file };
+            let served = if *file == "seedpipe-icon.svg" {
+                "icon.svg"
+            } else {
+                file
+            };
             format!("/api/docs/{served}?v={:016x}", fnv1a(&bytes))
         })
         .collect();
@@ -101,7 +109,8 @@ fn main() {
         const PLACEHOLDER: &str = "'@SEEDPIPE_VERSION@'";
         let path = "../../integrations/lampa/seedpipe.js";
         println!("cargo::rerun-if-changed={path}");
-        let source = String::from_utf8(read(path)).unwrap_or_else(|_| fail("seedpipe.js is not UTF-8"));
+        let source =
+            String::from_utf8(read(path)).unwrap_or_else(|_| fail("seedpipe.js is not UTF-8"));
         if source.matches(PLACEHOLDER).count() != 1 {
             fail("seedpipe.js must hold the version placeholder exactly once");
         }
@@ -125,7 +134,14 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("android") {
         let path = "src/web_ui/assets/hls.min.js";
         println!("cargo::rerun-if-changed={path}");
-        precompress(out, &mut consts, "HLS_MIN_JS", "hls.min.js", "text/javascript; charset=utf-8", &read(path));
+        precompress(
+            out,
+            &mut consts,
+            "HLS_MIN_JS",
+            "hls.min.js",
+            "text/javascript; charset=utf-8",
+            &read(path),
+        );
     }
     write(&out.join("assets.rs"), consts.as_bytes());
 }
@@ -184,7 +200,8 @@ fn read(path: &str) -> Vec<u8> {
 }
 
 fn write(path: &Path, bytes: &[u8]) {
-    fs::write(path, bytes).unwrap_or_else(|e| fail(&format!("cannot write {}: {e}", path.display())));
+    fs::write(path, bytes)
+        .unwrap_or_else(|e| fail(&format!("cannot write {}: {e}", path.display())));
 }
 
 fn fail(message: &str) -> ! {

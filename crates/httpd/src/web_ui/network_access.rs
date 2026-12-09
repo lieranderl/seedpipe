@@ -26,12 +26,19 @@ pub(super) struct Outcome {
 }
 
 pub(super) async fn section(ui: &Ui, session: &BrowserSession, outcome: &Outcome) -> String {
-    let Some(access) = ui.network_access.as_ref().and_then(std::sync::Weak::upgrade) else {
+    let Some(access) = ui
+        .network_access
+        .as_ref()
+        .and_then(std::sync::Weak::upgrade)
+    else {
         return String::new();
     };
     let view = access.view().await;
     let alert = |class: &str, text: &str| {
-        format!(r#"<p class="alert {class} alert-soft" role="status">{}</p>"#, escape(text))
+        format!(
+            r#"<p class="alert {class} alert-soft" role="status">{}</p>"#,
+            escape(text)
+        )
     };
     let mut status = match (outcome.message.as_str(), outcome.failed) {
         ("", _) => String::new(),
@@ -49,7 +56,10 @@ pub(super) async fn section(ui: &Ui, session: &BrowserSession, outcome: &Outcome
         None => r#"<p class="text-sm">HTTPS is off.</p>"#.into(),
     };
     let expiry = view.certificate_expires.map_or_else(String::new, |date| {
-        format!(r#"<p class="text-sm">Certificate expires {} (UTC).</p>"#, escape(&date))
+        format!(
+            r#"<p class="text-sm">Certificate expires {} (UTC).</p>"#,
+            escape(&date)
+        )
     });
     let form = if session.secure || session.loopback {
         let (enabled, hostname, port, origins) = match &outcome.rejected {
@@ -78,7 +88,11 @@ pub(super) async fn save(
     profile: Option<Extension<ProfileName>>,
     form: Multipart,
 ) -> Response {
-    let Some(access) = ui.network_access.as_ref().and_then(std::sync::Weak::upgrade) else {
+    let Some(access) = ui
+        .network_access
+        .as_ref()
+        .and_then(std::sync::Weak::upgrade)
+    else {
         return unavailable();
     };
     if !session.secure && !session.loopback {
@@ -94,7 +108,10 @@ pub(super) async fn save(
             match access.update(input).await {
                 Ok(view) if session.secure => return moved(view.https_url, &session.host),
                 Ok(_) => {
-                    let outcome = Outcome { message: "Network settings saved.".into(), ..Outcome::default() };
+                    let outcome = Outcome {
+                        message: "Network settings saved.".into(),
+                        ..Outcome::default()
+                    };
                     return settings::render_page(&ui, &session, profile, &outcome).await;
                 }
                 Err(error) => (error, Some(typed)),
@@ -102,7 +119,11 @@ pub(super) async fn save(
         }
         Err(error) => (error, None),
     };
-    let outcome = Outcome { message, rejected, failed: true };
+    let outcome = Outcome {
+        message,
+        rejected,
+        failed: true,
+    };
     let page = settings::render_page(&ui, &session, profile, &outcome).await;
     (StatusCode::UNPROCESSABLE_ENTITY, page).into_response()
 }
@@ -136,13 +157,23 @@ async fn read_form(mut form: Multipart) -> Result<NetworkAccessUpdate, String> {
         if data.len() > MAX_PEM {
             return Err("Each PEM file must be at most 64 KiB.".into());
         }
-        let value = String::from_utf8(data.to_vec()).map_err(|_| "Use PEM files encoded as text.")?;
+        let value =
+            String::from_utf8(data.to_vec()).map_err(|_| "Use PEM files encoded as text.")?;
         match name.as_str() {
             "enabled" => settings.enabled = true,
             "hostname" => settings.hostname = value,
-            "port" => settings.port = value.parse().map_err(|_| "Enter an HTTPS port from 1 to 65535.")?,
+            "port" => {
+                settings.port = value
+                    .parse()
+                    .map_err(|_| "Enter an HTTPS port from 1 to 65535.")?
+            }
             "origins" => {
-                settings.origins = value.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect();
+                settings.origins = value
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .map(str::to_owned)
+                    .collect();
             }
             "certificate" => settings.certificate = value,
             "key" => settings.key = value,

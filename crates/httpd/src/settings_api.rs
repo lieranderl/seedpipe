@@ -103,9 +103,10 @@ impl SettingsService {
     /// Whether the update check is on now: the live switch when there is one,
     /// else what the engine started with.
     pub fn update_check_running(&self, engine: &Engine) -> bool {
-        self.update
-            .as_ref()
-            .map_or(engine.config().update_check, crate::update::UpdateCheck::enabled)
+        self.update.as_ref().map_or(
+            engine.config().update_check,
+            crate::update::UpdateCheck::enabled,
+        )
     }
 
     /// The configuration the next start would use with `saved`.
@@ -350,9 +351,10 @@ async fn shutdown(State(state): State<ApiState>) -> Response {
 }
 
 fn no_store(mut response: Response) -> Response {
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
     response
 }
 

@@ -105,7 +105,10 @@ async fn a_peer_that_held_a_connection_is_redialled_after_restart() {
     tokio::time::sleep(Duration::from_secs(12)).await;
     first.shutdown().await;
     let key = format!("peers/{}", fx.info_hash.as_string());
-    let saved = store.get_value(&key).unwrap().expect("known peers are saved on stop");
+    let saved = store
+        .get_value(&key)
+        .unwrap()
+        .expect("known peers are saved on stop");
     assert!(!saved.is_empty());
     let before = log.lock().unwrap().len();
 

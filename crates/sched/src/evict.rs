@@ -172,9 +172,8 @@ impl Scheduler {
             return None;
         }
         let active = || self.readers.iter().filter(|r| r.active());
-        let at = |r: &crate::reader::Reader| {
-            r.ranges[CRIT].start == q && !r.ranges[CRIT].is_empty()
-        };
+        let at =
+            |r: &crate::reader::Reader| r.ranges[CRIT].start == q && !r.ranges[CRIT].is_empty();
         if self.readers.iter().any(|r| r.st == RState::Open && at(r)) {
             return None;
         }

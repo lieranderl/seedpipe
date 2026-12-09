@@ -147,9 +147,10 @@ impl TorrentHandle {
                 }
         });
         if let Some(s) = existing {
-            s.state
-                .lease_until
-                .store(now.saturating_add(self.inner.prebuffer_lease), Ordering::Release);
+            s.state.lease_until.store(
+                now.saturating_add(self.inner.prebuffer_lease),
+                Ordering::Release,
+            );
             // Asked for again: a player that opened the file elsewhere earlier no
             // longer ends this session (a player that starts inside it still does).
             s.state.handoff_by.store(0, Ordering::Release);
@@ -181,9 +182,10 @@ impl TorrentHandle {
         let state = Arc::new(ReaderState::new(file, end, now, true));
         let pos = offset + start;
         state.pos.store(pos, Ordering::Release);
-        state
-            .lease_until
-            .store(now.saturating_add(self.inner.prebuffer_lease), Ordering::Release);
+        state.lease_until.store(
+            now.saturating_add(self.inner.prebuffer_lease),
+            Ordering::Release,
+        );
         self.inner
             .ctl
             .try_send(ActorMsg::ReaderOpen {
@@ -248,9 +250,10 @@ impl TorrentHandle {
         let mut sessions = lock(&self.inner.prebuffers);
         sessions.retain(|s| !s.state.is_gone());
         let s = sessions.iter().find(|s| matches(s))?;
-        s.state
-            .lease_until
-            .store(now.saturating_add(self.inner.prebuffer_lease), Ordering::Release);
+        s.state.lease_until.store(
+            now.saturating_add(self.inner.prebuffer_lease),
+            Ordering::Release,
+        );
         Some(self.session_status(s))
     }
 
@@ -308,18 +311,12 @@ impl TorrentHandle {
             0 => self.inner.min_window,
             w => w,
         };
-        let target = target_bytes(
-            s.seconds,
-            needed,
-            window,
-            len.saturating_sub(s.start),
-        );
+        let target = target_bytes(s.seconds, needed, window, len.saturating_sub(s.start));
         let from = offset + s.start;
         let ready_bytes = ready_from(&meta.geometry, &self.inner.shared(), from, from + target);
         let ready = ready_bytes >= target;
-        let eta = (!ready && download > 0).then(|| {
-            Duration::from_secs_f64((target - ready_bytes) as f64 / download as f64)
-        });
+        let eta = (!ready && download > 0)
+            .then(|| Duration::from_secs_f64((target - ready_bytes) as f64 / download as f64));
         PrebufferStatus {
             id: s.id,
             shared: s.shared,
@@ -365,14 +362,23 @@ mod tests {
     #[test]
     fn target_is_clamped() {
         // 10 s at 2.5 MB/s.
-        assert_eq!(target_bytes(10.0, Some(2_500_000), 64 * MIB, u64::MAX), 25_000_000);
+        assert_eq!(
+            target_bytes(10.0, Some(2_500_000), 64 * MIB, u64::MAX),
+            25_000_000
+        );
         // Unknown rate: 1 MB/s.
         assert_eq!(target_bytes(10.0, None, 64 * MIB, u64::MAX), 10_000_000);
         // Floor 1 MiB, but never past the window or the file.
         assert_eq!(target_bytes(0.0, None, 64 * MIB, u64::MAX), MIB);
         assert_eq!(target_bytes(0.1, None, 512 * 1024, u64::MAX), 512 * 1024);
-        assert_eq!(target_bytes(60.0, Some(8_000_000), 18 * MIB, u64::MAX), 18 * MIB);
+        assert_eq!(
+            target_bytes(60.0, Some(8_000_000), 18 * MIB, u64::MAX),
+            18 * MIB
+        );
         assert_eq!(target_bytes(10.0, None, 64 * MIB, 3000), 3000);
-        assert_eq!(target_bytes(1e300, Some(u64::MAX), 7 * MIB, u64::MAX), 7 * MIB);
+        assert_eq!(
+            target_bytes(1e300, Some(u64::MAX), 7 * MIB, u64::MAX),
+            7 * MIB
+        );
     }
 }

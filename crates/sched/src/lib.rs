@@ -32,8 +32,8 @@ mod hash;
 #[cfg(any(test, feature = "sim"))]
 mod invariants;
 mod ladder;
-mod peer;
 mod parole;
+mod peer;
 mod piece;
 mod reader;
 mod score;

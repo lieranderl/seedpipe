@@ -9,8 +9,8 @@ use std::{
 };
 
 use clap::{Args, ValueEnum};
-use seedpipe_engine::{Engine, EngineConfig, Id20, Link, MetaStore, TorrentCategory};
 use seedpipe::host::{peer_limit, playback_secret};
+use seedpipe_engine::{Engine, EngineConfig, Id20, Link, MetaStore, TorrentCategory};
 use seedpipe_httpd::{Authenticator, NoAuth, TokenAuth};
 use tokio::{net::TcpListener, sync::watch, task::JoinSet};
 
@@ -306,7 +306,12 @@ pub(crate) struct ServeOptions {
     stall_timeout: Option<u32>,
     /// With daemon state, unload a torrent asleep this long with no stream open
     /// back to its saved record; its next use loads it again (default 30, 0 = never).
-    #[arg(long, value_name = "MINUTES", env = "SEEDPIPE_IDLE_UNLOAD", help_heading = "Torrent engine")]
+    #[arg(
+        long,
+        value_name = "MINUTES",
+        env = "SEEDPIPE_IDLE_UNLOAD",
+        help_heading = "Torrent engine"
+    )]
     idle_unload: Option<u32>,
     #[command(flatten)]
     limits: crate::RateLimitArgs,
@@ -344,7 +349,12 @@ pub(crate) struct ServeOptions {
     /// starts at speed; then it sleeps, keeping only what the paused players
     /// read next. 0 turns the warm phase off: a paused torrent sleeps after
     /// the 3 s grace period, like one whose last player closed.
-    #[arg(long, value_name = "SECONDS", env = "SEEDPIPE_KEEP_WARM", help_heading = "Torrent engine")]
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        env = "SEEDPIPE_KEEP_WARM",
+        help_heading = "Torrent engine"
+    )]
     keep_warm: Option<u32>,
     /// Let the computer idle-sleep while a player streams from it.
     ///
@@ -617,7 +627,10 @@ fn short_token_warning(
     remote: bool,
     suggest: impl FnOnce() -> Option<String>,
 ) -> Option<String> {
-    let symbols = token.chars().filter(|c| *c != '-' && !c.is_whitespace()).count();
+    let symbols = token
+        .chars()
+        .filter(|c| *c != '-' && !c.is_whitespace())
+        .count();
     (remote && symbols < SHORT_TOKEN).then(|| {
         let instead = suggest().map_or_else(
             || "a random XXXX-XXXX one".to_owned(),
@@ -694,8 +707,12 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
         stall_timeout: options.stall_timeout.is_some() || file.stall_timeout.is_some(),
         download_limit: options.limits.download_limit.is_some() || file.download_limit.is_some(),
         upload_limit: options.limits.upload_limit.is_some() || file.upload_limit.is_some(),
-        update_check: switch(options.update_check, options.no_update_check, file.no_update_check)
-            .is_some(),
+        update_check: switch(
+            options.update_check,
+            options.no_update_check,
+            file.no_update_check,
+        )
+        .is_some(),
     };
     let download_limit = options.limits.download_limit.or(file.download_limit);
     let upload_limit = options.limits.upload_limit.or(file.upload_limit);
@@ -722,7 +739,11 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
     cfg.natpmp &= !(options.no_natpmp || file.no_natpmp);
     cfg.lsd &= !(options.no_lsd || file.no_lsd);
     cfg.fetch_private = options.fetch_private || file.fetch_private;
-    if let Some(check) = switch(options.update_check, options.no_update_check, file.no_update_check) {
+    if let Some(check) = switch(
+        options.update_check,
+        options.no_update_check,
+        file.no_update_check,
+    ) {
         cfg.update_check = check;
     }
     let egress = if options.egress.is_set() {
@@ -764,9 +785,8 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
         options.cors_origins.into_iter().chain(file.cors_origins),
     )?;
     // With CORS for every origin, any web page open on this host may try it.
-    let remote_token = lan_control
-        || options.https_listen.or(file.https_listen).is_some()
-        || cors.admits_any();
+    let remote_token =
+        lan_control || options.https_listen.or(file.https_listen).is_some() || cors.admits_any();
     if let Some(warning) = token.as_deref().and_then(|token| {
         // A suggested token on a terminal only, like the pairing code: a
         // service's log would keep it.
@@ -1031,7 +1051,9 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
         Ok(client) => drop(update.spawn(client)),
         Err(e) => {
             eprintln!("seedpipe: no update check over the configured network path: {e}");
-            update.unavailable(format!("cannot send HTTP over the configured network path: {e}"));
+            update.unavailable(format!(
+                "cannot send HTTP over the configured network path: {e}"
+            ));
         }
     }
     let mut shutdown = std::pin::pin!(shutdown);
@@ -1149,9 +1171,8 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
         let router = seedpipe_httpd::with_playback_hosts(router, playback_hosts.clone());
         let http_router = seedpipe_httpd::with_playback_hosts(http_router, playback_hosts.clone());
         // The free space `/metrics` reports is the store's directory's.
-        let host = seedpipe::host::daemon_sampler(
-            state_dir.clone().filter(|_| cfg!(feature = "persist")),
-        );
+        let host =
+            seedpipe::host::daemon_sampler(state_dir.clone().filter(|_| cfg!(feature = "persist")));
         let router = seedpipe_httpd::with_host_metrics(router, host.clone());
         let http_router = seedpipe_httpd::with_host_metrics(http_router, host);
         let router = seedpipe_httpd::with_cors(router, cors.clone());
@@ -1869,9 +1890,14 @@ fn file_table(files: &[FileRow]) -> String {
         .collect();
     let width = |i: usize| rows.iter().map(|r| r[i].len()).max().unwrap_or(0).max(5);
     let (w0, w1, w2) = (width(0), width(1), width(2).max(6));
-    let mut out = format!("{:>w0$}  {:>w1$}  {:>w2$}  PATH\n", "INDEX", "SIZE", "RESUME");
+    let mut out = format!(
+        "{:>w0$}  {:>w1$}  {:>w2$}  PATH\n",
+        "INDEX", "SIZE", "RESUME"
+    );
     for [index, size, resume, path] in rows {
-        out.push_str(&format!("{index:>w0$}  {size:>w1$}  {resume:>w2$}  {path}\n"));
+        out.push_str(&format!(
+            "{index:>w0$}  {size:>w1$}  {resume:>w2$}  {path}\n"
+        ));
     }
     out
 }
@@ -1918,11 +1944,22 @@ fn resume_table(rows: &[ResumeRow]) -> String {
             [r.info_hash.clone(), r.file_index.to_string(), resume, title]
         })
         .collect();
-    let width = |i: usize, min: usize| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0).max(min);
+    let width = |i: usize, min: usize| {
+        rows.iter()
+            .map(|r| r[i].chars().count())
+            .max()
+            .unwrap_or(0)
+            .max(min)
+    };
     let (w0, w1, w2) = (width(0, 9), width(1, 4), width(2, 6));
-    let mut out = format!("{:<w0$}  {:>w1$}  {:>w2$}  TITLE\n", "INFO HASH", "FILE", "RESUME");
+    let mut out = format!(
+        "{:<w0$}  {:>w1$}  {:>w2$}  TITLE\n",
+        "INFO HASH", "FILE", "RESUME"
+    );
     for [hash, file, resume, title] in rows {
-        out.push_str(&format!("{hash:<w0$}  {file:>w1$}  {resume:>w2$}  {title}\n"));
+        out.push_str(&format!(
+            "{hash:<w0$}  {file:>w1$}  {resume:>w2$}  {title}\n"
+        ));
     }
     out
 }
@@ -2001,7 +2038,8 @@ impl Remote {
         fields: [(&'static str, Option<String>); 5],
     ) -> Result<String, Failure> {
         let client = Self::client()?;
-        let crate::source::Source { link: parsed, text } = crate::source::read(source, None).await?;
+        let crate::source::Source { link: parsed, text } =
+            crate::source::read(source, None).await?;
         // A magnet goes as JSON with the details; a .torrent as its bytes.
         let json = match parsed {
             Link::Magnet { .. } => {
@@ -2120,7 +2158,9 @@ impl Remote {
     /// index without fetching metadata from the swarm again (as `info` would).
     pub(crate) async fn files(&self, hash: Id20, json: bool) -> Result<(), Failure> {
         let path = format!("{TORRENTS}/{}/files", hash.as_string());
-        let body = self.send(self.request(reqwest::Method::GET, &path)?).await?;
+        let body = self
+            .send(self.request(reqwest::Method::GET, &path)?)
+            .await?;
         if json {
             println!("{body}");
             return Ok(());
@@ -2157,7 +2197,9 @@ impl Remote {
     /// `seedpipe status HASH --debug`: the scheduler's plain-text report.
     pub(crate) async fn debug(&self, hash: Id20) -> Result<(), Failure> {
         let path = format!("{TORRENTS}/{}/debug", hash.as_string());
-        let body = self.send(self.request(reqwest::Method::GET, &path)?).await?;
+        let body = self
+            .send(self.request(reqwest::Method::GET, &path)?)
+            .await?;
         print!("{body}");
         if !body.ends_with('\n') {
             println!();
@@ -2728,7 +2770,11 @@ impl Retry {
 
 /// `Retry-After` as a delay: delta-seconds, or 1 s for an HTTP date.
 fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
-    let value = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?.trim();
+    let value = headers
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim();
     Some(
         value
             .parse::<u64>()
@@ -2842,7 +2888,11 @@ mod tests {
         let warning =
             short_token_warning("ABC-123", true, || Some("K7QM-2XRT".to_owned())).unwrap();
         assert!(warning.contains("such as K7QM-2XRT"), "{warning}");
-        assert!(short_token_warning("ABC-123", true, none).unwrap().contains("XXXX-XXXX"));
+        assert!(
+            short_token_warning("ABC-123", true, none)
+                .unwrap()
+                .contains("XXXX-XXXX")
+        );
         // No suggestion is made when no warning is due.
         let asked = std::cell::Cell::new(false);
         let suggest = || {
@@ -2869,10 +2919,20 @@ mod tests {
         let get = |r: &Remote| r.request_with_client(&client, reqwest::Method::GET, TORRENTS);
         let lan = "http://192.168.1.50:7373";
         let error = get(&remote(lan, Some("XXXX-XXXX"), false)).err().unwrap();
-        assert!(error.contains("--allow-http") && error.contains("read it"), "{error}");
+        assert!(
+            error.contains("--allow-http") && error.contains("read it"),
+            "{error}"
+        );
         assert!(get(&remote(lan, Some("XXXX-XXXX"), true)).is_ok());
-        assert!(get(&remote(lan, None, false)).is_ok(), "no token, nothing to leak");
-        for local in ["http://127.0.0.1:7373", "http://localhost:7373", "http://[::1]:7373"] {
+        assert!(
+            get(&remote(lan, None, false)).is_ok(),
+            "no token, nothing to leak"
+        );
+        for local in [
+            "http://127.0.0.1:7373",
+            "http://localhost:7373",
+            "http://[::1]:7373",
+        ] {
             assert!(get(&remote(local, Some("t"), false)).is_ok(), "{local}");
         }
         assert!(get(&remote("https://seedbox.example:8443", Some("t"), false)).is_ok());
@@ -2913,8 +2973,13 @@ mod tests {
             #[command(flatten)]
             serve: ServeOptions,
         }
-        let parsed =
-            Cli::try_parse_from(["t", "--proxy", "socks5://127.0.0.1", "--bind-address", "::1"]);
+        let parsed = Cli::try_parse_from([
+            "t",
+            "--proxy",
+            "socks5://127.0.0.1",
+            "--bind-address",
+            "::1",
+        ]);
         assert!(parsed.is_err(), "a proxy and a bound address conflict");
         let parsed = Cli::try_parse_from(["t", "--bind-interface", "tun0"]).unwrap();
         assert_eq!(parsed.serve.egress.bind_interface.as_deref(), Some("tun0"));
@@ -2976,7 +3041,10 @@ mod tests {
             .get_arguments()
             .find(|arg| arg.get_id() == "allow_http")
             .unwrap();
-        assert_eq!(arg.get_env(), Some(std::ffi::OsStr::new("SEEDPIPE_ALLOW_HTTP")));
+        assert_eq!(
+            arg.get_env(),
+            Some(std::ffi::OsStr::new("SEEDPIPE_ALLOW_HTTP"))
+        );
     }
 
     #[cfg(feature = "web-ui")]
@@ -2994,7 +3062,10 @@ mod tests {
         };
         assert_eq!(flag(&["--web-ui"]).unwrap(), Some(true));
         assert_eq!(flag(&["--no-web-ui"]).unwrap(), Some(false));
-        assert!(flag(&["--web-ui", "--no-web-ui"]).is_err(), "the two conflict");
+        assert!(
+            flag(&["--web-ui", "--no-web-ui"]).is_err(),
+            "the two conflict"
+        );
     }
 
     /// CDX-6: `--idle-unload` and the `idle_unload` key set the engine's idle
@@ -3042,7 +3113,10 @@ mod tests {
             .get_arguments()
             .find(|arg| arg.get_id() == "keep_warm")
             .unwrap();
-        assert_eq!(arg.get_env(), Some(std::ffi::OsStr::new("SEEDPIPE_KEEP_WARM")));
+        assert_eq!(
+            arg.get_env(),
+            Some(std::ffi::OsStr::new("SEEDPIPE_KEEP_WARM"))
+        );
         assert_eq!(parse(&["--keep-warm", "0"]).unwrap(), Some(0));
         assert_eq!(parse(&["--keep-warm", "60"]).unwrap(), Some(60));
         assert!(parse(&["--keep-warm", "-1"]).is_err());
@@ -3051,7 +3125,11 @@ mod tests {
         let default = Duration::from_secs(300);
         assert_eq!(keep_warm(None, None, default), default);
         assert_eq!(keep_warm(None, Some(30), default), Duration::from_secs(30));
-        assert_eq!(keep_warm(Some(0), Some(30), default), Duration::ZERO, "the flag wins");
+        assert_eq!(
+            keep_warm(Some(0), Some(30), default),
+            Duration::ZERO,
+            "the flag wins"
+        );
     }
 
     #[test]
@@ -3071,7 +3149,10 @@ mod tests {
             .get_arguments()
             .find(|arg| arg.get_id() == "lan_control")
             .unwrap();
-        assert_eq!(arg.get_env(), Some(std::ffi::OsStr::new("SEEDPIPE_LAN_CONTROL")));
+        assert_eq!(
+            arg.get_env(),
+            Some(std::ffi::OsStr::new("SEEDPIPE_LAN_CONTROL"))
+        );
         if std::env::var_os("SEEDPIPE_LAN_CONTROL").is_none() {
             assert_eq!(flag(&[]).unwrap(), None, "the config file decides");
         }
@@ -3079,8 +3160,15 @@ mod tests {
         assert_eq!(flag(&["--lan-control=0"]).unwrap(), Some(false));
         assert_eq!(flag(&["--lan-control=yes"]).unwrap(), Some(true));
         assert_eq!(flag(&["--no-lan-control"]).unwrap(), Some(false));
-        assert_eq!(flag(&["--lan-control", "--no-lan-control"]).unwrap(), Some(false));
-        assert_eq!(flag(&["--no-lan-control", "--lan-control"]).unwrap(), Some(false), "--no-lan-control wins");
+        assert_eq!(
+            flag(&["--lan-control", "--no-lan-control"]).unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            flag(&["--no-lan-control", "--lan-control"]).unwrap(),
+            Some(false),
+            "--no-lan-control wins"
+        );
     }
 
     fn env(key: &str) -> Option<std::ffi::OsString> {
@@ -3203,7 +3291,14 @@ mod tests {
             https: None,
         }
         .report();
-        for part in ["API on", "LAN with the token", "web console off", "LAN control on", "/metrics", "HTTPS off"] {
+        for part in [
+            "API on",
+            "LAN with the token",
+            "web console off",
+            "LAN control on",
+            "/metrics",
+            "HTTPS off",
+        ] {
             assert!(line.contains(part), "{line}");
         }
     }
@@ -3225,10 +3320,15 @@ mod tests {
         .unwrap();
         let table = resume_table(&rows);
         let lines: Vec<&str> = table.lines().collect();
-        assert!(lines[0].starts_with("INFO HASH") && lines[0].ends_with("TITLE"), "{table}");
+        assert!(
+            lines[0].starts_with("INFO HASH") && lines[0].ends_with("TITLE"),
+            "{table}"
+        );
         assert!(lines[1].starts_with("aa") && lines[1].contains("~30:00 / 1:00:00"));
         assert!(lines[1].ends_with("Show · E03.mkv"));
-        assert!(lines[2].contains("1:02:03") && !lines[2].contains('~') && lines[2].ends_with("A Film"));
+        assert!(
+            lines[2].contains("1:02:03") && !lines[2].contains('~') && lines[2].ends_with("A Film")
+        );
         assert!(lines[3].contains("25%") && lines[3].contains("12") && lines[3].ends_with("Clip"));
         assert_eq!(resume_table(&[]), "Nothing to continue watching.\n");
     }
@@ -3260,8 +3360,20 @@ mod tests {
         )
         .unwrap();
         let table = file_table(&files);
-        assert!(table.lines().nth(5).is_some_and(|l| l.contains("watched") && l.ends_with("E04.mkv")), "{table}");
-        assert!(table.lines().nth(6).is_some_and(|l| l.contains(" - ") && l.ends_with("E05.mkv")), "{table}");
+        assert!(
+            table
+                .lines()
+                .nth(5)
+                .is_some_and(|l| l.contains("watched") && l.ends_with("E04.mkv")),
+            "{table}"
+        );
+        assert!(
+            table
+                .lines()
+                .nth(6)
+                .is_some_and(|l| l.contains(" - ") && l.ends_with("E05.mkv")),
+            "{table}"
+        );
         // Watched sticks without a mark, and shows beside a rewatch in progress.
         assert!(
             table

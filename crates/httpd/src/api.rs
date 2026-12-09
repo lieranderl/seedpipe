@@ -231,18 +231,24 @@ const INVALID_CATEGORY: Problem = Problem::new(
 
 /// What `?q=` looks in: [`search_names`] and the info hash.
 pub(crate) fn search_text(entry: &Entry, details: &TorrentDetails) -> String {
-    format!("{} {}", search_names(entry, details), entry.info_hash().as_string())
+    format!(
+        "{} {}",
+        search_names(entry, details),
+        entry.info_hash().as_string()
+    )
 }
 
 /// The torrent's name, title and original title, [`fold`]ed. The console's
 /// cards carry this and search their info hash (in their id) too.
 pub(crate) fn search_names(entry: &Entry, details: &TorrentDetails) -> String {
-    fold(&[
-        entry.name(),
-        details.title.as_deref().unwrap_or_default(),
-        details.original_title.as_deref().unwrap_or_default(),
-    ]
-    .join(" "))
+    fold(
+        &[
+            entry.name(),
+            details.title.as_deref().unwrap_or_default(),
+            details.original_title.as_deref().unwrap_or_default(),
+        ]
+        .join(" "),
+    )
 }
 
 /// Whether every word of a [`fold`]ed `query` occurs in [`fold`]ed `text`, so
@@ -300,7 +306,8 @@ fn latin_base(c: char) -> Option<char> {
         Some(at) => ADDITIONAL.get(at as usize),
         None => LATIN.get(code.checked_sub(0xc0)? as usize),
     };
-    base.filter(|&&base| base != b'_').map(|&base| char::from(base))
+    base.filter(|&&base| base != b'_')
+        .map(|&base| char::from(base))
 }
 
 /// Text for searching: lower case, accents of Latin letters (and of `ё`)
@@ -1527,18 +1534,14 @@ pub(crate) async fn prebuffer_in(
 ) -> Result<Prebuffer, Problem> {
     let entry = get_entry(engine, ih)?;
     let file = media_file(&entry, file)?;
-    let torrent = match tokio::time::timeout(
-        crate::LOAD_TIMEOUT,
-        engine.torrent(&entry.info_hash()),
-    )
-    .await
-    {
-        Ok(Ok(torrent)) => torrent,
-        Ok(Err(EngineError::NotFound)) => return Err(NOT_FOUND),
-        // Never loads: retrying would not help.
-        Ok(Err(EngineError::PieceTooLarge { .. })) => return Err(PIECE_TOO_LARGE),
-        Ok(Err(_)) | Err(_) => return Err(TORRENT_UNAVAILABLE),
-    };
+    let torrent =
+        match tokio::time::timeout(crate::LOAD_TIMEOUT, engine.torrent(&entry.info_hash())).await {
+            Ok(Ok(torrent)) => torrent,
+            Ok(Err(EngineError::NotFound)) => return Err(NOT_FOUND),
+            // Never loads: retrying would not help.
+            Ok(Err(EngineError::PieceTooLarge { .. })) => return Err(PIECE_TOO_LARGE),
+            Ok(Err(_)) | Err(_) => return Err(TORRENT_UNAVAILABLE),
+        };
     let start_in = |torrent: &TorrentHandle| match &session {
         Session::Shared => torrent.prebuffer(file, start, seconds),
         Session::New => torrent.prebuffer_session(file, start, seconds),
@@ -1555,12 +1558,8 @@ pub(crate) async fn prebuffer_in(
     }
     match warmed {
         Ok(status) => Ok(status.into()),
-        Err(EngineError::NotFound) if matches!(session, Session::Id(_)) => {
-            Err(PREBUFFER_NOT_FOUND)
-        }
-        Err(EngineError::Busy) if matches!(session, Session::New) => {
-            Err(PREBUFFER_SESSIONS_FULL)
-        }
+        Err(EngineError::NotFound) if matches!(session, Session::Id(_)) => Err(PREBUFFER_NOT_FOUND),
+        Err(EngineError::Busy) if matches!(session, Session::New) => Err(PREBUFFER_SESSIONS_FULL),
         Err(EngineError::NoSuchFile) => Err(FILE_NOT_FOUND),
         Err(EngineError::BadRange) => Err(BAD_PREBUFFER),
         Err(EngineError::Internal(_)) => Err(TORRENT_FAILED),
@@ -1743,7 +1742,12 @@ async fn save_resume(
     resume_result(
         &engine,
         engine
-            .set_resume_time(entry.info_hash(), file.0, input.position_ms, input.duration_ms)
+            .set_resume_time(
+                entry.info_hash(),
+                file.0,
+                input.position_ms,
+                input.duration_ms,
+            )
             .await,
     )
 }
@@ -1756,7 +1760,10 @@ async fn clear_resume(
 ) -> Result<StatusCode, Problem> {
     let entry = get_entry(&engine, &ih)?;
     let file = media_file(&entry, &file)?;
-    resume_result(&engine, engine.clear_resume(entry.info_hash(), file.0).await)
+    resume_result(
+        &engine,
+        engine.clear_resume(entry.info_hash(), file.0).await,
+    )
 }
 
 /// Mark `file` watched, as when a player finishes it: its resume mark goes and
@@ -1836,10 +1843,18 @@ mod tests {
             .map(|(table, _)| table)
             .unwrap_or_default();
         let mut letters = Vec::new();
-        for pair in table.split(',').map(str::trim).filter(|pair| !pair.is_empty()) {
+        for pair in table
+            .split(',')
+            .map(str::trim)
+            .filter(|pair| !pair.is_empty())
+        {
             let (letter, folded) = pair.split_once(':').unwrap_or_default();
             let folded = folded.trim().trim_matches('"');
-            assert_eq!(fold(letter), folded, "console.js folds {letter} differently");
+            assert_eq!(
+                fold(letter),
+                folded,
+                "console.js folds {letter} differently"
+            );
             // Capitals too (where one letter: `ß` has none).
             let upper = letter.to_uppercase();
             if upper.chars().count() == 1 {
@@ -1853,7 +1868,10 @@ mod tests {
 
     #[test]
     fn search_folds_case_accents_and_separators() {
-        assert_eq!(fold("Test.Movie_2024-1080p [RUS]"), "test movie 2024 1080p rus");
+        assert_eq!(
+            fold("Test.Movie_2024-1080p [RUS]"),
+            "test movie 2024 1080p rus"
+        );
         assert_eq!(
             fold("  Amélie (Le Fabuleux Destin d'Amélie Poulain) "),
             "amelie le fabuleux destin d amelie poulain"
@@ -1865,7 +1883,10 @@ mod tests {
         // Ligatures fold to both letters; Romanian and Vietnamese letters to
         // their base (U+0218.., U+1Exx), as the browser's NFD does.
         assert_eq!(fold("ĲSSEL ĳssel"), "ijssel ijssel");
-        assert_eq!(fold("Bucureşti București Phở Tiếng Việt ẞ"), "bucuresti bucuresti pho tieng viet ss");
+        assert_eq!(
+            fold("Bucureşti București Phở Tiếng Việt ẞ"),
+            "bucuresti bucuresti pho tieng viet ss"
+        );
         let text = fold("Test.Movie.2024.1080p");
         assert!(search_matches(&text, &fold("test movie")));
         assert!(search_matches(&text, &fold("MOVIE test")));

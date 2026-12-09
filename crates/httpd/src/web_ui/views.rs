@@ -10,7 +10,8 @@ use tokio::sync::{Semaphore, watch};
 use super::icons::{self, MAGNET_ICON};
 
 const SLOW_WARNING: &str = "Connection too slow for smooth playback";
-const NO_PEERS_WARNING: &str = "No peers found yet, so nothing is downloading. Check the DHT and port settings.";
+const NO_PEERS_WARNING: &str =
+    "No peers found yet, so nothing is downloading. Check the DHT and port settings.";
 /// The same warning for the compact Now streaming rows.
 const NO_PEERS_SHORT: &str = "No peers yet, so nothing downloads.";
 /// How long a stream may go without peers or data before the console warns.
@@ -317,7 +318,8 @@ impl Page {
 
 /// The link that switches the console's language: to Russian, labelled in
 /// Russian; a Russian page is translated to the way back (`/ui/lang`).
-pub(super) const LANGUAGE: &str = r#"<a class="btn btn-sm btn-ghost" href="/ui/lang" title="Switch to Russian">Русский</a>"#;
+pub(super) const LANGUAGE: &str =
+    r#"<a class="btn btn-sm btn-ghost" href="/ui/lang" title="Switch to Russian">Русский</a>"#;
 
 /// This build for the console's footer, HTML-escaped: "0.1.0 (3f2a9c1d0b7e 2027-01-15)".
 fn build_line() -> &'static str {
@@ -339,7 +341,10 @@ fn layout_with(page: Page, show_logout: bool, body: &str, script: &str) -> Strin
     let mut navigation = String::new();
     for item in [Page::Torrents, Page::Settings] {
         let (class, current) = if item == page {
-            ("menu-active dark:inset-ring dark:inset-ring-base-content/45", r#" aria-current="page""#)
+            (
+                "menu-active dark:inset-ring dark:inset-ring-base-content/45",
+                r#" aria-current="page""#,
+            )
         } else {
             ("", "")
         };
@@ -393,7 +398,10 @@ pub(super) fn page(
         .replace("{{library}}", library);
     // Only the library page runs console.js; its Datastar expressions call it,
     // so it comes first.
-    let script = format!(r#"<script src="{}" defer></script>"#, super::asset_url("console.js"));
+    let script = format!(
+        r#"<script src="{}" defer></script>"#,
+        super::asset_url("console.js")
+    );
     layout_with(Page::Torrents, show_logout, &body, &script)
 }
 
@@ -518,15 +526,12 @@ fn poster(
     }
 }
 
-
 /// A click handler (Datastar expression) that copies `text` (a JS expression)
 /// with `seedpipe.copy` (console.js, which falls back to a hidden field where
 /// the page has no clipboard API) and then runs `copied` or `failed`.
 pub(super) fn copy_handler(text: &str, copied: &str, failed: &str) -> String {
     format!("seedpipe.copy({text}, el).then((ok) => ok ? ({copied}) : ({failed}))")
 }
-
-
 
 /// `1:02:03`, or `12:34` under an hour.
 pub(super) fn clock(ms: u64) -> String {
@@ -558,7 +563,11 @@ impl Stopped {
     /// Where Resume starts: `at`, a little earlier when it is an estimate.
     pub fn start_ms(&self) -> Option<u64> {
         let at = self.at?;
-        Some(if self.estimated { at.saturating_sub(ESTIMATE_REWIND_MS) } else { at })
+        Some(if self.estimated {
+            at.saturating_sub(ESTIMATE_REWIND_MS)
+        } else {
+            at
+        })
     }
 
     /// `at` as the console shows it.
@@ -575,7 +584,11 @@ impl Stopped {
 pub(super) fn stopped(mark: Option<seedpipe_engine::Resume>, len: u64) -> Option<Stopped> {
     let mark = mark?;
     if mark.is_finished(len) {
-        return Some(Stopped { at: None, estimated: false, text: "Watched".to_owned() });
+        return Some(Stopped {
+            at: None,
+            estimated: false,
+            text: "Watched".to_owned(),
+        });
     }
     if !mark.in_progress(len) {
         return None;
@@ -592,7 +605,11 @@ pub(super) fn stopped(mark: Option<seedpipe_engine::Resume>, len: u64) -> Option
         },
         (None, _) => return None,
     };
-    Some(Stopped { at, estimated, text })
+    Some(Stopped {
+        at,
+        estimated,
+        text,
+    })
 }
 
 /// The file list, with Resume and Clear for files that stopped part-way (or
@@ -694,7 +711,9 @@ pub(super) fn files(
             String::new()
         };
         let watch = if media && can_watch_in_browser(&path, hls) {
-            let start = at.map(|at| format!("&amp;start_ms={at}")).unwrap_or_default();
+            let start = at
+                .map(|at| format!("&amp;start_ms={at}"))
+                .unwrap_or_default();
             format!(
                 r#"<a class="btn btn-sm btn-ghost" href="/ui/torrents/{hash}/watch?file={index}{start}" aria-label="Watch in browser: {name}">Watch in browser</a>"#
             )
@@ -715,7 +734,11 @@ pub(super) fn files(
     }
     html.push_str("</ul></div>");
     if let Some(error) = error {
-        let _ = write!(html, r#"<p role="alert" class="mt-3 text-sm text-error">{}</p>"#, escape(error));
+        let _ = write!(
+            html,
+            r#"<p role="alert" class="mt-3 text-sm text-error">{}</p>"#,
+            escape(error)
+        );
     }
     named_dialog(entry.name(), &html)
 }
@@ -808,7 +831,12 @@ pub(super) fn detail(show_logout: bool, page: &Detail) -> String {
         .original_title
         .as_deref()
         .filter(|original| *original != title)
-        .map(|value| format!(r#"<p class="text-base-content/75" translate="no">{}</p>"#, escape(value)))
+        .map(|value| {
+            format!(
+                r#"<p class="text-base-content/75" translate="no">{}</p>"#,
+                escape(value)
+            )
+        })
         .unwrap_or_default();
     let kind = match details.category {
         TorrentCategory::None => String::new(),
@@ -844,7 +872,12 @@ pub(super) fn detail(show_logout: bool, page: &Detail) -> String {
         })
         .unwrap_or_default();
     let playlist = (page.link)(None)
-        .map(|url| format!(r#"<a class="btn btn-sm" href="{}">Playlist (.m3u)</a>"#, escape(&url)))
+        .map(|url| {
+            format!(
+                r#"<a class="btn btn-sm" href="{}">Playlist (.m3u)</a>"#,
+                escape(&url)
+            )
+        })
         .unwrap_or_default();
 
     let all = entry.files();
@@ -863,9 +896,12 @@ pub(super) fn detail(show_logout: bool, page: &Detail) -> String {
     let mut rows = String::new();
     for (index, file, path, media) in listed {
         let file_name = escape(&path);
-        let stopped = stopped(page.record.and_then(|r| r.resume_of(index as u32)), file.len)
-            .map(|stopped| format!(r#" · <span class="text-primary">{}</span>"#, stopped.text))
-            .unwrap_or_default();
+        let stopped = stopped(
+            page.record.and_then(|r| r.resume_of(index as u32)),
+            file.len,
+        )
+        .map(|stopped| format!(r#" · <span class="text-primary">{}</span>"#, stopped.text))
+        .unwrap_or_default();
         let subs = std::mem::take(&mut subtitles[index])
             .into_iter()
             .map(|sub| {
@@ -879,7 +915,10 @@ pub(super) fn detail(show_logout: bool, page: &Detail) -> String {
         let subs = if subs.is_empty() {
             String::new()
         } else {
-            format!(r#"<p class="text-xs text-base-content/70">Subtitles: {}</p>"#, subs.join(" · "))
+            format!(
+                r#"<p class="text-xs text-base-content/70">Subtitles: {}</p>"#,
+                subs.join(" · ")
+            )
         };
         let watch = if media && can_watch_in_browser(&path, page.hls) {
             format!(
@@ -935,7 +974,11 @@ pub(super) fn detail(show_logout: bool, page: &Detail) -> String {
 </main>"#,
         size = bytes(entry.total_len()),
         count = all.iter().filter(|file| !file.padding).count(),
-        plural = if all.iter().filter(|file| !file.padding).count() == 1 { "" } else { "s" },
+        plural = if all.iter().filter(|file| !file.padding).count() == 1 {
+            ""
+        } else {
+            "s"
+        },
         added = date(page.added),
         magnet = escape(&crate::api::magnet_uri(entry)),
     );
@@ -983,7 +1026,9 @@ pub(super) fn watch(show_logout: bool, page: &Watch) -> String {
         .unwrap_or_else(|| page.entry.name().to_owned());
     let mut tracks = String::new();
     for (src, lang, label) in page.tracks {
-        let lang = lang.map(|lang| format!(r#" srclang="{lang}""#)).unwrap_or_default();
+        let lang = lang
+            .map(|lang| format!(r#" srclang="{lang}""#))
+            .unwrap_or_default();
         let _ = write!(
             tracks,
             r#"<track kind="subtitles" src="{}"{lang} label="{}" data-sidecar>"#,
@@ -997,7 +1042,11 @@ pub(super) fn watch(show_logout: bool, page: &Watch) -> String {
         ("video", "w-full max-h-[75vh] rounded-box bg-black")
     };
     let start = page.start_ms.unwrap_or_default();
-    let container = escape(&path.rsplit_once('.').map_or_else(String::new, |(_, ext)| ext.to_ascii_uppercase()));
+    let container = escape(
+        &path
+            .rsplit_once('.')
+            .map_or_else(String::new, |(_, ext)| ext.to_ascii_uppercase()),
+    );
     let player_route = format!("/ui/player/{hash}/{}", page.file);
     let source = if page.hls {
         format!(r#" data-hls-start="/ui/torrents/{hash}/hls""#)
@@ -1007,11 +1056,17 @@ pub(super) fn watch(show_logout: bool, page: &Watch) -> String {
     let fallback_source = if page.hls {
         String::new()
     } else {
-        let fragment = page.start_ms.map(|ms| format!("#t={}", ms / 1000)).unwrap_or_default();
+        let fragment = page
+            .start_ms
+            .map(|ms| format!("#t={}", ms / 1000))
+            .unwrap_or_default();
         format!(r#" src="{}{fragment}""#, escape(page.src))
     };
     let hls_script = if page.hls {
-        format!(r#"<script defer src="{}"></script>"#, super::asset_url("hls.min.js"))
+        format!(
+            r#"<script defer src="{}"></script>"#,
+            super::asset_url("hls.min.js")
+        )
     } else {
         String::new()
     };
@@ -1029,11 +1084,23 @@ pub(super) fn watch(show_logout: bool, page: &Watch) -> String {
   <p><a class="underline" href="{}">Open the original stream in an app</a></p>
   {hls_script}<script defer src="{}"></script>
 </main>"#,
-        page.file, escape(&title), escape(&path), icons::player_sprite(), include_str!("assets/player-controls.html"),
-        include_str!("assets/player-info.html"), escape(page.link), super::asset_url("player.js"),
+        page.file,
+        escape(&title),
+        escape(&path),
+        icons::player_sprite(),
+        include_str!("assets/player-controls.html"),
+        include_str!("assets/player-info.html"),
+        escape(page.link),
+        super::asset_url("player.js"),
     );
-    let stylesheet = format!(r#"<link rel="stylesheet" href="{}"></head>"#, super::asset_url("player.css"));
-    titled(layout(Page::Torrents, show_logout, &body).replacen("</head>", &stylesheet, 1), &escape(&path))
+    let stylesheet = format!(
+        r#"<link rel="stylesheet" href="{}"></head>"#,
+        super::asset_url("player.css")
+    );
+    titled(
+        layout(Page::Torrents, show_logout, &body).replacen("</head>", &stylesheet, 1),
+        &escape(&path),
+    )
 }
 
 /// The Edit details form; `name` (the torrent's own) is the title placeholder.
@@ -1059,10 +1126,10 @@ pub(super) fn edit_form(
         .replace("{{original_title}}", &field(&details.original_title))
         .replace(
             "{{poster_preview}}",
-            &details
-                .poster_url
-                .as_deref()
-                .map_or_else(|| "hidden".to_owned(), |url| format!(r#"src="{}""#, escape(url))),
+            &details.poster_url.as_deref().map_or_else(
+                || "hidden".to_owned(),
+                |url| format!(r#"src="{}""#, escape(url)),
+            ),
         )
         .replace("{{name}}", &escape(name))
         .replace("{{poster_url}}", &field(&details.poster_url))
@@ -1153,7 +1220,11 @@ pub(super) fn playback_link(dialog: &PlaybackDialog) -> String {
             // The file name only when it adds something to the title above.
             match file.path.last().map(String::as_str) {
                 Some(leaf) if leaf != title => {
-                    format!(r#"<span translate="no">{}</span> · {}"#, escape(leaf), bytes(file.len))
+                    format!(
+                        r#"<span translate="no">{}</span> · {}"#,
+                        escape(leaf),
+                        bytes(file.len)
+                    )
                 }
                 _ => bytes(file.len),
             },
@@ -1317,9 +1388,13 @@ pub(super) fn prebuffer_progress(
         )
     };
     let warning = if no_peers && !p.ready {
-        format!(r#"<div role="alert" class="alert alert-soft alert-warning py-2 text-sm"><span>{NO_PEERS_WARNING} <a class="underline" href="/ui/settings">Open Settings</a></span></div>"#)
+        format!(
+            r#"<div role="alert" class="alert alert-soft alert-warning py-2 text-sm"><span>{NO_PEERS_WARNING} <a class="underline" href="/ui/settings">Open Settings</a></span></div>"#
+        )
     } else if p.health == StreamHealth::TooSlow.as_str() {
-        format!(r#"<div role="alert" class="alert alert-soft alert-warning py-2 text-sm"><span>{SLOW_WARNING}</span></div>"#)
+        format!(
+            r#"<div role="alert" class="alert alert-soft alert-warning py-2 text-sm"><span>{SLOW_WARNING}</span></div>"#
+        )
     } else {
         String::new()
     };
@@ -1347,7 +1422,9 @@ pub(super) fn prebuffer_failed(message: &str) -> String {
 /// The dialog's buffering area while the torrent is still loading: it asks to
 /// start buffering again every two seconds while the dialog stays open.
 pub(super) fn prebuffer_retrying(hash: Id20, file: u32, start_ms: Option<u64>) -> String {
-    let start = start_ms.map(|ms| format!("&amp;start_ms={ms}")).unwrap_or_default();
+    let start = start_ms
+        .map(|ms| format!("&amp;start_ms={ms}"))
+        .unwrap_or_default();
     format!(
         r#"<div id="prebuffer-progress" class="{PREBUFFER_CLASS}" data-on-interval__duration.2s="el.closest('dialog')?.open &amp;&amp; !$_dialogLoading &amp;&amp; @post('/ui/torrents/{}/prebuffer?file={file}{start}', {{retryMaxCount: 0}})"><p role="status" class="flex items-center gap-2 text-sm"><span class="loading loading-spinner loading-sm" aria-hidden="true"></span>Still loading the torrent…</p></div>"#,
         hash.as_string()
@@ -1364,8 +1441,12 @@ fn rates(download: u64, needed: Option<u64>) -> String {
 
 fn health_badge(health: StreamHealth) -> &'static str {
     match health {
-        StreamHealth::TooSlow => r#"<span class="badge badge-sm badge-warning">Slow connection</span>"#,
-        StreamHealth::Marginal => r#"<span class="badge badge-sm badge-warning badge-soft">Marginal speed</span>"#,
+        StreamHealth::TooSlow => {
+            r#"<span class="badge badge-sm badge-warning">Slow connection</span>"#
+        }
+        StreamHealth::Marginal => {
+            r#"<span class="badge badge-sm badge-warning badge-soft">Marginal speed</span>"#
+        }
         StreamHealth::Ok | StreamHealth::Unknown => "",
     }
 }
@@ -1534,7 +1615,10 @@ fn continue_watching(items: &[seedpipe_engine::ResumeItem]) -> String {
         let hash = item.info_hash.as_string();
         let index = item.file;
         let title = escape(item.title());
-        let leaf = (item.files > 1).then(|| item.path.last()).flatten().map(|leaf| escape(leaf));
+        let leaf = (item.files > 1)
+            .then(|| item.path.last())
+            .flatten()
+            .map(|leaf| escape(leaf));
         let file = leaf
             .as_ref()
             .map(|leaf| format!(r#"<span class="block truncate text-xs text-base-content/70" translate="no">{leaf}</span>"#))
@@ -1606,7 +1690,8 @@ impl Library {
             );
         }
         let items = self.ordered(sort);
-        let mut html = String::with_capacity(1024 + items.iter().map(|item| item.html.len()).sum::<usize>());
+        let mut html =
+            String::with_capacity(1024 + items.iter().map(|item| item.html.len()).sum::<usize>());
         html.push_str(LIBRARY_OPEN);
         html.push_str(&self.resume);
         html.push_str(&self.summary);
@@ -1629,12 +1714,23 @@ impl Library {
             return None;
         }
         let ids = |items: &[&Item]| -> std::collections::HashMap<String, usize> {
-            items.iter().enumerate().map(|(at, item)| (item.id.clone(), at)).collect()
+            items
+                .iter()
+                .enumerate()
+                .map(|(at, item)| (item.id.clone(), at))
+                .collect()
         };
         let (new_ids, old_ids) = (ids(&new_items), ids(&old_items));
-        let kept_new = new_items.iter().filter(|item| old_ids.contains_key(&item.id));
-        let kept_old = old_items.iter().filter(|item| new_ids.contains_key(&item.id));
-        if !kept_new.map(|item| &item.id).eq(kept_old.map(|item| &item.id)) {
+        let kept_new = new_items
+            .iter()
+            .filter(|item| old_ids.contains_key(&item.id));
+        let kept_old = old_items
+            .iter()
+            .filter(|item| new_ids.contains_key(&item.id));
+        if !kept_new
+            .map(|item| &item.id)
+            .eq(kept_old.map(|item| &item.id))
+        {
             return None;
         }
         let mut patches = Vec::new();
@@ -1718,7 +1814,9 @@ impl Cards {
                     Card {
                         key,
                         parts: card_parts(entry, &details, file.as_ref(), new),
-                        name: crate::api::fold(details.title.as_deref().unwrap_or_else(|| entry.name())),
+                        name: crate::api::fold(
+                            details.title.as_deref().unwrap_or_else(|| entry.name()),
+                        ),
                     }
                 }
             };
@@ -1734,7 +1832,15 @@ impl Cards {
         self.0 = kept;
         let summary = summary(entries.len(), total);
         let resume = continue_watching(&engine.continue_watching(CONTINUE_WATCHING));
-        (Library { summary, adding, cards, resume }, rebuilt)
+        (
+            Library {
+                summary,
+                adding,
+                cards,
+                resume,
+            },
+            rebuilt,
+        )
     }
 }
 
@@ -1743,7 +1849,9 @@ impl Cards {
 fn summary(count: usize, total: u64) -> String {
     let plural = if count == 1 { "" } else { "s" };
     let text = format!("{count} torrent{plural} · {}", bytes(total));
-    format!(r#"<p id="library-summary" class="text-sm text-base-content/75" data-all="{text}">{text}</p>"#)
+    format!(
+        r#"<p id="library-summary" class="text-sm text-base-content/75" data-all="{text}">{text}</p>"#
+    )
 }
 
 /// A single-file torrent's file: its index, where playback stopped in it, and
@@ -1857,7 +1965,11 @@ fn card_state(
 }
 
 /// A card's live part: what it is doing now, its seeders and stream health.
-fn card_html(parts: &[String; 3], status: &seedpipe_engine::TorrentStatus, entry: &Entry) -> String {
+fn card_html(
+    parts: &[String; 3],
+    status: &seedpipe_engine::TorrentStatus,
+    entry: &Entry,
+) -> String {
     let (state, dot, tooltip) = card_state(status, entry);
     // A torrent that is not loaded has no peers to count.
     let seeders = match entry {
@@ -1888,7 +2000,12 @@ fn card_html(parts: &[String; 3], status: &seedpipe_engine::TorrentStatus, entry
 /// controls carry `data-act` for the page's one click handler ([`CLICK`])
 /// and its layout is a few `sp-` classes (app.css), which keeps a card about
 /// 1.5 KB where inline handlers and utility lists made it about 8 KB (WEB-5).
-fn card_parts(entry: &Entry, details: &TorrentDetails, file: Option<&SingleFile>, new: bool) -> [String; 3] {
+fn card_parts(
+    entry: &Entry,
+    details: &TorrentDetails,
+    file: Option<&SingleFile>,
+    new: bool,
+) -> [String; 3] {
     let info_hash = entry.info_hash();
     let hash = info_hash.as_string();
     let category = details.category.as_str();
@@ -1942,7 +2059,10 @@ fn card_parts(entry: &Entry, details: &TorrentDetails, file: Option<&SingleFile>
     // The quick action is the main task: a link for the player. A single file
     // gets its stream link, a multi-file torrent its playlist.
     let (link_label, link_file) = match file {
-        Some(file) => ("Copy stream link", format!(r#" data-file="{}""#, file.index)),
+        Some(file) => (
+            "Copy stream link",
+            format!(r#" data-file="{}""#, file.index),
+        ),
         None => ("Copy playlist link", String::new()),
     };
     // The magnet link is on the card once; the menu's copy button reads it there.
@@ -2026,17 +2146,22 @@ pub(super) async fn playback(engine: &Engine) -> String {
                 );
                 let state = if reader.prebuffer {
                     // The session's own figures; peeking does not extend its lease.
-                    let (ready, ready_bytes, target) = torrent.prebuffer_peek(reader.file).map_or_else(
-                        || {
-                            let target = default_prebuffer_target(
-                                reader.needed_bps,
-                                stream.target_window_bytes.unwrap_or(min_window),
-                                reader.end.saturating_sub(reader.start),
-                            );
-                            (stream.buffer_ready_bytes >= target, stream.buffer_ready_bytes, target)
-                        },
-                        |p| (p.ready, p.ready_bytes, p.target_bytes),
-                    );
+                    let (ready, ready_bytes, target) =
+                        torrent.prebuffer_peek(reader.file).map_or_else(
+                            || {
+                                let target = default_prebuffer_target(
+                                    reader.needed_bps,
+                                    stream.target_window_bytes.unwrap_or(min_window),
+                                    reader.end.saturating_sub(reader.start),
+                                );
+                                (
+                                    stream.buffer_ready_bytes >= target,
+                                    stream.buffer_ready_bytes,
+                                    target,
+                                )
+                            },
+                            |p| (p.ready, p.ready_bytes, p.target_bytes),
+                        );
                     if ready {
                         "Ready to play".to_owned()
                     } else {
@@ -2073,14 +2198,14 @@ pub(super) async fn playback(engine: &Engine) -> String {
                         format!(r#"<progress class="progress progress-primary w-full" max="100" value="{percent}" aria-label="Server buffer {percent} percent of target">{percent}%</progress>"#)
                     })
                     .unwrap_or_default();
-                let seconds = crate::telemetry::buffer_seconds(
-                    stream.buffer_ready_bytes,
-                    reader.needed_bps,
-                )
-                .map(|seconds| format!(" ({at_least}{seconds:.1} s)"))
-                .unwrap_or_default();
+                let seconds =
+                    crate::telemetry::buffer_seconds(stream.buffer_ready_bytes, reader.needed_bps)
+                        .map(|seconds| format!(" ({at_least}{seconds:.1} s)"))
+                        .unwrap_or_default();
                 let verdict = match reader.health {
-                    StreamHealth::Ok => r#"<span class="badge badge-sm badge-success badge-soft">Speed OK</span>"#,
+                    StreamHealth::Ok => {
+                        r#"<span class="badge badge-sm badge-success badge-soft">Speed OK</span>"#
+                    }
                     health => health_badge(health),
                 };
                 let warning = if no_peers(status.connected, reader.download_bps, reader.age) {
@@ -2155,7 +2280,8 @@ fn stream_actions(index: u32, prebuffer: bool, file: &str) -> String {
 fn magnet_tail(entry: &Entry) -> String {
     let uri = crate::api::magnet_uri(entry);
     let head = format!("magnet:?xt=urn:btih:{}", entry.info_hash().as_string());
-    uri.strip_prefix(&head).map_or_else(|| uri.clone(), str::to_owned)
+    uri.strip_prefix(&head)
+        .map_or_else(|| uri.clone(), str::to_owned)
 }
 
 /// The display title of a running torrent, if one was set.
@@ -2215,9 +2341,7 @@ mod tests {
             false,
         );
         assert!(warming.starts_with(r#"<div id="prebuffer-progress""#));
-        assert!(warming.contains(&format!(
-            "@get('/ui/torrents/{hash}/prebuffer?file=2'"
-        )));
+        assert!(warming.contains(&format!("@get('/ui/torrents/{hash}/prebuffer?file=2'")));
         assert!(warming.contains("data-on-interval__duration.1s"));
         assert!(warming.contains("Buffering 25% · 2.0 MiB of 8.0 MiB · about 6 s left"));
         assert!(warming.contains(r#"value="25""#));
@@ -2256,12 +2380,23 @@ mod tests {
         // entry), so only its lowercase hex form can reach the JS string.
         let id = Id20::new([0xAB; 20]);
         let canonical = "ab".repeat(20);
-        let poll = prebuffer_progress(id, 0, Some(&progress(false, StreamHealth::Unknown, None)), false);
+        let poll = prebuffer_progress(
+            id,
+            0,
+            Some(&progress(false, StreamHealth::Unknown, None)),
+            false,
+        );
         assert!(poll.contains(&format!("@get('/ui/torrents/{canonical}/prebuffer?file=0'")));
         let retry = prebuffer_retrying(id, 3, None);
-        assert!(retry.contains(&format!("@post('/ui/torrents/{canonical}/prebuffer?file=3'")));
+        assert!(retry.contains(&format!(
+            "@post('/ui/torrents/{canonical}/prebuffer?file=3'"
+        )));
         assert!(retry.contains("Still loading the torrent…"));
-        let entry = stored(id, &["a.mkv", "b.mkv"], vec!["udp://t.example:1337/announce?k=a&b=c".into()]);
+        let entry = stored(
+            id,
+            &["a.mkv", "b.mkv"],
+            vec!["udp://t.example:1337/announce?k=a&b=c".into()],
+        );
         let link = playback_link(&PlaybackDialog {
             url: "http://x/stream/a",
             hash: id,
@@ -2275,7 +2410,10 @@ mod tests {
         // The dialog's controls find the torrent in its data-ih (console.js
         // builds the URLs and accepts only 40 hex digits there).
         assert!(link.contains(&format!(r#"data-ih="{canonical}""#)));
-        assert!(link.contains(r#"data-act="files">Back to files<"#) && link.contains(r#"data-act="magnet""#));
+        assert!(
+            link.contains(r#"data-act="files">Back to files<"#)
+                && link.contains(r#"data-act="magnet""#)
+        );
         assert!(link.contains(r#"readonly value="http://x/stream/a""#));
         let library_magnet = magnet(&entry, &crate::api::magnet_uri(&entry));
         // Every quoted JS argument that names a torrent is exactly the hex form.
@@ -2312,14 +2450,30 @@ mod tests {
     #[test]
     fn magnet_links_encode_values_and_render_inert() {
         let id = Id20::new([0x01; 20]);
-        let entry = stored(id, &["a.mkv"], vec!["udp://t.example:1337/announce?k=a&b=c".into(), "https://u.example/a".into()]);
+        let entry = stored(
+            id,
+            &["a.mkv"],
+            vec![
+                "udp://t.example:1337/announce?k=a&b=c".into(),
+                "https://u.example/a".into(),
+            ],
+        );
         let uri = crate::api::magnet_uri(&entry);
         assert_eq!(
             uri,
-            format!("magnet:?xt=urn:btih:{}&dn=Name%20%26%20%3CMore%3E&tr=udp%3A%2F%2Ft.example%3A1337%2Fannounce%3Fk%3Da%26b%3Dc&tr=https%3A%2F%2Fu.example%2Fa", "01".repeat(20))
+            format!(
+                "magnet:?xt=urn:btih:{}&dn=Name%20%26%20%3CMore%3E&tr=udp%3A%2F%2Ft.example%3A1337%2Fannounce%3Fk%3Da%26b%3Dc&tr=https%3A%2F%2Fu.example%2Fa",
+                "01".repeat(20)
+            )
         );
         let bare = stored(id, &["a.mkv"], Vec::new());
-        assert_eq!(crate::api::magnet_uri(&bare), format!("magnet:?xt=urn:btih:{}&dn=Name%20%26%20%3CMore%3E", "01".repeat(20)));
+        assert_eq!(
+            crate::api::magnet_uri(&bare),
+            format!(
+                "magnet:?xt=urn:btih:{}&dn=Name%20%26%20%3CMore%3E",
+                "01".repeat(20)
+            )
+        );
         let dialog = magnet(&entry, &uri);
         assert!(dialog.contains("2 trackers"));
         assert!(dialog.contains("Name &amp; &lt;More&gt;"));
@@ -2338,7 +2492,10 @@ mod tests {
         assert!(link.contains("Back to files"));
         assert!(link.contains("Expires in 2 hours."));
         assert!(link.contains("Starting to buffer"));
-        assert!(link.contains(r#"data-magnet="&amp;dn=Name%20%26%20%3CMore%3E&amp;tr="#), "{link}");
+        assert!(
+            link.contains(r#"data-magnet="&amp;dn=Name%20%26%20%3CMore%3E&amp;tr="#),
+            "{link}"
+        );
         // The magnet reaches the page only as an escaped attribute value.
         assert!(link.contains("&amp;dn=Name%20%26%20%3CMore%3E"));
         assert!(!link.contains("&dn="));
@@ -2389,7 +2546,8 @@ mod tests {
         let cards = adding.cards(&engine);
         assert_eq!(cards.len(), 1);
         assert!(
-            cards[0].html.contains("Show &lt;S01&gt;") && cards[0].html.contains("Fetching details"),
+            cards[0].html.contains("Show &lt;S01&gt;")
+                && cards[0].html.contains("Fetching details"),
             "{}",
             cards[0].html
         );
@@ -2417,8 +2575,15 @@ mod tests {
     #[test]
     fn files_list_media_first_in_episode_order() {
         let id = Id20::new([0x05; 20]);
-        let files_of =
-            |names: &[&str]| files(&stored(id, names, Vec::new()), None, &no_subtitles, None, false);
+        let files_of = |names: &[&str]| {
+            files(
+                &stored(id, names, Vec::new()),
+                None,
+                &no_subtitles,
+                None,
+                false,
+            )
+        };
         let list = files_of(&[
             "readme.nfo",
             "Show.S01E10.mkv",
@@ -2460,7 +2625,11 @@ mod tests {
     }
 
     fn card(entry: &Entry, file: Option<&SingleFile>) -> String {
-        card_html(&card_parts(entry, &entry.details(), file, false), &entry.status(), entry)
+        card_html(
+            &card_parts(entry, &entry.details(), file, false),
+            &entry.status(),
+            entry,
+        )
     }
 
     fn no_subtitles(_: &crate::Subtitle) -> String {
@@ -2519,7 +2688,9 @@ mod tests {
         let id = Id20::new([0x02; 20]);
         let hash = id.as_string();
         let mut entry = stored(id, &["movie.mkv"], vec!["udp://t.example:1/a".into(); 3]);
-        let Entry::Stored(record) = &mut entry else { unreachable!() };
+        let Entry::Stored(record) = &mut entry else {
+            unreachable!()
+        };
         let mark = |offset, position_ms: Option<u64>| seedpipe_engine::Resume {
             file: 0,
             offset,
@@ -2552,10 +2723,20 @@ mod tests {
         // its button (a title edit). Without scripting it is hidden
         // (Tailwind's noscript: variant).
         assert!(html.contains(r#"<details class="dropdown dropdown-end noscript:hidden" data-preserve-attr="open"><summary "#));
-        assert!(html.contains(r#"aria-label="More actions for Name &amp; &lt;More&gt;">"#), "{html}");
-        assert!(html.contains(r#"<ul class="menu dropdown-content sp-menu" data-ignore-morph></ul></details>"#));
-        assert!(!html.contains("<details class=\"dropdown dropdown-end noscript:hidden\" data-ignore-morph"));
-        assert!(include_str!("assets/app.css").contains("@media (scripting:none){.noscript\\:hidden{display:none}}"));
+        assert!(
+            html.contains(r#"aria-label="More actions for Name &amp; &lt;More&gt;">"#),
+            "{html}"
+        );
+        assert!(html.contains(
+            r#"<ul class="menu dropdown-content sp-menu" data-ignore-morph></ul></details>"#
+        ));
+        assert!(!html.contains(
+            "<details class=\"dropdown dropdown-end noscript:hidden\" data-ignore-morph"
+        ));
+        assert!(
+            include_str!("assets/app.css")
+                .contains("@media (scripting:none){.noscript\\:hidden{display:none}}")
+        );
         assert!(!html.contains("data-on:") && !html.contains("@post") && !html.contains("@get"));
         // A stored torrent has not started: no seeder count to show.
         assert!(html.contains(r#"title="Saved in the library. It starts when you press play."><span class="status bg-base-content/40" aria-hidden="true"></span>Not started</span><span>1.0 MiB</span></p>"#));
@@ -2575,7 +2756,9 @@ mod tests {
         };
         let html = card(&entry, Some(&resumed));
         assert!(html.contains("Stopped at 41:10 of 1:30:00"));
-        assert!(html.contains(r#"aria-label="Resume or start over Name &amp; &lt;More&gt;" data-act="files">"#));
+        assert!(html.contains(
+            r#"aria-label="Resume or start over Name &amp; &lt;More&gt;" data-act="files">"#
+        ));
 
         // Watched, its mark cleared: the card still opens the file list.
         let watched = SingleFile {
@@ -2630,11 +2813,22 @@ mod tests {
                 && list.contains("Start over")
                 && list.contains("Forget where")
         );
-        assert!(list.contains(r#"data-act="play" data-file="0" data-start="2470000">"#), "{list}");
+        assert!(
+            list.contains(r#"data-act="play" data-file="0" data-start="2470000">"#),
+            "{list}"
+        );
         // Names start with the visible text (WCAG 2.5.3) and name the file.
-        assert!(list.contains(r#"aria-label="Resume 41:10, movie.mkv""#) && list.contains(r#"aria-label="Start over movie.mkv""#), "{list}");
-        assert!(list.starts_with(r#"
-<div id="dialog-content""#) && list.contains(&format!(r#"<div data-ih="{hash}">"#)));
+        assert!(
+            list.contains(r#"aria-label="Resume 41:10, movie.mkv""#)
+                && list.contains(r#"aria-label="Start over movie.mkv""#),
+            "{list}"
+        );
+        assert!(
+            list.starts_with(
+                r#"
+<div id="dialog-content""#
+            ) && list.contains(&format!(r#"<div data-ih="{hash}">"#))
+        );
         // VLC reports nothing: the offset and the container's duration give an
         // estimate, shown with ~, and Resume starts 10 s before it.
         let vlc = seedpipe_engine::Resume {
@@ -2701,21 +2895,61 @@ mod tests {
         let item = |file: u32, files: usize, mark: Resume| ResumeItem {
             info_hash: id,
             name: "Pack & <Co>".into(),
-            details: TorrentDetails { title: Some("Show <1>".into()), ..TorrentDetails::default() },
+            details: TorrentDetails {
+                title: Some("Show <1>".into()),
+                ..TorrentDetails::default()
+            },
             files,
             file,
             path: vec!["Show".into(), format!("E0{file}.mkv")],
             len: 1000 << 20,
             mark: Resume { file, ..mark },
         };
-        let vlc = item(3, 8, Resume { offset: 500 << 20, container_duration_ms: Some(3_600_000), ..Resume::default() });
-        let player = item(0, 1, Resume { offset: 10, position_ms: Some(4_141_000), duration_ms: Some(6_000_000), ..Resume::default() });
-        let bytes = item(5, 8, Resume { offset: 400 << 20, ..Resume::default() });
+        let vlc = item(
+            3,
+            8,
+            Resume {
+                offset: 500 << 20,
+                container_duration_ms: Some(3_600_000),
+                ..Resume::default()
+            },
+        );
+        let player = item(
+            0,
+            1,
+            Resume {
+                offset: 10,
+                position_ms: Some(4_141_000),
+                duration_ms: Some(6_000_000),
+                ..Resume::default()
+            },
+        );
+        let bytes = item(
+            5,
+            8,
+            Resume {
+                offset: 400 << 20,
+                ..Resume::default()
+            },
+        );
         // Under 1% and no time: nothing to show.
-        let nothing = item(6, 8, Resume { offset: 1 << 20, ..Resume::default() });
+        let nothing = item(
+            6,
+            8,
+            Resume {
+                offset: 1 << 20,
+                ..Resume::default()
+            },
+        );
         let html = continue_watching(&[vlc, player, bytes, nothing]);
-        assert!(html.starts_with(r#"<section id="continue-watching" class="#), "{html}");
-        assert!(html.contains(r#"aria-labelledby="continue-heading""#) && html.contains(">Continue watching</h2>"));
+        assert!(
+            html.starts_with(r#"<section id="continue-watching" class="#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"aria-labelledby="continue-heading""#)
+                && html.contains(">Continue watching</h2>")
+        );
         assert_eq!(html.matches("<li ").count(), 3);
         assert_eq!(html.matches(&format!(r#" data-ih="{hash}">"#)).count(), 3);
         assert_eq!(html.matches(r#"data-act="files">"#).count(), 3);
@@ -2768,7 +3002,10 @@ mod tests {
         let chips = category_filters();
         assert!(chips.contains(r#"value="" aria-label="All""#));
         assert!(chips.contains(r#"aria-label="Movie""#) && !chips.contains("Movies"));
-        assert_eq!(chips.matches("type=\"radio\"").count(), TorrentCategory::OPTIONS.len() + 1);
+        assert_eq!(
+            chips.matches("type=\"radio\"").count(),
+            TorrentCategory::OPTIONS.len() + 1
+        );
         let summary = summary(2, 3 << 20);
         assert!(summary.ends_with(r#" data-all="2 torrents · 3.0 MiB">2 torrents · 3.0 MiB</p>"#));
     }
@@ -2788,14 +3025,26 @@ mod tests {
         let card = |n: u64, text: &str| item(&format!("torrent-{n}"), text, n, &format!("n{n}"), n);
         let summary = |n| format!(r#"<p id="library-summary">{n}</p>"#);
         let resume = NOTHING_TO_CONTINUE.to_owned();
-        let library = |count, adding: Vec<Item>, cards: Vec<Item>| Library { summary: summary(count), adding, cards, resume: resume.clone() };
+        let library = |count, adding: Vec<Item>, cards: Vec<Item>| Library {
+            summary: summary(count),
+            adding,
+            cards,
+            resume: resume.clone(),
+        };
         let old = library(2, Vec::new(), vec![card(1, "a"), card(2, "b")]);
         let sort = Sort::Newest;
         assert_eq!(old.clone().changes_since(&old, sort), Some(Vec::new()));
         let one = library(2, Vec::new(), vec![card(1, "a"), card(2, "B")]);
-        assert_eq!(one.changes_since(&old, sort), Some(vec![Patch::Morph(r#"<li id="torrent-2">B</li>"#.into())]));
+        assert_eq!(
+            one.changes_since(&old, sort),
+            Some(vec![Patch::Morph(r#"<li id="torrent-2">B</li>"#.into())])
+        );
         // A new card is inserted at its place and marked new; the summary changes.
-        let added = library(3, Vec::new(), vec![card(1, "a"), card(2, "b"), card(3, "c")]);
+        let added = library(
+            3,
+            Vec::new(),
+            vec![card(1, "a"), card(2, "b"), card(3, "c")],
+        );
         assert_eq!(
             added.changes_since(&old, sort),
             Some(vec![
@@ -2811,7 +3060,10 @@ mod tests {
             added.changes_since(&old, Sort::Name),
             Some(vec![
                 Patch::Morph(summary(3)),
-                Patch::After("#torrent-2".into(), r#"<li data-new id="torrent-3">c</li>"#.into()),
+                Patch::After(
+                    "#torrent-2".into(),
+                    r#"<li data-new id="torrent-3">c</li>"#.into()
+                ),
             ])
         );
         // One went and another came: a removal and an insertion.
@@ -2836,16 +3088,32 @@ mod tests {
         assert!(both.changes_since(&none, sort).is_some());
         // Kept items that change order (a renamed title under Name) need the
         // whole list.
-        let renamed = library(2, Vec::new(), vec![item("torrent-1", "a", 1, "z", 1), card(2, "b")]);
+        let renamed = library(
+            2,
+            Vec::new(),
+            vec![item("torrent-1", "a", 1, "z", 1), card(2, "b")],
+        );
         assert_eq!(renamed.changes_since(&old, Sort::Name), None);
         assert!(renamed.changes_since(&old, Sort::Newest).is_some());
-        let strip = Library { resume: "<section id=\"continue-watching\">x</section>".into(), ..old.clone() };
-        assert_eq!(strip.changes_since(&old, sort), Some(vec![Patch::Morph("<section id=\"continue-watching\">x</section>".into())]));
+        let strip = Library {
+            resume: "<section id=\"continue-watching\">x</section>".into(),
+            ..old.clone()
+        };
+        assert_eq!(
+            strip.changes_since(&old, sort),
+            Some(vec![Patch::Morph(
+                "<section id=\"continue-watching\">x</section>".into()
+            )])
+        );
         // A placeholder that registers becomes a card with another element id:
         // the placeholder goes and the card comes.
         let placeholder = |text: &str| item("adding-0", text, 0, "", 0);
         let fetching = library(2, vec![placeholder("…")], old.cards.clone());
-        let registered = library(3, Vec::new(), vec![card(0, "x"), card(1, "a"), card(2, "b")]);
+        let registered = library(
+            3,
+            Vec::new(),
+            vec![card(0, "x"), card(1, "a"), card(2, "b")],
+        );
         assert_eq!(
             registered.changes_since(&fetching, Sort::Name),
             Some(vec![
@@ -2854,8 +3122,16 @@ mod tests {
                 Patch::Prepend(r#"<li data-new id="torrent-0">x</li>"#.into()),
             ])
         );
-        let failed = Library { adding: vec![placeholder("failed")], ..fetching.clone() };
-        assert_eq!(failed.changes_since(&fetching, sort), Some(vec![Patch::Morph(r#"<li id="adding-0">failed</li>"#.into())]));
+        let failed = Library {
+            adding: vec![placeholder("failed")],
+            ..fetching.clone()
+        };
+        assert_eq!(
+            failed.changes_since(&fetching, sort),
+            Some(vec![Patch::Morph(
+                r#"<li id="adding-0">failed</li>"#.into()
+            )])
+        );
         let alone = library(0, vec![placeholder("…")], Vec::new());
         assert!(alone.html(sort).contains(r#"<li id="adding-0">"#));
         let empty = library(0, Vec::new(), Vec::new());
@@ -2878,14 +3154,31 @@ mod tests {
             ],
             resume: String::new(),
         };
-        let order = |sort| lib.ordered(sort).iter().map(|item| item.id.as_str()).collect::<Vec<_>>();
-        assert_eq!(order(Sort::Newest), ["adding-9", "torrent-a", "torrent-c", "torrent-b"]);
-        assert_eq!(order(Sort::Name), ["adding-9", "torrent-c", "torrent-b", "torrent-a"]);
-        assert_eq!(order(Sort::Size), ["adding-9", "torrent-b", "torrent-a", "torrent-c"]);
+        let order = |sort| {
+            lib.ordered(sort)
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            order(Sort::Newest),
+            ["adding-9", "torrent-a", "torrent-c", "torrent-b"]
+        );
+        assert_eq!(
+            order(Sort::Name),
+            ["adding-9", "torrent-c", "torrent-b", "torrent-a"]
+        );
+        assert_eq!(
+            order(Sort::Size),
+            ["adding-9", "torrent-b", "torrent-a", "torrent-c"]
+        );
         assert_eq!(Sort::parse(Some("name")), Sort::Name);
         assert_eq!(Sort::parse(Some("rating")), Sort::Newest);
         assert_eq!(Sort::parse(None), Sort::Newest);
-        assert!(sort_options(Sort::Size).contains(r#"<option value="size" selected>Largest first</option>"#));
+        assert!(
+            sort_options(Sort::Size)
+                .contains(r#"<option value="size" selected>Largest first</option>"#)
+        );
         // Choosing a sort reorders the list at once, in place: an Apply
         // button nobody noticed left the menu saying one order and the list
         // showing another. No page load (WCAG 3.2.2: an arrow key on a closed
@@ -2895,21 +3188,44 @@ mod tests {
         let html = page(false, "", "", Sort::Size, "");
         assert!(html.contains(&format!(r#"<select id="library-sort" name="sort" class="select w-auto" autocomplete="off" data-bind:sort data-on:change="const u = new URL(location.href); u.searchParams.set('sort', $sort); history.replaceState(history.state, '', u); {}"><option"#, super::super::EVENTS)), "{html}");
         // The `sort` signal starts in the page's order; the stream reads it.
-        assert!(html.contains("_dialogLoading: false, sort: 'size'}"), "{html}");
-        assert!(html.contains(r#"</select>
-          <noscript><button class="btn" type="submit">Apply</button></noscript>"#), "{html}");
+        assert!(
+            html.contains("_dialogLoading: false, sort: 'size'}"),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                r#"</select>
+          <noscript><button class="btn" type="submit">Apply</button></noscript>"#
+            ),
+            "{html}"
+        );
         assert!(!html.contains("requestSubmit"));
         // The stream in the new order replaces the old one: its URL is the
         // same (the order is in the `sort` signal), so Datastar ends the old
         // one by itself, and the live check knows the select's stream.
         assert!(html.contains(&format!(r#"<main id="main" class="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-5 sm:px-6 sm:py-8" data-init="{}">"#, super::super::EVENTS)), "{html}");
         assert_eq!(super::super::EVENTS, "@get('/ui/events')");
-        assert!(html.contains("evt.detail.el?.matches?.('#main, #library-sort, [data-events-reconnect]')"), "{html}");
+        assert!(
+            html.contains(
+                "evt.detail.el?.matches?.('#main, #library-sort, [data-events-reconnect]')"
+            ),
+            "{html}"
+        );
         // The page's empty message lines take no room (empty:hidden), and so
         // do the ones the server sends in their place.
-        assert!(html.contains(r#"<p id="message" role="status" class="text-sm empty:hidden"></p>"#), "{html}");
-        assert!(html.contains(r#"<p id="add-message" role="alert" class="text-sm text-error empty:hidden"></p>"#), "{html}");
-        assert!(message("", false).contains("empty:hidden") && add_error("").contains("empty:hidden"));
+        assert!(
+            html.contains(r#"<p id="message" role="status" class="text-sm empty:hidden"></p>"#),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                r#"<p id="add-message" role="alert" class="text-sm text-error empty:hidden"></p>"#
+            ),
+            "{html}"
+        );
+        assert!(
+            message("", false).contains("empty:hidden") && add_error("").contains("empty:hidden")
+        );
         // No single-key shortcut takes focus (WCAG 2.1.4).
         assert!(!html.contains("aria-keyshortcuts"));
         assert!(!include_str!("assets/console.js").contains(r#"evt.key === "/""#));
@@ -2917,7 +3233,9 @@ mod tests {
 
     #[test]
     fn browsers_play_mp4_webm_ogg_and_audio_but_not_mkv() {
-        for name in ["a.mp4", "A.M4V", "b.webm", "c.ogv", "d.mp3", "e.flac", "f.opus"] {
+        for name in [
+            "a.mp4", "A.M4V", "b.webm", "c.ogv", "d.mp3", "e.flac", "f.opus",
+        ] {
             assert!(browser_playable(name), "{name}");
         }
         // QuickTime (`video/quicktime`, sent with nosniff) Firefox refuses.
@@ -2939,9 +3257,18 @@ mod tests {
         assert_eq!(health_badge(StreamHealth::Ok), "");
         assert_eq!(health_badge(StreamHealth::Unknown), "");
         const MIB: u64 = 1 << 20;
-        assert_eq!(default_prebuffer_target(None, 64 * MIB, u64::MAX), 10_000_000);
-        assert_eq!(default_prebuffer_target(Some(1000), 64 * MIB, u64::MAX), MIB);
-        assert_eq!(default_prebuffer_target(Some(4_000_000), 18 * MIB, u64::MAX), 18 * MIB);
+        assert_eq!(
+            default_prebuffer_target(None, 64 * MIB, u64::MAX),
+            10_000_000
+        );
+        assert_eq!(
+            default_prebuffer_target(Some(1000), 64 * MIB, u64::MAX),
+            MIB
+        );
+        assert_eq!(
+            default_prebuffer_target(Some(4_000_000), 18 * MIB, u64::MAX),
+            18 * MIB
+        );
         assert_eq!(default_prebuffer_target(None, 64 * MIB, 3000), 3000);
         assert_eq!(crate::api::percent(false, 0, 0), 100);
         assert_eq!(crate::api::percent(false, 999, 1000), 99);

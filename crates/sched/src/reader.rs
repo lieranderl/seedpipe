@@ -555,7 +555,11 @@ impl Scheduler {
         // the old readahead would hold the peers' request slots until the linger ends.
         let (file, from, to) = (r.file, r.pos, r.pos + r.readahead);
         let superseded = self.readers.iter().any(|o| {
-            o.id != id && o.file == file && o.st == RState::Open && !o.prebuffer && (o.pos < from || o.pos > to)
+            o.id != id
+                && o.file == file
+                && o.st == RState::Open
+                && !o.prebuffer
+                && (o.pos < from || o.pos > to)
         });
         self.clear_boosts();
         self.replan(now, out);

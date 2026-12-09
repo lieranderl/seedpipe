@@ -60,7 +60,9 @@ pub struct StreamTelemetry {
 impl TorrentHandle {
     /// The scheduler's debug report as text (unstable format), for diagnosing stalls.
     pub async fn debug_report(&self) -> Result<String, EngineError> {
-        if self.inner.closing.load(Ordering::Acquire) || self.counters().asleep.load(Ordering::Acquire) {
+        if self.inner.closing.load(Ordering::Acquire)
+            || self.counters().asleep.load(Ordering::Acquire)
+        {
             return Err(EngineError::NotFound);
         }
         let (reply, response) = oneshot::channel();
