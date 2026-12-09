@@ -134,6 +134,23 @@ jobs:
         shell: bash
         run: bash .github/scripts/build-musl.sh "$TARGET"
 
+  # The tree stays rustfmt-clean: rustfmt's defaults (no rustfmt.toml), from
+  # the pinned toolchain so a new rustfmt release cannot fail a green tree.
+  fmt:
+    name: rustfmt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt
+          rustup default "$RUST_VERSION"
+      - name: Check formatting
+        run: cargo fmt --all --check
+
   # The Lampa plugin runs in Lampa's (ES5) web view: it must parse, and no
   # torrent or server text may reach Lampa's markup unescaped.
   lampa:
