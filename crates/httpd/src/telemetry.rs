@@ -73,6 +73,7 @@ pub(crate) async fn daemon(
     State(engine): State<Engine>,
     profile: Option<Extension<ProfileName>>,
     update: Option<Extension<crate::update::UpdateCheck>>,
+    hls: Option<Extension<crate::hls::Hls>>,
 ) -> Response {
     let torrents = engine.list();
     let counts = readers(&engine, &torrents);
@@ -122,6 +123,8 @@ pub(crate) async fn daemon(
             "error": engine.store_error(),
         },
         "update": update.map(|Extension(check)| check.status()),
+        // Desktop HLS: the worker was found and passed its check.
+        "hls": hls.is_some(),
     }))
 }
 
@@ -292,7 +295,7 @@ mod tests {
             ..Default::default()
         })
         .await;
-        let response = daemon(State(engine), None, None).await;
+        let response = daemon(State(engine), None, None, None).await;
         assert_eq!(response.status(), StatusCode::OK);
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await

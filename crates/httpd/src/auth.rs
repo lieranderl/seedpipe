@@ -761,7 +761,7 @@ pub(crate) async fn require_playback(
     next.run(Request::from_parts(parts, body)).await
 }
 
-fn unauthorized() -> Response {
+pub(crate) fn unauthorized() -> Response {
     let mut response = crate::problem::Problem::new(
         StatusCode::UNAUTHORIZED,
         "authentication-required",

@@ -18,7 +18,7 @@ use axum::{
 };
 use seedpipe_engine::{
     AddOptions, DEFAULT_PREBUFFER_SECS, Engine, EngineError, Entry, Link, PrebufferStatus,
-    TorrentCategory, TorrentDetails, TorrentHandle,
+    ProbedTracks, TorrentCategory, TorrentDetails, TorrentHandle, TrackKind,
 };
 use seedpipe_types::{FileIdx, ReaderId};
 use seedpipe_wire::Id20;
@@ -48,6 +48,10 @@ pub(crate) fn routes() -> Router<Engine> {
         )
         .route("/api/v1/torrents/{ih}/files", get(files))
         .route("/api/v1/torrents/{ih}/files/{file}/info", get(media_info))
+        .route(
+            "/api/v1/torrents/{ih}/files/{file}/tracks",
+            get(file_tracks),
+        )
         .route("/api/v1/adds", get(add_jobs))
         .route("/api/v1/adds/{ih}", get(add_job).delete(cancel_add))
         .route("/api/v1/resume", get(continue_watching))
@@ -547,6 +551,92 @@ async fn media_info(
         tracks: probed.tracks,
     };
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response())
+}
+
+/// `GET /api/v1/torrents/{ih}/files/{file}/tracks`: a Matroska file's tracks,
+/// as the console's player lists them; an audio track's `id` is what desktop
+/// HLS takes as `audio`.
+async fn file_tracks(
+    State(engine): State<Engine>,
+    Path((ih, file)): Path<(String, String)>,
+) -> Result<Response, Problem> {
+    let entry = get_entry(&engine, &ih)?;
+    let index = media_file(&entry, &file)?;
+    if !entry
+        .file(index.0)
+        .and_then(|file| file.path.last().cloned())
+        .is_some_and(|name| crate::is_media(&name))
+    {
+        return Err(FILE_NOT_FOUND);
+    }
+    let tracks = media_tracks(entry, index.0).await;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(tracks)).into_response())
+}
+
+/// The tracks of media file `file` of `entry` ([`tracks_json`]); probing
+/// waits at most 3 s for the header.
+pub(crate) async fn media_tracks(entry: Entry, file: u32) -> serde_json::Value {
+    let matroska = entry
+        .file(file)
+        .and_then(|file| file.path.last().cloned())
+        .and_then(|name| {
+            name.rsplit_once('.')
+                .map(|(_, ext)| ext.to_ascii_lowercase())
+        })
+        .is_some_and(|ext| matches!(ext.as_str(), "mkv" | "webm"));
+    let probed = match entry {
+        Entry::Active(torrent) if matroska => tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            torrent.probe_tracks(FileIdx(file)),
+        )
+        .await
+        .unwrap_or(ProbedTracks::Later),
+        Entry::Stored(_) if matroska => ProbedTracks::Later,
+        _ => ProbedTracks::Absent,
+    };
+    tracks_json(probed)
+}
+
+/// `pending` (the header is not in yet), `unavailable` (not Matroska), or
+/// `ready` with each track: `id` is its Matroska track number, `supported`
+/// whether desktop HLS can play its codec.
+pub(crate) fn tracks_json(probed: ProbedTracks) -> serde_json::Value {
+    match probed {
+        ProbedTracks::Later => serde_json::json!({"state": "pending"}),
+        ProbedTracks::Absent => serde_json::json!({"state": "unavailable", "tracks": []}),
+        ProbedTracks::Found(tracks) => {
+            let tracks = tracks
+                .into_iter()
+                .map(|track| {
+                    let codec = track.codec.as_str();
+                    let (kind, supported) = match track.kind {
+                        TrackKind::Video => (
+                            "video",
+                            matches!(codec, "V_MPEG4/ISO/AVC" | "V_MPEGH/ISO/HEVC"),
+                        ),
+                        TrackKind::Audio => (
+                            "audio",
+                            codec.starts_with("A_AAC")
+                                || matches!(codec, "A_AC3" | "A_EAC3" | "A_DTS"),
+                        ),
+                        TrackKind::Subtitle => (
+                            "subtitle",
+                            matches!(
+                                codec,
+                                "S_TEXT/UTF8" | "S_TEXT/ASS" | "S_TEXT/SSA" | "S_TEXT/WEBVTT"
+                            ),
+                        ),
+                    };
+                    serde_json::json!({
+                        "id": track.number.to_string(), "kind": kind, "codec": track.codec,
+                        "language": track.language, "name": track.name, "default": track.default,
+                        "forced": track.forced, "enabled": track.enabled, "supported": supported
+                    })
+                })
+                .collect::<Vec<_>>();
+            serde_json::json!({"state": "ready", "tracks": tracks})
+        }
+    }
 }
 
 /// Default and largest `?limit=` of `GET /api/v1/resume`.

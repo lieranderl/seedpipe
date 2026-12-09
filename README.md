@@ -242,6 +242,19 @@ AC-3, E-AC-3 and supported DTS are converted to stereo AAC. Embedded SRT and ASS
 subtitles are shown as plain text. The [HLS worker guide](packaging/hls/README.md)
 has the details.
 
+**Web apps.** The same conversion is on the API, so a web app can play MKV
+from your daemon as it plays `/stream` links: it reads the file's audio tracks,
+starts a session, polls it, and hands the signed manifest URL to hls.js (no
+token in the media URLs). `GET /api/v1/status` reports `"hls": true` when it is
+on, and `--web-ui` is optional for it. A web app on another origin (such as
+`https://app.example`) needs the daemon started with that origin listed:
+
+```bash
+seedpipe-hls serve --web-hls --cors-origin https://app.example
+```
+
+See [Desktop HLS](docs/http-api.md#desktop-hls) in the HTTP API reference.
+
 ### Docker
 
 ```bash
@@ -383,7 +396,7 @@ seedpipe play 'part of the title' --exec mpv
 | REST API at `/api/v1`, reference at `/api/docs` | Always on | Nothing to enable; see [HTTP API](#http-api) |
 | Playback links (`/stream`, `/playlist`) and `/metrics` | Always on | |
 | Web console at `/ui` | Off | `--web-ui`, then open [http://127.0.0.1:7373/ui](http://127.0.0.1:7373/ui) |
-| MKV playback in the console | Off | `--web-hls`, with the [HLS package](#desktop-browser-playback-with-hls) |
+| MKV playback in the console and for web apps | Off | `--web-hls`, with the [HLS package](#desktop-browser-playback-with-hls) |
 | Management from other devices | Off (this computer only) | A token plus `--lan-control` and `--listen 0.0.0.0:7373`, or HTTPS |
 | Library, resume marks and settings | Saved between runs | `--state-dir` moves them, `--no-state` turns saving off |
 
@@ -397,7 +410,7 @@ for it.
 | Option | Default | What it does |
 |---|---|---|
 | `--web-ui` | off | The web console at `/ui` |
-| `--web-hls` | off | MKV playback in the console (`seedpipe-hls` package) |
+| `--web-hls` | off | MKV playback in the console and over the API (`seedpipe-hls` package) |
 | `--listen IP:PORT` | `127.0.0.1:7373` | The HTTP address; `0.0.0.0:7373` makes it reachable from the LAN |
 | `--token TOKEN`, `SEEDPIPE_TOKEN` | none | The shared secret for the API, the console and the client commands |
 | `--lan-control` | off | Accept management from the LAN over plain HTTP (needs a token) |

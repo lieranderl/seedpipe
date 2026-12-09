@@ -35,7 +35,7 @@ miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-a
 socket2 = { workspace = true, features = ["all"], optional = true }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-# Desktop Web UI conversion uses a separate worker and private temporary files.
+# Desktop HLS conversion uses a separate worker and private temporary files.
 tempfile = { version = "3.27.0", optional = true }
 tokio-util = { workspace = true, features = ["io"], optional = true }
 tokio = { workspace = true, features = ["process", "fs"] }
@@ -48,7 +48,10 @@ serde_json = { version = "1.0.154", optional = true }
 yaml_serde = { version = "0.10.7", optional = true }
 
 [features]
-web-ui = ["dep:datastar", "axum/form", "dep:tempfile", "dep:tokio-util"]
+web-ui = ["dep:datastar", "axum/form", "hls"]
+# Desktop HLS (not on Android): MKV converted on demand by
+# seedpipe-hls-worker, for the console and the API (`serve --web-hls`).
+hls = ["dep:tempfile", "dep:tokio-util"]
 # GET /api/docs: the API reference with a Try-it form per operation, rendered
 # from docs/openapi.yaml at build time; works with or without the console.
 api-docs = ["dep:yaml_serde", "dep:serde_json"]

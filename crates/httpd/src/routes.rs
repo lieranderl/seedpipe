@@ -15,6 +15,10 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/api/v1/torrents/{ih}", &["get", "patch", "delete"]),
     ("/api/v1/torrents/{ih}/files", &["get"]),
     ("/api/v1/torrents/{ih}/files/{file}/info", &["get"]),
+    ("/api/v1/torrents/{ih}/files/{file}/tracks", &["get"]),
+    ("/api/v1/torrents/{ih}/files/{file}/hls", &["post"]),
+    ("/api/v1/hls/{id}", &["get", "delete"]),
+    ("/api/v1/hls/{id}/rate", &["post"]),
     ("/api/v1/adds", &["get"]),
     ("/api/v1/adds/{ih}", &["get", "delete"]),
     ("/api/v1/resume", &["get"]),
@@ -52,6 +56,8 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/stream/{ih}/{file}", &["get", "head"]),
     ("/stream/{ih}/{file}/{*name}", &["get", "head"]),
     ("/playlist/{name}", &["get"]),
+    ("/hls/{id}/{expires}/{signature}/{file}", &["get"]),
+    ("/hls/{id}/{expires}/{signature}/subs/{file}", &["get"]),
     ("/healthz", &["get"]),
 ];
 
@@ -72,6 +78,7 @@ const NOT_API: &[(&str, &str)] = &[
     ("api_docs", "the API docs page (/api/docs) documents the API; it is not part of it"),
     ("lampa.rs", "the Lampa plugin script (/seedpipe.js), a client of the API"),
     ("dlna", "the DLNA media server (/dlna/), a UPnP surface for TVs, not the API"),
+    ("hls/session.rs", "the HLS worker's private loopback listener (/source/), not on the server's port"),
 ];
 
 const METHODS: [&str; 6] = ["get", "head", "post", "put", "patch", "delete"];
