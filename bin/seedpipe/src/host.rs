@@ -110,7 +110,11 @@ fn mem_total(meminfo: &str) -> Option<u64> {
 
 /// A `kB` field of /proc/meminfo, in bytes.
 fn meminfo_bytes(meminfo: &str, key: &str) -> Option<u64> {
-    kib_bytes(meminfo.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))?)
+    kib_bytes(
+        meminfo
+            .lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))?,
+    )
 }
 
 /// "  1953124 kB" -> bytes.
@@ -398,7 +402,9 @@ fn proc_sample(mut sample: HostSample) -> HostSample {
     let mut buf = String::with_capacity(4096);
     let read = |path: &str, buf: &mut String| {
         buf.clear();
-        std::fs::File::open(path).and_then(|mut f| f.read_to_string(buf)).is_ok()
+        std::fs::File::open(path)
+            .and_then(|mut f| f.read_to_string(buf))
+            .is_ok()
     };
     if read("/proc/self/status", &mut buf) {
         let status = parse_status(&buf);
@@ -552,7 +558,10 @@ mod tests {
         // A kernel thread has no Vm* lines.
         assert_eq!(
             parse_status("Name:\tkthreadd\nThreads:\t1\n"),
-            Status { threads: Some(1), ..Status::default() }
+            Status {
+                threads: Some(1),
+                ..Status::default()
+            }
         );
     }
 

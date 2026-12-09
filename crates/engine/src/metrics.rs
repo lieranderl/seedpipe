@@ -252,7 +252,11 @@ impl EngineMetrics {
         let (now, before) = (fields(cur), fields(last));
         let restarted = now.iter().zip(&before).any(|(n, b)| n < b);
         let d: [u64; 13] = std::array::from_fn(|i| {
-            if restarted { now[i] } else { now[i] - before[i] }
+            if restarted {
+                now[i]
+            } else {
+                now[i] - before[i]
+            }
         });
         let [
             requests,

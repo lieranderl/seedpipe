@@ -202,13 +202,22 @@ mod tests {
         let proxy = format!("socks5://{}", closed.local_addr().unwrap());
         drop(closed);
         let proxy = Egress::Socks5(seedpipe_wire::Socks5Proxy::parse(&proxy).unwrap());
-        assert!(!fetch_reaches_server(Some(proxy)).await, "unreachable proxy");
+        assert!(
+            !fetch_reaches_server(Some(proxy)).await,
+            "unreachable proxy"
+        );
         let v4 = Egress::Address(Ipv4Addr::LOCALHOST.into());
-        assert!(fetch_reaches_server(Some(v4)).await, "from the bound address");
+        assert!(
+            fetch_reaches_server(Some(v4)).await,
+            "from the bound address"
+        );
         let v6 = Egress::Address(Ipv6Addr::LOCALHOST.into());
         assert!(!fetch_reaches_server(Some(v6)).await, "an IPv6 source");
         let missing = Egress::Interface("seedpipe-none0".into());
-        assert!(!fetch_reaches_server(Some(missing)).await, "missing interface");
+        assert!(
+            !fetch_reaches_server(Some(missing)).await,
+            "missing interface"
+        );
         let nul = EngineConfig {
             egress: Some(Egress::Interface("tun\0".into())),
             ..EngineConfig::default()

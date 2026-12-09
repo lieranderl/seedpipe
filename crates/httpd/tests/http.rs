@@ -749,14 +749,20 @@ async fn stalled_http_body_reaches_watchdog_and_ends_short() {
     assert!(!metrics.contains("seedpipe_payload_bytes"));
     assert!(metrics.contains("\n# TYPE seedpipe_cache_charged_bytes gauge\n"));
     // The watchdog climbed every step once, then gave the stream up.
-    assert!(metrics.contains("\nseedpipe_stream_failures_total 1\n"), "{metrics}");
+    assert!(
+        metrics.contains("\nseedpipe_stream_failures_total 1\n"),
+        "{metrics}"
+    );
     for level in 1..=3 {
         let line = format!("\nseedpipe_stream_watchdog_escalations_total{{level=\"{level}\"}} 1\n");
         assert!(metrics.contains(&line), "{metrics}");
     }
     assert!(metrics.contains("\nseedpipe_stream_opens_total{kind=\"player\"} 1\n"));
     assert!(metrics.contains("\nseedpipe_stream_opens_total{kind=\"prebuffer\"} 0\n"));
-    assert!(metrics.contains("\nseedpipe_peer_dials_total{result=\"ok\"} 1\n"), "{metrics}");
+    assert!(
+        metrics.contains("\nseedpipe_peer_dials_total{result=\"ok\"} 1\n"),
+        "{metrics}"
+    );
     // The removed torrent's scheduler counts were flushed when its actor stopped.
     let requests = metrics
         .lines()
@@ -1044,7 +1050,10 @@ async fn prebuffer_endpoints_warm_a_file_and_report_health() {
     // form or text/plain POST (CORS-simple) must not start a download.
     for headers in [
         &auth[..],
-        &[("Authorization", "Bearer warm"), ("Content-Type", "text/plain")],
+        &[
+            ("Authorization", "Bearer warm"),
+            ("Content-Type", "text/plain"),
+        ],
         &[
             ("Authorization", "Bearer warm"),
             ("Content-Type", "application/x-www-form-urlencoded"),
@@ -1068,7 +1077,10 @@ async fn prebuffer_endpoints_warm_a_file_and_report_health() {
     ] {
         let r = request_with_body(addr, "POST", &route, &json_auth, body).await;
         assert_eq!(r.status, 400, "{}", String::from_utf8_lossy(body));
-        assert_eq!(problem(&r), "urn:seedpipe:problem:invalid-prebuffer-request");
+        assert_eq!(
+            problem(&r),
+            "urn:seedpipe:problem:invalid-prebuffer-request"
+        );
     }
     let missing_file = format!("/api/v1/torrents/{hash}/files/9/prebuffer");
     let r = request(addr, "POST", &missing_file, &json_auth).await;
@@ -1095,11 +1107,19 @@ async fn prebuffer_endpoints_warm_a_file_and_report_health() {
     assert!(started["download_bytes_per_sec"].is_u64());
 
     // It is a stream of the torrent, marked as a prebuffer.
-    let status = request(addr, "GET", &format!("/api/v1/torrents/{hash}/status"), &auth).await;
+    let status = request(
+        addr,
+        "GET",
+        &format!("/api/v1/torrents/{hash}/status"),
+        &auth,
+    )
+    .await;
     let status: serde_json::Value = serde_json::from_slice(&status.body).unwrap();
     let stream = &status["streams"][0];
     assert_eq!(stream["prebuffer"], true, "{status}");
-    assert!(["unknown", "ok", "marginal", "too_slow"].contains(&stream["health"].as_str().unwrap()));
+    assert!(
+        ["unknown", "ok", "marginal", "too_slow"].contains(&stream["health"].as_str().unwrap())
+    );
     assert!(stream.get("needed_bytes_per_sec").is_some());
     assert!(stream.get("buffer_seconds").is_some());
 
@@ -1133,11 +1153,19 @@ async fn prebuffer_endpoints_warm_a_file_and_report_health() {
     let metrics = String::from_utf8(metrics.body).unwrap();
     assert!(metrics.contains("\nseedpipe_streams_slow 0\n"));
     // The prebuffer is no player stream.
-    assert!(metrics.contains("\nseedpipe_streams_active 0\n"), "{metrics}");
+    assert!(
+        metrics.contains("\nseedpipe_streams_active 0\n"),
+        "{metrics}"
+    );
     let value = |name: &str| {
         metrics
             .lines()
-            .find_map(|line| line.strip_prefix(name)?.strip_prefix(' ')?.parse::<u64>().ok())
+            .find_map(|line| {
+                line.strip_prefix(name)?
+                    .strip_prefix(' ')?
+                    .parse::<u64>()
+                    .ok()
+            })
             .unwrap()
     };
     assert!(value("seedpipe_downloaded_bytes_total") > 0);
@@ -1165,7 +1193,10 @@ async fn prebuffer_endpoints_warm_a_file_and_report_health() {
     assert_eq!(request(addr, "DELETE", &route, &auth).await.status, 204);
     assert_eq!(request(addr, "GET", &route, &auth).await.status, 404);
     assert_eq!(request(addr, "DELETE", &route, &auth).await.status, 204);
-    assert_eq!(request(addr, "DELETE", &missing_file, &auth).await.status, 404);
+    assert_eq!(
+        request(addr, "DELETE", &missing_file, &auth).await.status,
+        404
+    );
     engine.shutdown().await;
 }
 
@@ -1276,7 +1307,13 @@ async fn files_list_an_estimated_resume_time_from_the_container_duration() {
     let fx = Fixture::new(64 * 1024, &[1000 << 10, 2000 << 10, 4096], 93);
     let mut record = TorrentRecord::from_meta(&fx.meta(), 1);
     record.resume = vec![
-        Resume { file: 0, offset: 250 << 10, at: 2, container_duration_ms: Some(4_000_000), ..Resume::default() },
+        Resume {
+            file: 0,
+            offset: 250 << 10,
+            at: 2,
+            container_duration_ms: Some(4_000_000),
+            ..Resume::default()
+        },
         Resume {
             file: 1,
             offset: 10,
@@ -1285,12 +1322,21 @@ async fn files_list_an_estimated_resume_time_from_the_container_duration() {
             container_duration_ms: Some(0),
             ..Resume::default()
         },
-        Resume { file: 2, offset: 2048, at: 4, ..Resume::default() },
+        Resume {
+            file: 2,
+            offset: 2048,
+            at: 4,
+            ..Resume::default()
+        },
     ];
     let store = std::sync::Arc::new(MemStore::default());
     store.save_meta(&record, &fx.meta_info).unwrap();
     let eng = Engine::start_with_store(
-        EngineConfig { dht: false, upnp: false, ..EngineConfig::default() },
+        EngineConfig {
+            dht: false,
+            upnp: false,
+            ..EngineConfig::default()
+        },
         store,
     )
     .await;
@@ -1301,7 +1347,13 @@ async fn files_list_an_estimated_resume_time_from_the_container_duration() {
     tokio::spawn(async move {
         let _ = seedpipe_httpd::serve(e, listener, std::future::pending()).await;
     });
-    let files = request(addr, "GET", &format!("/api/v1/torrents/{}/files", fx.info_hash.as_string()), &[]).await;
+    let files = request(
+        addr,
+        "GET",
+        &format!("/api/v1/torrents/{}/files", fx.info_hash.as_string()),
+        &[],
+    )
+    .await;
     assert_eq!(files.status, 200);
     let files: serde_json::Value = serde_json::from_slice(&files.body).unwrap();
     let vlc = &files[0];
@@ -1330,11 +1382,27 @@ async fn continue_watching_lists_unfinished_marks_newest_first() {
     let mut first = TorrentRecord::from_meta(&a.meta(), 1);
     first.resume = vec![
         // VLC: an offset and the container's duration, 25% in.
-        Resume { file: 0, offset: 250 << 10, at: 5, container_duration_ms: Some(4_000_000), ..Resume::default() },
+        Resume {
+            file: 0,
+            offset: 250 << 10,
+            at: 5,
+            container_duration_ms: Some(4_000_000),
+            ..Resume::default()
+        },
         // 99.5% of the bytes: finished, so not listed.
-        Resume { file: 1, offset: 1990 << 10, at: 9, ..Resume::default() },
+        Resume {
+            file: 1,
+            offset: 1990 << 10,
+            at: 9,
+            ..Resume::default()
+        },
         // Half the bytes, no time.
-        Resume { file: 2, offset: 2048, at: 1, ..Resume::default() },
+        Resume {
+            file: 2,
+            offset: 2048,
+            at: 1,
+            ..Resume::default()
+        },
     ];
     let mut second = TorrentRecord::from_meta(&b.meta(), 1);
     second.details.title = Some("A Film".into());
@@ -1352,7 +1420,11 @@ async fn continue_watching_lists_unfinished_marks_newest_first() {
     store.save_meta(&first, &a.meta_info).unwrap();
     store.save_meta(&second, &b.meta_info).unwrap();
     let eng = Engine::start_with_store(
-        EngineConfig { dht: false, upnp: false, ..EngineConfig::default() },
+        EngineConfig {
+            dht: false,
+            upnp: false,
+            ..EngineConfig::default()
+        },
         store,
     )
     .await;
@@ -1373,7 +1445,12 @@ async fn continue_watching_lists_unfinished_marks_newest_first() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|e| (e["info_hash"].as_str().unwrap().to_owned(), e["file_index"].as_u64().unwrap()))
+        .map(|e| {
+            (
+                e["info_hash"].as_str().unwrap().to_owned(),
+                e["file_index"].as_u64().unwrap(),
+            )
+        })
         .collect();
     let (ha, hb) = (a.info_hash.as_string(), b.info_hash.as_string());
     assert_eq!(order, [(hb.clone(), 0), (ha.clone(), 0), (ha.clone(), 2)]);
@@ -1390,7 +1467,10 @@ async fn continue_watching_lists_unfinished_marks_newest_first() {
     assert_eq!(film["resume_estimated"], false);
     assert_eq!(film["duration_ms"], 3_000_000);
     assert_eq!(film["percent"], 2);
-    assert_eq!(film["stream"].as_str().unwrap(), format!("/stream/{hb}/0/{}", film["file_name"].as_str().unwrap()));
+    assert_eq!(
+        film["stream"].as_str().unwrap(),
+        format!("/stream/{hb}/0/{}", film["file_name"].as_str().unwrap())
+    );
 
     let vlc = &all[1];
     assert_eq!(vlc["display_title"], vlc["name"]);
@@ -1409,15 +1489,42 @@ async fn continue_watching_lists_unfinished_marks_newest_first() {
     }
 
     // The limit keeps the newest; above the maximum it is capped, not refused.
-    assert_eq!(list("/api/v1/resume?limit=1").await.as_array().unwrap().len(), 1);
-    assert_eq!(list("/api/v1/resume?limit=0").await.as_array().unwrap().len(), 0);
-    assert_eq!(list("/api/v1/resume?limit=1000").await.as_array().unwrap().len(), 3);
+    assert_eq!(
+        list("/api/v1/resume?limit=1")
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        list("/api/v1/resume?limit=0")
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        list("/api/v1/resume?limit=1000")
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
     let bad = request(addr, "GET", "/api/v1/resume?limit=lots", &[]).await;
     assert_eq!(bad.status, 400);
     assert!(String::from_utf8_lossy(&bad.body).contains("invalid-limit"));
 
     // Forgetting a file (the existing per-file DELETE) drops it from the list.
-    let forget = request(addr, "DELETE", &format!("/api/v1/torrents/{ha}/files/0/resume"), &[]).await;
+    let forget = request(
+        addr,
+        "DELETE",
+        &format!("/api/v1/torrents/{ha}/files/0/resume"),
+        &[],
+    )
+    .await;
     assert_eq!(forget.status, 204);
     let left = list("/api/v1/resume").await;
     assert_eq!(left.as_array().unwrap().len(), 2);
@@ -1476,18 +1583,29 @@ async fn a_failed_torrent_is_reported_failed_not_busy() {
         let body: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
         assert_eq!(body["type"], "urn:seedpipe:problem:torrent-failed");
     }
-    assert_eq!(request(addr, "GET", &path(&torrent, 0), &[]).await.status, 500);
+    assert_eq!(
+        request(addr, "GET", &path(&torrent, 0), &[]).await.status,
+        500
+    );
     let summary = request(addr, "GET", &format!("/api/v1/torrents/{hash}"), &[]).await;
     let summary: serde_json::Value = serde_json::from_slice(&summary.body).unwrap();
     assert!(
-        summary["error"].as_str().unwrap().contains("injected actor panic"),
+        summary["error"]
+            .as_str()
+            .unwrap()
+            .contains("injected actor panic"),
         "{summary}"
     );
     let status = request(addr, "GET", &format!("/api/v1/torrents/{hash}/status"), &[]).await;
     assert_eq!(status.status, 200);
     let status: serde_json::Value = serde_json::from_slice(&status.body).unwrap();
     assert_eq!(status["state"], "failed", "{status}");
-    assert!(status["error"].as_str().unwrap().contains("injected actor panic"));
+    assert!(
+        status["error"]
+            .as_str()
+            .unwrap()
+            .contains("injected actor panic")
+    );
     eng.shutdown().await;
 }
 

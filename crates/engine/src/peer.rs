@@ -755,9 +755,11 @@ impl ReadLoop<'_> {
                 }
                 emit(self.ctx, PeerEv::Choked).await?;
             }
-            Incoming::Ev(
-                ev @ (PeerEv::Have(_) | PeerEv::Unchoked | PeerEv::Interested(_)),
-            ) if self.awaiting_hello() => self.hold(ev),
+            Incoming::Ev(ev @ (PeerEv::Have(_) | PeerEv::Unchoked | PeerEv::Interested(_)))
+                if self.awaiting_hello() =>
+            {
+                self.hold(ev)
+            }
             Incoming::Ev(ev) => {
                 self.join(BitSet::new(n)).await?;
                 emit(self.ctx, ev).await?;
@@ -944,7 +946,9 @@ enum Incoming {
     Cancel(Request),
     /// The peer's extended handshake, with the port it listens on if it said.
     /// Its ids and `reqq` are read merged from the reader.
-    Hello { port: Option<u16> },
+    Hello {
+        port: Option<u16>,
+    },
     /// Peers it named over PEX.
     Pex(Vec<SocketAddr>),
     /// A ut_metadata request for this piece.

@@ -47,7 +47,8 @@ impl Resume {
         self.position_ms.or_else(|| {
             let duration = self.duration()?;
             (file_len > 0).then(|| {
-                let at = u128::from(self.offset.min(file_len)) * u128::from(duration) / u128::from(file_len);
+                let at = u128::from(self.offset.min(file_len)) * u128::from(duration)
+                    / u128::from(file_len);
                 at as u64
             })
         })
@@ -255,7 +256,11 @@ impl TorrentRecord {
                 *x = Resume {
                     duration_ms: r.duration_ms.or(x.duration_ms),
                     container_duration_ms: r.container_duration_ms.or(x.container_duration_ms),
-                    position_ms: if moved { r.position_ms } else { r.position_ms.or(x.position_ms) },
+                    position_ms: if moved {
+                        r.position_ms
+                    } else {
+                        r.position_ms.or(x.position_ms)
+                    },
                     ..r
                 };
                 true
@@ -295,7 +300,8 @@ impl TorrentRecord {
                     at,
                     ..*x
                 };
-                let changed = (x.position_ms, x.duration_ms) != (next.position_ms, next.duration_ms);
+                let changed =
+                    (x.position_ms, x.duration_ms) != (next.position_ms, next.duration_ms);
                 *x = next;
                 changed
             }
@@ -552,7 +558,12 @@ mod resume_tests {
     }
 
     fn sample(offset: u64) -> Resume {
-        Resume { file: 0, offset, at: 9, ..Resume::default() }
+        Resume {
+            file: 0,
+            offset,
+            at: 9,
+            ..Resume::default()
+        }
     }
 
     #[test]
@@ -595,7 +606,10 @@ mod resume_tests {
         assert!(!mark.time_is_estimated(1000 << 20));
         assert_eq!(mark.duration(), Some(3_000_000));
         // "Read, none there" is not a duration.
-        let none = Resume { container_duration_ms: Some(0), ..sample(5) };
+        let none = Resume {
+            container_duration_ms: Some(0),
+            ..sample(5)
+        };
         assert_eq!((none.duration(), none.time_ms(10)), (None, None));
     }
 
@@ -611,10 +625,16 @@ mod resume_tests {
         // Under 1% read and no time: nothing to resume, even with an
         // estimated time from the container.
         assert!(!sample(4 << 20).in_progress(len));
-        let early = Resume { container_duration_ms: Some(1_000_000), ..sample(4 << 20) };
+        let early = Resume {
+            container_duration_ms: Some(1_000_000),
+            ..sample(4 << 20)
+        };
         assert!(early.time_ms(len).is_some_and(|ms| ms > 0));
         assert!(!early.in_progress(len));
-        let past = Resume { container_duration_ms: Some(1_000_000), ..at(2) };
+        let past = Resume {
+            container_duration_ms: Some(1_000_000),
+            ..at(2)
+        };
         assert!(past.in_progress(len));
         // A reported time: 95% of the duration, whatever the offset.
         let timed = |ms: u64| Resume {
@@ -626,7 +646,10 @@ mod resume_tests {
         assert_eq!(timed(400_000).percent(len), Some(40));
         assert!(timed(5_000).in_progress(len));
         // An estimated time from the container duration follows the offset.
-        let estimated = Resume { container_duration_ms: Some(1_000_000), ..at(98) };
+        let estimated = Resume {
+            container_duration_ms: Some(1_000_000),
+            ..at(98)
+        };
         assert!(estimated.is_finished(len));
         assert_eq!(sample(0).percent(0), None);
         assert!(!sample(0).in_progress(0));

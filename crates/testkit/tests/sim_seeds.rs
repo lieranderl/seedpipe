@@ -145,8 +145,15 @@ fn sim_random_seeds() {
         );
     }
     if ran < seeds.len() {
-        c.note(format!("stopped after {MAX_PANICS} panics: {} seed(s) not run", seeds.len() - ran));
+        c.note(format!(
+            "stopped after {MAX_PANICS} panics: {} seed(s) not run",
+            seeds.len() - ran
+        ));
     }
-    eprintln!("ran {ran} of {} seed(s) on {} thread(s)", seeds.len(), threads.clamp(1, seeds.len().max(1)));
+    eprintln!(
+        "ran {ran} of {} seed(s) on {} thread(s)",
+        seeds.len(),
+        threads.clamp(1, seeds.len().max(1))
+    );
     c.finish();
 }

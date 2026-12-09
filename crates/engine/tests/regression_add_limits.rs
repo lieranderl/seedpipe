@@ -42,7 +42,11 @@ async fn payload_cap_follows_registered_torrents_within_the_ceiling() {
     let t = eng.add(large.meta(), AddOptions::default()).unwrap();
     assert_eq!(cap(&eng), 64 * MIB, "raised to 4 pieces");
     eng.remove(&t.info_hash()).await.unwrap();
-    assert_eq!(cap(&eng), 8 * MIB, "lowered once the large torrent is removed");
+    assert_eq!(
+        cap(&eng),
+        8 * MIB,
+        "lowered once the large torrent is removed"
+    );
 
     let huge = Fixture::new(128 << 20, &[1000], 3);
     match eng.add(huge.meta(), AddOptions::default()) {

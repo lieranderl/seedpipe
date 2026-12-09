@@ -189,7 +189,10 @@ mod tests {
             [Unknown, Ok, Marginal, TooSlow].map(StreamHealth::as_str),
             ["unknown", "ok", "marginal", "too_slow"]
         );
-        assert_eq!([Ok, TooSlow, Unknown, Marginal].into_iter().max(), Some(TooSlow));
+        assert_eq!(
+            [Ok, TooSlow, Unknown, Marginal].into_iter().max(),
+            Some(TooSlow)
+        );
         assert_eq!([Ok, Unknown].into_iter().max(), Some(Ok));
         for h in [Unknown, Ok, Marginal, TooSlow] {
             assert_eq!(StreamHealth::from_u8(h.to_u8()), h);
@@ -226,7 +229,10 @@ mod tests {
         // A ρ hovering around 1.0 does not flap.
         let mut h = Ok;
         let mut changes = 0;
-        for (k, dl) in [0.98, 1.02, 0.99, 1.1, 0.97, 1.12, 1.01].into_iter().enumerate() {
+        for (k, dl) in [0.98, 1.02, 0.99, 1.1, 0.97, 1.12, 1.01]
+            .into_iter()
+            .enumerate()
+        {
             let next = run(h, dl);
             changes += usize::from(next != h);
             h = next;

@@ -93,7 +93,9 @@ pub fn render(spec: &Value, urls: &Urls) -> String {
                         groups.len() - 1
                     }
                 };
-                groups[index].operations.push((path, method, resource, operation));
+                groups[index]
+                    .operations
+                    .push((path, method, resource, operation));
             }
         }
     }
@@ -102,11 +104,17 @@ pub fn render(spec: &Value, urls: &Urls) -> String {
     let mut sections = String::new();
     let mut nav = String::new();
     let mut slugs: Vec<String> = Vec::new();
-    for (index, group) in groups.iter().filter(|group| !group.operations.is_empty()).enumerate() {
+    for (index, group) in groups
+        .iter()
+        .filter(|group| !group.operations.is_empty())
+        .enumerate()
+    {
         // Unique and never empty, so every section has its own id.
         let mut slug = slug(&group.name);
         if slug.is_empty() || slugs.contains(&slug) {
-            slug = format!("{slug}-{}", index + 1).trim_start_matches('-').to_owned();
+            slug = format!("{slug}-{}", index + 1)
+                .trim_start_matches('-')
+                .to_owned();
         }
         slugs.push(slug.clone());
         let name = escape(&group.name);
@@ -130,7 +138,15 @@ pub fn render(spec: &Value, urls: &Urls) -> String {
         sections.push_str(r#"<div class="space-y-2">"#);
         for (path, method, resource, operation) in &group.operations {
             render_nav_item(&mut nav, &slug, path, method, operation);
-            render_operation(&mut sections, spec, &slug, path, method, resource, operation);
+            render_operation(
+                &mut sections,
+                spec,
+                &slug,
+                path,
+                method,
+                resource,
+                operation,
+            );
         }
         sections.push_str("</div></section>");
     }
@@ -212,7 +228,12 @@ fn path_markup(path: &str) -> String {
         if index == 0 {
             html.push_str(&text(part));
         } else if let Some((name, rest)) = part.split_once('}') {
-            let _ = write!(html, r#"<span class="text-primary">&#123;{}}}</span>{}"#, text(name), text(rest));
+            let _ = write!(
+                html,
+                r#"<span class="text-primary">&#123;{}}}</span>{}"#,
+                text(name),
+                text(rest)
+            );
         } else {
             let _ = write!(html, "&#123;{}", text(part));
         }
@@ -274,7 +295,11 @@ fn render_operation(
         r##"<details id="{id}" class="collapse collapse-arrow scroll-mt-20 border border-base-300 bg-base-100" data-g="{group}" data-m="{method}" data-q="{search}" data-show="{SHOWN}"><summary class="collapse-title flex flex-wrap items-center gap-x-3 gap-y-1 py-3 sm:flex-nowrap" data-on:click="{OPENED}"><span class="badge {badge} badge-sm w-16 shrink-0 font-mono font-bold">{verb}</span><code class="min-w-0 font-mono text-sm font-semibold">{shown_path}</code><span class="basis-full text-sm text-base-content/70 sm:ml-auto sm:basis-auto sm:text-right">{summary}</span></summary><div class="collapse-content min-w-0 text-sm"><div class="mb-2 flex flex-wrap items-center justify-between gap-2 border-t border-base-300 pt-3 text-xs"><code class="text-base-content/60" title="operationId">{id}</code><a class="link link-primary" href="#{id}">Link to this endpoint</a></div>"##
     );
     if let Some(description) = operation["description"].as_str() {
-        let _ = write!(html, r#"<p class="max-w-prose">{}</p>"#, escape(description));
+        let _ = write!(
+            html,
+            r#"<p class="max-w-prose">{}</p>"#,
+            escape(description)
+        );
     }
 
     // The Try-it form: the parameters are its fields, the body its textarea.
@@ -289,7 +314,10 @@ fn render_operation(
         .chain(operation["parameters"].as_array().into_iter().flatten())
         .peekable();
     if parameters.peek().is_some() {
-        let _ = write!(html, r#"<h3 class="{HEADING}">Parameters</h3><div class="divide-y divide-base-300">"#);
+        let _ = write!(
+            html,
+            r#"<h3 class="{HEADING}">Parameters</h3><div class="divide-y divide-base-300">"#
+        );
         for value in parameters {
             render_parameter(html, spec, &id, resolve(spec, value));
         }
@@ -324,7 +352,10 @@ fn render_operation(
         r#"<div class="mt-4 flex flex-wrap items-center gap-3"><button type="submit" class="btn btn-primary btn-sm">Send request</button><span class="text-sm" role="status"></span></div><div data-result></div></form>"#
     );
 
-    let _ = write!(html, r#"<h3 class="{HEADING}">Responses</h3><ul class="divide-y divide-base-300">"#);
+    let _ = write!(
+        html,
+        r#"<h3 class="{HEADING}">Responses</h3><ul class="divide-y divide-base-300">"#
+    );
     for (status, response) in object(&operation["responses"]) {
         let response = resolve(spec, response);
         let class = match status.as_bytes().first() {
@@ -347,7 +378,8 @@ fn render_operation(
 }
 
 /// A section heading inside an operation.
-const HEADING: &str = "mt-4 mb-2 text-xs font-semibold uppercase tracking-wide text-base-content/60";
+const HEADING: &str =
+    "mt-4 mb-2 text-xs font-semibold uppercase tracking-wide text-base-content/60";
 
 /// A labelled field for `parameter` (path, query or header), its description
 /// tied to it; a cookie parameter, and a header the browser sets itself, are
@@ -385,7 +417,10 @@ fn render_parameter(html: &mut String, spec: &Value, id: &str, parameter: &Value
     let kind = if kind.is_empty() {
         String::new()
     } else {
-        format!(r#"<span class="badge badge-ghost badge-xs font-mono">{}</span>"#, escape(&kind))
+        format!(
+            r#"<span class="badge badge-ghost badge-xs font-mono">{}</span>"#,
+            escape(&kind)
+        )
     };
     let description = parameter["description"]
         .as_str()
@@ -486,7 +521,10 @@ fn render_content(html: &mut String, content: &Value, show_schema: bool) {
         if let Some(name) = reference.and_then(|value| value.strip_prefix("#/components/schemas/"))
         {
             let name = escape(name);
-            let _ = write!(html, r##" · <a class="link link-primary" href="#schema-{name}">{name}</a>"##);
+            let _ = write!(
+                html,
+                r##" · <a class="link link-primary" href="#schema-{name}">{name}</a>"##
+            );
         }
         html.push_str("</p>");
         if show_schema && reference.is_none() && schema.is_object() {

@@ -225,7 +225,10 @@ mod tests {
         for _ in 0..120 {
             let (socket, answer) = exchange(addr, false).await;
             drop(socket);
-            assert!(answer.is_empty() || answer.starts_with("HTTP/1.1 503"), "{answer}");
+            assert!(
+                answer.is_empty() || answer.starts_with("HTTP/1.1 503"),
+                "{answer}"
+            );
             most = most.max(limits.tasks.load(Ordering::Relaxed));
         }
         assert!(

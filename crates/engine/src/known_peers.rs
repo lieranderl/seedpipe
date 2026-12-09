@@ -38,8 +38,12 @@ impl KnownPeers {
                 break;
             };
             let ip = match len {
-                4 => IpAddr::V4(Ipv4Addr::from(<[u8; 4]>::try_from(&addr[..4]).unwrap_or_default())),
-                _ => IpAddr::V6(Ipv6Addr::from(<[u8; 16]>::try_from(&addr[..16]).unwrap_or_default())),
+                4 => IpAddr::V4(Ipv4Addr::from(
+                    <[u8; 4]>::try_from(&addr[..4]).unwrap_or_default(),
+                )),
+                _ => IpAddr::V6(Ipv6Addr::from(
+                    <[u8; 16]>::try_from(&addr[..16]).unwrap_or_default(),
+                )),
             };
             let port = u16::from_be_bytes([addr[len], addr[len + 1]]);
             let addr = SocketAddr::new(ip, port);
@@ -48,7 +52,10 @@ impl KnownPeers {
             }
             rest = tail;
         }
-        Self { peers, changed: false }
+        Self {
+            peers,
+            changed: false,
+        }
     }
 
     pub(crate) fn encode(&self) -> Vec<u8> {
@@ -134,7 +141,10 @@ mod tests {
         for port in 0..(KNOWN_PEERS as u16 + 10) {
             known.note(SocketAddr::new(v4.ip(), 1000 + port));
         }
-        assert_eq!(KnownPeers::decode(&known.encode()).iter().count(), KNOWN_PEERS);
+        assert_eq!(
+            KnownPeers::decode(&known.encode()).iter().count(),
+            KNOWN_PEERS
+        );
         known.forget(SocketAddr::new(v4.ip(), 1000 + KNOWN_PEERS as u16 + 9));
         assert!(known.take_changed());
     }
@@ -146,7 +156,10 @@ mod tests {
         known.note("198.51.100.1:1".parse().unwrap());
         known.note("198.51.100.2:2".parse().unwrap());
         let bytes = known.encode();
-        assert_eq!(KnownPeers::decode(&bytes[..bytes.len() - 1]).iter().count(), 1);
+        assert_eq!(
+            KnownPeers::decode(&bytes[..bytes.len() - 1]).iter().count(),
+            1
+        );
         assert_eq!(KnownPeers::decode(&[]).iter().count(), 0);
     }
 }

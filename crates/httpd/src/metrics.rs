@@ -66,7 +66,10 @@ pub(crate) async fn metrics(
     }
     (
         [
-            (header::CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8"),
+            (
+                header::CONTENT_TYPE,
+                "text/plain; version=0.0.4; charset=utf-8",
+            ),
             (header::CACHE_CONTROL, "no-store"),
         ],
         out.finish(),
@@ -80,14 +83,22 @@ fn render(engine: &Engine, profile: Option<&'static str>, out: &mut Writer) {
     let load = |counter: &std::sync::atomic::AtomicU64| counter.load(Ordering::Relaxed);
     let sched = &totals.sched;
 
-    out.family("seedpipe_build_info", Kind::Gauge, "Build of this server (always 1).");
+    out.family(
+        "seedpipe_build_info",
+        Kind::Gauge,
+        "Build of this server (always 1).",
+    );
     // `commit` is empty when the build did not record one (a plain `cargo build`).
     let version = seedpipe_types::build::VERSION;
     let commit = seedpipe_types::build::COMMIT.unwrap_or("");
     match profile {
         Some(profile) => out.sample(
             "seedpipe_build_info",
-            &[("version", version), ("commit", commit), ("profile", profile)],
+            &[
+                ("version", version),
+                ("commit", commit),
+                ("profile", profile),
+            ],
             1,
         ),
         None => out.sample(
@@ -121,7 +132,11 @@ fn render(engine: &Engine, profile: Option<&'static str>, out: &mut Writer) {
             target += t.peer_target();
         }
     }
-    out.gauge("seedpipe_torrents", "Torrents loaded in the engine (awake or asleep).", torrents.len());
+    out.gauge(
+        "seedpipe_torrents",
+        "Torrents loaded in the engine (awake or asleep).",
+        torrents.len(),
+    );
     out.gauge(
         "seedpipe_torrents_asleep",
         "Loaded torrents asleep: no peers, cache released.",
@@ -132,9 +147,21 @@ fn render(engine: &Engine, profile: Option<&'static str>, out: &mut Writer) {
         "Torrents in the persistent store, loaded or not.",
         engine.stored_count(),
     );
-    out.gauge("seedpipe_peers", "Connected peers, excluding ones being disconnected.", peers);
-    out.gauge("seedpipe_peers_seeders", "Connected peers that have every piece.", seeders);
-    out.gauge("seedpipe_peers_unchoked", "Connected peers unchoking us (sampled each second).", unchoked);
+    out.gauge(
+        "seedpipe_peers",
+        "Connected peers, excluding ones being disconnected.",
+        peers,
+    );
+    out.gauge(
+        "seedpipe_peers_seeders",
+        "Connected peers that have every piece.",
+        seeders,
+    );
+    out.gauge(
+        "seedpipe_peers_unchoked",
+        "Connected peers unchoking us (sampled each second).",
+        unchoked,
+    );
     out.gauge(
         "seedpipe_banned_ips",
         "Bans for bad data (whole IPs plus single listen addresses), summed over loaded torrents.",
@@ -145,8 +172,16 @@ fn render(engine: &Engine, profile: Option<&'static str>, out: &mut Writer) {
         "Peers disconnected and banned for sending bad data.",
         load(&sched.peer_bans),
     );
-    out.gauge("seedpipe_dials_in_flight", "Outbound peer connection attempts in progress.", dials);
-    out.gauge("seedpipe_peer_target", "Connected-peer target summed over awake torrents.", target);
+    out.gauge(
+        "seedpipe_dials_in_flight",
+        "Outbound peer connection attempts in progress.",
+        dials,
+    );
+    out.gauge(
+        "seedpipe_peer_target",
+        "Connected-peer target summed over awake torrents.",
+        target,
+    );
     out.counter_vec(
         "seedpipe_peer_dials_total",
         "Outbound peer connection attempts, by outcome.",
@@ -218,9 +253,21 @@ fn render(engine: &Engine, profile: Option<&'static str>, out: &mut Writer) {
     );
 
     let readers = crate::telemetry::readers(engine, &torrents);
-    out.gauge("seedpipe_streams_active", "Player streams reading (not paused).", readers.active);
-    out.gauge("seedpipe_streams_paused", "Player streams whose player stopped reading.", readers.paused);
-    out.gauge("seedpipe_streams_waiting", "Active player streams waiting for data.", readers.waiting);
+    out.gauge(
+        "seedpipe_streams_active",
+        "Player streams reading (not paused).",
+        readers.active,
+    );
+    out.gauge(
+        "seedpipe_streams_paused",
+        "Player streams whose player stopped reading.",
+        readers.paused,
+    );
+    out.gauge(
+        "seedpipe_streams_waiting",
+        "Active player streams waiting for data.",
+        readers.waiting,
+    );
     out.gauge(
         "seedpipe_streams_stalled",
         "Active player streams waiting past the stall warning threshold.",
@@ -231,7 +278,11 @@ fn render(engine: &Engine, profile: Option<&'static str>, out: &mut Writer) {
         "Active player streams downloading slower than playback.",
         readers.slow,
     );
-    out.gauge("seedpipe_prebuffers_active", "Prebuffer sessions in progress.", readers.prebuffers);
+    out.gauge(
+        "seedpipe_prebuffers_active",
+        "Prebuffer sessions in progress.",
+        readers.prebuffers,
+    );
     out.counter(
         "seedpipe_stall_warnings_total",
         "Stream waits that reached the stall warning threshold.",
@@ -378,7 +429,11 @@ fn render(engine: &Engine, profile: Option<&'static str>, out: &mut Writer) {
         "Cache charged against the cap: reservations, orphans and provisional charges.",
         cache.used * slab,
     );
-    out.gauge("seedpipe_cache_live_bytes", "Cache slabs holding piece data.", cache.live * slab);
+    out.gauge(
+        "seedpipe_cache_live_bytes",
+        "Cache slabs holding piece data.",
+        cache.live * slab,
+    );
     out.gauge(
         "seedpipe_cache_orphan_bytes",
         "Live cache slabs whose torrent reservation was already released.",
@@ -389,7 +444,11 @@ fn render(engine: &Engine, profile: Option<&'static str>, out: &mut Writer) {
         "Free cache slabs still committed in memory for reuse.",
         cache.hot * slab,
     );
-    out.gauge("seedpipe_cache_arenas", "Cache memory arenas mapped.", cache.arenas);
+    out.gauge(
+        "seedpipe_cache_arenas",
+        "Cache memory arenas mapped.",
+        cache.arenas,
+    );
     out.counter(
         "seedpipe_cache_steals_total",
         "Verified pieces evicted from idle torrents for another torrent.",
@@ -412,7 +471,11 @@ fn render(engine: &Engine, profile: Option<&'static str>, out: &mut Writer) {
         "1 when peers can connect in (a peer port is bound, the configured one or a fallback).",
         u8::from(port != 0),
     );
-    out.gauge("seedpipe_bt_port", "Peer port (0 when not listening).", port);
+    out.gauge(
+        "seedpipe_bt_port",
+        "Peer port (0 when not listening).",
+        port,
+    );
     let dht_nodes = engine.dht_nodes();
     out.gauge(
         "seedpipe_dht_running",
@@ -452,8 +515,16 @@ fn render(engine: &Engine, profile: Option<&'static str>, out: &mut Writer) {
         engine.pending_records(),
     );
 
-    out.gauge("seedpipe_config_peers_per_torrent", "Setting: connected peers per torrent.", config.peer_target);
-    out.gauge("seedpipe_config_dials_per_torrent", "Setting: concurrent dials per torrent.", config.dial_concurrency);
+    out.gauge(
+        "seedpipe_config_peers_per_torrent",
+        "Setting: connected peers per torrent.",
+        config.peer_target,
+    );
+    out.gauge(
+        "seedpipe_config_dials_per_torrent",
+        "Setting: concurrent dials per torrent.",
+        config.dial_concurrency,
+    );
     out.gauge(
         "seedpipe_config_stall_warning_seconds",
         "Setting: stream wait that counts as a stall warning.",
@@ -464,9 +535,21 @@ fn render(engine: &Engine, profile: Option<&'static str>, out: &mut Writer) {
         "Setting: stream wait after which the stream fails.",
         micros_to_seconds(config.sched.stall_ladder[3]),
     );
-    out.gauge("seedpipe_config_hash_threads", "Hash threads in use.", engine.hash_threads());
-    out.gauge("seedpipe_config_dht_enabled", "Setting: 1 when the DHT may be used.", u8::from(config.dht));
-    out.gauge("seedpipe_config_upnp_enabled", "Setting: 1 when the peer port is mapped by UPnP.", u8::from(config.upnp));
+    out.gauge(
+        "seedpipe_config_hash_threads",
+        "Hash threads in use.",
+        engine.hash_threads(),
+    );
+    out.gauge(
+        "seedpipe_config_dht_enabled",
+        "Setting: 1 when the DHT may be used.",
+        u8::from(config.dht),
+    );
+    out.gauge(
+        "seedpipe_config_upnp_enabled",
+        "Setting: 1 when the peer port is mapped by UPnP.",
+        u8::from(config.upnp),
+    );
     out.gauge(
         "seedpipe_config_natpmp_enabled",
         "Setting: 1 when the peer port is mapped by NAT-PMP or PCP.",
@@ -536,12 +619,32 @@ fn render_http(out: &mut Writer) {
 /// Tier 4: process and host figures. The `process_*` names and help follow the
 /// Prometheus client conventions, so stock dashboards work.
 fn render_host(h: &HostSample, out: &mut Writer) {
-    out.gauge_opt("process_resident_memory_bytes", "Resident memory size in bytes.", h.resident_memory_bytes);
-    out.gauge_opt("process_virtual_memory_bytes", "Virtual memory size in bytes.", h.virtual_memory_bytes);
-    out.gauge_opt("process_open_fds", "Number of open file descriptors.", h.open_fds);
-    out.gauge_opt("process_max_fds", "Maximum number of open file descriptors.", h.max_fds);
+    out.gauge_opt(
+        "process_resident_memory_bytes",
+        "Resident memory size in bytes.",
+        h.resident_memory_bytes,
+    );
+    out.gauge_opt(
+        "process_virtual_memory_bytes",
+        "Virtual memory size in bytes.",
+        h.virtual_memory_bytes,
+    );
+    out.gauge_opt(
+        "process_open_fds",
+        "Number of open file descriptors.",
+        h.open_fds,
+    );
+    out.gauge_opt(
+        "process_max_fds",
+        "Maximum number of open file descriptors.",
+        h.max_fds,
+    );
     if let Some(cpu) = h.cpu_seconds {
-        out.counter("process_cpu_seconds_total", "Total user and system CPU time spent in seconds.", cpu);
+        out.counter(
+            "process_cpu_seconds_total",
+            "Total user and system CPU time spent in seconds.",
+            cpu,
+        );
     }
     out.gauge_opt(
         "process_start_time_seconds",
@@ -553,7 +656,11 @@ fn render_host(h: &HostSample, out: &mut Writer) {
         "Peak resident memory size in bytes since the process started.",
         h.resident_memory_peak_bytes,
     );
-    out.gauge_opt("seedpipe_process_threads", "Threads in the process.", h.threads);
+    out.gauge_opt(
+        "seedpipe_process_threads",
+        "Threads in the process.",
+        h.threads,
+    );
     out.gauge_opt(
         "seedpipe_host_memory_total_bytes",
         "Physical memory of the host (MemTotal).",
@@ -612,7 +719,11 @@ impl Writer {
     /// `# HELP` and `# TYPE` for a family; its samples follow.
     pub(crate) fn family(&mut self, name: &str, kind: Kind, help: &str) {
         debug_assert!(kind != Kind::Counter || name.ends_with("_total"));
-        let _ = writeln!(self.out, "# HELP {name} {}", help.replace('\\', "\\\\").replace('\n', "\\n"));
+        let _ = writeln!(
+            self.out,
+            "# HELP {name} {}",
+            help.replace('\\', "\\\\").replace('\n', "\\n")
+        );
         let _ = writeln!(self.out, "# TYPE {name} {}", kind.as_str());
     }
 
@@ -710,7 +821,11 @@ impl Writer {
             self.labeled(&bucket, labels, Some(&le), count);
         }
         self.labeled(&bucket, labels, Some("+Inf"), snapshot.count);
-        self.sample(&format!("{name}_sum"), labels, micros_to_seconds(snapshot.sum_micros));
+        self.sample(
+            &format!("{name}_sum"),
+            labels,
+            micros_to_seconds(snapshot.sum_micros),
+        );
         self.sample(&format!("{name}_count"), labels, snapshot.count);
     }
 }
@@ -745,7 +860,10 @@ mod tests {
                 assert!(helps.contains(&name), "TYPE before HELP for {name}");
                 assert_eq!(current.as_deref(), Some(name.as_str()));
                 if kind == "counter" {
-                    assert!(name.ends_with("_total"), "counter {name} must end in _total");
+                    assert!(
+                        name.ends_with("_total"),
+                        "counter {name} must end in _total"
+                    );
                 }
                 assert!(types.insert(name, kind).is_none(), "second TYPE");
                 continue;
@@ -757,7 +875,9 @@ mod tests {
                 v => v.parse().unwrap_or_else(|_| panic!("bad value in {line}")),
             };
             let name = key.split('{').next().unwrap_or_default();
-            let family = current.clone().unwrap_or_else(|| panic!("sample before HELP: {line}"));
+            let family = current
+                .clone()
+                .unwrap_or_else(|| panic!("sample before HELP: {line}"));
             let kind = types.get(&family).cloned().unwrap_or_default();
             if kind == "histogram" {
                 let suffix = name.strip_prefix(family.as_str()).unwrap_or_default();
@@ -808,10 +928,18 @@ mod tests {
         for micros in [10, 2_000, 40_000, 3_000_000] {
             h.observe_micros(micros);
         }
-        out.histogram("seedpipe_test_wait_seconds", "A test histogram.", &h.snapshot());
+        out.histogram(
+            "seedpipe_test_wait_seconds",
+            "A test histogram.",
+            &h.snapshot(),
+        );
         out.family("seedpipe_test_labeled_seconds", Kind::Histogram, "Labeled.");
         for class in ["a", "b"] {
-            out.histogram_series("seedpipe_test_labeled_seconds", &[("class", class)], &h.snapshot());
+            out.histogram_series(
+                "seedpipe_test_labeled_seconds",
+                &[("class", class)],
+                &h.snapshot(),
+            );
         }
         let text = out.finish();
         validate(&text);
@@ -901,7 +1029,10 @@ mod tests {
             "seedpipe_host_memory_total_bytes",
             "seedpipe_host_memory_available_bytes",
         ] {
-            assert!(!text.contains(absent), "{absent} has no value and must be omitted");
+            assert!(
+                !text.contains(absent),
+                "{absent} has no value and must be omitted"
+            );
         }
     }
 
@@ -916,7 +1047,9 @@ mod tests {
             Err(never) => match never {},
         };
         assert_eq!(response.status(), axum::http::StatusCode::OK);
-        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap_or_default();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap_or_default();
         String::from_utf8(body.to_vec()).unwrap_or_default()
     }
 
@@ -939,10 +1072,16 @@ mod tests {
             memory_available_bytes: Some(4096),
             ..Default::default()
         });
-        let text = scrape(crate::with_host_metrics(crate::router(engine.clone()), sampler)).await;
+        let text = scrape(crate::with_host_metrics(
+            crate::router(engine.clone()),
+            sampler,
+        ))
+        .await;
         validate(&text);
         assert!(text.contains("# HELP seedpipe_process_threads Threads in the process.\n"));
-        assert!(text.contains("# TYPE seedpipe_process_threads gauge\nseedpipe_process_threads 7\n"));
+        assert!(
+            text.contains("# TYPE seedpipe_process_threads gauge\nseedpipe_process_threads 7\n")
+        );
         assert!(text.contains("\nseedpipe_host_memory_available_bytes 4096\n"));
         assert!(!text.contains("process_open_fds"));
         assert!(!text.contains("process_cpu_seconds_total"));

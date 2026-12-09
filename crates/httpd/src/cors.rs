@@ -87,7 +87,6 @@ impl CorsOrigins {
     fn allows(&self, origin: &str, path: &str) -> bool {
         self.lists(origin) || (self.any && !path.starts_with("/api/v1/pairing/"))
     }
-
 }
 
 /// An HTTP(S) origin with no path, query, credentials or fragment, in its
@@ -136,11 +135,16 @@ fn covered(path: &str) -> bool {
         || path == "/metrics"
 }
 
-pub(crate) fn with_live_cors(router: Router, origins: tokio::sync::watch::Receiver<CorsOrigins>) -> Router {
-    router.layer(axum::middleware::from_fn(move |req: Request, next: Next| {
-        let origins = origins.borrow().clone();
-        async move { cors(&origins, req, next).await }
-    }))
+pub(crate) fn with_live_cors(
+    router: Router,
+    origins: tokio::sync::watch::Receiver<CorsOrigins>,
+) -> Router {
+    router.layer(axum::middleware::from_fn(
+        move |req: Request, next: Next| {
+            let origins = origins.borrow().clone();
+            async move { cors(&origins, req, next).await }
+        },
+    ))
 }
 
 /// Answer preflights and mark responses for listed origins on `router`.
@@ -246,8 +250,14 @@ mod tests {
         assert!(any.admits_any() && any.allows("null", "/api/v1/play"));
         assert!(any.allows("https://b.example", "/stream/x"));
         let redeem = "/api/v1/pairing/redeem";
-        assert!(!any.allows("https://b.example", redeem), "`*` never covers pairing");
-        assert!(any.allows("https://a.example", redeem), "a listed origin does");
+        assert!(
+            !any.allows("https://b.example", redeem),
+            "`*` never covers pairing"
+        );
+        assert!(
+            any.allows("https://a.example", redeem),
+            "a listed origin does"
+        );
         assert!(any.lists("https://a.example") && !any.lists("https://b.example"));
         let listed = CorsOrigins::new(["https://a.example".to_owned()]).unwrap();
         assert!(!listed.admits_any() && !listed.allows("null", "/api/v1/play"));

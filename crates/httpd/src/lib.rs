@@ -21,10 +21,10 @@ mod dlna;
 mod events;
 mod fetch;
 mod hls;
+mod http_metrics;
 mod i18n;
 #[cfg(feature = "lampa")]
 mod lampa;
-mod http_metrics;
 mod listing;
 mod metrics;
 mod pairing;
@@ -61,15 +61,15 @@ pub use auth::{
     Authenticator, DEFAULT_PLAYBACK_TTL_SECS, MAX_PLAYBACK_TTL_SECS, NoAuth, PlaybackHosts,
     TokenAuth, random_secret,
 };
+pub use cors::{CorsOrigins, parse_cors_origin, parse_public_origin, with_cors};
 #[cfg(feature = "dlna")]
 pub use dlna::{DlnaServer, Ssdp, start_ssdp, with_dlna};
-pub use cors::{CorsOrigins, parse_cors_origin, parse_public_origin, with_cors};
 #[cfg(all(feature = "hls", not(target_os = "android")))]
 pub use hls::{Hls, with_hls};
 mod network_access;
-pub use network_access::{NetworkAccess, with_network_access_api};
 pub use i18n::Lang;
 pub use metrics::{HostSample, HostSampler};
+pub use network_access::{NetworkAccess, with_network_access_api};
 pub use pairing::{IssuedCode, PAIRING_CODE_TTL, Pairing, random_short_token, with_pairing_api};
 pub use playlist::{
     PublicOrigin, is_media, m3u, main_file, media_files, media_files_of, natural_cmp,
@@ -149,10 +149,7 @@ fn playback_routes(auth: std::sync::Arc<dyn Authenticator>) -> Router<Engine> {
 }
 
 /// Whether desktop HLS converts a file of this name: Matroska video.
-#[cfg(all(
-    feature = "hls",
-    any(feature = "web-ui", not(target_os = "android"))
-))]
+#[cfg(all(feature = "hls", any(feature = "web-ui", not(target_os = "android"))))]
 pub(crate) fn hls_candidate(name: &str) -> bool {
     name.rsplit_once('.')
         .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("mkv"))

@@ -344,7 +344,11 @@ async fn a_container_duration_turns_the_offset_into_a_time() {
     // The minimum stream age passes on the paused clock.
     tokio::time::pause();
     tokio::time::sleep(Duration::from_secs(13)).await;
-    let mark = eng.record(&fx.info_hash).unwrap().resume_of(0).expect("a mark");
+    let mark = eng
+        .record(&fx.info_hash)
+        .unwrap()
+        .resume_of(0)
+        .expect("a mark");
     assert_eq!(mark.container_duration_ms, Some(600_000));
     assert_eq!((mark.position_ms, mark.duration_ms), (None, None));
     let at = mark.time_ms(len as u64).expect("an estimated time");
@@ -353,7 +357,11 @@ async fn a_container_duration_turns_the_offset_into_a_time() {
     eng.shutdown().await;
     drop(r);
     let rec = store.load_all().unwrap().torrents.remove(0);
-    assert_eq!(rec.resume_of(0).unwrap().container_duration_ms, Some(600_000), "kept");
+    assert_eq!(
+        rec.resume_of(0).unwrap().container_duration_ms,
+        Some(600_000),
+        "kept"
+    );
 }
 
 #[tokio::test]
@@ -383,7 +391,10 @@ async fn a_finished_file_stays_finished_while_its_stream_drains() {
     eng.shutdown().await;
     drop(r);
     let rec = store.load_all().unwrap().torrents.remove(0);
-    assert!(rec.resume_of(0).is_none(), "a finished file got a mark back");
+    assert!(
+        rec.resume_of(0).is_none(),
+        "a finished file got a mark back"
+    );
     assert!(rec.watched_at(0).is_some(), "a finished file is watched");
 }
 

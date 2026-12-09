@@ -940,6 +940,9 @@ async fn warm_peers_are_seeds_not_discoveries() {
         stats: None,
     };
     let found: Vec<_> = warm.start(Id20::new([5; 20]), ctx).collect().await;
-    assert!(found.is_empty(), "discovery restarts must not count them again");
+    assert!(
+        found.is_empty(),
+        "discovery restarts must not count them again"
+    );
     assert!(ManualSource::new(vec![peer(7)]).seeds().is_empty());
 }

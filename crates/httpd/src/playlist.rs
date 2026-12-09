@@ -172,7 +172,11 @@ pub(crate) fn origin(
             && h.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b".-:[]_".contains(&b))
     };
-    let text = |name| headers.get(name).and_then(|h: &HeaderValue| h.to_str().ok());
+    let text = |name| {
+        headers
+            .get(name)
+            .and_then(|h: &HeaderValue| h.to_str().ok())
+    };
     let trusted = public.is_some_and(|p| p.trust_proxy);
     let forwarded = text(header::FORWARDED.as_str()).filter(|_| trusted);
     let forwarded_host = text("x-forwarded-host")
@@ -305,7 +309,10 @@ mod tests {
         assert_eq!(origin(&h, Some(Scheme("https")), None), "");
         h.insert(header::HOST, HeaderValue::from_static("tv.lan:7373"));
         assert_eq!(origin(&h, None, None), "http://tv.lan:7373");
-        assert_eq!(origin(&h, Some(Scheme("https")), None), "https://tv.lan:7373");
+        assert_eq!(
+            origin(&h, Some(Scheme("https")), None),
+            "https://tv.lan:7373"
+        );
         h.insert(header::HOST, HeaderValue::from_static("[::1]:80"));
         assert_eq!(origin(&h, None, None), "http://[::1]:80");
         h.insert(header::HOST, HeaderValue::from_static("a.lan/x"));
@@ -318,7 +325,10 @@ mod tests {
         h.insert(header::HOST, HeaderValue::from_static("127.0.0.1:7373"));
         h.insert("x-forwarded-proto", HeaderValue::from_static("https"));
         assert_eq!(origin(&h, Some(Scheme("http")), Some(&trusted)), "");
-        h.insert("x-forwarded-host", HeaderValue::from_static("media.example, inner"));
+        h.insert(
+            "x-forwarded-host",
+            HeaderValue::from_static("media.example, inner"),
+        );
         assert_eq!(
             origin(&h, Some(Scheme("http")), Some(&trusted)),
             "https://media.example"

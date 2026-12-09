@@ -1,9 +1,9 @@
 //! BitTorrent peer wire primitives.
 
-mod encryption;
-mod extension;
 #[cfg(feature = "proxy")]
 mod egress;
+mod encryption;
+mod extension;
 mod frame;
 mod handshake;
 mod metadata;
@@ -14,10 +14,10 @@ mod peer;
 mod supervisor;
 mod transport;
 
-pub use extension::ExtendedHello;
 #[cfg(feature = "proxy")]
 pub use egress::{Egress, EgressTransport, Socks5Proxy};
 pub use encryption::{Encryption, accept_encrypted};
+pub use extension::ExtendedHello;
 pub use frame::{
     Control, FastFrame, FastMessage, Frame, FrameHeader, FrameReader, PieceHeader, decode_control,
     inspect_frame,

@@ -526,7 +526,14 @@ async fn cors_for_any_origin_leaves_the_cross_site_guard_alone() {
     )
     .await;
     assert_eq!(plain.header("access-control-allow-private-network"), None);
-    let list = request(addr, "GET", "/api/v1/torrents", &[("Origin", "http://lampa.example")], &[]).await;
+    let list = request(
+        addr,
+        "GET",
+        "/api/v1/torrents",
+        &[("Origin", "http://lampa.example")],
+        &[],
+    )
+    .await;
     assert_eq!(list.status, 200);
     assert_eq!(
         list.header("access-control-allow-origin"),
@@ -535,7 +542,10 @@ async fn cors_for_any_origin_leaves_the_cross_site_guard_alone() {
     let prebuffer = "/api/v1/torrents/0123456789abcdef0123456789abcdef01234567/files/0/prebuffer";
     let json = ("Content-Type", "application/json");
     let refused = request(addr, "POST", prebuffer, &[file_page, json], &[]).await;
-    assert_eq!(refused.status, 403, "no token: the cross-site guard still applies");
+    assert_eq!(
+        refused.status, 403,
+        "no token: the cross-site guard still applies"
+    );
     engine.shutdown().await;
 }
 
@@ -561,7 +571,12 @@ async fn indexer(torrent: Vec<u8>, magnet: String) -> SocketAddr {
             "/dl/ok.torrent",
             get(move || {
                 let torrent = torrent.clone();
-                async move { ([(header::CONTENT_TYPE, "application/x-bittorrent")], torrent) }
+                async move {
+                    (
+                        [(header::CONTENT_TYPE, "application/x-bittorrent")],
+                        torrent,
+                    )
+                }
             }),
         )
         .route(
@@ -579,10 +594,7 @@ async fn indexer(torrent: Vec<u8>, magnet: String) -> SocketAddr {
             "/dl/loop",
             get(|| async { (StatusCode::FOUND, [(header::LOCATION, "/dl/loop")]) }),
         )
-        .route(
-            "/dl/login",
-            get(|| async { "<html>sign in first</html>" }),
-        )
+        .route("/dl/login", get(|| async { "<html>sign in first</html>" }))
         .route("/dl/gone", get(|| async { StatusCode::NOT_FOUND }));
     tokio::spawn(async move { axum::serve(listener, router).await });
     addr
@@ -622,12 +634,22 @@ async fn torrent_links_are_fetched_by_the_server() {
         add("/dl/hop").as_bytes(),
     )
     .await;
-    assert_eq!(created.status, 201, "{}", String::from_utf8_lossy(&created.body));
+    assert_eq!(
+        created.status,
+        201,
+        "{}",
+        String::from_utf8_lossy(&created.body)
+    );
     assert_eq!(created.json()["info_hash"], hash.as_str());
     // A redirect to a magnet of the same torrent finds it registered.
     let magnet = format!(r#"{{"link":"http://{site}/dl/magnet","prebuffer_seconds":0}}"#);
     let played = request(addr, "POST", "/api/v1/play", &headers, magnet.as_bytes()).await;
-    assert_eq!(played.status, 200, "{}", String::from_utf8_lossy(&played.body));
+    assert_eq!(
+        played.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&played.body)
+    );
     assert_eq!(played.json()["info_hash"], hash.as_str());
     assert_eq!(played.json()["created"], false);
     for path in ["/dl/loop", "/dl/login", "/dl/gone"] {
@@ -646,11 +668,25 @@ async fn torrent_links_are_fetched_by_the_server() {
             "{path}"
         );
     }
-    let closed = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+    let closed = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap();
     let unreachable = format!(r#"{{"link":"http://{closed}/a.torrent"}}"#);
-    let failed = request(addr, "POST", "/api/v1/torrents", &headers, unreachable.as_bytes()).await;
+    let failed = request(
+        addr,
+        "POST",
+        "/api/v1/torrents",
+        &headers,
+        unreachable.as_bytes(),
+    )
+    .await;
     assert_eq!(failed.status, 502);
-    for bad in ["ftp://example.com/a.torrent", "http://user:pw@example.com/a.torrent"] {
+    for bad in [
+        "ftp://example.com/a.torrent",
+        "http://user:pw@example.com/a.torrent",
+    ] {
         let body = format!(r#"{{"link":"{bad}"}}"#);
         let refused = request(addr, "POST", "/api/v1/torrents", &headers, body.as_bytes()).await;
         assert_eq!(refused.status, 400, "{bad}");
@@ -683,8 +719,14 @@ async fn torrent_links_to_private_hosts_are_refused() {
         for path in ["/api/v1/torrents", "/api/v1/play"] {
             let refused = request(addr, "POST", path, &headers, link.as_bytes()).await;
             assert_eq!(refused.status, 502, "{host} {path}");
-            let detail = refused.json()["detail"].as_str().unwrap_or_default().to_owned();
-            assert!(detail.contains("--fetch-private"), "{host} {path}: {detail}");
+            let detail = refused.json()["detail"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            assert!(
+                detail.contains("--fetch-private"),
+                "{host} {path}: {detail}"
+            );
         }
     }
     assert!(
@@ -755,12 +797,33 @@ async fn redirects_to_private_hosts_are_refused() {
         ("Content-Type", "application/json"),
     ];
     let add = |path: &str| format!(r#"{{"link":"http://indexer.example{path}"}}"#);
-    let fetched = request(addr, "POST", "/api/v1/torrents", &headers, add("/dl/hop").as_bytes()).await;
-    assert_eq!(fetched.status, 201, "{}", String::from_utf8_lossy(&fetched.body));
-    let refused =
-        request(addr, "POST", "/api/v1/torrents", &headers, add("/dl/private").as_bytes()).await;
+    let fetched = request(
+        addr,
+        "POST",
+        "/api/v1/torrents",
+        &headers,
+        add("/dl/hop").as_bytes(),
+    )
+    .await;
+    assert_eq!(
+        fetched.status,
+        201,
+        "{}",
+        String::from_utf8_lossy(&fetched.body)
+    );
+    let refused = request(
+        addr,
+        "POST",
+        "/api/v1/torrents",
+        &headers,
+        add("/dl/private").as_bytes(),
+    )
+    .await;
     assert_eq!(refused.status, 502);
-    let detail = refused.json()["detail"].as_str().unwrap_or_default().to_owned();
+    let detail = refused.json()["detail"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
     assert!(detail.contains("--fetch-private"), "{detail}");
     engine.shutdown().await;
 }

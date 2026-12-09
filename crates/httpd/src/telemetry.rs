@@ -134,8 +134,12 @@ pub(crate) async fn debug(State(engine): State<Engine>, Path(ih): Path<String>) 
     let torrent = match crate::api::get_entry(&engine, &ih) {
         Ok(seedpipe_engine::Entry::Active(torrent)) => torrent,
         Ok(seedpipe_engine::Entry::Stored(_)) => {
-            return Problem::new(StatusCode::CONFLICT, "torrent-not-loaded", "the torrent is not loaded")
-                .into_response();
+            return Problem::new(
+                StatusCode::CONFLICT,
+                "torrent-not-loaded",
+                "the torrent is not loaded",
+            )
+            .into_response();
         }
         Err(error) => return error.into_response(),
     };
@@ -148,10 +152,12 @@ pub(crate) async fn debug(State(engine): State<Engine>, Path(ih): Path<String>) 
             text,
         )
             .into_response(),
-        Err(EngineError::NotFound) => {
-            Problem::new(StatusCode::CONFLICT, "torrent-not-loaded", "the torrent is asleep or closing")
-                .into_response()
-        }
+        Err(EngineError::NotFound) => Problem::new(
+            StatusCode::CONFLICT,
+            "torrent-not-loaded",
+            "the torrent is asleep or closing",
+        )
+        .into_response(),
         Err(_) => (
             [(header::RETRY_AFTER, "1")],
             Problem::new(
@@ -302,7 +308,10 @@ mod tests {
             .unwrap_or_default();
         let status: Value = serde_json::from_slice(&body).unwrap_or_default();
         assert_eq!(status["version"], seedpipe_types::build::VERSION);
-        assert_eq!(status["build"]["commit"], json!(seedpipe_types::build::COMMIT));
+        assert_eq!(
+            status["build"]["commit"],
+            json!(seedpipe_types::build::COMMIT)
+        );
         assert_eq!(status["build"]["date"], json!(seedpipe_types::build::DATE));
         assert_eq!(status["update"], Value::Null, "no checker, no report");
     }

@@ -4,8 +4,8 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 use seedpipe_engine::{Engine, EngineConfig, EngineSettings, Locked, MetaStore};
 use seedpipe_httpd::{
-    Authenticator, NetworkAccess, TokenAuth, local_control, router_with, serve_router, with_host_metrics,
-    with_profile,
+    Authenticator, NetworkAccess, TokenAuth, local_control, router_with, serve_router,
+    with_host_metrics, with_profile,
 };
 use seedpipe_persist_redb::RedbStore;
 
@@ -106,7 +106,15 @@ impl Server {
         saved: bool,
         restart: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Result<Self, String> {
-        Self::start_on(directory, token, &[port], saved, Surfaces::default(), "", restart)
+        Self::start_on(
+            directory,
+            token,
+            &[port],
+            saved,
+            Surfaces::default(),
+            "",
+            restart,
+        )
     }
 
     /// As [`Server::start`], listening on the first of `ports` it can bind, so
@@ -130,192 +138,209 @@ impl Server {
             .enable_all()
             .build()
             .map_err(|error| error.to_string())?;
-        let (port, stop, task, store, engine, defaults, update, ssdp) = runtime.block_on(async {
-            // All interfaces while the web console, LAN control or DLNA is on: the
-            // console is reachable from the LAN (token or pairing-code sign-in);
-            // the REST API stays loopback-only via `local_control` unless
-            // `surfaces.lan_control`. Loopback only otherwise.
-            let ip = surfaces.listen_ip();
-            let mut bound = Err(format!("cannot listen on {ip}: no port among {ports:?}"));
-            for &port in ports {
-                match TcpListener::bind((ip, port)).await {
-                    Ok(listener) => {
-                        bound = Ok(listener);
-                        break;
-                    }
-                    Err(error) => {
-                        bound = Err(format!("cannot listen on {ip}:{port}: {error}"));
+        let (port, stop, task, store, engine, defaults, update, ssdp) =
+            runtime.block_on(async {
+                // All interfaces while the web console, LAN control or DLNA is on: the
+                // console is reachable from the LAN (token or pairing-code sign-in);
+                // the REST API stays loopback-only via `local_control` unless
+                // `surfaces.lan_control`. Loopback only otherwise.
+                let ip = surfaces.listen_ip();
+                let mut bound = Err(format!("cannot listen on {ip}: no port among {ports:?}"));
+                for &port in ports {
+                    match TcpListener::bind((ip, port)).await {
+                        Ok(listener) => {
+                            bound = Ok(listener);
+                            break;
+                        }
+                        Err(error) => {
+                            bound = Err(format!("cannot listen on {ip}:{port}: {error}"));
+                        }
                     }
                 }
-            }
-            let listener = bound?;
-            let port = listener
-                .local_addr()
-                .map_err(|error| error.to_string())?
-                .port();
-            let (store, _) = RedbStore::open_or_reset(&directory.join("seedpipe.redb"), 1 << 20)
-                .map_err(|error| error.to_string())?;
-            let store: Arc<dyn MetaStore> = Arc::new(store);
-            // A stored secret keeps playback links valid when Android restarts
-            // the service; a new token still invalidates them.
-            let secret = playback_secret(store.as_ref())?;
-            let mut config = EngineConfig::tv();
-            // TVs often keep a 1024 descriptor limit; the daemon's peer cap applies.
-            config.peer_target = peer_limit(config.peer_target);
-            let defaults = config.clone();
-            if saved {
-                match EngineSettings::load(store.as_ref()) {
-                    Ok(settings) => settings.apply(&mut config, Locked::default()),
-                    Err(error) => tracing::warn!(%error, "ignoring saved engine settings"),
-                }
+                let listener = bound?;
+                let port = listener
+                    .local_addr()
+                    .map_err(|error| error.to_string())?
+                    .port();
+                let (store, _) =
+                    RedbStore::open_or_reset(&directory.join("seedpipe.redb"), 1 << 20)
+                        .map_err(|error| error.to_string())?;
+                let store: Arc<dyn MetaStore> = Arc::new(store);
+                // A stored secret keeps playback links valid when Android restarts
+                // the service; a new token still invalidates them.
+                let secret = playback_secret(store.as_ref())?;
+                let mut config = EngineConfig::tv();
+                // TVs often keep a 1024 descriptor limit; the daemon's peer cap applies.
                 config.peer_target = peer_limit(config.peer_target);
-                // A cache the device cannot hold would get the app killed at
-                // every start, since saved settings are applied again.
-                if let Some(cap) = cache_limit()
-                    && config.cache_bytes > cap
-                {
-                    tracing::warn!(saved = config.cache_bytes, cap, "saved cache exceeds this device's memory share");
-                    config.cache_bytes = cap;
+                let defaults = config.clone();
+                if saved {
+                    match EngineSettings::load(store.as_ref()) {
+                        Ok(settings) => settings.apply(&mut config, Locked::default()),
+                        Err(error) => tracing::warn!(%error, "ignoring saved engine settings"),
+                    }
+                    config.peer_target = peer_limit(config.peer_target);
+                    // A cache the device cannot hold would get the app killed at
+                    // every start, since saved settings are applied again.
+                    if let Some(cap) = cache_limit()
+                        && config.cache_bytes > cap
+                    {
+                        tracing::warn!(
+                            saved = config.cache_bytes,
+                            cap,
+                            "saved cache exceeds this device's memory share"
+                        );
+                        config.cache_bytes = cap;
+                    }
                 }
-            }
-            // The update check lives as long as this server's runtime; a
-            // restart starts it afresh with the saved setting.
-            // Turning the check off holds even when the other saved settings
-            // are not applied (a start with defaults after they failed).
-            if let Some(check) = EngineSettings::saved_update_check(store.as_ref()) {
-                config.update_check = check;
-            }
-            let update = seedpipe_httpd::update::UpdateCheck::new(config.update_check);
-            match seedpipe_httpd::update::client(&config) {
-                Ok(client) => drop(update.spawn(client)),
-                Err(error) => {
-                    tracing::warn!(%error, "no update check");
-                    update.unavailable(format!("cannot send HTTP over the configured network path: {error}"));
+                // The update check lives as long as this server's runtime; a
+                // restart starts it afresh with the saved setting.
+                // Turning the check off holds even when the other saved settings
+                // are not applied (a start with defaults after they failed).
+                if let Some(check) = EngineSettings::saved_update_check(store.as_ref()) {
+                    config.update_check = check;
                 }
-            }
-            let engine = Engine::start_with_store(config, store.clone()).await;
-            if let Err(error) = engine.restore().await {
-                engine.shutdown().await;
-                return Err(error.to_string());
-            }
-            let auth: Arc<dyn Authenticator> =
-                Arc::new(TokenAuth::with_playback_secret(token, &secret));
-            let network = NetworkAccess::new(store.clone());
-            let settings = Arc::new(
-                seedpipe_httpd::SettingsService::new(
-                    Some(store.clone()),
-                    defaults.clone(),
-                    Locked::default(),
-                    restart,
-                )
-                .with_peer_cap(peer_limit(usize::MAX))
-                .with_cache_cap(cache_limit().unwrap_or(u64::MAX))
-                .with_update_check(update.clone()),
-            );
-            let router = seedpipe_httpd::with_settings_api(
-                router_with(engine.clone(), auth.clone()),
-                engine.clone(),
-                auth.clone(),
-                settings.clone(),
-            );
-            let router = seedpipe_httpd::with_network_access_api(
-                router, Arc::downgrade(&network), auth.clone(),
-            );
-            #[cfg(not(feature = "web-ui"))]
-            let _ = (settings, auth);
-            #[cfg(feature = "web-ui")]
-            let router = if surfaces.web_console {
-                // One-time codes for the Phone panel's QR code, so it never
-                // shows the token: the app issues one over loopback (`POST
-                // /api/v1/pairing`) and a phone redeems it at `/ui/pair`. Only
-                // with the console: the app offers no code without it.
-                let pairing = Arc::new(seedpipe_httpd::Pairing::new(token));
-                let router = seedpipe_httpd::with_pairing_api(router, auth.clone(), pairing.clone());
-                match seedpipe_httpd::with_web_ui(
-                    router,
-                    engine.clone(),
-                    auth,
-                    seedpipe_httpd::WebUiOptions {
-                        #[cfg(not(target_os = "android"))]
-                        hls: None,
-                        token_required: true,
-                        playback_origin: None,
-                        store: Some(store.clone()),
-                        lan: true,
-                        engine_settings: Some(settings),
-                        playback_hosts: None,
-                        pairing: Some(pairing),
-                        local_name: None,
-                        session_secret: None,
-                        http_port: None,
-                        update: Some(update.clone()),
-                        network_access: Some(Arc::downgrade(&network)),
-                    },
-                )
-                .await
-                {
-                    Ok(router) => router,
+                let update = seedpipe_httpd::update::UpdateCheck::new(config.update_check);
+                match seedpipe_httpd::update::client(&config) {
+                    Ok(client) => drop(update.spawn(client)),
                     Err(error) => {
-                        engine.shutdown().await;
-                        return Err(error.to_string());
+                        tracing::warn!(%error, "no update check");
+                        update.unavailable(format!(
+                            "cannot send HTTP over the configured network path: {error}"
+                        ));
                     }
                 }
-            } else {
-                router
-            };
-            let router = with_host_metrics(
-                seedpipe_httpd::with_update_check(with_profile(router, "tv"), update.clone()),
-                crate::host::sampler(Some(directory.to_path_buf())),
-            );
-            network.start(router.clone()).await;
-            // The token is always set here, so LAN control is the token alone.
-            let router = if surfaces.lan_control {
-                router
-            } else {
-                local_control(router)
-            };
-            // Web apps send the token in a header, so CORS for every origin
-            // admits no page that lacks it.
-            let router = if surfaces.web_apps {
-                seedpipe_httpd::with_cors(router, seedpipe_httpd::CorsOrigins::any())
-            } else {
-                router
-            };
-            // Last, after CORS: no web page may read the DLNA answers.
-            #[cfg(feature = "dlna")]
-            let dlna = if surfaces.dlna { start_dlna(device_name, &secret, port) } else { None };
-            #[cfg(feature = "dlna")]
-            let (router, ssdp) = match dlna {
-                Some((server, ssdp)) => (
-                    seedpipe_httpd::with_dlna(router, engine.clone(), server),
-                    Some(ssdp),
-                ),
-                None => (router, None),
-            };
-            #[cfg(not(feature = "dlna"))]
-            let ssdp = ();
-            let handle = engine.clone();
-            let (stop, mut requested) = oneshot::channel();
-            let task = tokio::spawn(async move {
-                let (close_listener, closed) = oneshot::channel();
-                let serve = serve_router(router, listener, async {
-                    let _ = closed.await;
+                let engine = Engine::start_with_store(config, store.clone()).await;
+                if let Err(error) = engine.restore().await {
+                    engine.shutdown().await;
+                    return Err(error.to_string());
+                }
+                let auth: Arc<dyn Authenticator> =
+                    Arc::new(TokenAuth::with_playback_secret(token, &secret));
+                let network = NetworkAccess::new(store.clone());
+                let settings = Arc::new(
+                    seedpipe_httpd::SettingsService::new(
+                        Some(store.clone()),
+                        defaults.clone(),
+                        Locked::default(),
+                        restart,
+                    )
+                    .with_peer_cap(peer_limit(usize::MAX))
+                    .with_cache_cap(cache_limit().unwrap_or(u64::MAX))
+                    .with_update_check(update.clone()),
+                );
+                let router = seedpipe_httpd::with_settings_api(
+                    router_with(engine.clone(), auth.clone()),
+                    engine.clone(),
+                    auth.clone(),
+                    settings.clone(),
+                );
+                let router = seedpipe_httpd::with_network_access_api(
+                    router,
+                    Arc::downgrade(&network),
+                    auth.clone(),
+                );
+                #[cfg(not(feature = "web-ui"))]
+                let _ = (settings, auth);
+                #[cfg(feature = "web-ui")]
+                let router = if surfaces.web_console {
+                    // One-time codes for the Phone panel's QR code, so it never
+                    // shows the token: the app issues one over loopback (`POST
+                    // /api/v1/pairing`) and a phone redeems it at `/ui/pair`. Only
+                    // with the console: the app offers no code without it.
+                    let pairing = Arc::new(seedpipe_httpd::Pairing::new(token));
+                    let router =
+                        seedpipe_httpd::with_pairing_api(router, auth.clone(), pairing.clone());
+                    match seedpipe_httpd::with_web_ui(
+                        router,
+                        engine.clone(),
+                        auth,
+                        seedpipe_httpd::WebUiOptions {
+                            #[cfg(not(target_os = "android"))]
+                            hls: None,
+                            token_required: true,
+                            playback_origin: None,
+                            store: Some(store.clone()),
+                            lan: true,
+                            engine_settings: Some(settings),
+                            playback_hosts: None,
+                            pairing: Some(pairing),
+                            local_name: None,
+                            session_secret: None,
+                            http_port: None,
+                            update: Some(update.clone()),
+                            network_access: Some(Arc::downgrade(&network)),
+                        },
+                    )
+                    .await
+                    {
+                        Ok(router) => router,
+                        Err(error) => {
+                            engine.shutdown().await;
+                            return Err(error.to_string());
+                        }
+                    }
+                } else {
+                    router
+                };
+                let router = with_host_metrics(
+                    seedpipe_httpd::with_update_check(with_profile(router, "tv"), update.clone()),
+                    crate::host::sampler(Some(directory.to_path_buf())),
+                );
+                network.start(router.clone()).await;
+                // The token is always set here, so LAN control is the token alone.
+                let router = if surfaces.lan_control {
+                    router
+                } else {
+                    local_control(router)
+                };
+                // Web apps send the token in a header, so CORS for every origin
+                // admits no page that lacks it.
+                let router = if surfaces.web_apps {
+                    seedpipe_httpd::with_cors(router, seedpipe_httpd::CorsOrigins::any())
+                } else {
+                    router
+                };
+                // Last, after CORS: no web page may read the DLNA answers.
+                #[cfg(feature = "dlna")]
+                let dlna = if surfaces.dlna {
+                    start_dlna(device_name, &secret, port)
+                } else {
+                    None
+                };
+                #[cfg(feature = "dlna")]
+                let (router, ssdp) = match dlna {
+                    Some((server, ssdp)) => (
+                        seedpipe_httpd::with_dlna(router, engine.clone(), server),
+                        Some(ssdp),
+                    ),
+                    None => (router, None),
+                };
+                #[cfg(not(feature = "dlna"))]
+                let ssdp = ();
+                let handle = engine.clone();
+                let (stop, mut requested) = oneshot::channel();
+                let task = tokio::spawn(async move {
+                    let (close_listener, closed) = oneshot::channel();
+                    let serve = serve_router(router, listener, async {
+                        let _ = closed.await;
+                    });
+                    tokio::pin!(serve);
+                    tokio::select! {
+                        _ = &mut requested => {
+                            let _ = close_listener.send(());
+                            tokio::join!(engine.shutdown(), network.stop(), &mut serve).2
+                        }
+                        result = &mut serve => {
+                            tokio::join!(engine.shutdown(), network.stop());
+                            result
+                        }
+                    }
+                    .unwrap_or_else(
+                        |error| tracing::warn!(%error, "embedded HTTP listener stopped"),
+                    );
                 });
-                tokio::pin!(serve);
-                tokio::select! {
-                    _ = &mut requested => {
-                        let _ = close_listener.send(());
-                        tokio::join!(engine.shutdown(), network.stop(), &mut serve).2
-                    }
-                    result = &mut serve => {
-                        tokio::join!(engine.shutdown(), network.stop());
-                        result
-                    }
-                }
-                .unwrap_or_else(|error| tracing::warn!(%error, "embedded HTTP listener stopped"));
-            });
-            Ok((port, stop, task, store, handle, defaults, update, ssdp))
-        })?;
+                Ok((port, stop, task, store, handle, defaults, update, ssdp))
+            })?;
         #[cfg(not(feature = "dlna"))]
         let () = ssdp;
         Ok(Self {
@@ -348,7 +373,8 @@ impl Server {
     /// `bt_port_failed`: the port it could not bind, or null. The engine then
     /// listens on the free port `running.bt_port` instead, or on none (0).
     pub(crate) fn settings_json(&self) -> String {
-        let saved = EngineSettings::load(self.store.as_ref()).unwrap_or_else(|_| EngineSettings::fallback(self.store.as_ref()));
+        let saved = EngineSettings::load(self.store.as_ref())
+            .unwrap_or_else(|_| EngineSettings::fallback(self.store.as_ref()));
         let defaults = EngineSettings::of(&self.defaults, None);
         let mut running = EngineSettings::running(&self.engine);
         running.update_check = Some(self.update.enabled());
@@ -373,7 +399,8 @@ impl Server {
             serde_json::from_str(json).map_err(|error| format!("invalid settings: {error}"))?;
         let sent: serde_json::Value =
             serde_json::from_str(json).map_err(|error| format!("invalid settings: {error}"))?;
-        let saved = EngineSettings::load(self.store.as_ref()).unwrap_or_else(|_| EngineSettings::fallback(self.store.as_ref()));
+        let saved = EngineSettings::load(self.store.as_ref())
+            .unwrap_or_else(|_| EngineSettings::fallback(self.store.as_ref()));
         if sent.get("download_limit_kib").is_none() {
             settings.download_limit_kib = saved.download_limit_kib;
         }
@@ -384,9 +411,12 @@ impl Server {
         if sent.get("update_check").is_none() {
             settings.update_check = saved.update_check;
         }
-        settings.save(self.store.as_ref()).map_err(|error| error.to_string())?;
+        settings
+            .save(self.store.as_ref())
+            .map_err(|error| error.to_string())?;
         // Applies at once, like the rate limits the console sets.
-        self.update.set_enabled(settings.update_check.unwrap_or(self.defaults.update_check));
+        self.update
+            .set_enabled(settings.update_check.unwrap_or(self.defaults.update_check));
         Ok(())
     }
 
@@ -398,7 +428,11 @@ impl Server {
     /// the bytes released.
     pub(crate) fn trim(&self, percent: u32) -> u64 {
         let pool = self.engine.pool();
-        let need = pool.stats().used.saturating_mul(u64::from(percent.min(100))) / 100;
+        let need = pool
+            .stats()
+            .used
+            .saturating_mul(u64::from(percent.min(100)))
+            / 100;
         if need == 0 {
             return 0;
         }
@@ -455,7 +489,11 @@ fn start_dlna(
     secret: &[u8],
     port: u16,
 ) -> Option<(Arc<seedpipe_httpd::DlnaServer>, seedpipe_httpd::Ssdp)> {
-    let name = if name.trim().is_empty() { "seedpipe" } else { name.trim() };
+    let name = if name.trim().is_empty() {
+        "seedpipe"
+    } else {
+        name.trim()
+    };
     let Some(server) = seedpipe_httpd::DlnaServer::new(name, Some(secret)) else {
         tracing::warn!("cannot start DLNA: no system randomness for its key");
         return None;
@@ -470,7 +508,9 @@ fn start_dlna(
 #[cfg(feature = "dlna")]
 fn lan_ipv4() -> Option<std::net::Ipv4Addr> {
     let socket = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-    socket.connect((std::net::Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    socket
+        .connect((std::net::Ipv4Addr::new(192, 0, 2, 1), 9))
+        .ok()?;
     match socket.local_addr().ok()?.ip() {
         std::net::IpAddr::V4(ip) if !ip.is_unspecified() && !ip.is_loopback() => Some(ip),
         _ => None,
@@ -495,7 +535,11 @@ mod tests {
         let first = secret(&server);
         server.stop();
         let server = Server::start(directory.path(), "test-token", 0, true, None).expect("restart");
-        assert_eq!(secret(&server), first, "links signed before the restart stay valid");
+        assert_eq!(
+            secret(&server),
+            first,
+            "links signed before the restart stay valid"
+        );
         server.stop();
     }
 
@@ -540,9 +584,12 @@ mod tests {
 
     #[test]
     fn store_in_use_is_recognised() {
-        let in_use = seedpipe_persist_redb::OpenError::InUse("/data/seedpipe.redb".into()).to_string();
+        let in_use =
+            seedpipe_persist_redb::OpenError::InUse("/data/seedpipe.redb".into()).to_string();
         assert!(store_in_use(&in_use), "{in_use}");
-        assert!(!store_in_use("cannot listen on 0.0.0.0:7373: address in use"));
+        assert!(!store_in_use(
+            "cannot listen on 0.0.0.0:7373: address in use"
+        ));
     }
 
     #[test]
@@ -656,7 +703,13 @@ mod tests {
         }
 
         /// GET `path` on the server at `ip`: status and body.
-        fn get(&self, ip: std::net::IpAddr, port: u16, path: &str, headers: &[(&str, &str)]) -> (u16, String) {
+        fn get(
+            &self,
+            ip: std::net::IpAddr,
+            port: u16,
+            path: &str,
+            headers: &[(&str, &str)],
+        ) -> (u16, String) {
             self.0.block_on(async {
                 let host = std::net::SocketAddr::new(ip, port);
                 let mut request = self.1.get(format!("http://{host}{path}"));
@@ -681,7 +734,10 @@ mod tests {
         ) -> (u16, String, String) {
             self.0.block_on(async {
                 let host = std::net::SocketAddr::new(ip, port);
-                let mut request = self.1.post(format!("http://{host}{path}")).body(body.to_owned());
+                let mut request = self
+                    .1
+                    .post(format!("http://{host}{path}"))
+                    .body(body.to_owned());
                 for (name, value) in headers {
                     request = request.header(*name, *value);
                 }
@@ -707,7 +763,16 @@ mod tests {
     }
 
     fn start(directory: &Path, surfaces: Surfaces) -> Server {
-        Server::start_on(directory, "test-token", &[0], true, surfaces, "seedpipe on Test TV", None).expect("start")
+        Server::start_on(
+            directory,
+            "test-token",
+            &[0],
+            true,
+            surfaces,
+            "seedpipe on Test TV",
+            None,
+        )
+        .expect("start")
     }
 
     #[test]
@@ -717,19 +782,39 @@ mod tests {
         let bearer = [("authorization", "Bearer test-token")];
         let probe = Probe::new();
         let get = |ip, port, path, headers| probe.get(ip, port, path, headers);
-        let server = start(directory.path(), Surfaces { web_console: false, lan_control: false, web_apps: false, dlna: false });
+        let server = start(
+            directory.path(),
+            Surfaces {
+                web_console: false,
+                lan_control: false,
+                web_apps: false,
+                dlna: false,
+            },
+        );
         for path in ["/ui", "/ui/settings", "/ui/assets/app.css"] {
             assert_eq!(get(local, server.port(), path, &[]).0, 404, "{path}");
         }
-        assert_eq!(get(local, server.port(), "/api/v1/torrents", &bearer), (200, "[]".to_owned()));
+        assert_eq!(
+            get(local, server.port(), "/api/v1/torrents", &bearer),
+            (200, "[]".to_owned())
+        );
         assert_eq!(get(local, server.port(), "/metrics", &bearer).0, 200);
         // Pairing codes are for the console's sign-in: no console, no codes.
-        assert_eq!(probe.post(local, server.port(), "/api/v1/pairing", &bearer, "").0, 404);
+        assert_eq!(
+            probe
+                .post(local, server.port(), "/api/v1/pairing", &bearer, "")
+                .0,
+            404
+        );
         server.stop();
         #[cfg(feature = "web-ui")]
         {
             let server = start(directory.path(), Surfaces::default());
-            assert_eq!(get(local, server.port(), "/ui", &[]).0, 200, "on by default");
+            assert_eq!(
+                get(local, server.port(), "/ui", &[]).0,
+                200,
+                "on by default"
+            );
             server.stop();
         }
     }
@@ -758,14 +843,50 @@ mod tests {
         assert!(body.contains("local-control-only"), "{body}");
         server.stop();
 
-        let server = start(directory.path(), Surfaces { web_console: false, lan_control: true, web_apps: false, dlna: false });
+        let server = start(
+            directory.path(),
+            Surfaces {
+                web_console: false,
+                lan_control: true,
+                web_apps: false,
+                dlna: false,
+            },
+        );
         assert!(probe.reachable(ip, server.port()));
-        assert_eq!(get(ip, server.port(), torrents, &bearer), (200, "[]".to_owned()));
-        assert_eq!(get(ip, server.port(), torrents, &[("x-seedpipe-token", "test-token")]).0, 200);
+        assert_eq!(
+            get(ip, server.port(), torrents, &bearer),
+            (200, "[]".to_owned())
+        );
+        assert_eq!(
+            get(
+                ip,
+                server.port(),
+                torrents,
+                &[("x-seedpipe-token", "test-token")]
+            )
+            .0,
+            200
+        );
         assert_eq!(get(ip, server.port(), torrents, &[]).0, 401);
-        assert_eq!(get(ip, server.port(), "/api/v1/torrents?token=test-token", &[]).0, 401);
-        assert_eq!(get(ip, server.port(), torrents, &[("authorization", "Bearer wrong")]).0, 401);
-        assert_eq!(get(ip, server.port(), torrents, &bearer).0, 429, "guesses are throttled");
+        assert_eq!(
+            get(ip, server.port(), "/api/v1/torrents?token=test-token", &[]).0,
+            401
+        );
+        assert_eq!(
+            get(
+                ip,
+                server.port(),
+                torrents,
+                &[("authorization", "Bearer wrong")]
+            )
+            .0,
+            401
+        );
+        assert_eq!(
+            get(ip, server.port(), torrents, &bearer).0,
+            429,
+            "guesses are throttled"
+        );
         server.stop();
     }
 
@@ -778,7 +899,9 @@ mod tests {
         let probe = Probe::new();
         let cors = |port, headers: &[(&str, &str)]| {
             probe.0.block_on(async {
-                let mut request = probe.1.get(format!("http://127.0.0.1:{port}/api/v1/torrents"));
+                let mut request = probe
+                    .1
+                    .get(format!("http://127.0.0.1:{port}/api/v1/torrents"));
                 for (name, value) in headers {
                     request = request.header(*name, *value);
                 }
@@ -792,12 +915,41 @@ mod tests {
         };
         let page = ("origin", "null");
         let bearer = ("authorization", "Bearer test-token");
-        let off = start(directory.path(), Surfaces { web_console: false, lan_control: false, web_apps: false, dlna: false });
+        let off = start(
+            directory.path(),
+            Surfaces {
+                web_console: false,
+                lan_control: false,
+                web_apps: false,
+                dlna: false,
+            },
+        );
         assert_eq!(cors(off.port(), &[page, bearer]), (200, None));
         off.stop();
-        let on = start(directory.path(), Surfaces { web_console: false, lan_control: false, web_apps: true, dlna: false });
-        assert!(on.port() > 0 && Surfaces { web_console: false, lan_control: false, web_apps: true, dlna: false }.listen_ip().is_loopback());
-        assert_eq!(cors(on.port(), &[page, bearer]), (200, Some("null".to_owned())));
+        let on = start(
+            directory.path(),
+            Surfaces {
+                web_console: false,
+                lan_control: false,
+                web_apps: true,
+                dlna: false,
+            },
+        );
+        assert!(
+            on.port() > 0
+                && Surfaces {
+                    web_console: false,
+                    lan_control: false,
+                    web_apps: true,
+                    dlna: false
+                }
+                .listen_ip()
+                .is_loopback()
+        );
+        assert_eq!(
+            cors(on.port(), &[page, bearer]),
+            (200, Some("null".to_owned()))
+        );
         assert_eq!(cors(on.port(), &[page]).0, 401, "the token still decides");
         assert_eq!(Probe::new().get(local, on.port(), "/healthz", &[]).0, 200);
         on.stop();
@@ -836,14 +988,29 @@ mod tests {
         let (other_cert, other_key, other_client) = https_pair();
         let port = free_port();
         let probe = Probe::new();
-        let server = start(directory.path(), Surfaces { web_apps: true, ..Surfaces::default() });
+        let server = start(
+            directory.path(),
+            Surfaces {
+                web_apps: true,
+                ..Surfaces::default()
+            },
+        );
         let put = |http: u16, body: serde_json::Value| {
             probe.0.block_on(async {
-                let response = probe.1.put(format!("http://127.0.0.1:{http}/api/v1/network-access"))
-                    .bearer_auth("test-token").header("content-type", "application/json")
-                    .body(body.to_string()).send().await.expect("response");
+                let response = probe
+                    .1
+                    .put(format!("http://127.0.0.1:{http}/api/v1/network-access"))
+                    .bearer_auth("test-token")
+                    .header("content-type", "application/json")
+                    .body(body.to_string())
+                    .send()
+                    .await
+                    .expect("response");
                 let status = response.status().as_u16();
-                (status, response.json::<serde_json::Value>().await.expect("JSON"))
+                (
+                    status,
+                    response.json::<serde_json::Value>().await.expect("JSON"),
+                )
             })
         };
         let settings = |port: u16, hostname: &str, cert: &str, key: &str| {
@@ -853,12 +1020,16 @@ mod tests {
         // Status and allowed origin of a listing a page on `origin` asks for.
         let list = |client: &reqwest::Client, port: u16, origin: &str, token: &str| {
             probe.0.block_on(async {
-                let mut request = client.get(format!("https://localhost:{port}/api/v1/torrents")).header("origin", origin);
+                let mut request = client
+                    .get(format!("https://localhost:{port}/api/v1/torrents"))
+                    .header("origin", origin);
                 if !token.is_empty() {
                     request = request.bearer_auth(token);
                 }
                 let response = request.send().await.ok()?;
-                let allowed = response.headers().get("access-control-allow-origin")
+                let allowed = response
+                    .headers()
+                    .get("access-control-allow-origin")
                     .map(|value| value.to_str().expect("ascii").to_owned());
                 Some((response.status().as_u16(), allowed))
             })
@@ -871,35 +1042,67 @@ mod tests {
         assert_eq!(status, 200, "{view}");
         assert_eq!(view["hostname"], "localhost");
         assert_eq!(view["https_url"], format!("https://localhost:{port}"));
-        assert!(view["certificate_expires"].is_string() && view["error"].is_null(), "{view}");
-        assert!(view.get("key").is_none() && !view.to_string().contains("PRIVATE"), "{view}");
+        assert!(
+            view["certificate_expires"].is_string() && view["error"].is_null(),
+            "{view}"
+        );
+        assert!(
+            view.get("key").is_none() && !view.to_string().contains("PRIVATE"),
+            "{view}"
+        );
         assert_eq!(list(&client, port, page, "test-token"), Some((200, None)));
-        assert_eq!(put(server.port(), settings(port, "localhost", "", "")).0, 200);
+        assert_eq!(
+            put(server.port(), settings(port, "localhost", "", "")).0,
+            200
+        );
         assert_eq!(list(&client, port, page, "test-token"), served);
-        assert_eq!(list(&client, port, "https://evil.example", "test-token"), Some((200, None)));
-        assert_eq!(list(&client, port, page, "").map(|(status, _)| status), Some(401));
+        assert_eq!(
+            list(&client, port, "https://evil.example", "test-token"),
+            Some((200, None))
+        );
+        assert_eq!(
+            list(&client, port, page, "").map(|(status, _)| status),
+            Some(401)
+        );
 
         // The preflight of a page on a public origin calling a LAN address, and
         // none for the settings themselves, even with Web apps on.
         probe.0.block_on(async {
             let preflight = |client: &reqwest::Client, url: String| {
-                client.request(reqwest::Method::OPTIONS, url).header("origin", page)
+                client
+                    .request(reqwest::Method::OPTIONS, url)
+                    .header("origin", page)
                     .header("access-control-request-method", "PUT")
                     .header("access-control-request-headers", "authorization")
-                    .header("access-control-request-private-network", "true").send()
+                    .header("access-control-request-private-network", "true")
+                    .send()
             };
-            let answer = preflight(&client, format!("https://localhost:{port}/api/v1/torrents")).await.expect("preflight");
+            let answer = preflight(&client, format!("https://localhost:{port}/api/v1/torrents"))
+                .await
+                .expect("preflight");
             assert_eq!(answer.status(), 204);
             assert_eq!(answer.headers()["access-control-allow-origin"], page);
-            assert_eq!(answer.headers()["access-control-allow-private-network"], "true");
+            assert_eq!(
+                answer.headers()["access-control-allow-private-network"],
+                "true"
+            );
             for (client, origin) in [
                 (&client, format!("https://localhost:{port}")),
                 (&probe.1, format!("http://127.0.0.1:{}", server.port())),
             ] {
                 let url = format!("{origin}/api/v1/network-access");
                 let answer = preflight(client, url.clone()).await.expect("preflight");
-                assert!(!answer.headers().contains_key("access-control-allow-origin"), "{url}");
-                let read = client.get(url).header("origin", page).bearer_auth("test-token").send().await.expect("read");
+                assert!(
+                    !answer.headers().contains_key("access-control-allow-origin"),
+                    "{url}"
+                );
+                let read = client
+                    .get(url)
+                    .header("origin", page)
+                    .bearer_auth("test-token")
+                    .send()
+                    .await
+                    .expect("read");
                 assert_eq!(read.status(), 403);
             }
         });
@@ -910,10 +1113,16 @@ mod tests {
         let mut wildcard = settings(port, "localhost", "", "");
         wildcard["origins"] = serde_json::json!(["*"]);
         for (bad, why) in [
-            (settings(port, "localhost", &cert, &other_key), "does not match"),
+            (
+                settings(port, "localhost", &cert, &other_key),
+                "does not match",
+            ),
             (settings(port, "tv.example.net", "", ""), "does not cover"),
             (settings(port, "localhost", &cert, ""), "Import both"),
-            (settings(port, "localhost", "junk", "junk"), "certificate chain"),
+            (
+                settings(port, "localhost", "junk", "junk"),
+                "certificate chain",
+            ),
             (settings(held, "localhost", "", ""), "Could not listen"),
             (settings(0, "localhost", "", ""), "from 1 to 65535"),
             (wildcard, "Wildcards"),
@@ -921,16 +1130,35 @@ mod tests {
         ] {
             let (status, problem) = put(server.port(), bad);
             assert!(matches!(status, 400 | 422), "{why}: {status}");
-            assert!(problem["detail"].as_str().is_some_and(|detail| detail.contains(why)), "{why}: {problem}");
+            assert!(
+                problem["detail"]
+                    .as_str()
+                    .is_some_and(|detail| detail.contains(why)),
+                "{why}: {problem}"
+            );
             assert_eq!(list(&client, port, page, "test-token"), served, "{why}");
         }
 
         // A new pair on the same port, then a new port with the pair kept.
-        assert_eq!(put(server.port(), settings(port, "localhost", &other_cert, &other_key)).0, 200);
+        assert_eq!(
+            put(
+                server.port(),
+                settings(port, "localhost", &other_cert, &other_key)
+            )
+            .0,
+            200
+        );
         assert_eq!(list(&other_client, port, page, "test-token"), served);
-        assert_eq!(list(&client, port, page, "test-token"), None, "the old certificate is gone");
+        assert_eq!(
+            list(&client, port, page, "test-token"),
+            None,
+            "the old certificate is gone"
+        );
         let moved = free_port();
-        assert_eq!(put(server.port(), settings(moved, "localhost", "", "")).0, 200);
+        assert_eq!(
+            put(server.port(), settings(moved, "localhost", "", "")).0,
+            200
+        );
         assert_eq!(list(&other_client, moved, page, "test-token"), served);
         server.stop();
 
@@ -943,7 +1171,10 @@ mod tests {
         assert!(status == 200 && view["https_url"].is_null(), "{view}");
         assert_eq!(list(&other_client, moved, page, "test-token"), None);
         // On again with the kept pair.
-        assert_eq!(put(server.port(), settings(moved, "localhost", "", "")).0, 200);
+        assert_eq!(
+            put(server.port(), settings(moved, "localhost", "", "")).0,
+            200
+        );
         assert_eq!(list(&other_client, moved, page, "test-token"), served);
         server.stop();
     }
@@ -961,29 +1192,55 @@ mod tests {
         let server = start(directory.path(), Surfaces::default());
         let http = format!("http://127.0.0.1:{}", server.port());
         let https = format!("https://localhost:{port}");
-        let form = |port: u16| reqwest::multipart::Form::new()
-            .text("hostname", "localhost").text("port", port.to_string())
-            .text("origins", "https://moviestracker.net\r\nhttps://app.example.net\r\n");
+        let form = |port: u16| {
+            reqwest::multipart::Form::new()
+                .text("hostname", "localhost")
+                .text("port", port.to_string())
+                .text(
+                    "origins",
+                    "https://moviestracker.net\r\nhttps://app.example.net\r\n",
+                )
+        };
         probe.0.block_on(async {
             let sign_in = async |client: &reqwest::Client, origin: &str| {
-                let answer = client.post(format!("{origin}/ui/session")).header("origin", origin)
+                let answer = client
+                    .post(format!("{origin}/ui/session"))
+                    .header("origin", origin)
                     .header("content-type", "application/x-www-form-urlencoded")
-                    .body("token=test-token").send().await.expect("sign in");
-                let cookie = answer.headers()["set-cookie"].to_str().expect("cookie").to_owned();
+                    .body("token=test-token")
+                    .send()
+                    .await
+                    .expect("sign in");
+                let cookie = answer.headers()["set-cookie"]
+                    .to_str()
+                    .expect("cookie")
+                    .to_owned();
                 cookie.split(';').next().unwrap_or_default().to_owned()
             };
             let post = async |client: &reqwest::Client, origin: &str, cookie: &str, form| {
-                client.post(format!("{origin}/ui/settings/network-access")).header("origin", origin)
-                    .header("cookie", cookie).multipart(form).send().await.expect("post")
+                client
+                    .post(format!("{origin}/ui/settings/network-access"))
+                    .header("origin", origin)
+                    .header("cookie", cookie)
+                    .multipart(form)
+                    .send()
+                    .await
+                    .expect("post")
             };
             // On the device itself: first import.
             let cookie = sign_in(&probe.1, &http).await;
-            let first = reqwest::multipart::Form::new().text("port", port.to_string())
-                .text("enabled", "on").text("certificate", cert).text("key", key);
+            let first = reqwest::multipart::Form::new()
+                .text("port", port.to_string())
+                .text("enabled", "on")
+                .text("certificate", cert)
+                .text("key", key);
             let answer = post(&probe.1, &http, &cookie, first).await;
             assert_eq!(answer.status(), 200);
             let page = answer.text().await.expect("page");
-            assert!(page.contains("Network settings saved.") && page.contains(&https), "{page}");
+            assert!(
+                page.contains("Network settings saved.") && page.contains(&https),
+                "{page}"
+            );
             assert!(!page.contains("PRIVATE KEY"));
 
             // Over HTTPS under the certificate's name.
@@ -992,9 +1249,19 @@ mod tests {
             assert_eq!(unsigned.headers()["location"], "/ui");
             let answer = post(&client, &https, &cookie, form(port).text("enabled", "on")).await;
             assert_eq!(answer.headers()["location"], "/ui/settings#network-access");
-            let page = client.get(format!("{https}/ui/settings")).header("cookie", &cookie).send().await
-                .expect("settings").text().await.expect("page");
-            assert!(page.contains(">https://moviestracker.net\nhttps://app.example.net</textarea>"), "{page}");
+            let page = client
+                .get(format!("{https}/ui/settings"))
+                .header("cookie", &cookie)
+                .send()
+                .await
+                .expect("settings")
+                .text()
+                .await
+                .expect("page");
+            assert!(
+                page.contains(">https://moviestracker.net\nhttps://app.example.net</textarea>"),
+                "{page}"
+            );
             // A refused form keeps what was typed.
             let typed = form(port).text("enabled", "on").text("certificate", "junk");
             let answer = post(&client, &https, &cookie, typed).await;
@@ -1003,27 +1270,64 @@ mod tests {
             assert!(page.contains("Import both the certificate chain"), "{page}");
             // Moving the listener answers through it, with a link to the new one.
             let moved = free_port();
-            let replacement = form(moved).text("enabled", "on")
-                .text("certificate", replacement_cert).text("key", replacement_key);
+            let replacement = form(moved)
+                .text("enabled", "on")
+                .text("certificate", replacement_cert)
+                .text("key", replacement_key);
             let answer = post(&client, &https, &cookie, replacement).await;
             assert_eq!(answer.status(), 200);
-            assert!(answer.text().await.expect("page").contains(&format!("https://localhost:{moved}/ui/settings")));
+            assert!(
+                answer
+                    .text()
+                    .await
+                    .expect("page")
+                    .contains(&format!("https://localhost:{moved}/ui/settings"))
+            );
             let https_moved = format!("https://localhost:{moved}");
             let new_cookie = sign_in(&replacement_client, &https_moved).await;
-            let page = replacement_client.get(format!("{https_moved}/ui/settings"))
-                .header("cookie", new_cookie).send().await.expect("settings after rotation")
-                .text().await.expect("page");
-            assert!(page.contains(">https://moviestracker.net\nhttps://app.example.net</textarea>"));
+            let page = replacement_client
+                .get(format!("{https_moved}/ui/settings"))
+                .header("cookie", new_cookie)
+                .send()
+                .await
+                .expect("settings after rotation")
+                .text()
+                .await
+                .expect("page");
+            assert!(
+                page.contains(">https://moviestracker.net\nhttps://app.example.net</textarea>")
+            );
 
             // Another device over plain HTTP.
             if let Some(ip) = lan_address() {
                 let lan = format!("http://{ip}:{}", server.port());
-                if probe.1.get(format!("{lan}/healthz")).timeout(Duration::from_secs(5)).send().await.is_ok() {
+                if probe
+                    .1
+                    .get(format!("{lan}/healthz"))
+                    .timeout(Duration::from_secs(5))
+                    .send()
+                    .await
+                    .is_ok()
+                {
                     let cookie = sign_in(&probe.1, &lan).await;
-                    assert_eq!(post(&probe.1, &lan, &cookie, form(port)).await.status(), 403);
-                    let page = probe.1.get(format!("{lan}/ui/settings")).header("cookie", &cookie).send().await
-                        .expect("settings").text().await.expect("page");
-                    assert!(page.contains("does not take a private key") && !page.contains(r#"name="key""#));
+                    assert_eq!(
+                        post(&probe.1, &lan, &cookie, form(port)).await.status(),
+                        403
+                    );
+                    let page = probe
+                        .1
+                        .get(format!("{lan}/ui/settings"))
+                        .header("cookie", &cookie)
+                        .send()
+                        .await
+                        .expect("settings")
+                        .text()
+                        .await
+                        .expect("page");
+                    assert!(
+                        page.contains("does not take a private key")
+                            && !page.contains(r#"name="key""#)
+                    );
                 }
             }
         });
@@ -1034,9 +1338,23 @@ mod tests {
     /// offered, so the listener binds loopback alone.
     #[test]
     fn the_listener_is_loopback_only_with_both_surfaces_off() {
-        let off = Surfaces { web_console: false, lan_control: false, web_apps: false, dlna: false };
+        let off = Surfaces {
+            web_console: false,
+            lan_control: false,
+            web_apps: false,
+            dlna: false,
+        };
         assert!(off.listen_ip().is_loopback());
-        assert!(Surfaces { web_console: false, lan_control: true, web_apps: false, dlna: false }.listen_ip().is_unspecified());
+        assert!(
+            Surfaces {
+                web_console: false,
+                lan_control: true,
+                web_apps: false,
+                dlna: false
+            }
+            .listen_ip()
+            .is_unspecified()
+        );
         assert_eq!(
             Surfaces::default().listen_ip().is_unspecified(),
             cfg!(feature = "web-ui"),
@@ -1046,7 +1364,12 @@ mod tests {
         let server = start(directory.path(), off);
         let local = std::net::IpAddr::from([127, 0, 0, 1]);
         let bearer = [("authorization", "Bearer test-token")];
-        assert_eq!(Probe::new().get(local, server.port(), "/api/v1/torrents", &bearer).0, 200);
+        assert_eq!(
+            Probe::new()
+                .get(local, server.port(), "/api/v1/torrents", &bearer)
+                .0,
+            200
+        );
         if let Some(ip) = lan_address() {
             let refused = std::net::TcpStream::connect_timeout(
                 &std::net::SocketAddr::new(ip, server.port()),
@@ -1062,7 +1385,12 @@ mod tests {
     /// neither over loopback nor from the TV's own address.
     #[test]
     fn dlna_is_off_by_default_and_advertises_the_device_when_on() {
-        let off = Surfaces { web_console: false, lan_control: false, web_apps: false, dlna: false };
+        let off = Surfaces {
+            web_console: false,
+            lan_control: false,
+            web_apps: false,
+            dlna: false,
+        };
         let on = Surfaces { dlna: true, ..off };
         assert!(!Surfaces::default().dlna);
         assert_eq!(on.listen_ip().is_unspecified(), cfg!(feature = "dlna"));
@@ -1070,7 +1398,10 @@ mod tests {
         let local = std::net::IpAddr::from([127, 0, 0, 1]);
         let probe = Probe::new();
         let server = start(directory.path(), off);
-        assert_eq!(probe.get(local, server.port(), "/dlna/device.xml", &[]).0, 404);
+        assert_eq!(
+            probe.get(local, server.port(), "/dlna/device.xml", &[]).0,
+            404
+        );
         server.stop();
         #[cfg(feature = "dlna")]
         {
@@ -1085,7 +1416,10 @@ mod tests {
             };
             let server = start(directory.path(), on);
             // Never over loopback, where a local proxy could speak for anyone.
-            assert_eq!(probe.get(local, server.port(), "/dlna/device.xml", &[]).0, 403);
+            assert_eq!(
+                probe.get(local, server.port(), "/dlna/device.xml", &[]).0,
+                403
+            );
             let Some(location) = advertised(&server) else {
                 // No IPv4 LAN address, or UDP 1900 refused: it keeps retrying.
                 eprintln!("skipped: DLNA could not start on this host");
@@ -1093,7 +1427,10 @@ mod tests {
                 return;
             };
             let ip = lan_ipv4().expect("an address SSDP advertised");
-            assert_eq!(location, format!("http://{ip}:{}/dlna/device.xml", server.port()));
+            assert_eq!(
+                location,
+                format!("http://{ip}:{}/dlna/device.xml", server.port())
+            );
             // The management API stays behind the token and loopback-only.
             let (status, body) = probe.get(local, server.port(), "/api/v1/torrents", &[]);
             assert_eq!(status, 401, "{body}");
@@ -1106,7 +1443,12 @@ mod tests {
             // target it); TVs elsewhere get it (crates/httpd tests).
             let (status, body) = probe.get(ip.into(), server.port(), "/dlna/device.xml", &[]);
             assert_eq!(status, 403, "{body}");
-            let (status, body) = probe.get(ip.into(), server.port(), "/api/v1/torrents", &[("authorization", "Bearer test-token")]);
+            let (status, body) = probe.get(
+                ip.into(),
+                server.port(),
+                "/api/v1/torrents",
+                &[("authorization", "Bearer test-token")],
+            );
             assert_eq!(status, 403, "{body}");
             server.stop();
             // Advertised again after a restart.
@@ -1135,8 +1477,12 @@ mod tests {
         assert_eq!(code.len(), 9, "XXXX-XXXX: {code}");
         // As the console's own sign-in page sends it.
         let origin = format!("http://127.0.0.1:{port}");
-        let form = [("content-type", "application/x-www-form-urlencoded"), ("origin", origin.as_str())];
-        let (status, _, cookie) = probe.post(local, port, "/ui/pair", &form, &format!("code={code}"));
+        let form = [
+            ("content-type", "application/x-www-form-urlencoded"),
+            ("origin", origin.as_str()),
+        ];
+        let (status, _, cookie) =
+            probe.post(local, port, "/ui/pair", &form, &format!("code={code}"));
         assert_eq!(status, 303);
         assert!(cookie.starts_with("seedpipe_ui="), "{cookie}");
         // Past the one-guess-a-second throttle, so the answer is about the code.
@@ -1151,8 +1497,16 @@ mod tests {
         let directory = tempfile::tempdir().expect("temporary state directory");
         let taken = std::net::TcpListener::bind(("0.0.0.0", 0)).expect("bind a port");
         let busy = taken.local_addr().expect("address").port();
-        let server = Server::start_on(directory.path(), "test-token", &[busy, 0], true, Surfaces::default(), "", None)
-            .expect("start on the fallback port");
+        let server = Server::start_on(
+            directory.path(),
+            "test-token",
+            &[busy, 0],
+            true,
+            Surfaces::default(),
+            "",
+            None,
+        )
+        .expect("start on the fallback port");
         assert_ne!(server.port(), busy);
         server.stop();
         let error = Server::start(directory.path(), "test-token", busy, true, None)

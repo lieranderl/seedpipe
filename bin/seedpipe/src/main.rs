@@ -1283,7 +1283,9 @@ async fn warm_up(t: &TorrentHandle, file: FileIdx, secs: f64, show: Show) -> boo
     };
     let mut progress = match show {
         Show::Stderr {
-            progress, warn: true, ..
+            progress,
+            warn: true,
+            ..
         } => Some(status::Progress::new(progress)),
         _ => None,
     };
@@ -1303,7 +1305,14 @@ async fn warm_up(t: &TorrentHandle, file: FileIdx, secs: f64, show: Show) -> boo
         let pct = status::percent(p.ready_bytes, p.target_bytes, p.ready);
         let slow = p.health == StreamHealth::TooSlow;
         if let Some(pr) = progress.as_mut() {
-            pr.update(pct, p.ready_bytes, p.target_bytes, p.download_bps, p.needed_bps, slow);
+            pr.update(
+                pct,
+                p.ready_bytes,
+                p.target_bytes,
+                p.download_bps,
+                p.needed_bps,
+                slow,
+            );
         }
         if matches!(show, Show::Block) {
             let mut lines = vec![status::prebuffer_line(
@@ -1315,7 +1324,11 @@ async fn warm_up(t: &TorrentHandle, file: FileIdx, secs: f64, show: Show) -> boo
             )];
             if slow {
                 let warn = status::too_slow_line(p.download_bps, p.needed_bps);
-                lines.push(if color { format!("\x1b[31m{warn}\x1b[0m") } else { warn });
+                lines.push(if color {
+                    format!("\x1b[31m{warn}\x1b[0m")
+                } else {
+                    warn
+                });
             }
             status::set_banner(lines, false);
         }
@@ -1344,7 +1357,11 @@ async fn warm_up(t: &TorrentHandle, file: FileIdx, secs: f64, show: Show) -> boo
         pr.finish();
     }
     if matches!(show, Show::Block) {
-        let (on, off) = if color { ("\x1b[32m", "\x1b[0m") } else { ("", "") };
+        let (on, off) = if color {
+            ("\x1b[32m", "\x1b[0m")
+        } else {
+            ("", "")
+        };
         status::set_banner(
             vec![format!(
                 "{on}ready to play{off} (buffered {})",
@@ -1848,7 +1865,18 @@ mod tests {
         use clap::Parser;
         let parse = |args: &[&str]| Cli::try_parse_from(["seedpipe", "resume"].iter().chain(args));
         let hash = "0123456789abcdef0123456789abcdef01234567";
-        assert!(parse(&["clear", hash, "0", "--server", "http://192.0.2.1:9", "--token", "t"]).is_ok());
+        assert!(
+            parse(&[
+                "clear",
+                hash,
+                "0",
+                "--server",
+                "http://192.0.2.1:9",
+                "--token",
+                "t"
+            ])
+            .is_ok()
+        );
         assert!(parse(&["--server", "http://192.0.2.1:9", "clear", hash, "0"]).is_err());
         assert!(parse(&["--token", "t", "clear", hash, "0"]).is_err());
         assert!(parse(&["--json", "clear", hash, "0"]).is_err());
@@ -2078,7 +2106,10 @@ mod warm_tests {
         })
         .await;
         assert_eq!(calls, 4);
-        assert!(started.elapsed() >= Duration::from_millis(20), "paced by the period");
+        assert!(
+            started.elapsed() >= Duration::from_millis(20),
+            "paced by the period"
+        );
     }
 }
 

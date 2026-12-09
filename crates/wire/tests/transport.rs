@@ -194,7 +194,11 @@ impl seedpipe_wire::Transport for Refusing {
 /// How long `dialer` takes to give up on an address with `patience`, on the paused clock.
 async fn gives_up_after(dialer: &Dialer, patience: seedpipe_wire::Patience) -> std::time::Duration {
     let start = tokio::time::Instant::now();
-    let error = dialer.connect_with(loopback(), patience).await.err().unwrap();
+    let error = dialer
+        .connect_with(loopback(), patience)
+        .await
+        .err()
+        .unwrap();
     assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
     start.elapsed()
 }

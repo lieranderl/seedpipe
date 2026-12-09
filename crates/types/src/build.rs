@@ -66,7 +66,10 @@ mod tests {
         // version is the one in [workspace.package].
         let workspace = include_str!("../../../Cargo.toml");
         let line = format!("\nversion = \"{VERSION}\"\n");
-        assert!(workspace.contains(&line), "{line:?} not in the workspace Cargo.toml");
+        assert!(
+            workspace.contains(&line),
+            "{line:?} not in the workspace Cargo.toml"
+        );
         assert!(include_str!("../Cargo.toml").contains("version.workspace = true"));
         assert!(describe().starts_with(VERSION));
         assert!(!COMMIT.is_some_and(str::is_empty));
@@ -97,7 +100,12 @@ mod tests {
             "1.2.3 (linux-x86_64)"
         );
         assert_eq!(
-            describe_with("1.2.3", Some("0123abc"), Some("2026-12-01"), Some("linux-x86_64")),
+            describe_with(
+                "1.2.3",
+                Some("0123abc"),
+                Some("2026-12-01"),
+                Some("linux-x86_64")
+            ),
             "1.2.3 (0123abc 2026-12-01, linux-x86_64)"
         );
     }

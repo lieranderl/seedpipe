@@ -121,7 +121,10 @@ async fn prebuffer_fills_its_target_and_its_lease_expires() {
     })
     .await;
     assert_eq!(done.ready_bytes, done.target_bytes);
-    assert!(seen.windows(2).all(|w| w[0] <= w[1]), "ready bytes only grow");
+    assert!(
+        seen.windows(2).all(|w| w[0] <= w[1]),
+        "ready bytes only grow"
+    );
     // Unknown media rate: 10 s at 1 MB/s, within the protected readahead.
     assert!(done.target_bytes <= 10_000_000, "{done:?}");
     assert_eq!(done.eta, None);
@@ -133,12 +136,20 @@ async fn prebuffer_fills_its_target_and_its_lease_expires() {
     assert_eq!(pb.len(), 1);
     assert!(!pb[0].paused, "a prebuffer is not an idle player");
     assert_eq!(pb[0].served, 0);
-    assert_eq!(t.counters().readers_paused.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!(
+        t.counters()
+            .readers_paused
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
     let ready = t.prebuffer_status(FileIdx(0)).unwrap();
     assert!(ready.ready, "still warm: {ready:?}");
 
     // No calls for the lease (2 s): the session ends.
-    wait_for("the lease to expire", 10, || (prebuffers(&t) == 0).then_some(())).await;
+    wait_for("the lease to expire", 10, || {
+        (prebuffers(&t) == 0).then_some(())
+    })
+    .await;
     assert!(t.prebuffer_status(FileIdx(0)).is_none());
     assert_eq!(t.status().health, StreamHealth::Unknown);
 
@@ -157,7 +168,8 @@ async fn player_takes_over_a_prebuffer() {
     // A player starting inside the warm range ends the session at once.
     t.prebuffer(FileIdx(0), MIB, 5.0).unwrap();
     wait_for("prebuffer", 20, || {
-        t.prebuffer_status(FileIdx(0)).and_then(|s| s.ready.then_some(()))
+        t.prebuffer_status(FileIdx(0))
+            .and_then(|s| s.ready.then_some(()))
     })
     .await;
     let player = t.open(FileIdx(0), MIB).unwrap();
@@ -169,7 +181,10 @@ async fn player_takes_over_a_prebuffer() {
     assert_eq!(streams.len(), 1);
     assert!(!streams[0].prebuffer);
     let got = read_all(player).await;
-    assert!(got[..] == fx.data[MIB as usize..24 * MIB as usize], "bytes differ");
+    assert!(
+        got[..] == fx.data[MIB as usize..24 * MIB as usize],
+        "bytes differ"
+    );
 
     // A player elsewhere in the file (a tail probe) ends it a few seconds later.
     let base = fx.file_offset(1) as usize;
@@ -201,7 +216,11 @@ async fn player_takes_over_a_prebuffer() {
 async fn probed_media_rate_sizes_the_target() {
     let len = 40 * MIB;
     let secs = 20.0;
-    let fx = Fixture::with_data(256 * 1024, &[("movie.webm".to_string(), len)], webm(len as usize, secs));
+    let fx = Fixture::with_data(
+        256 * 1024,
+        &[("movie.webm".to_string(), len)],
+        webm(len as usize, secs),
+    );
     let eng = engine(Duration::from_secs(60)).await;
     let t = add(&eng, &fx).await;
     let needed = (len as f64 / secs) as u64; // ~2.1 MB/s
@@ -237,13 +256,18 @@ async fn a_stream_starting_mid_file_still_probes_the_head() {
     // never reads them, so the engine has to fetch them for it.
     let len = 40 * MIB;
     let secs = 20.0;
-    let fx = Fixture::with_data(256 * 1024, &[("movie.webm".to_string(), len)], webm(len as usize, secs));
+    let fx = Fixture::with_data(
+        256 * 1024,
+        &[("movie.webm".to_string(), len)],
+        webm(len as usize, secs),
+    );
     let eng = engine(Duration::from_secs(60)).await;
     let t = add(&eng, &fx).await;
     let needed = (len as f64 / secs) as u64;
     t.prebuffer(FileIdx(0), 20 * MIB, 3.0).unwrap();
     let s = wait_for("the probe of a head nobody reads", 20, || {
-        t.prebuffer_status(FileIdx(0)).filter(|s| s.needed_bps.is_some())
+        t.prebuffer_status(FileIdx(0))
+            .filter(|s| s.needed_bps.is_some())
     })
     .await;
     assert_eq!(s.needed_bps, Some(needed));

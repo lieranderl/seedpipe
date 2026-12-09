@@ -462,15 +462,26 @@ mod tests {
 
         let flag2 = Arc::new(Flag(AtomicBool::new(false)));
         let waker2 = Waker::from(flag2.clone());
-        let (flag, waker) = if new_waker { (flag2, waker2) } else { (flag, waker) };
+        let (flag, waker) = if new_waker {
+            (flag2, waker2)
+        } else {
+            (flag, waker)
+        };
         let mut cx = Context::from_waker(&waker);
         assert!(Pin::new(&mut reader).poll_next(&mut cx).is_pending());
-        assert_eq!(waits(&mut rx), [P0], "the scheduler hears of the wait again");
+        assert_eq!(
+            waits(&mut rx),
+            [P0],
+            "the scheduler hears of the wait again"
+        );
         assert!(Pin::new(&mut reader).poll_next(&mut cx).is_pending());
         assert!(waits(&mut rx).is_empty(), "a spurious poll sends nothing");
 
         download(&mut store, P0, Gen(1), &data);
-        assert!(flag.0.load(Ordering::SeqCst), "the second publish wakes too");
+        assert!(
+            flag.0.load(Ordering::SeqCst),
+            "the second publish wakes too"
+        );
         let Poll::Ready(Some(Ok(frame))) = Pin::new(&mut reader).poll_next(&mut cx) else {
             panic!("the piece is readable");
         };

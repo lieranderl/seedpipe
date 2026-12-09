@@ -216,9 +216,15 @@ async fn open_api_refuses_rebinding_and_cross_site_requests() {
     }
     let delete = format!("{list}/{ih}");
     let headers = [("Host", local.as_str()), ("Origin", "http://evil.example")];
-    assert_eq!(status_with(addr, "DELETE", &delete, &headers, "").await, 403);
+    assert_eq!(
+        status_with(addr, "DELETE", &delete, &headers, "").await,
+        403
+    );
     // The CLI (no Origin) and same-origin pages get through to the handler.
-    let json = [("Host", local.as_str()), ("Content-Type", "application/json")];
+    let json = [
+        ("Host", local.as_str()),
+        ("Content-Type", "application/json"),
+    ];
     assert_eq!(status_with(addr, "POST", list, &json, "{}").await, 400);
     let same_origin = format!("http://{local}");
     let headers = [
@@ -229,7 +235,10 @@ async fn open_api_refuses_rebinding_and_cross_site_requests() {
     ];
     assert_eq!(status_with(addr, "POST", list, &headers, "{}").await, 400);
     let headers = [("Host", local.as_str())];
-    assert_eq!(status_with(addr, "DELETE", &delete, &headers, "").await, 404);
+    assert_eq!(
+        status_with(addr, "DELETE", &delete, &headers, "").await,
+        404
+    );
     eng.shutdown().await;
 
     // A token router answers its clients under any host name.

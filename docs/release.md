@@ -431,7 +431,7 @@ None of these live in files; apply them once in the repository settings.
   `test (ubuntu-24.04)`, `test (macos-15)`, `test (windows-2022)`,
   `size gate (linux x86_64)`, `cross build (x86_64-unknown-freebsd)`,
   `cross build (riscv64gc-unknown-linux-musl)`,
-  `cross build (i686-unknown-linux-musl)`, `lampa plugin`,
+  `cross build (i686-unknown-linux-musl)`, `rustfmt`, `lampa plugin`,
   `cargo-deny (bans licenses sources)`, `cargo-about`, `msrv (1.95)`,
   `rustdoc`, `cli (arm64-v8a)`, `cli (armeabi-v7a)`, `tv jvm tests` and
   `tv apk`. Not `cargo-deny (advisories)`, which may fail by design, nor

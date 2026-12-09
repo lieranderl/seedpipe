@@ -79,7 +79,9 @@ impl SettingsInput {
                 .ok()
                 .filter(|value| *value <= MAX_PREBUFFER_SECS)
                 .ok_or_else(|| {
-                    format!("Buffer before play must be between 0 and {MAX_PREBUFFER_SECS} seconds.")
+                    format!(
+                        "Buffer before play must be between 0 and {MAX_PREBUFFER_SECS} seconds."
+                    )
                 })?,
         };
         Ok(PlaybackSettings {
@@ -155,12 +157,8 @@ impl Settings {
     /// Let tokenless playback answer the origin links are given under (the
     /// browser's own origin, when none is set, already passes the Host check).
     fn publish_origin(&self, values: &PlaybackSettings) {
-        self.hosts.set_console_origin(
-            values
-                .origin
-                .as_deref()
-                .or(self.default_origin.as_deref()),
-        );
+        self.hosts
+            .set_console_origin(values.origin.as_deref().or(self.default_origin.as_deref()));
     }
 
     pub async fn playback(&self, browser_origin: &str) -> Playback {
@@ -224,7 +222,13 @@ pub(super) async fn page(
     Extension(session): Extension<BrowserSession>,
     profile: Option<Extension<ProfileName>>,
 ) -> Response {
-    render_page(&ui, &session, profile, &super::network_access::Outcome::default()).await
+    render_page(
+        &ui,
+        &session,
+        profile,
+        &super::network_access::Outcome::default(),
+    )
+    .await
 }
 
 pub(super) async fn render_page(
@@ -235,12 +239,16 @@ pub(super) async fn render_page(
 ) -> Response {
     let input = SettingsInput::from(&*ui.settings.values.lock().await);
     let form = form(&ui.settings, &session.link_origin, &input, "", false);
-    let effective = super::engine_settings::section(ui, profile.map(|Extension(name)| name.0)).await;
+    let effective =
+        super::engine_settings::section(ui, profile.map(|Extension(name)| name.0)).await;
     let body = include_str!("assets/settings.html")
         .replace("{{form}}", &form)
         .replace("{{effective}}", &effective)
         .replace("{{access}}", &access(ui, ui.settings.store.is_some()))
-        .replace("{{network_access}}", &super::network_access::section(ui, session, network).await)
+        .replace(
+            "{{network_access}}",
+            &super::network_access::section(ui, session, network).await,
+        )
         .replace(
             "{{about}}",
             &about(
@@ -322,7 +330,10 @@ fn form(
         .replace("{{origin}}", &views::escape(&input.origin))
         .replace("{{ttl}}", &views::escape(&input.ttl_minutes))
         .replace("{{prebuffer_max}}", &MAX_PREBUFFER_SECS.to_string())
-        .replace("{{prebuffer_default}}", &default_prebuffer_secs().to_string())
+        .replace(
+            "{{prebuffer_default}}",
+            &default_prebuffer_secs().to_string(),
+        )
         .replace(
             "{{ttl_default}}",
             &PlaybackSettings::default().ttl_minutes.to_string(),
@@ -351,7 +362,10 @@ const REPOSITORY_URL: Option<&str> = Some("https://github.com/lieranderl/seedpip
 fn about(update: Option<&crate::update::UpdateCheck>, changeable: bool) -> String {
     use seedpipe_types::build;
     let value = |text: Option<&str>| match text {
-        Some(text) => format!(r#"<span class="font-mono" translate="no">{}</span>"#, views::escape(text)),
+        Some(text) => format!(
+            r#"<span class="font-mono" translate="no">{}</span>"#,
+            views::escape(text)
+        ),
         None => "not recorded".to_owned(),
     };
     let document = |label: &str, file: &str| match REPOSITORY_URL {
@@ -412,7 +426,10 @@ fn updates(status: &serde_json::Value, now: u64, changeable: bool) -> String {
         );
     }
     if let Some(error) = status["error"].as_str() {
-        return format!("<span>The last check failed: {}</span>", views::escape(error));
+        return format!(
+            "<span>The last check failed: {}</span>",
+            views::escape(error)
+        );
     }
     match status["checked_at_unix_ms"].as_u64() {
         Some(checked) => format!(
@@ -437,9 +454,15 @@ fn checked_ago(secs: u64) -> String {
 
 fn access(ui: &Ui, persisted: bool) -> String {
     let (token, token_text) = if ui.session_key.is_some() {
-        ("alert-info", "Management token is <strong>on</strong>. Sign-in is required and playback links are signed and expire.")
+        (
+            "alert-info",
+            "Management token is <strong>on</strong>. Sign-in is required and playback links are signed and expire.",
+        )
     } else {
-        ("alert-warning", "Management token is <strong>off</strong>. Anyone who can reach this console can manage it; links do not expire. Start the daemon with <kbd class=\"kbd kbd-xs\">--token</kbd> to require sign-in.")
+        (
+            "alert-warning",
+            "Management token is <strong>off</strong>. Anyone who can reach this console can manage it; links do not expire. Start the daemon with <kbd class=\"kbd kbd-xs\">--token</kbd> to require sign-in.",
+        )
     };
     // The session key is kept in the store, so sign-ins outlive a restart with
     // the same token; a new token ends them all.
@@ -476,7 +499,11 @@ mod tests {
     /// The About section's Updates row says what the check last found.
     #[test]
     fn the_updates_row_shows_each_state() {
-        let status = |enabled: bool, latest: Option<&str>, available: bool, checked: Option<u64>, error: Option<&str>| {
+        let status = |enabled: bool,
+                      latest: Option<&str>,
+                      available: bool,
+                      checked: Option<u64>,
+                      error: Option<&str>| {
             json!({
                 "enabled": enabled,
                 "latest": latest,
@@ -491,48 +518,138 @@ mod tests {
         let rows = [
             status(false, None, false, None, None),
             status(true, Some("9.0.0"), true, Some(now * 1000), None),
-            status(true, None, false, Some(now * 1000), Some("GitHub's answer is too large")),
-            status(true, None, false, Some(now * 1000), Some("GitHub answered 503")),
+            status(
+                true,
+                None,
+                false,
+                Some(now * 1000),
+                Some("GitHub's answer is too large"),
+            ),
+            status(
+                true,
+                None,
+                false,
+                Some(now * 1000),
+                Some("GitHub answered 503"),
+            ),
             status(true, None, false, None, None),
             status(true, Some("0.0.1"), false, Some(now * 1000), None),
             status(true, Some("0.0.1"), false, Some((now - 120) * 1000), None),
             status(true, Some("0.0.1"), false, Some((now - 3600) * 1000), None),
-            status(true, Some("0.0.1"), false, Some((now - 5 * 86400) * 1000), None),
+            status(
+                true,
+                Some("0.0.1"),
+                false,
+                Some((now - 5 * 86400) * 1000),
+                None,
+            ),
         ];
         for row in rows {
             let html = super::updates(&row, now, true);
-            assert_eq!(crate::i18n::untranslated(&html, &["seedpipe"]), Vec::<String>::new(), "{html}");
+            assert_eq!(
+                crate::i18n::untranslated(&html, &["seedpipe"]),
+                Vec::<String>::new(),
+                "{html}"
+            );
         }
-        let failed = super::updates(&status(true, None, false, None, Some("GitHub's answer is too large")), now, true);
+        let failed = super::updates(
+            &status(
+                true,
+                None,
+                false,
+                None,
+                Some("GitHub's answer is too large"),
+            ),
+            now,
+            true,
+        );
         assert_eq!(
             crate::i18n::html(&failed),
             "<span>Последняя проверка не удалась: Ответ GitHub слишком большой</span>"
         );
-        let ago = super::updates(&status(true, Some("0.0.1"), false, Some((now - 3 * 3600) * 1000), None), now, true);
-        assert!(crate::i18n::html(&ago).contains("Проверено 3 часа назад."), "{ago}");
+        let ago = super::updates(
+            &status(
+                true,
+                Some("0.0.1"),
+                false,
+                Some((now - 3 * 3600) * 1000),
+                None,
+            ),
+            now,
+            true,
+        );
+        assert!(
+            crate::i18n::html(&ago).contains("Проверено 3 часа назад."),
+            "{ago}"
+        );
         assert_eq!(
-            super::updates(&status(false, Some("9.0.0"), false, Some(now * 1000), None), now, true),
+            super::updates(
+                &status(false, Some("9.0.0"), false, Some(now * 1000), None),
+                now,
+                true
+            ),
             r##"<span>Off. Turn it on in</span> <a class="link" href="#daemon-settings-heading">Network &amp; cache</a>."##
         );
         assert_eq!(
-            super::updates(&status(true, Some("9.0.0"), true, Some(now * 1000), Some("GitHub answered 503")), now, true),
+            super::updates(
+                &status(
+                    true,
+                    Some("9.0.0"),
+                    true,
+                    Some(now * 1000),
+                    Some("GitHub answered 503")
+                ),
+                now,
+                true
+            ),
             r#"<span>seedpipe <span class="font-mono" translate="no">9.0.0</span> is available.</span> <a class="link" href="https://github.com/lieranderl/seedpipe/releases/tag/v9.0.0" target="_blank" rel="noopener noreferrer">What's new</a>"#
         );
         assert_eq!(
-            super::updates(&status(true, None, false, Some(now * 1000), Some("GitHub's <answer>")), now, true),
+            super::updates(
+                &status(
+                    true,
+                    None,
+                    false,
+                    Some(now * 1000),
+                    Some("GitHub's <answer>")
+                ),
+                now,
+                true
+            ),
             "<span>The last check failed: GitHub&#39;s &lt;answer&gt;</span>"
         );
-        assert_eq!(super::updates(&status(true, None, false, None, None), now, true), "<span>Not checked yet.</span>");
+        assert_eq!(
+            super::updates(&status(true, None, false, None, None), now, true),
+            "<span>Not checked yet.</span>"
+        );
         // Off, and set at launch or without saved settings: no pointer to a
         // switch that cannot turn it on.
         assert_eq!(
             super::updates(&status(false, None, false, None, None), now, false),
             "<span>Off.</span>"
         );
-        let checked = |ago: u64| super::updates(&status(true, Some("0.0.1"), false, Some((now - ago) * 1000), None), now, true);
-        assert_eq!(checked(5), "<span>Up to date.</span> <span>Checked just now.</span>");
-        assert_eq!(checked(60), "<span>Up to date.</span> <span>Checked 1 minute ago.</span>");
-        assert_eq!(checked(3 * 3600 + 5), "<span>Up to date.</span> <span>Checked 3 hours ago.</span>");
-        assert_eq!(checked(2 * 86400), "<span>Up to date.</span> <span>Checked 2 days ago.</span>");
+        let checked = |ago: u64| {
+            super::updates(
+                &status(true, Some("0.0.1"), false, Some((now - ago) * 1000), None),
+                now,
+                true,
+            )
+        };
+        assert_eq!(
+            checked(5),
+            "<span>Up to date.</span> <span>Checked just now.</span>"
+        );
+        assert_eq!(
+            checked(60),
+            "<span>Up to date.</span> <span>Checked 1 minute ago.</span>"
+        );
+        assert_eq!(
+            checked(3 * 3600 + 5),
+            "<span>Up to date.</span> <span>Checked 3 hours ago.</span>"
+        );
+        assert_eq!(
+            checked(2 * 86400),
+            "<span>Up to date.</span> <span>Checked 2 days ago.</span>"
+        );
     }
 }

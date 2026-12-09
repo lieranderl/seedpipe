@@ -84,9 +84,18 @@ async fn the_self_signed_listener_serves_its_kept_certificate() {
     if cfg!(feature = "web-ui") {
         let console = client.get(format!("{https}/ui")).send().await.unwrap();
         assert_eq!(console.status(), 200);
-        let policy = console.headers()["content-security-policy"].to_str().unwrap().to_owned();
+        let policy = console.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .to_owned();
         assert!(policy.contains("media-src 'self'"), "{policy}");
-        assert!(console.text().await.unwrap().contains(r#"action="/ui/session""#));
+        assert!(
+            console
+                .text()
+                .await
+                .unwrap()
+                .contains(r#"action="/ui/session""#)
+        );
     }
     drop(child);
     let _ = std::fs::remove_dir_all(&state);

@@ -1322,7 +1322,11 @@ fn parole_when_both_holders_defected_one_still_owns_each_generation() {
             let t = h.now + ticks::ms(100);
             c.extend(h.at(t).tick());
         }
-        assert_ne!(h.generation(0), g, "round {round}: generation never completed");
+        assert_ne!(
+            h.generation(0),
+            g,
+            "round {round}: generation never completed"
+        );
         if round >= 2 {
             assert_eq!(
                 takers.len(),
@@ -1332,11 +1336,7 @@ fn parole_when_both_holders_defected_one_still_owns_each_generation() {
             );
         }
     }
-    let struck = (0..2).any(|s| {
-        h.s.peers[s]
-            .as_ref()
-            .is_none_or(|p| p.strikes_sole > 0)
-    });
+    let struck = (0..2).any(|s| h.s.peers[s].as_ref().is_none_or(|p| p.strikes_sole > 0));
     assert!(struck, "nobody struck, passed {:?}", h.s.pieces[0].passed);
 }
 
@@ -1713,14 +1713,21 @@ fn download_bound_reader_reads_ahead_to_its_share() {
         info.readahead_bytes >> 20
     );
     assert!(info.readahead_bytes <= cap * 8 / 10, "R2 still bounds it");
-    assert!(info.window < info.readahead_bytes, "play-rate window {}", info.window);
+    assert!(
+        info.window < info.readahead_bytes,
+        "play-rate window {}",
+        info.window
+    );
     let urg_end = h.s.lay.piece_start(info.urgent.end as usize);
     assert!(
         urg_end <= pos + info.window + pl,
         "urgent work stays inside the play-rate window"
     );
     let ra_end = h.s.lay.piece_start(info.readahead.end as usize);
-    assert!(ra_end >= pos + 40 * MIB, "readahead range follows the extent");
+    assert!(
+        ra_end >= pos + 40 * MIB,
+        "readahead range follows the extent"
+    );
 }
 
 /// A player well ahead of the swarm (rho ~16) keeps its play-rate window even
@@ -1786,7 +1793,10 @@ fn cache_drain_is_not_download_bound() {
     }
     let r1 = h.s.readers.iter().find(|r| r.id == ReaderId(1)).unwrap();
     assert!(!r1.bulk, "a reader that never waits is not download-bound");
-    assert_eq!(r1.readahead, r1.window, "no extension beyond the play-rate window");
+    assert_eq!(
+        r1.readahead, r1.window,
+        "no extension beyond the play-rate window"
+    );
 }
 
 /// A download-bound reader that waited on a gap drains everything completed
@@ -1806,7 +1816,10 @@ fn drain_past_the_window_is_a_continuation() {
     assert!(r.bulk);
     let (window, ahead, seek_pos) = (r.window, r.readahead, r.seek_pos);
     let jump = window + 8 * MIB;
-    assert!(jump < ahead, "test needs window {window} < jump < readahead {ahead}");
+    assert!(
+        jump < ahead,
+        "test needs window {window} < jump < readahead {ahead}"
+    );
     h.moved(1, pos + jump);
     let r = &h.s.readers[0];
     assert!(r.bulk, "still download-bound");
@@ -2102,7 +2115,12 @@ fn in_flight_cancel_is_not_ignoring() {
 fn reader_hints_seed_an_unsampled_rate() {
     use crate::MediaHints;
     use seedpipe_types::FileIdx;
-    let mut h = H::files(256 * KIB as u32, &[512 * MIB, 512 * MIB], 4096 * MIB, SchedConfig::default());
+    let mut h = H::files(
+        256 * KIB as u32,
+        &[512 * MIB, 512 * MIB],
+        4096 * MIB,
+        SchedConfig::default(),
+    );
     let now = h.now;
     h.s.rate_dl.force(100.0 * MIB as f64, now);
     h.open_file(1, 0, 0, None);
@@ -2118,7 +2136,11 @@ fn reader_hints_seed_an_unsampled_rate() {
         },
     });
     let after = h.s.reader_info(ReaderId(1)).unwrap();
-    assert_eq!(after.rate_play, (4 * MIB) as f64, "the seed follows the probe");
+    assert_eq!(
+        after.rate_play,
+        (4 * MIB) as f64,
+        "the seed follows the probe"
+    );
     assert!(
         after.window > before.window,
         "the window grows with the rate: {} -> {}",
@@ -2142,14 +2164,22 @@ fn reader_hints_seed_an_unsampled_rate() {
             index: Default::default(),
         },
     });
-    assert_eq!(h.s.reader_info(ReaderId(2)).unwrap().rate_play, sampled.rate_play);
+    assert_eq!(
+        h.s.reader_info(ReaderId(2)).unwrap().rate_play,
+        sampled.rate_play
+    );
 }
 
 #[test]
 fn prebuffer_moves_are_seeks_and_hand_over_no_rate() {
     use crate::MediaHints;
     use seedpipe_types::FileIdx;
-    let mut h = H::files(256 * KIB as u32, &[512 * MIB], 4096 * MIB, SchedConfig::default());
+    let mut h = H::files(
+        256 * KIB as u32,
+        &[512 * MIB],
+        4096 * MIB,
+        SchedConfig::default(),
+    );
     let now = h.now;
     h.s.rate_dl.force(100.0 * MIB as f64, now);
     h.ev(Event::PrebufferOpen {
@@ -2173,7 +2203,10 @@ fn prebuffer_moves_are_seeks_and_hand_over_no_rate() {
     let player = h.s.reader_info(ReaderId(2)).unwrap();
     assert!(!player.rate_sampled);
     assert_eq!(player.rate_play, SchedConfig::default().default_rate as f64);
-    assert_eq!(player.readahead_bytes, info.readahead_bytes, "the plan carries over");
+    assert_eq!(
+        player.readahead_bytes, info.readahead_bytes,
+        "the plan carries over"
+    );
     // The player's own moves sample as usual.
     let t = h.now + ticks::secs(1);
     h.at(t);
@@ -2426,8 +2459,16 @@ fn a_paused_readers_next_piece_holders_are_kept_when_trimming() {
             .filter(|&s| h.s.peer_info(PeerSlot(s)).is_some())
             .collect::<Vec<_>>()
     };
-    assert_eq!(setup(false), [0], "without a paused reader the slow peer goes");
-    assert_eq!(setup(true), [1], "the holder of the paused reader's next piece stays");
+    assert_eq!(
+        setup(false),
+        [0],
+        "without a paused reader the slow peer goes"
+    );
+    assert_eq!(
+        setup(true),
+        [1],
+        "the holder of the paused reader's next piece stays"
+    );
 }
 
 /// A new request elsewhere in the file (a player's seek) starts at the consumption
@@ -2464,10 +2505,18 @@ fn seek_request_starts_at_the_consumption_rate() {
     let urgent = (r2.ranges[urg].end - r2.ranges[crit].start) as u64 * 256 * KIB;
     assert!(urgent <= 4 * MIB, "urgent span {} KiB", urgent / KIB);
     // And the inherited rate is clamped to twice the supply.
-    h.s.readers.iter_mut().find(|r| r.id == ReaderId(2)).unwrap().adv_rate = 1e9;
+    h.s.readers
+        .iter_mut()
+        .find(|r| r.id == ReaderId(2))
+        .unwrap()
+        .adv_rate = 1e9;
     h.open(3, 400 * MIB, None);
     let r3 = h.s.readers.iter().find(|r| r.id == ReaderId(3)).unwrap();
-    assert!(r3.adv_rate <= 2.0 * supply + 1.0, "{} > 2 x {supply}", r3.adv_rate);
+    assert!(
+        r3.adv_rate <= 2.0 * supply + 1.0,
+        "{} > 2 x {supply}",
+        r3.adv_rate
+    );
 }
 
 /// A prebuffer is not a player: it starts from nothing, as before.
@@ -2497,17 +2546,26 @@ fn prebuffer_does_not_inherit_a_consumption_rate() {
 fn superseded_reader_releases_its_requests_on_close() {
     let (mut h, keys) = seek_setup(16 * MIB);
     for k in &keys {
-        h.ev(Event::Sent { peer: PeerSlot(0), key: *k });
+        h.ev(Event::Sent {
+            peer: PeerSlot(0),
+            key: *k,
+        });
     }
     // Plain close: nothing cancelled while it lingers.
     let c = h.ev(Event::ReaderClosed(ReaderId(1)));
-    assert!(!c.iter().any(|c| matches!(c, Command::Cancel { .. })), "{c:?}");
+    assert!(
+        !c.iter().any(|c| matches!(c, Command::Cancel { .. })),
+        "{c:?}"
+    );
     // Reopen at the same place (a reconnect), then a seek's request opens before
     // the old one closes.
     h.open(1, 0, None);
     h.open(2, 40 * MIB, None);
     let c = h.ev(Event::ReaderClosed(ReaderId(1)));
-    let cancelled = c.iter().filter(|c| matches!(c, Command::Cancel { .. })).count();
+    let cancelled = c
+        .iter()
+        .filter(|c| matches!(c, Command::Cancel { .. }))
+        .count();
     assert!(cancelled > 0, "the old readahead stays on the wire: {c:?}");
 }
 
@@ -2625,12 +2683,18 @@ fn a_slab_reserved_for_critical_work_is_offered_to_idle_peers() {
         [0, 1, 2, 3],
         "one slab to the fast peer"
     );
-    assert!(requests_to(&c, 3).is_empty(), "no reserved slab left for the snubbed peer");
+    assert!(
+        requests_to(&c, 3).is_empty(),
+        "no reserved slab left for the snubbed peer"
+    );
     // The fast peer delivers: its next critical block reserves slab 1, whose other
     // blocks go to the idle snubbed peer in the same turn.
     let c = h.deliver(2, fast[0]);
     assert_eq!(
-        requests_to(&c, 2).iter().map(|k| k.block).collect::<Vec<_>>(),
+        requests_to(&c, 2)
+            .iter()
+            .map(|k| k.block)
+            .collect::<Vec<_>>(),
         [4]
     );
     let snubbed = requests_to(&c, 3);
@@ -2712,7 +2776,10 @@ fn memory_and_slow_rule_hold_a_block_back_for_different_readers() {
     // The slow peer has room, but none of slab 1 (blocks 4..8): the fast peer
     // meets those deadlines, and the index fill cannot reserve the slab.
     let slow = h.s.peers[3].as_ref().unwrap();
-    assert!(slow.live < slow.fill_depth(&h.s.cfg, h.now), "the slow peer has room");
+    assert!(
+        slow.live < slow.fill_depth(&h.s.cfg, h.now),
+        "the slow peer has room"
+    );
     let to_slow = requests_to(&c, 3);
     assert!(
         to_slow.iter().all(|k| !(4..8).contains(&k.block)),
@@ -3124,7 +3191,12 @@ fn a_paused_window_and_a_player_do_not_churn() {
 /// player has since read, must not seek the reader back.
 #[test]
 fn a_stale_wait_behind_the_position_is_not_a_backward_seek() {
-    let h = H::files(64 * KIB as u32, &[64 * MIB], 16 * MIB, SchedConfig::default());
+    let h = H::files(
+        64 * KIB as u32,
+        &[64 * MIB],
+        16 * MIB,
+        SchedConfig::default(),
+    );
     let mut sim = Sim::new(h);
     sim.add_peer(0, Link::new(ticks::ms(2), 20e6));
     let id = open_at(&mut sim, 1, 0, 0);
@@ -3161,7 +3233,11 @@ fn paused_readers_filling_the_cache_never_stall_players() {
         let rs: Vec<_> = (0..2u64)
             .map(|f| {
                 let start = f * 8 * MIB;
-                (open_at(&mut sim, f + 1, f as u32, start), start, start + 4 * MIB)
+                (
+                    open_at(&mut sim, f + 1, f as u32, start),
+                    start,
+                    start + 4 * MIB,
+                )
             })
             .collect();
         read_together(&mut sim, &rs, 1).unwrap_or_else(|e| panic!("cap {cap}: {e}"));
@@ -3190,7 +3266,11 @@ fn paused_windows_beside_players_do_not_churn() {
         let rs: Vec<_> = (0..open)
             .map(|f| {
                 let start = f * 4 * MIB;
-                (open_at(&mut sim, f + 1, f as u32, start), start, start + 2 * MIB)
+                (
+                    open_at(&mut sim, f + 1, f as u32, start),
+                    start,
+                    start + 2 * MIB,
+                )
             })
             .collect();
         read_together(&mut sim, &rs, 1)
@@ -3201,7 +3281,10 @@ fn paused_windows_beside_players_do_not_churn() {
             .filter(|&i| sim.h.s.pieces[i].generation.0 > 1)
             .map(|i| (i, sim.h.s.pieces[i].generation.0))
             .collect();
-        assert!(hot.is_empty(), "{open} open, {paused} paused: refetched {hot:?}");
+        assert!(
+            hot.is_empty(),
+            "{open} open, {paused} paused: refetched {hot:?}"
+        );
     }
 }
 
@@ -3229,7 +3312,11 @@ fn paused_heads_return_when_the_players_close() {
         let rs: Vec<_> = (0..open)
             .map(|f| {
                 let start = f * 4 * MIB;
-                (open_at(&mut sim, f + 1, f as u32, start), start, start + 2 * MIB)
+                (
+                    open_at(&mut sim, f + 1, f as u32, start),
+                    start,
+                    start + 2 * MIB,
+                )
             })
             .collect();
         read_together(&mut sim, &rs, 1)

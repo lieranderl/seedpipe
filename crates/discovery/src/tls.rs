@@ -174,7 +174,11 @@ Certificate:
             String::from_utf8(request).unwrap()
         });
         let client = http_client().no_proxy().build().unwrap();
-        client.get(format!("http://{addr}/announce")).send().await.unwrap();
+        client
+            .get(format!("http://{addr}/announce"))
+            .send()
+            .await
+            .unwrap();
         let request = server.await.unwrap().to_ascii_lowercase();
         let expected = format!("\r\nuser-agent: seedpipe/{}\r\n", env!("CARGO_PKG_VERSION"));
         assert!(request.contains(&expected), "{request}");
@@ -207,7 +211,11 @@ Certificate:
         std::fs::create_dir_all(&full).unwrap();
         std::fs::write(full.join("6187b673.0"), ROOT).unwrap();
         std::fs::write(full.join("junk.0"), "not a certificate").unwrap();
-        let dirs = ["/nonexistent", empty.to_str().unwrap(), full.to_str().unwrap()];
+        let dirs = [
+            "/nonexistent",
+            empty.to_str().unwrap(),
+            full.to_str().unwrap(),
+        ];
         let roots = system_roots(&dirs);
         assert_eq!(roots.len(), 1);
         // The client builds with them as its only roots.

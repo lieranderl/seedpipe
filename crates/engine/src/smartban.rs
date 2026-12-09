@@ -280,7 +280,11 @@ mod tests {
             sb.failed(5, vec![copy]);
         }
         let k = known(&sb);
-        assert_eq!(k.len(), 1 + MAX_COPIES, "block 0's copy and block 1's last copies");
+        assert_eq!(
+            k.len(),
+            1 + MAX_COPIES,
+            "block 0's copy and block 1's last copies"
+        );
         assert!(k.iter().any(|s| s.block == 0));
         assert_eq!(k.last().unwrap().digest, 10 + 3 * MAX_COPIES as u64 - 1);
         assert_eq!(SmartBan::id(1 << 40), 1, "never 0");

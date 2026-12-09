@@ -75,10 +75,22 @@ const SPEC_ALIASES: &[(&str, &str, &[&str])] = &[(
 const NOT_API: &[(&str, &str)] = &[
     ("routes.rs", "this table"),
     ("web_ui", "the console's pages"),
-    ("api_docs", "the API docs page (/api/docs) documents the API; it is not part of it"),
-    ("lampa.rs", "the Lampa plugin script (/seedpipe.js), a client of the API"),
-    ("dlna", "the DLNA media server (/dlna/), a UPnP surface for TVs, not the API"),
-    ("hls/session.rs", "the HLS worker's private loopback listener (/source/), not on the server's port"),
+    (
+        "api_docs",
+        "the API docs page (/api/docs) documents the API; it is not part of it",
+    ),
+    (
+        "lampa.rs",
+        "the Lampa plugin script (/seedpipe.js), a client of the API",
+    ),
+    (
+        "dlna",
+        "the DLNA media server (/dlna/), a UPnP surface for TVs, not the API",
+    ),
+    (
+        "hls/session.rs",
+        "the HLS worker's private loopback listener (/source/), not on the server's port",
+    ),
 ];
 
 const METHODS: [&str; 6] = ["get", "head", "post", "put", "patch", "delete"];
@@ -265,15 +277,28 @@ fn bundled_specification_parses_and_lists_prebuffer() {
     for method in ["get", "post", "delete"] {
         assert!(path[method].is_object(), "{method} missing");
     }
-    assert!(spec["paths"]["/api/v1/settings"]["put"].is_object(), "settings put missing");
-    assert!(spec["paths"]["/api/v1/restart"]["post"].is_object(), "restart missing");
+    assert!(
+        spec["paths"]["/api/v1/settings"]["put"].is_object(),
+        "settings put missing"
+    );
+    assert!(
+        spec["paths"]["/api/v1/restart"]["post"].is_object(),
+        "restart missing"
+    );
     let resume = &spec["paths"]["/api/v1/torrents/{ih}/files/{file}/resume"];
-    assert!(resume["put"].is_object() && resume["delete"].is_object(), "resume missing");
+    assert!(
+        resume["put"].is_object() && resume["delete"].is_object(),
+        "resume missing"
+    );
     let schemas = &spec["components"]["schemas"];
     let required = |schema: &str| -> Vec<String> {
         schemas[schema]["required"]
             .as_array()
-            .map(|r| r.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+            .map(|r| {
+                r.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
             .unwrap_or_default()
     };
     // Every required field is a documented property.
@@ -337,10 +362,10 @@ async fn the_router_serves_exactly_the_table() {
     let network = crate::NetworkAccess::new(Arc::new(seedpipe_engine::MemStore::default()));
     let app = crate::with_network_access_api(app, Arc::downgrade(&network), auth.clone());
     let app = crate::with_pairing_api(app, auth, Arc::new(crate::Pairing::new("t")))
-    // Unrouted paths get a status no handler sends.
-    .fallback(|| async { StatusCode::IM_A_TEAPOT })
-    // Network access answers this device only.
-    .layer(axum::Extension(crate::auth::LoopbackPeer(true)));
+        // Unrouted paths get a status no handler sends.
+        .fallback(|| async { StatusCode::IM_A_TEAPOT })
+        // Network access answers this device only.
+        .layer(axum::Extension(crate::auth::LoopbackPeer(true)));
     // A hash nothing is registered under: handlers answer 404 themselves.
     let hash = "0123456789abcdef0123456789abcdef01234567";
     let aliases = SPEC_ALIASES
