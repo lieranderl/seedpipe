@@ -14,6 +14,14 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Fixed
+
+- `seedpipe-hls service install` from Homebrew points the service at the
+  `opt/seedpipe-hls` link instead of the versioned keg, so the service keeps
+  working after `brew upgrade`, as it already did for `seedpipe`.
+- `serve --help` marks its `ls … --allow-http` example as a client command run
+  from another device: `--allow-http` is not a `serve` option.
+
 ## [0.6.1] - 2026-12-09
 
 ### Added
