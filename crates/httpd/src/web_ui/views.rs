@@ -730,7 +730,7 @@ pub(super) fn can_watch_in_browser(name: &str, hls: bool) -> bool {
 }
 
 pub(super) fn hls_candidate(name: &str) -> bool {
-    name.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("mkv"))
+    crate::hls_candidate(name)
 }
 
 /// Containers and audio files admitted by the direct browser player.

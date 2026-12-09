@@ -147,6 +147,8 @@ files and the MKV's supported embedded text tracks. ASS styling and image
 subtitles require an external player. HEVC playback depends on the
 browser and system decoder. Up to two HLS sessions can run at once.
 Leaving the page or staying paused for ten seconds releases the session.
+Web apps can use the same conversion through the API, with or without
+`--web-ui`; see [Desktop HLS](http-api.md#desktop-hls).
 
 ### Configuration and lifecycle
 

@@ -1,7 +1,5 @@
 //! Private media and browser progress routes shared by both playback sources.
 
-use std::time::Duration;
-
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -9,8 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use seedpipe_engine::{EngineError, Entry, ProbedTracks, TrackKind};
-use seedpipe_types::FileIdx;
+use seedpipe_engine::{EngineError, Entry};
 use serde::Deserialize;
 
 use super::Ui;
@@ -60,49 +57,7 @@ async fn tracks(
     Path((ih, file)): Path<(String, u32)>,
 ) -> Result<Response, StatusCode> {
     let entry = entry(&ui, &ih, file)?;
-    let matroska = entry
-        .file(file)
-        .and_then(|file| file.path.last().cloned())
-        .and_then(|name| {
-            name.rsplit_once('.')
-                .map(|(_, ext)| ext.to_ascii_lowercase())
-        })
-        .is_some_and(|ext| matches!(ext.as_str(), "mkv" | "webm"));
-    let result = if matroska {
-        match entry {
-            Entry::Active(torrent) => {
-                tokio::time::timeout(Duration::from_secs(3), torrent.probe_tracks(FileIdx(file)))
-                    .await
-                    .unwrap_or(ProbedTracks::Later)
-            }
-            Entry::Stored(_) => ProbedTracks::Later,
-        }
-    } else {
-        ProbedTracks::Absent
-    };
-    let value =
-        match result {
-            ProbedTracks::Later => serde_json::json!({"state": "pending"}),
-            ProbedTracks::Absent => serde_json::json!({"state": "unavailable", "tracks": []}),
-            ProbedTracks::Found(tracks) => {
-                let tracks = tracks.into_iter().map(|track| {
-                let (kind, supported) = match track.kind {
-                    TrackKind::Video => ("video", matches!(track.codec.as_str(),
-                        "V_MPEG4/ISO/AVC" | "V_MPEGH/ISO/HEVC")),
-                    TrackKind::Audio => ("audio", track.codec.starts_with("A_AAC") ||
-                        matches!(track.codec.as_str(), "A_AC3" | "A_EAC3" | "A_DTS")),
-                    TrackKind::Subtitle => ("subtitle", matches!(track.codec.as_str(),
-                        "S_TEXT/UTF8" | "S_TEXT/ASS" | "S_TEXT/SSA" | "S_TEXT/WEBVTT")),
-                };
-                serde_json::json!({
-                    "id": track.number.to_string(), "kind": kind, "codec": track.codec,
-                    "language": track.language, "name": track.name, "default": track.default,
-                    "forced": track.forced, "enabled": track.enabled, "supported": supported
-                })
-            }).collect::<Vec<_>>();
-                serde_json::json!({"state": "ready", "tracks": tracks})
-            }
-        };
+    let value = crate::api::media_tracks(entry, file).await;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(value)).into_response())
 }
 

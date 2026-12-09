@@ -237,7 +237,7 @@ impl Server {
                     auth,
                     seedpipe_httpd::WebUiOptions {
                         #[cfg(not(target_os = "android"))]
-                        hls_worker: None,
+                        hls: None,
                         token_required: true,
                         playback_origin: None,
                         store: Some(store.clone()),

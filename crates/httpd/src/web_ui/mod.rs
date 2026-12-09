@@ -62,7 +62,7 @@ struct Ui {
     auth: Arc<dyn Authenticator>,
     engine: Engine,
     #[cfg(not(target_os = "android"))]
-    hls: Option<Arc<hls::Hls>>,
+    hls: Option<crate::Hls>,
     session_key: Option<Arc<hmac::Key>>,
     lan: bool,
     /// This machine's own `.local` name, accepted in `Host` when `lan`.
@@ -135,10 +135,11 @@ struct BrowserSession {
 pub struct WebUiOptions {
     /// Runtime network settings for the embedded server; daemon listeners are set at launch.
     pub network_access: Option<std::sync::Weak<crate::NetworkAccess>>,
-    /// Optional desktop worker executable. Its GStreamer plugins are checked
-    /// before the Web UI advertises conversion.
+    /// Desktop HLS ([`crate::Hls::start`], which checks the worker's
+    /// GStreamer plugins): the console then plays MKV files. Give the same
+    /// one to [`crate::with_hls`] for the API.
     #[cfg(not(target_os = "android"))]
-    pub hls_worker: Option<std::path::PathBuf>,
+    pub hls: Option<crate::Hls>,
     pub token_required: bool,
     pub playback_origin: Option<String>,
     pub store: Option<Arc<dyn MetaStore>>,
@@ -228,15 +229,10 @@ pub async fn with_web_ui(
             None,
         ))
     });
-    #[cfg(not(target_os = "android"))]
-    let hls = match options.hls_worker {
-        Some(worker) => Some(hls::Hls::new(engine.clone(), worker).await?),
-        None => None,
-    };
     let state = Ui {
         network_access: options.network_access,
         #[cfg(not(target_os = "android"))]
-        hls,
+        hls: options.hls,
         auth,
         engine,
         session_key,

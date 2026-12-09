@@ -132,6 +132,7 @@ fn covered(path: &str) -> bool {
         || path == "/stream"
         || path.starts_with("/stream/")
         || path.starts_with("/playlist/")
+        || path.starts_with("/hls/")
         || path == "/metrics"
 }
 
@@ -251,6 +252,7 @@ mod tests {
         let listed = CorsOrigins::new(["https://a.example".to_owned()]).unwrap();
         assert!(!listed.admits_any() && !listed.allows("null", "/api/v1/play"));
         assert!(covered("/api/v1/torrents") && covered("/stream/a/0"));
+        assert!(covered("/hls/a/1/b/index.m3u8") && !covered("/ui/hls/a/index.m3u8"));
         assert!(!covered("/ui") && !covered("/healthz") && !covered("/streamer"));
     }
 }

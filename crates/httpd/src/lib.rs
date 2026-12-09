@@ -20,6 +20,7 @@ mod cors;
 mod dlna;
 mod events;
 mod fetch;
+mod hls;
 mod i18n;
 #[cfg(feature = "lampa")]
 mod lampa;
@@ -63,6 +64,8 @@ pub use auth::{
 #[cfg(feature = "dlna")]
 pub use dlna::{DlnaServer, Ssdp, start_ssdp, with_dlna};
 pub use cors::{CorsOrigins, parse_cors_origin, parse_public_origin, with_cors};
+#[cfg(all(feature = "hls", not(target_os = "android")))]
+pub use hls::{Hls, with_hls};
 mod network_access;
 pub use network_access::{NetworkAccess, with_network_access_api};
 pub use i18n::Lang;
@@ -109,8 +112,10 @@ pub fn protect<S: Clone + Send + Sync + 'static>(
 /// the API but without a credential, and with `lampa` the open `/seedpipe.js`. Routes merged later are not covered:
 /// wrap them with [`protect`] first.
 pub fn router_with(engine: Engine, auth: std::sync::Arc<dyn Authenticator>) -> Router {
-    let control = protect(api::routes(), auth.clone()).layer(axum::Extension(auth.clone()));
-    let router = playback_routes(auth)
+    let control = protect(api::routes().merge(hls::api_routes()), auth.clone())
+        .layer(axum::Extension(auth.clone()));
+    let router = playback_routes(auth.clone())
+        .merge(hls::media_routes(auth))
         .merge(control)
         .route("/healthz", get(|| async { "ok" }))
         .with_state(engine);
@@ -141,6 +146,16 @@ fn playback_routes(auth: std::sync::Arc<dyn Authenticator>) -> Router<Engine> {
             auth::require_playback,
         ))
         .route_layer(axum::middleware::map_response(playback_headers))
+}
+
+/// Whether desktop HLS converts a file of this name: Matroska video.
+#[cfg(all(
+    feature = "hls",
+    any(feature = "web-ui", not(target_os = "android"))
+))]
+pub(crate) fn hls_candidate(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("mkv"))
 }
 
 /// Media and playlists are data, never a page: no type sniffing, and a

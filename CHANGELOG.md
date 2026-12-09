@@ -14,6 +14,24 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Added
+
+- Desktop HLS on the REST API, so web apps on another origin can play MKV
+  files as they play `/stream` links: `POST
+  /api/v1/torrents/{ih}/files/{file}/hls` starts a session, `GET`/`DELETE
+  /api/v1/hls/{id}` and `POST /api/v1/hls/{id}/rate` follow it, and `GET
+  /api/v1/torrents/{ih}/files/{file}/tracks` lists the audio tracks to choose
+  from. The manifest, segments and subtitle tracks are served at signed
+  `/hls/{id}/{expires}/{signature}/…` paths that need no token (hls.js and
+  `<video>` cannot send one) and are covered by `--cors-origin`. `GET
+  /api/v1/status` reports `hls`. See
+  [Desktop HLS](docs/http-api.md#desktop-hls).
+
+### Changed
+
+- `--web-hls` no longer requires `--web-ui`: the API can use HLS without the
+  console.
+
 ### Fixed
 
 - `seedpipe-hls service install` from Homebrew points the service at the

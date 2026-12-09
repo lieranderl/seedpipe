@@ -266,7 +266,8 @@ pub(crate) struct ServeOptions {
     #[cfg(feature = "web-ui")]
     #[arg(long, conflicts_with = "web_ui", help_heading = "Web console")]
     no_web_ui: bool,
-    /// Enable desktop Web UI HLS. Find the worker beside seedpipe, then on PATH.
+    /// Enable desktop HLS (MKV in browsers) for the console and the API. Find
+    /// the worker beside seedpipe, then on PATH.
     #[cfg(all(feature = "web-ui", not(target_os = "android")))]
     #[arg(long, value_name = "WORKER", require_equals = true, num_args = 0..=1,
           default_missing_value = "seedpipe-hls-worker", env = "SEEDPIPE_HLS_WORKER",
@@ -753,10 +754,6 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
     )));
     #[cfg(feature = "web-ui")]
     let web_ui = options.web_ui_flag().unwrap_or(file.web_ui);
-    #[cfg(all(feature = "web-ui", not(target_os = "android")))]
-    if options.web_hls.is_some() && !web_ui {
-        return Err("--web-hls requires the Web UI; use --web-ui".to_owned());
-    }
     let lan_control = options.lan_control_flag().unwrap_or(file.lan_control);
     let token = options.token.or(file.token);
     let remote_https_control = token.is_some();
@@ -1092,6 +1089,17 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
             }
             None => router,
         };
+        // Desktop HLS, for the API and the console alike; a missing worker or
+        // GStreamer plugin stops the start, as before.
+        #[cfg(all(feature = "web-ui", not(target_os = "android")))]
+        let hls = match &options.web_hls {
+            Some(worker) => Some(
+                seedpipe_httpd::Hls::start(engine.clone(), worker.clone())
+                    .await
+                    .map_err(|err| format!("web HLS: {err}"))?,
+            ),
+            None => None,
+        };
         let http_router = router.clone();
         // One console for both listeners: on the HTTPS one too (WEB-6), where
         // a token admits other devices as it does for the API.
@@ -1104,7 +1112,7 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
                 seedpipe_httpd::WebUiOptions {
                     network_access: None,
                     #[cfg(not(target_os = "android"))]
-                    hls_worker: options.web_hls.clone(),
+                    hls: hls.clone(),
                     token_required: remote_https_control,
                     playback_origin: playback_origin.clone(),
                     store: store.clone(),
@@ -1125,6 +1133,14 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
             (http_router.merge(console.clone()), router.merge(console))
         } else {
             (http_router, router)
+        };
+        #[cfg(all(feature = "web-ui", not(target_os = "android")))]
+        let (router, http_router) = match hls {
+            Some(hls) => (
+                seedpipe_httpd::with_hls(router, hls.clone()),
+                seedpipe_httpd::with_hls(http_router, hls),
+            ),
+            None => (router, http_router),
         };
         let router = seedpipe_httpd::with_profile(router, profile.name());
         let http_router = seedpipe_httpd::with_profile(http_router, profile.name());
