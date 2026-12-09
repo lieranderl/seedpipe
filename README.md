@@ -127,6 +127,7 @@ Prebuilt downloads start with version 0.1.0. Every release on the [Releases page
 | macOS | Apple silicon and Intel | `seedpipe-X.Y.Z-macos-universal.tar.gz`: a universal binary |
 | Windows | x86_64, ARM64 | `seedpipe-X.Y.Z-windows-x86_64.zip`, `-windows-arm64.zip`: `seedpipe.exe`, C runtime linked in |
 | FreeBSD | x86_64 | `seedpipe-X.Y.Z-freebsd-x86_64.tar.gz` |
+| Desktop HLS (optional) | macOS universal; Linux x86_64, aarch64; Windows x86_64, ARM64 | `seedpipe-X.Y.Z-NAME-hls.tar.gz` (Windows: `.zip`): `seedpipe` plus `seedpipe-hls-worker`, for [browser playback of MKV](#desktop-browser-playback-with-hls); needs GStreamer |
 | Android TV | arm64-v8a, armeabi-v7a | `seedpipe-tv-X.Y.Z.apk`: the TV app with the engine built in |
 | Android (command line) | arm64-v8a, armeabi-v7a | `seedpipe-X.Y.Z-android-arm64-v8a.tar.gz`, `-android-armeabi-v7a.tar.gz`: a standalone binary for Termux or adb |
 | Docker | amd64, arm64, arm/v7 | `ghcr.io/lieranderl/seedpipe:X.Y.Z`, and `latest` for the newest stable release |
@@ -149,33 +150,68 @@ Set `v` to the latest version and swap `linux-x86_64` for your platform's name f
 
 ### Desktop browser playback with HLS
 
-Install the optional HLS package with Homebrew on macOS or Linux:
+The web console plays MP4 and WebM directly. To also play supported MKV files
+in a desktop browser, install the HLS package instead of the plain one. It
+holds the same daemon, installed as `seedpipe-hls`, plus the
+`seedpipe-hls-worker` that remuxes MKV for the browser, and it installs
+GStreamer for the worker. You do not need the plain `seedpipe` package as well.
 
-```bash
-brew install lieranderl/seedpipe/seedpipe-hls
-```
+`seedpipe-hls` uses the same configuration, state directory and port (7373) as
+`seedpipe`, so it opens your existing library. Run one daemon at a time: if
+the plain one runs as a service, stop it first (`brew services stop seedpipe`).
+The HLS package has no `brew services` entry; run `seedpipe-hls serve` in a
+terminal, or set up your own service.
 
-On Windows, add the Seedpipe and Extras buckets if needed, then install the HLS package:
+1. Install it.
 
-```powershell
-scoop bucket add seedpipe https://github.com/lieranderl/scoop-seedpipe
-scoop bucket add extras
-scoop install seedpipe/seedpipe-hls
-```
+   macOS or Linux, with Homebrew:
 
-Both packages install GStreamer. Open a new terminal after Scoop installs it.
-Check the runtime with `seedpipe-hls-worker --check` and start the Web UI with
-`seedpipe-hls serve --web-ui --web-hls`. The prebuilt Linux worker requires
-glibc 2.39 or later.
+   ```bash
+   brew install lieranderl/seedpipe/seedpipe-hls
+   ```
 
-For a manual install, choose the archive ending in `-hls.tar.gz` or `-hls.zip` from the [latest release](https://github.com/lieranderl/seedpipe/releases/latest). HLS bundles are available for macOS universal, Windows x86-64 and ARM64, and Linux x86-64 and ARM64.
+   Windows, with Scoop (the Extras bucket provides GStreamer; open a new
+   terminal after the install):
 
-1. Extract the archive and keep `seedpipe` and `seedpipe-hls-worker` in the same directory.
-2. Install GStreamer with the base, good, bad and libav plugins. Check the [HLS worker guide](packaging/hls/README.md) for platform-specific setup.
-3. From the extracted directory, run `./seedpipe-hls-worker --check` and start `./seedpipe serve --web-ui --web-hls`. On Windows, use `.\seedpipe-hls-worker.exe` and `.\seedpipe.exe` with the same arguments.
-4. Open `http://localhost:7373/ui`, select a supported MKV file and choose **Watch in browser**.
+   ```powershell
+   scoop bucket add seedpipe https://github.com/lieranderl/scoop-seedpipe
+   scoop bucket add extras
+   scoop install seedpipe/seedpipe-hls
+   ```
 
-H.264 and HEVC video stay at source quality. HEVC requires browser and system decoder support. The player supports audio track selection and embedded text subtitles.
+2. Check that the worker finds GStreamer and its plugins. It prints nothing
+   and exits 0 when everything is there:
+
+   ```bash
+   seedpipe-hls-worker --check
+   ```
+
+3. Start the daemon with the web console and HLS:
+
+   ```bash
+   seedpipe-hls serve --web-ui --web-hls
+   ```
+
+4. Open [http://127.0.0.1:7373/ui](http://127.0.0.1:7373/ui) (sign in with
+   the token only if you configured one), open a torrent, pick an MKV file
+   and choose **Watch in browser**.
+
+The prebuilt Linux worker requires glibc 2.39 or later.
+
+**Manual install.** Download the `-hls` archive for your platform from the
+[latest release](https://github.com/lieranderl/seedpipe/releases/latest).
+Keep `seedpipe` and `seedpipe-hls-worker` in the same directory: the daemon
+looks for the worker beside itself, then on `PATH`. Install GStreamer with the
+base, good, bad and libav plugins, as the
+[HLS worker guide](packaging/hls/README.md) describes for each platform. Then
+run steps 2 to 4 from the extracted directory with `./seedpipe-hls-worker` and
+`./seedpipe` (`.\seedpipe-hls-worker.exe` and `.\seedpipe.exe` on Windows).
+
+H.264 and HEVC video stay at source quality; HEVC also needs browser and
+system decoder support (Safari on a Mac has it). AAC audio passes through, and
+AC-3, E-AC-3 and DTS are converted to stereo AAC. Embedded SRT and ASS/SSA
+subtitles are shown as plain text. The [HLS worker guide](packaging/hls/README.md)
+has the details.
 
 ### Homebrew (macOS and Linux)
 
