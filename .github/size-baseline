@@ -41,13 +41,25 @@
 # 7283892 bytes of main. Sharing one HTTP server between plain and TLS
 # connections (httpd's conn.rs) saved 56 KB of that on aarch64, and keeps the
 # executables, which had TLS already, within their old lines.
+#
+# The desktop lines (the three Linux musl executables and both macOS slices)
+# were raised on 2026-12-09 to the sizes the v0.7.0 release build measured on
+# CI (from 12898680, 11322840, 11449512, 11901976 and 13924520). Desktop HLS
+# (#36) and the changes since 2026-12-02 had already taken them to +6.39% to
+# +7.59% (v0.6.1's release build: 13798480, 12151936, 12318944, 12745512 and
+# 14813856), under the 8% that #36 set instead of raising the lines. HLS on the
+# REST API (#42: signed media routes, the tracks route, the shared session
+# manager) adds 104944, 92720, 96576, 82848 and 98576 bytes (+0.65% to
+# +0.78% over v0.6.1), which put aarch64 and armv7 at +8.14% and +8.44% and
+# failed the v0.7.0 release. The Android lines stay: without HLS their artefacts
+# grew less (+3.81% and +3.98% for the executables at v0.7.0).
 seedpipe/aarch64-linux-android 11565472
 libseedpipe.so/aarch64-linux-android 10960480
 seedpipe/armv7-linux-androideabi 8317660
 libseedpipe.so/armv7-linux-androideabi 7662384
-seedpipe/x86_64-unknown-linux-musl 12898680
-seedpipe/aarch64-unknown-linux-musl 11322840
-seedpipe/armv7-unknown-linux-musleabihf 11449512
-seedpipe/aarch64-apple-darwin 11901976
-seedpipe/x86_64-apple-darwin 13924520
+seedpipe/x86_64-unknown-linux-musl 13903424
+seedpipe/aarch64-unknown-linux-musl 12244656
+seedpipe/armv7-unknown-linux-musleabihf 12415520
+seedpipe/aarch64-apple-darwin 12828360
+seedpipe/x86_64-apple-darwin 14912432
 web-player-assets 12998
