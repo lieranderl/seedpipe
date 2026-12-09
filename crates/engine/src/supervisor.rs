@@ -122,10 +122,14 @@ pub(crate) async fn supervise(
             .await;
         let Err(payload) = run else { return };
         let why = panic_message(payload.as_ref());
-        seed.counters
-            .engine
-            .actor_panics
-            .fetch_add(1, Ordering::Relaxed);
+        // Counted once the panic is handled: a message sent after the count
+        // moves reaches the next actor instead of the dead one's drained inbox.
+        let counted = || {
+            seed.counters
+                .engine
+                .actor_panics
+                .fetch_add(1, Ordering::Relaxed);
+        };
         let now = tokio::time::Instant::now();
         while panics
             .front()
@@ -142,6 +146,7 @@ pub(crate) async fn supervise(
             "torrent actor panicked"
         );
         let Some(torrent) = torrent.upgrade() else {
+            counted();
             return;
         };
         if give_up {
@@ -152,6 +157,7 @@ pub(crate) async fn supervise(
             drain(&mut inbox);
             // Stops the connector and refuses new peers; `open` reports the failure.
             seed.cancel.cancel();
+            counted();
             return;
         }
         // The new piece table first, then the inbox: a reader opened before the
@@ -168,6 +174,7 @@ pub(crate) async fn supervise(
         end_streams(&torrent, &dead);
         reset_counters(&seed.counters);
         if drain(&mut inbox) {
+            counted();
             return;
         }
         drop(torrent);
@@ -175,6 +182,7 @@ pub(crate) async fn supervise(
         if let Some(old) = seed.activity.send_replace(Some(seed.cancel.child_token())) {
             old.cancel();
         }
+        counted();
         actor = next;
     }
 }
