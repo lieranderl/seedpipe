@@ -1,0 +1,59 @@
+# Features
+
+Everything seedpipe does, by area. The [README](../README.md) has the short list.
+
+**Streaming**
+
+- HTTP `Range` streaming with `206 Partial Content`, ETags and `HEAD` answered without touching the swarm.
+- M3U/M3U8 playlists for a whole torrent, with subtitles for VLC.
+- Sidecar subtitles (SRT, WebVTT, ASS/SSA) are found by name and language, and SRT is served as WebVTT with legacy code pages detected.
+- **Stream health.** Before playback, seedpipe buffers 10 seconds and compares the bitrate the file needs with the rate the swarm delivers. While a file plays, each stream is reported as `ok`, `marginal` or `too slow`.
+- Container and duration are read from bytes already in memory.
+
+**Library and resume**
+
+- A persistent library with categories, titles and posters, stored in an embedded database (redb).
+- Resume points and watched marks shared across the CLI, web console, TV app and Lampa.
+- Continue watching and next episode.
+- The engine sleeps when idle and keeps paused players warm with their best peers.
+
+**Web console** (`--web-ui`)
+
+- Add, sort and search torrents.
+- Live per-stream statistics.
+- Engine settings, applied at once or with an in-place restart.
+- In-browser playback of MP4 and WebM, plus optional [desktop HLS playback](install.md#desktop-browser-playback-with-hls) for supported MKV files.
+- Phone sign-in by QR code.
+- A notice when a newer seedpipe release is out (the daemon asks GitHub once a day; `--no-update-check` turns it off).
+
+**Security**
+
+- Management is loopback-only by default; the token travels in a header, and wrong token guesses from other devices or from cross-site web pages are limited to about one a second.
+- Players get signed, expiring links, never the token.
+- One-time pairing codes for phones and TVs.
+- DNS-rebinding and cross-site request guards.
+- Self-signed TLS with a pinnable fingerprint, and a Content Security Policy on every page.
+- Server-side `.torrent` downloads reach only public addresses unless `--fetch-private` is given.
+
+**Networking**
+
+- TCP and uTP, IPv4 and IPv6 dual-stack, the Fast extension (BEP 6) and magnet metadata exchange (BEP 9/10).
+- DHT with a persisted routing table, HTTP and UDP trackers, PEX, Local Service Discovery.
+- UPnP and NAT-PMP/PCP port mapping, and an outbound-only mode when no port can be opened.
+- Download and upload rate limits applied live.
+- Smart-ban for peers that send corrupt data.
+- Private torrents (BEP 27) stay off the DHT, PEX and LSD.
+- Opt-in build features: protocol encryption (MSE/PE), SOCKS5 proxy, interface binding for VPNs, an IP blocklist, and mDNS.
+
+**Observability**
+
+- Prometheus `/metrics` covering peers, the scheduler, the cache, stream health, HTTP and the host, on every platform including the TV.
+- A ready-made [Grafana dashboard](../monitoring/README.md).
+- `seedpipe status --watch` and `seedpipe doctor` for live state and diagnostics.
+
+**Integrations**
+
+- An **Android TV app** with the engine built in: one APK, no separate server. It shows a notification when a newer release is out, and installs it from **Settings > About** once you confirm.
+- A **[Lampa](lampa.md) plugin** served by seedpipe itself, which plays Lampa's search results through seedpipe.
+- A **[DLNA media server](guide.md#dlna-for-smart-tvs)**, off by default, that smart TVs (Samsung, LG, Sony and others), Kodi and VLC can browse and play from with nothing installed; so far it has been tried by hand on a Samsung Tizen TV and a Mi TV box. The TV app has it as a switch (**DLNA for smart TVs**); on desktop it is the `dlna` build feature and `serve --dlna` (the desktop and Android command-line release binaries and the Docker image are built without it; the TV APK has it).
+- Runs as a service: systemd, launchd or Windows (NSSM).

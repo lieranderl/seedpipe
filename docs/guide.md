@@ -1,6 +1,6 @@
 # User guide
 
-How to use the `seedpipe` command line and daemon: one-shot streaming, the library and its commands, the web console, configuration, running as a service, Docker, TLS and tokens, remote access, DLNA for smart TVs, and troubleshooting. To install it (release archives, Homebrew, Scoop, Docker, the TV APK) see [Install](../README.md#install) in the README. For the REST API see [HTTP API](http-api.md); for the TV app see [Android TV](android-tv.md). Run `seedpipe --help` or `seedpipe <command> --help` for every flag, default and environment variable.
+How to use the `seedpipe` command line and daemon: one-shot streaming, the library and its commands, the web console, configuration, running as a service, Docker, TLS and tokens, remote access, DLNA for smart TVs, and troubleshooting. To install it (release archives, Homebrew, Scoop, Docker, the TV APK) see [Install](install.md). For the REST API see [HTTP API](http-api.md); for the TV app see [Android TV](android-tv.md). Run `seedpipe --help` or `seedpipe <command> --help` for every flag, default and environment variable.
 
 ## One-shot streaming
 

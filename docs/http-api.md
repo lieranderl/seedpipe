@@ -61,7 +61,7 @@ The same listener serves a few routes outside the API and the spec: the web cons
 
 ## Desktop HLS
 
-With `serve --web-hls` and the `seedpipe-hls-worker` (the [HLS package](../README.md#desktop-browser-playback-with-hls)), the daemon converts Matroska files for browsers that cannot play them. The console uses it, and so can web apps, through the API. `GET /api/v1/status` says whether it is on (`hls`); when it is off, these routes answer `404` `hls-unavailable`. It works with or without `--web-ui`.
+With `serve --web-hls` and the `seedpipe-hls-worker` (the [HLS package](install.md#desktop-browser-playback-with-hls)), the daemon converts Matroska files for browsers that cannot play them. The console uses it, and so can web apps, through the API. `GET /api/v1/status` says whether it is on (`hls`); when it is off, these routes answer `404` `hls-unavailable`. It works with or without `--web-ui`.
 
 1. Optionally read the file's audio tracks: `GET /api/v1/torrents/{ih}/files/{file}/tracks`, and pick an audio track's `id`.
 2. Start a session: `POST /api/v1/torrents/{ih}/files/{file}/hls` with a JSON body `{"start_ms": 0, "audio": "2"}` (both optional; send `{}` for the defaults; `audio` may be a number too). The answer is `202` with `id`, `status` (`/api/v1/hls/{id}`, also in `Location`), `stream` (the signed manifest path) and `subtitles` (the signed prefix of subtitle tracks). `404` `not-convertible` is no such torrent or a file that is not `.mkv`; `400` `invalid-start` or `invalid-audio` a bad field; `429` `hls-busy` means both sessions are in use (at most 2 run at once).
