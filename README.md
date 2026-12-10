@@ -41,7 +41,7 @@ scoop bucket add seedpipe https://github.com/lieranderl/scoop-seedpipe; scoop in
 **Play a torrent now.** `stream` buffers 10 seconds, starts the player and stops when the player exits. The example is [Sintel](https://durian.blender.org), an open film from the Blender Foundation:
 
 ```bash
-seedpipe stream 'magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel' --exec 'mpv {url}'
+seedpipe stream 'magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce' --exec 'mpv {url}'
 ```
 
 **Keep a library and resume later.** Start the daemon with the web console:

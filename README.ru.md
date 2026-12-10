@@ -39,7 +39,7 @@ scoop bucket add seedpipe https://github.com/lieranderl/scoop-seedpipe; scoop in
 **Воспроизвести торрент сразу.** `stream` буферизует 10 секунд, запускает плеер и завершается, когда плеер закрыт. В примере — [Sintel](https://durian.blender.org), открытый фильм Blender Foundation:
 
 ```bash
-seedpipe stream 'magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel' --exec 'mpv {url}'
+seedpipe stream 'magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce' --exec 'mpv {url}'
 ```
 
 **Вести библиотеку и продолжать с места остановки.** Запустите службу с веб-консолью:
