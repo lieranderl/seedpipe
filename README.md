@@ -24,7 +24,13 @@ seedpipe turns a magnet link, `.torrent` file or info hash into an HTTP stream t
 
 The same engine runs as a single command-line binary, as a daemon with a REST API, a web console and an optional DLNA server for smart TVs, and inside an Android TV app.
 
-<!-- TODO before launch: a short screen recording or two screenshots here (web console, TV app). -->
+<p align="center">
+  <img src="docs/images/console-library.jpg" alt="The web console: a stream in progress with its health, Continue watching and the library" width="49%">
+  <img src="docs/images/console-player.jpg" alt="The browser player with live torrent statistics" width="49%">
+</p>
+<p align="center"><sub>The web console playing <a href="https://durian.blender.org">Sintel</a>. Films and posters © Blender Foundation, CC BY.</sub></p>
+
+<!-- TODO: screenshots of the Android TV app. -->
 
 ## Quick start
 

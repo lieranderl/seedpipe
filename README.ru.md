@@ -22,6 +22,12 @@ seedpipe превращает magnet-ссылку, файл `.torrent` или in
 
 Один и тот же движок работает как одна программа командной строки, как служба с REST API, веб-консолью и необязательным DLNA-сервером для смарт-телевизоров, и внутри приложения для Android TV.
 
+<p align="center">
+  <img src="docs/images/console-library-ru.jpg" alt="Веб-консоль: «Продолжить просмотр» и библиотека" width="49%">
+  <img src="docs/images/console-player-ru.jpg" alt="Плеер в браузере со статистикой торрента" width="49%">
+</p>
+<p align="center"><sub>Веб-консоль воспроизводит <a href="https://durian.blender.org">Sintel</a>. Фильмы и постеры © Blender Foundation, CC BY.</sub></p>
+
 Это краткая русская версия. Полное описание — в [английском README](README.md); подробная документация в [`docs/`](docs) пока только на английском. Приложение для Android TV и веб-консоль переведены на русский.
 
 ## Быстрый старт
