@@ -68,7 +68,7 @@ in the release's `SHA256SUMS`. Users install GStreamer separately. See the
 1. Set `version` in `[workspace.package]` in `Cargo.toml` to `X.Y.Z` (or
    `X.Y.Z-rc.N` for a candidate), and run `cargo check` so `Cargo.lock`
    follows. Nothing else carries the version, except the examples in
-   README.md's install section (`v=X.Y.Z` and a pinned Docker tag): set them
+   [docs/install.md](install.md) (`v=X.Y.Z` and a pinned Docker tag): set them
    to a stable version.
 2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`
    and start a new, empty `## [Unreleased]` above it. That section becomes the
