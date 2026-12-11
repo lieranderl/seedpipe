@@ -68,6 +68,8 @@ Open a torrent and hold **OK** on a file, or press the remote's **Menu** key whi
 
 The app's **Phone** button shows the console's network address, a one-time pairing code such as `XXXX-XXXX`, and a QR code with both. Scan the code with a phone on the same network to open the console already signed in, or open the address in any browser there and type the code under **Or a pairing code**. A code signs in one browser, within five minutes; **New code** makes another. Changes made in the browser appear on the TV within about 5 seconds.
 
+On Android 17 and later, Android asks at launch to allow Seedpipe **Nearby devices** (local network access). Allow it: without it no phone or other device on the network reaches the console, the API, DLNA or LSD, and peers on the LAN are unreachable; playback on the TV and peers on the internet still work. If you declined, allow it in Android's **Settings > Apps > Seedpipe > Permissions**.
+
 The console uses plain HTTP, so use it only on a network you trust. To guard against DNS rebinding, it accepts only requests addressed to an IP literal, so over a VPN such as Tailscale use the shown address with the TV's VPN IP (`<tv-ip>`) rather than its DNS name. Rejected sign-ins are limited to about one per second.
 
 The management token (also of the form `XXXX-XXXX`) is the API credential. The **Phone** screen shows it only with **Control from network** or **Web apps** on (see [Settings](#settings)). Unless **Control from network** is on, the REST API under `/api/v1`, and the token on playback routes, are accepted only from the TV itself; the one exception is `GET /metrics` with `Authorization: Bearer <token>`, so a Prometheus server on the LAN can scrape it.
@@ -140,7 +142,7 @@ Uninstalling the app, or clearing its storage in Android's app settings, deletes
 
 ## Build from source
 
-Build with JDK 17, Android SDK platform 36 (the app's targetSdk, as CI uses; `SEEDPIPE_TV_PLATFORM=android-NN` compiles against another, API 33 or later) and Build Tools 37.0.0, the Android NDK, and the Rust Android targets. Set `JAVA_HOME`, `ANDROID_HOME` and `ANDROID_NDK_HOME` for those installations.
+Build with JDK 17, Android SDK platform `android-37.2` (the newest release of the app's targetSdk 37, as CI uses; `SEEDPIPE_TV_PLATFORM=android-NN` compiles against another, API 37 or later) and Build Tools 37.0.0, the Android NDK (r30, `30.0.16248370`, as CI pins), and the Rust Android targets. Set `JAVA_HOME`, `ANDROID_HOME` and `ANDROID_NDK_HOME` for those installations.
 
 ```bash
 rustup target add armv7-linux-androideabi aarch64-linux-android

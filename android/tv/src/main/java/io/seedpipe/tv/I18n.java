@@ -589,5 +589,10 @@ final class I18n {
         "The update was cancelled.", "Обновление отменено.",
         "Android cannot install this update over this copy of Seedpipe.", "Android не может установить это обновление поверх этой копии Seedpipe.",
         "The update was not installed (%s).", "Обновление не установлено (%s).",
+        // Android 17+ local network permission
+        "Without Nearby devices access, phones and other devices on the network cannot reach Seedpipe."
+                + " Allow it in Android Settings > Apps > Seedpipe > Permissions.",
+        "Без доступа к устройствам поблизости телефоны и другие устройства в сети не смогут подключиться"
+                + " к Seedpipe. Разрешите его в настройках Android: Приложения > Seedpipe > Разрешения.",
     };
 }
