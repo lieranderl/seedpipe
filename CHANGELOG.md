@@ -71,6 +71,9 @@ date when cutting the release.
   the API, DLNA and LSD need there; if declined for good, it says how to allow
   it in Android's settings and does not ask again. Playback on the TV works
   either way.
+- Rust dependencies updated to their latest compatible releases (among them
+  serde 1.0.230, hyper 1.13.1, rustls 0.23.49, socket2 0.6.7, chrono 0.4.46
+  and leaky-bucket 1.1.4).
 
 ## [0.7.0] - 2026-12-09
 
