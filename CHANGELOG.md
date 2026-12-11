@@ -14,19 +14,52 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Added
+
+- **Cache burst.** While a stream downloads as fast as the swarm delivers,
+  the RAM cache may now grow above `--cache` so that slower peers have time to
+  finish their pieces, and it shrinks back about 10 s after the stream stops
+  downloading flat out. On desktop (`seedpipe serve` and `seedpipe stream`)
+  it grows up to 256 MiB in all, and only into half of the memory the system
+  has free beyond 1 GiB (checked every 5 s on Linux, including the memory limit
+  of a container or systemd unit, macOS and Windows; never where memory cannot
+  be read), so it shrinks again as soon as memory gets tight. The Android TV app grows it up
+  to 128 MiB in all, only on a TV with at least 2 GiB of RAM that Android does
+  not call low-RAM and only while more than 1 GiB is free above Android's
+  low-memory threshold; it gives the memory back at once when Android asks for
+  some. The burst is one budget shared by all torrents, never passes the cap
+  in effect, and shrinks by dropping pieces already read. To turn it off or
+  size it: `--cache-burst SIZE|off` on `serve` and `stream`
+  (`SEEDPIPE_CACHE_BURST`, `cache_burst` in the config file for `serve`),
+  `cache_burst_mib` in the engine settings and the web
+  console (0 is off), or **Settings > Grow the cache while downloading** on
+  the TV. `GET /api/v1/status` reports `cache.burst`, `GET
+  /api/v1/torrents/{ih}/status` reports `cache.cap_bytes`, `cache.burst` and
+  `cache.bound_readahead_secs`, `seedpipe status` shows an active burst, and
+  `/metrics` has `seedpipe_cache_burst_limit_bytes` and
+  `seedpipe_cache_burst_target_bytes`.
+
 ### Changed
 
-- Faster streams on swarms full of slow peers. While a stream needs
-  throughput, seedpipe now replaces peers far slower than the best ones with
-  fresh connections, dialling seeders and peers that were fast before first,
-  so the peer list fills with the fastest seeders instead of the first peers
-  to connect. Replacement slows down once enough fast seeders are connected,
-  and stays off while the download limit, or a link where every peer is about
-  as slow, is what holds the stream back. Slow peers no longer hold the blocks right at the reader's
-  position: those go to faster peers, and a head block stuck on a slow peer is
-  moved or fetched again from a faster one. `GET
-  /api/v1/torrents/{ih}/status` reports `peers.dropped_slow`,
+- Faster streams from fast seeders on swarms full of slow peers. While a
+  stream needs throughput, seedpipe now replaces peers far slower than the
+  best ones with fresh connections, dialling seeders and peers that were fast
+  before first, so the peer list fills with the fastest seeders instead of the
+  first peers to connect. Replacement slows down once enough fast seeders are
+  connected, and stays off while the download limit, or a link where every
+  peer is about as slow, is what holds the stream back. Slow peers no longer
+  hold the blocks right at the reader's position: those go to faster peers,
+  and a head block stuck on a slow peer is moved or fetched again from a
+  faster one. `GET /api/v1/torrents/{ih}/status` reports `peers.dropped_slow`,
   `requests.rescue_retracts` and `requests.rescue_dups`.
+- A stream that reads as fast as the swarm delivers may now read ahead into
+  95% of the cache instead of 80%, so more slow peers can finish their pieces
+  in time. The cache cap still holds.
+- The Android TV app targets Android 17 (API 37). On Android 17 and later it
+  asks at launch for **Nearby devices** (local network access), which phones,
+  the API, DLNA and LSD need there; if declined for good, it says how to allow
+  it in Android's settings and does not ask again. Playback on the TV works
+  either way.
 
 ## [0.7.0] - 2026-12-09
 

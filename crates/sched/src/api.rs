@@ -306,6 +306,14 @@ pub struct SchedConfig {
     pub cap_bytes: u64,
     /// Share of the cap available to readahead windows (R2).
     pub readahead_share: f64,
+    /// Share of the cap a download-bound reader's readahead extent may reach
+    /// (R2b). The cache outside readahead then holds mostly pieces already
+    /// read, which are evicted on demand, so while the reader is the download's
+    /// only sink the `1 - readahead_share` margin buys nothing; more seconds of
+    /// readahead let slow peers finish pieces before their deadlines. Windows,
+    /// the urgent span, seeks and what is kept behind keep `readahead_share`.
+    /// Equal to `readahead_share` gives the 0.7.0 extent.
+    pub bulk_readahead_share: f64,
     /// Pinned head of a file: min(this, 2 pieces). Pinned tail: max(this, 1 piece).
     pub head_pin_bytes: u64,
     pub tail_pin_bytes: u64,
@@ -422,6 +430,7 @@ impl Default for SchedConfig {
             hash_chunk_min: 256 * 1024,
             cap_bytes: 64 * MIB,
             readahead_share: 0.8,
+            bulk_readahead_share: 0.95,
             head_pin_bytes: 4 * MIB,
             tail_pin_bytes: MIB,
             peer_rate_tau: ticks::secs(2),

@@ -20,7 +20,7 @@
   <strong>English</strong> | <a href="README.ru.md">Русский</a>
 </p>
 
-seedpipe turns a magnet link, `.torrent` file or info hash into an HTTP stream that VLC, mpv, IINA, MX Player, Vimu or a browser can play and seek while the pieces are still arriving. Media never touches the disk: it lives in a RAM cache with a hard cap, and memory goes back to the system seconds after a stream ends.
+seedpipe turns a magnet link, `.torrent` file or info hash into an HTTP stream that VLC, mpv, IINA, MX Player, Vimu or a browser can play and seek while the pieces are still arriving. Media never touches the disk: it lives in a RAM cache with a hard cap, which grows only while a stream downloads flat out and the system has memory to spare, and memory goes back to the system seconds after a stream ends.
 
 The same engine runs as a single command-line binary, as a daemon with a REST API, a web console and an optional DLNA server for smart TVs, and inside an Android TV app.
 
@@ -153,6 +153,7 @@ for it.
 | `--lan-control` | off | Accept management from the LAN over plain HTTP (needs a token) |
 | `--https-listen IP:PORT`, `--tls-self-signed` | off | An HTTPS listener, with your certificate (`--tls-cert`, `--tls-key`) or a self-signed one |
 | `--cache SIZE` | `64MiB` (`32MiB` with `--profile tv`) | The RAM cache for torrent data |
+| `--cache-burst SIZE\|off` | `256MiB` (`128MiB` with `--profile tv`) | How far the cache may grow while a stream downloads flat out, within the RAM free |
 | `--profile desktop\|tv` | `desktop` | Smaller cache, fewer peers and one hashing thread for small devices |
 | `--bt-port PORT` | picked automatically, then kept | The BitTorrent port to forward on your router |
 

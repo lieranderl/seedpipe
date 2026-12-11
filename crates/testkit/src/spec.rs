@@ -5,7 +5,7 @@
 use std::ops::Range;
 
 use rand::{Rng, RngExt};
-use seedpipe_sched::SchedConfig;
+use seedpipe_sched::{BurstConfig, SchedConfig};
 use seedpipe_types::{Tick, ticks};
 
 pub const KIB: u64 = 1024;
@@ -362,6 +362,37 @@ pub enum Action {
     Pressure {
         slabs: u32,
     },
+    /// The platform changes the cache burst's limit (total cap in bytes), as the
+    /// engine's allowance does; a lower one shrinks the cap at once. Needs
+    /// [`Scenario::burst`].
+    BurstLimit {
+        bytes: u64,
+    },
+}
+
+/// A cache burst (DESIGN §6.4) as the engine runs it: every `every` the
+/// simulator asks the scheduler for its [`seedpipe_sched::BurstDemand`], runs the
+/// [`seedpipe_sched::Burst`] policy and grows the budget's cap (with
+/// `CapChanged`), or frees evictable pieces oldest first (`Evicted`, as the
+/// engine's pool steals them) and lowers the cap no further than the slabs held.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BurstSpec {
+    /// The most the cap may reach, in bytes (the engine's configured burst
+    /// within the platform's allowance).
+    pub limit: u64,
+    pub cfg: BurstConfig,
+    /// The engine's controller period.
+    pub every: Tick,
+}
+
+impl BurstSpec {
+    pub fn new(limit: u64) -> Self {
+        Self {
+            limit,
+            cfg: BurstConfig::default(),
+            every: ticks::ms(500),
+        }
+    }
 }
 
 /// Engine-side timing knobs.
@@ -465,6 +496,9 @@ pub struct Scenario {
     /// Replacement dials allowed past `peer_cap` at once (the engine's
     /// `replace_dials`); connected peers never exceed `peer_cap + replace_dials`.
     pub replace_dials: usize,
+    /// Grow the cap above `cap_bytes` while a reader is download-bound. `None`
+    /// (the default): the cap stays at `cap_bytes`.
+    pub burst: Option<BurstSpec>,
 }
 
 impl Scenario {
@@ -486,7 +520,14 @@ impl Scenario {
             limits: Limits::default(),
             peer_cap: None,
             replace_dials: 4,
+            burst: None,
         }
+    }
+
+    /// Burst the cap up to `limit` bytes (see [`Scenario::burst`]).
+    pub fn burst(mut self, limit: u64) -> Self {
+        self.burst = Some(BurstSpec::new(limit));
+        self
     }
 
     /// Cap the connected peers at `n` (see [`Scenario::peer_cap`]).

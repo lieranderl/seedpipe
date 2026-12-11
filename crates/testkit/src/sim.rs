@@ -12,10 +12,10 @@ use std::sync::Arc;
 use rand::rngs::SmallRng;
 use rand::{Rng, RngExt, SeedableRng};
 use seedpipe_sched::{
-    Command, DropReason, Event, MediaHints, SchedConfig, SchedStats, Scheduler, StreamError,
+    Burst, Command, DropReason, Event, MediaHints, SchedConfig, SchedStats, Scheduler, StreamError,
 };
 use seedpipe_types::{
-    BitSet, BlockKey, FileIdx, Gen, Geometry, PeerSlot, PieceIdx, ReaderId, Tick, ticks,
+    BitSet, BlockKey, FileIdx, Gen, Geometry, PeerSlot, PieceIdx, ReaderId, SLAB_LEN, Tick, ticks,
 };
 
 use crate::budget::CountingBudget;
@@ -74,6 +74,8 @@ fn empty_report(scn: &Scenario, cap: u32, emergency: u32) -> SimReport {
         memory: MemoryStats {
             cap_slabs: cap,
             emergency_slabs: emergency,
+            peak_cap_slabs: cap,
+            final_cap_slabs: cap,
             ..MemoryStats::default()
         },
         readers: ReaderStats::default(),
@@ -190,6 +192,8 @@ enum SimEv {
     Dial(usize),
     /// A dial to an unreachable standby peer times out.
     DialFailed(usize),
+    /// The cache burst controller's tick (only with a burst).
+    BurstTick,
 }
 
 struct Timed {
@@ -312,6 +316,8 @@ struct Sim<'a, D: Driver> {
     standby: VecDeque<(usize, Tick)>,
     /// Dials from the pool still in flight.
     dialing: usize,
+    /// The cache burst policy, with [`Scenario::burst`].
+    burst: Option<Burst>,
 }
 
 impl<'a, D: Driver> Sim<'a, D> {
@@ -412,6 +418,11 @@ impl<'a, D: Driver> Sim<'a, D> {
             next_sample: 0,
             standby: VecDeque::new(),
             dialing: 0,
+            burst: scn.burst.as_ref().map(|b| {
+                let mut burst = Burst::new(b.cfg.clone(), scn.cap_bytes);
+                burst.set_limit(b.limit);
+                burst
+            }),
         }
     }
 
@@ -457,6 +468,9 @@ impl<'a, D: Driver> Sim<'a, D> {
         }
         if capped {
             self.start_conn_ticks();
+        }
+        if let Some(b) = &self.scn.burst {
+            self.push(b.every, SimEv::BurstTick);
         }
         self.arm_wakeup();
         while let Some(t) = self.heap.pop() {
@@ -509,6 +523,8 @@ impl<'a, D: Driver> Sim<'a, D> {
         self.rep.memory.peak_store_slabs = self.store.peak_slabs;
         self.rep.memory.peak_partials = self.store.peak_partials;
         self.rep.memory.final_held_slabs = self.budget.held();
+        self.rep.memory.peak_cap_slabs = self.budget.stats().peak_cap;
+        self.rep.memory.final_cap_slabs = self.budget.cap();
         self.rep.budget = self.budget.stats().clone();
         self.rep.sched = self.driver.stats();
         self.rep.hash_max_queue_wait = self.pool.max_queue_wait;
@@ -527,6 +543,8 @@ impl<'a, D: Driver> Sim<'a, D> {
                 connected: self.peers.iter().filter(|p| p.connected).count() as u32,
                 verified_ahead: self.verified_ahead(),
                 partials: self.store.partials(),
+                cap_slabs: self.budget.cap(),
+                held_slabs: self.budget.held(),
             };
             self.rep.timeline.push(sample);
             self.next_sample += ticks::secs(1);
@@ -709,6 +727,12 @@ impl<'a, D: Driver> Sim<'a, D> {
                 self.join(i);
             }
             SimEv::DialFailed(i) => self.dial_failed(i),
+            SimEv::BurstTick => {
+                self.burst_tick();
+                if let Some(b) = &self.scn.burst {
+                    self.push(self.now + b.every, SimEv::BurstTick);
+                }
+            }
         }
     }
 
@@ -835,24 +859,64 @@ impl<'a, D: Driver> Sim<'a, D> {
                     }
                 }
             }
-            Action::Pressure { slabs } => {
-                let protected: Vec<PieceIdx> = self.reader_pieces();
-                let victims = self
-                    .store
-                    .pressure_victims(slabs, |p| protected.contains(&p));
-                for v in victims {
-                    match self.store.evict(v) {
-                        Ok(read) => {
-                            if !read {
-                                self.rep.bytes.evicted_unread += self.geom.piece_size(v) as u64;
-                            }
-                            self.rep.commands.pressure_evictions += 1;
-                            self.deliver(Event::Evicted(v));
-                        }
-                        Err(e) => self.violation(e),
-                    }
+            Action::Pressure { slabs } => self.pressure(slabs),
+            Action::BurstLimit { bytes } => match &mut self.burst {
+                Some(b) => {
+                    b.set_limit(bytes);
+                    // The engine acts on a new allowance at once.
+                    self.burst_tick();
                 }
+                None => self.violation("BurstLimit without a burst".into()),
+            },
+        }
+    }
+
+    /// Another torrent (or a burst shrink) needs memory: evict up to `slabs` of
+    /// evictable pieces, oldest first, and report `Evicted` for each.
+    fn pressure(&mut self, slabs: u32) {
+        let protected: Vec<PieceIdx> = self.reader_pieces();
+        let victims = self
+            .store
+            .pressure_victims(slabs, |p| protected.contains(&p));
+        for v in victims {
+            match self.store.evict(v) {
+                Ok(read) => {
+                    if !read {
+                        self.rep.bytes.evicted_unread += self.geom.piece_size(v) as u64;
+                    }
+                    self.rep.commands.pressure_evictions += 1;
+                    self.deliver(Event::Evicted(v));
+                }
+                Err(e) => self.violation(e),
             }
+        }
+    }
+
+    /// One tick of the cache burst, as the engine's controller runs it on its
+    /// pool: grow the cap at once, or free evictable memory and lower the cap
+    /// only as far as the slabs still held allow (the next tick goes on).
+    fn burst_tick(&mut self) {
+        let Some(burst) = &mut self.burst else {
+            return;
+        };
+        let slab = SLAB_LEN as u64;
+        let cap = self.budget.cap() as u64 * slab;
+        let held = self.budget.held() as u64 * slab;
+        let want = burst.tick(self.now, self.driver.burst_demand(), cap, held);
+        if want == cap {
+            return;
+        }
+        if want < cap {
+            let over = (held / slab).saturating_sub(want / slab);
+            if over > 0 {
+                self.pressure(over as u32);
+            }
+        }
+        let held = self.budget.held() as u64 * slab;
+        let new = if want > cap { want } else { want.max(held) };
+        if new != cap {
+            self.budget.set_cap((new / slab) as u32);
+            self.deliver(Event::CapChanged { bytes: new });
         }
     }
 

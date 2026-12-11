@@ -19,13 +19,15 @@ fn rng(seed: u64, stream: u64) -> SmallRng {
 
 /// `s` with every fast-seeder behaviour of the scheduler switched off: the
 /// bandwidth-relative slow rule (`slow_ratio` infinite), the head rescue
-/// (`head_rescue_pieces` 0) and turnover (`without_turnover`). The scheduler
-/// then makes exactly the 0.7.0 decisions (`tests/sim.rs`
+/// (`head_rescue_pieces` 0), turnover (`without_turnover`) and the bulk
+/// readahead share (R2b, `bulk_readahead_share` equal to `readahead_share`).
+/// The scheduler then makes exactly the 0.7.0 decisions (`tests/sim.rs`
 /// `legacy_switches_reproduce_0_7_0`).
 pub fn legacy(s: Scenario) -> Scenario {
     let mut s = without_turnover(s);
     s.sched.slow_ratio = f64::INFINITY;
     s.sched.head_rescue_pieces = 0;
+    s.sched.bulk_readahead_share = s.sched.readahead_share;
     s
 }
 
@@ -717,4 +719,40 @@ pub fn uniform_slow_capped(seed: u64) -> Scenario {
         duration: ticks::secs(90),
     }
     .build(seed)
+}
+
+/// `sim_burst_shrink`: the cache burst (DESIGN §6.4) growing and shrinking
+/// under two readers. A download reads file 0 flat out (download-bound: the
+/// cap bursts from 32 MiB toward 128 MiB) while a 2 MB/s player plays file 1;
+/// 8 seeders × 5 MB/s. At 20 s the platform takes the allowance back (the cap
+/// must shrink at once), at 26 s gives it again, at 40 s the download closes
+/// (the cap must be back at 32 MiB about 10 s later). The player must never
+/// stall, and the cap must bound what is held at every moment.
+pub fn burst_shrink(seed: u64) -> Scenario {
+    let s = Scenario::new("sim_burst_shrink", seed, 2 * MIB as u32, &[2 * GIB, GIB])
+        .cap(32 * MIB)
+        .burst(128 * MIB)
+        .duration(ticks::secs(60));
+    reference_seeders(s, 8)
+        .player(PlaySpec::download())
+        .player(PlaySpec::player(2_000_000))
+        .at(
+            ticks::secs(1),
+            Action::Open {
+                player: 0,
+                file: 0,
+                off: 0,
+            },
+        )
+        .at(
+            ticks::secs(1),
+            Action::Open {
+                player: 1,
+                file: 1,
+                off: 0,
+            },
+        )
+        .at(ticks::secs(20), Action::BurstLimit { bytes: 32 * MIB })
+        .at(ticks::secs(26), Action::BurstLimit { bytes: 128 * MIB })
+        .at(ticks::secs(40), Action::Close { player: 0 })
 }

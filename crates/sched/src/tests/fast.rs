@@ -8,12 +8,14 @@ use crate::{Command, Event, SchedConfig};
 
 const PL: u64 = 256 * KIB;
 
-/// The fast-seeder behaviours off: the 0.7.0 rule.
+/// The fast-seeder behaviours and the bulk readahead share off: the 0.7.0 rule.
 fn legacy() -> SchedConfig {
+    let d = SchedConfig::default();
     SchedConfig {
         slow_ratio: f64::INFINITY,
         head_rescue_pieces: 0,
-        ..SchedConfig::default()
+        bulk_readahead_share: d.readahead_share,
+        ..d
     }
 }
 

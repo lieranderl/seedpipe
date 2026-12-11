@@ -679,3 +679,155 @@ fn legacy_switches_reproduce_0_7_0() {
         assert_eq!(json, want.trim_end(), "{name} differs from 0.7.0");
     }
 }
+
+/// Cache burst (DESIGN §6.4), desktop: `hol_desktop` at 64 MiB bursting to
+/// 256 MiB reads at least 20% more in its first 45 s, summed over 12 seeds,
+/// than at a fixed 64 MiB (+25% measured), and every run stays clean: no
+/// reservation above the cap in effect, the cap never lowered below what is
+/// held.
+#[test]
+fn sim_hol_desktop_burst() {
+    let (seed, _) = scenario_seed();
+    let mut c = Checks::new("sim_hol_desktop_burst");
+    let (mut base, mut burst) = (0u64, 0u64);
+    for s in seed..seed + 12 {
+        let mut scn = apply_env(scenarios::hol_desktop(s)).duration(ticks::secs(45));
+        scn.limits.check_every = 5000;
+        let fixed = run(&scn);
+        let grown = run(&scn.clone().burst(256 << 20));
+        c.clean(&fixed);
+        c.clean(&grown);
+        c.require(
+            grown.memory.peak_cap_slabs == 4096,
+            format!("seed {s}: peak cap {} slabs", grown.memory.peak_cap_slabs),
+        );
+        c.note(format!(
+            "seed {s}: read {} MB at 64 MiB, {} MB bursting to 256 MiB",
+            fixed.bytes.read_by_players / 1_000_000,
+            grown.bytes.read_by_players / 1_000_000
+        ));
+        base += fixed.bytes.read_by_players;
+        burst += grown.bytes.read_by_players;
+    }
+    let gain = burst as f64 / base as f64 - 1.0;
+    c.note(format!("burst reads {:+.1}% in all", gain * 100.0));
+    c.target(
+        gain >= 0.20,
+        format!("TARGET: burst read {:+.1}% < +20%", gain * 100.0),
+    );
+    c.finish();
+}
+
+/// The TV app's allowance as `CacheBurst` grants it once memory is plentiful:
+/// nothing until its first status poll, then 32 MiB more at each 5 s poll, up
+/// to the 128 MiB burst in 15 s.
+fn tv_allowance_ramp(mut scn: Scenario) -> Scenario {
+    for (poll, total) in [32u64, 64, 96, 128].into_iter().enumerate() {
+        let at = ticks::secs(5 * poll as u64);
+        scn = scn.at(at, Action::BurstLimit { bytes: total << 20 });
+    }
+    scn
+}
+
+/// Cache burst on the TV profile: `hol_tv` at 32 MiB bursting to 128 MiB, over
+/// its 120 s, reads at least 10% more than at a fixed 32 MiB, clean, both with
+/// the whole allowance from the start and with it ramping up as the app grants
+/// it ([`tv_allowance_ramp`]; +16% each measured over seeds 1-3).
+#[test]
+fn sim_hol_tv_burst() {
+    let (seed, _) = scenario_seed();
+    let mut c = Checks::new("sim_hol_tv_burst");
+    let (mut base, mut burst, mut ramped) = (0u64, 0u64, 0u64);
+    for s in seed..seed + 3 {
+        let mut scn = apply_env(scenarios::hol_tv(s));
+        scn.limits.check_every = 5000;
+        let fixed = run(&scn);
+        let grown = run(&scn.clone().burst(128 << 20));
+        let ramp = run(&tv_allowance_ramp(scn.clone().burst(128 << 20)));
+        c.clean(&fixed);
+        c.clean(&grown);
+        c.clean(&ramp);
+        c.note(format!(
+            "seed {s}: read {} MB at 32 MiB, {} MB bursting to 128 MiB, {} MB ramping",
+            fixed.bytes.read_by_players / 1_000_000,
+            grown.bytes.read_by_players / 1_000_000,
+            ramp.bytes.read_by_players / 1_000_000
+        ));
+        base += fixed.bytes.read_by_players;
+        burst += grown.bytes.read_by_players;
+        ramped += ramp.bytes.read_by_players;
+    }
+    let gain = burst as f64 / base as f64 - 1.0;
+    let ramp_gain = ramped as f64 / base as f64 - 1.0;
+    c.note(format!(
+        "burst reads {:+.1}% in all, {:+.1}% ramping",
+        gain * 100.0,
+        ramp_gain * 100.0
+    ));
+    c.target(
+        gain >= 0.10,
+        format!("TARGET: burst read {:+.1}% < +10%", gain * 100.0),
+    );
+    c.target(
+        ramp_gain >= 0.10,
+        format!(
+            "TARGET: ramping burst read {:+.1}% < +10%",
+            ramp_gain * 100.0
+        ),
+    );
+    c.finish();
+}
+
+/// The burst shrinks without passing what is held and without stalling a
+/// player (`scenarios::burst_shrink`): at once when the platform takes the
+/// allowance back, and about 10 s after the last download-bound reader.
+#[test]
+fn sim_burst_shrink() {
+    let (seed, _) = scenario_seed();
+    let mut scn = apply_env(scenarios::burst_shrink(seed));
+    scn.limits.check_every = scn.limits.check_every.max(16);
+    let rep = run(&scn);
+    show(&rep);
+    let mut c = Checks::new("sim_burst_shrink");
+    common(&mut c, &rep, true);
+    let base = (32 << 20) / seedpipe_types::SLAB_LEN;
+    let cap_at = |t: u64| {
+        rep.timeline
+            .iter()
+            .find(|s| s.at == ticks::secs(t))
+            .map_or(0, |s| s.cap_slabs)
+    };
+    let caps: Vec<u32> = (0..=60).map(cap_at).collect();
+    c.note(format!("cap by second (slabs): {caps:?}"));
+    c.require(
+        rep.budget.cap_below_held == 0,
+        "the cap was lowered below what was held",
+    );
+    c.require(
+        rep.timeline
+            .iter()
+            .all(|s| s.held_slabs <= s.cap_slabs + rep.memory.emergency_slabs),
+        "held above the cap in effect plus the critical piece",
+    );
+    c.require(
+        cap_at(19) > base,
+        format!("no burst by 19 s: {}", cap_at(19)),
+    );
+    c.require(
+        cap_at(23) == base,
+        format!("cap {} slabs 3 s after the allowance went", cap_at(23)),
+    );
+    c.require(
+        cap_at(35) > base,
+        format!("no burst again by 35 s: {}", cap_at(35)),
+    );
+    c.require(
+        cap_at(55) == base,
+        format!("cap {} slabs 15 s after the download closed", cap_at(55)),
+    );
+    c.require(
+        rep.readers.stalls == 0,
+        format!("{} player stall(s)", rep.readers.stalls),
+    );
+    c.finish();
+}

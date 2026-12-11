@@ -18,6 +18,9 @@ pub(crate) struct SchedulerTelemetry {
     pub verified: usize,
     pub partial: usize,
     pub reserved_slabs: u64,
+    /// The scheduler's cap (0 while asleep).
+    pub cap_bytes: u64,
+    pub readahead_secs: Option<f64>,
     pub timeouts: u64,
     pub evictions: u64,
     pub dropped_slow: u64,
@@ -40,6 +43,14 @@ pub struct TorrentTelemetry {
     pub verified_pieces: usize,
     pub partial_pieces: usize,
     pub reserved_bytes: u64,
+    /// The memory cap this torrent's scheduler works with: the process-wide
+    /// cap, above the configured one while the cache bursts. `None` while
+    /// asleep (no scheduler).
+    pub cap_bytes: Option<u64>,
+    /// Seconds of consumption the readahead covers for this torrent's
+    /// least-covered download-bound reader (`None`: no reader is): what the
+    /// cache burst grows the cap for.
+    pub bound_readahead_secs: Option<f64>,
     pub request_timeouts: u64,
     pub evictions: u64,
     /// Peers dropped as slow while a stream needed throughput (turnover toward
@@ -150,6 +161,8 @@ impl TorrentHandle {
             verified_pieces: stats.verified,
             partial_pieces: stats.partial,
             reserved_bytes: stats.reserved_slabs * seedpipe_types::SLAB_LEN as u64,
+            cap_bytes: (stats.cap_bytes != 0).then_some(stats.cap_bytes),
+            bound_readahead_secs: stats.readahead_secs,
             request_timeouts: stats.timeouts,
             evictions: stats.evictions,
             dropped_slow: stats.dropped_slow,

@@ -1,6 +1,6 @@
 //! What the simulator drives: the real scheduler, or a test double.
 
-use seedpipe_sched::{Command, Event, SchedStats, Scheduler, Violation};
+use seedpipe_sched::{BurstDemand, Command, Event, SchedStats, Scheduler, Violation};
 use seedpipe_types::{SlabBudget, Tick};
 
 use crate::report::TurnoverStats;
@@ -24,6 +24,11 @@ pub trait Driver {
     fn turnover_stats(&self) -> TurnoverStats {
         TurnoverStats::default()
     }
+    /// What the readers ask of a cache burst (only with [`crate::Scenario::burst`]);
+    /// the default asks for nothing.
+    fn burst_demand(&self) -> BurstDemand {
+        BurstDemand::NONE
+    }
 }
 
 impl Driver for Scheduler {
@@ -45,6 +50,9 @@ impl Driver for Scheduler {
             replaceable,
             drop && self.drop_worst_peers(1, true, now, out) == 1,
         )
+    }
+    fn burst_demand(&self) -> BurstDemand {
+        Scheduler::burst_demand(self)
     }
     fn turnover_stats(&self) -> TurnoverStats {
         let st = Scheduler::stats(self);

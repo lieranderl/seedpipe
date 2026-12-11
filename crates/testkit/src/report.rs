@@ -126,6 +126,9 @@ pub struct MemoryStats {
     /// Peak number of pieces in the Partial state at once.
     pub peak_partials: u32,
     pub final_held_slabs: u32,
+    /// Highest and last cap in slabs: `cap_slabs` unless a cache burst moved it.
+    pub peak_cap_slabs: u32,
+    pub final_cap_slabs: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -235,6 +238,9 @@ pub struct Sample {
     pub verified_ahead: u64,
     /// Partial pieces in the store.
     pub partials: u32,
+    /// The cap in slabs (it moves only with a cache burst) and the slabs held.
+    pub cap_slabs: u32,
+    pub held_slabs: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -374,11 +380,17 @@ impl SimReport {
                 self.bytes.wrong_served
             ));
         }
-        let limit = self.memory.cap_slabs + self.memory.emergency_slabs;
-        if self.memory.peak_held_slabs > limit {
+        let cap = self.memory.cap_slabs.max(self.memory.peak_cap_slabs);
+        if self.memory.peak_held_slabs > cap + self.memory.emergency_slabs {
             f.push(format!(
-                "peak reservation {} slabs > cap {} + headroom",
-                self.memory.peak_held_slabs, self.memory.cap_slabs
+                "peak reservation {} slabs > cap {cap} + headroom",
+                self.memory.peak_held_slabs
+            ));
+        }
+        if self.budget.cap_below_held > 0 {
+            f.push(format!(
+                "{} cap change(s) below the slabs held",
+                self.budget.cap_below_held
             ));
         }
         if self.budget.release_underflow > 0 {
@@ -586,6 +598,13 @@ impl SimReport {
             m.peak_partials,
             m.final_held_slabs
         );
+        if m.peak_cap_slabs != m.cap_slabs || m.final_cap_slabs != m.cap_slabs {
+            let _ = writeln!(
+                o,
+                "   burst peak-cap={} final-cap={} cap-changes={}",
+                m.peak_cap_slabs, m.final_cap_slabs, self.budget.cap_changes
+            );
+        }
         let r = &self.readers;
         let _ = writeln!(
             o,
@@ -682,6 +701,11 @@ impl SimReport {
         mj.num("peak_held_slabs", m.peak_held_slabs);
         mj.num("peak_store_slabs", m.peak_store_slabs);
         mj.num("peak_partials", m.peak_partials);
+        // Only when a burst moved the cap, so reports without one stay as they were.
+        if m.peak_cap_slabs != m.cap_slabs || m.final_cap_slabs != m.cap_slabs {
+            mj.num("peak_cap_slabs", m.peak_cap_slabs);
+            mj.num("final_cap_slabs", m.final_cap_slabs);
+        }
         j.raw("memory", &mj.finish());
         let r = &self.readers;
         let mut rj = Json::obj();

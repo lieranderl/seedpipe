@@ -15,6 +15,7 @@ mod blocklist;
 #[cfg(not(feature = "blocklist"))]
 #[path = "blocklist_off.rs"]
 mod blocklist;
+mod burst;
 mod choke;
 mod clock;
 /// Public only with the `fuzzing` feature, for the `container` fuzz target.
@@ -87,6 +88,7 @@ use tokio_util::sync::CancellationToken;
 
 pub use actor::TorrentCounters;
 pub use adds::AddJob;
+pub use burst::BurstStatus;
 pub use clock::MonoClock;
 pub use container::MediaTrack;
 pub use hash::HashPool;
@@ -100,6 +102,7 @@ pub use persist::{Entry, ResumeItem, Summary};
 pub use prebuffer::{DEFAULT_PREBUFFER_SECS, PrebufferStatus};
 pub use rate::MIN_RATE as MIN_RATE_LIMIT;
 pub use reader::{FileReader, ReadError};
+pub use seedpipe_sched::BurstState;
 pub use settings::{
     CACHE_MIB_RANGE, ENGINE_SETTINGS_KEY, EngineSettings, Locked, PEERS_RANGE, RATE_KIB_RANGE,
     STALL_TIMEOUT_RANGE,
@@ -119,6 +122,21 @@ pub struct EngineConfig {
     /// Payload memory cap (DESIGN §6). Raised to 4 pieces of the largest-piece
     /// torrent registered, up to [`PAYLOAD_CEILING_BYTES`] (or this, if larger).
     pub cache_bytes: u64,
+    /// Cache burst (DESIGN §6.4): the most the payload cap may grow to, in
+    /// total, while a reader is download-bound and more readahead would make it
+    /// faster; back to `cache_bytes` within about 10 s after. Not above
+    /// `cache_bytes` (0 included): off. Within it, the cap grows no further than
+    /// `cache_bytes` plus what the platform allows
+    /// ([`Self::burst_allowance`], [`Engine::set_burst_allowance`]). Desktop
+    /// 256 MiB, TV 128 MiB.
+    pub cache_burst_bytes: u64,
+    /// What the platform allows the cache burst above `cache_bytes` at start,
+    /// in bytes; [`Engine::set_burst_allowance`] changes it while running.
+    /// 0 by default: the burst waits until whoever runs the engine has
+    /// measured the host's memory (the desktop daemon and `seedpipe stream`
+    /// at once, then every 5 s; the TV app with each status poll), so an
+    /// embedder that never does gets no burst.
+    pub burst_allowance: u64,
     /// Connected peers per torrent.
     pub peer_target: usize,
     /// Concurrent dials per torrent.
@@ -224,6 +242,7 @@ impl EngineConfig {
             sched: SchedConfig::tv(),
             hash_threads: Some(1),
             upnp: false,
+            cache_burst_bytes: 128 << 20,
             ..Self::default()
         }
     }
@@ -280,6 +299,8 @@ impl Default for EngineConfig {
         }
         Self {
             cache_bytes: 64 << 20,
+            cache_burst_bytes: 256 << 20,
+            burst_allowance: 0,
             peer_target: 80,
             dial_concurrency: 32,
             replace_dials: 4,
@@ -379,6 +400,8 @@ impl Drop for AddingEntry {
 struct EngineInner {
     cfg: EngineConfig,
     pool: SlabPool,
+    /// The cache burst (lock after `torrents`, never before).
+    burst: std::sync::Mutex<burst::Controller>,
     hash: HashPool,
     clock: Arc<MonoClock>,
     dialer: Arc<Dialer>,
@@ -643,12 +666,15 @@ impl Engine {
         let (reannounce, _) = watch::channel(());
         let cache_bytes = cfg.cache_bytes;
         let (download_limit, upload_limit) = (cfg.download_limit, cfg.upload_limit);
+        let burst = burst::Controller::new(cache_bytes, cfg.cache_burst_bytes, cfg.burst_allowance);
+        let bursts = burst.configured();
         let inner = Arc::new(EngineInner {
             dialer,
             port,
             listen_error,
             cfg,
             pool: pool.clone(),
+            burst: std::sync::Mutex::new(burst),
             hash,
             clock,
             torrents,
@@ -680,6 +706,9 @@ impl Engine {
             tokio::spawn(persist::run(Arc::downgrade(&inner), cancel.clone()));
         }
         tokio::spawn(network::monitor(Arc::downgrade(&inner), cancel.clone()));
+        if bursts {
+            tokio::spawn(burst::run(Arc::downgrade(&inner), cancel.clone()));
+        }
         let sweeper = tokio::spawn(async move {
             let mut every = tokio::time::interval(Duration::from_secs(1));
             loop {
@@ -710,6 +739,32 @@ impl Engine {
 
     pub fn stall_warnings(&self) -> u64 {
         self.inner.metrics.stall_warnings.load(Ordering::Relaxed)
+    }
+
+    /// Change what the platform allows the cache burst above the configured cap
+    /// (bytes; 0 turns it off for now). A lower allowance shrinks the cap at
+    /// once: memory no reader protects is freed and the cap follows it down,
+    /// the rest on the controller's next ticks. No effect without a configured
+    /// burst ([`EngineConfig::cache_burst_bytes`]).
+    pub fn set_burst_allowance(&self, bytes: u64) {
+        let torrents = self.list();
+        let applied = {
+            let mut ctl = lock(&self.inner.burst);
+            ctl.set_allowance(bytes);
+            ctl.step(
+                self.inner.clock.now(),
+                burst::demand(&torrents, self.inner.clock.now()),
+                &self.inner.pool,
+            )
+        };
+        if applied == burst::Applied::Changed {
+            burst::wake(&torrents);
+        }
+    }
+
+    /// Where the cache burst stands.
+    pub fn burst_status(&self) -> BurstStatus {
+        lock(&self.inner.burst).status(&self.inner.pool)
     }
 
     /// Upload payload queued to peers now (capped engine-wide).
@@ -1498,26 +1553,24 @@ impl Engine {
     }
 
     /// The payload cap for `registry` plus a torrent with `piece_len` pieces
-    /// (0: none): `cache_bytes`, raised to hold 4 pieces of each. Applies it to
-    /// the pool and every registered torrent when it changed, so removing a
-    /// large-piece torrent lowers it again.
+    /// (0: none): `cache_bytes`, raised to hold 4 pieces of each, or the cache
+    /// burst's cap while that is higher. Applies it to the pool and wakes every
+    /// registered torrent when it changed, so removing a large-piece torrent
+    /// lowers it again. A lower cap goes no further than what is charged; the
+    /// burst controller's ticks take it the rest of the way
+    /// ([`burst::Controller::set_base`]). Returns the pool's cap.
     fn payload_cap(&self, registry: &HashMap<Id20, TorrentHandle>, piece_len: u64) -> u64 {
         let largest = registry
             .values()
             .map(|t| t.meta().geometry.piece_len() as u64)
             .fold(piece_len, u64::max);
-        let cap = self.inner.cfg.cache_bytes.max(largest * 4);
-        let pool = &self.inner.pool;
-        if cap / seedpipe_types::SLAB_LEN as u64 != pool.stats().cap {
-            if cap > self.inner.cfg.cache_bytes {
-                tracing::warn!(cap, "memory cap raised to hold 4 pieces");
+        let base = self.inner.cfg.cache_bytes.max(largest * 4);
+        let (cap, applied) = lock(&self.inner.burst).set_base(base, &self.inner.pool);
+        if applied == burst::Applied::Changed {
+            if base > self.inner.cfg.cache_bytes {
+                tracing::warn!(cap = base, "memory cap raised to hold 4 pieces");
             }
-            pool.set_cap(cap);
-            // Each actor reads the cap from the pool on its next turn; a full inbox
-            // means that turn is coming anyway.
-            for t in registry.values() {
-                let _ = t.inner.ctl.try_send(ActorMsg::Wake);
-            }
+            burst::wake(registry.values());
         }
         cap
     }
@@ -2928,6 +2981,40 @@ mod private_tests {
         t.inner.ctl.send(ActorMsg::Wake).await.unwrap();
         let report = t.debug_report().await.unwrap();
         assert!(report.contains(" cap=3072MiB"), "{report}");
+        eng.shutdown().await;
+    }
+
+    /// The cache burst's limit follows the allowance the platform sets, within
+    /// the configured burst; the TV profile starts with none.
+    #[tokio::test]
+    async fn burst_allowance_sets_the_limit() {
+        let eng = Engine::start(EngineConfig {
+            dht: false,
+            listen: None,
+            upnp: false,
+            hash_threads: Some(1),
+            ..EngineConfig::tv()
+        })
+        .await;
+        assert_eq!(
+            EngineConfig::default().burst_allowance,
+            0,
+            "no burst until the host's memory is measured"
+        );
+        let status = eng.burst_status();
+        assert_eq!(
+            (status.state, status.base, status.limit, status.max),
+            (BurstState::Off, 32 << 20, 32 << 20, 128 << 20)
+        );
+        eng.set_burst_allowance(64 << 20);
+        let status = eng.burst_status();
+        assert_eq!((status.state, status.limit), (BurstState::Idle, 96 << 20));
+        eng.set_burst_allowance(u64::MAX);
+        assert_eq!(eng.burst_status().limit, 128 << 20, "the configured burst");
+        // Nothing is cached, so nothing grows; memory pressure turns it off.
+        assert_eq!(eng.pool().cap_bytes(), 32 << 20);
+        eng.set_burst_allowance(0);
+        assert_eq!(eng.burst_status().state, BurstState::Off);
         eng.shutdown().await;
     }
 

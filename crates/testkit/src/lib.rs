@@ -62,7 +62,7 @@ pub use naive::{NaiveConfig, NaiveScheduler};
 pub use report::{LatencyStats, PeerReport, Sample, SeekSample, SimReport, TurnoverStats};
 pub use sim::{run, run_with};
 pub use spec::{
-    Action, ChokePolicy, Flap, HashConfig, Holdings, Jitter, KIB, Limits, MIB, NetConfig, PeerSpec,
-    PlaySpec, Scenario, SeekStyle,
+    Action, BurstSpec, ChokePolicy, Flap, HashConfig, Holdings, Jitter, KIB, Limits, MIB,
+    NetConfig, PeerSpec, PlaySpec, Scenario, SeekStyle,
 };
 pub use store::Store;

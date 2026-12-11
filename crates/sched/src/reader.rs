@@ -646,6 +646,13 @@ impl Scheduler {
         let keep_behind = cfg
             .keep_behind
             .min(((1.0 - cfg.readahead_share).max(0.0) * cap) as u64);
+        // A download-bound reader's readahead extent may grow to the bulk share
+        // (R2b), but never into what is kept behind it or the piece it needs to
+        // make progress with; at 32 MiB 95% of the cap plus 2 MiB behind would
+        // not fit. It never shrinks below the R2 share.
+        let bulk_share = cfg.bulk_readahead_share.max(cfg.readahead_share);
+        let bulk_room = (cap * bulk_share).min(cap - keep_behind as f64 - pl as f64);
+        let avail_bulk = (bulk_room - pinned_total as f64 - crit_total as f64).max(avail);
         let cap_pieces = self.cap_bytes / pl;
 
         for r in &mut self.readers {
@@ -656,19 +663,25 @@ impl Scheduler {
                 let rate = r.window_rate(dl, now);
                 let fraction = rate / rate_sum;
                 let share = (avail * fraction).max(pl as f64);
-                let sized = |rate: f64| {
+                let sized = |rate: f64, share: f64| {
                     let t = window_secs(cfg, dl / rate);
                     ((rate * t as f64).max(lo).min(share) as u64, t)
                 };
-                let (window, t) = sized(r.rate.max(1.0));
+                let (window, t) = sized(r.rate.max(1.0), share);
                 r.window = window;
                 r.window_secs = t;
                 // Only the fetch range (and with it the protected range and the
                 // continuation test) grows with the consumption rate. Urgent work and
                 // the cancel sweep's reach keep the play-rate window: a download-bound
                 // reader's long readahead must not turn urgent and spread duplicates
-                // and partials across the cache.
-                r.readahead = sized(rate).0.max(window);
+                // and partials across the cache. Only that extent takes the bulk
+                // share (R2b).
+                let ra_share = if r.bulk {
+                    (avail_bulk * fraction).max(pl as f64)
+                } else {
+                    share
+                };
+                r.readahead = sized(rate, ra_share).0.max(window);
                 // In a small cache the reservations above may leave little readahead.
                 // Keep the urgent minimum useful without borrowing another reader's share.
                 let urgent_floor = cfg.min_window.min((cap * fraction) as u64);

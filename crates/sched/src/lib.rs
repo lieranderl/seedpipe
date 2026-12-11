@@ -15,6 +15,7 @@
 //! - `reader`: reader plans, windows, want/protected ranges, seeks
 //! - `fill`: critical push and the per-peer EDF fill, request emission, admission
 //! - `blocks`: peer events, arrivals, rejects, cancels and retracts
+//! - `burst`: the cache burst policy (the cap above its configured size)
 //! - `hash`: incremental hashing, publish, reset and strikes
 //! - `evict`: protection, victim choice, MarkEvictable
 //! - `dup`: duplicate token bucket, late-block duplicates, endgame, head rescue
@@ -27,6 +28,7 @@
 
 mod api;
 mod blocks;
+mod burst;
 mod dup;
 mod evict;
 mod fill;
@@ -51,6 +53,7 @@ pub use api::{
     Command, DropReason, Event, MediaHints, PeerInfo, Poke, ReaderInfo, SchedConfig, SchedStats,
     StreamError, Violation,
 };
+pub use burst::{Burst, BurstConfig, BurstDemand, BurstState};
 use seedpipe_types::{
     BitSet, BlockKey, Gen, Geometry, PeerSlot, PieceIdx, ReaderId, SlabBudget, Tick,
 };
@@ -427,6 +430,24 @@ impl Scheduler {
     /// Effective memory cap in bytes.
     pub fn cap_bytes(&self) -> u64 {
         self.cap_bytes
+    }
+
+    /// What this torrent's readers ask of the cache burst: the seconds of
+    /// consumption the readahead covers for the least-covered download-bound
+    /// reader. None while the engine's download limit holds the torrent back:
+    /// more readahead would not make it faster.
+    pub fn burst_demand(&self) -> BurstDemand {
+        if self.link_bound {
+            return BurstDemand::NONE;
+        }
+        let dl = self.rate_dl.get(self.now);
+        let readahead_secs = self
+            .readers
+            .iter()
+            .filter(|r| r.st == RState::Open && r.bulk)
+            .map(|r| r.readahead as f64 / r.window_rate(dl, self.now))
+            .reduce(f64::min);
+        BurstDemand { readahead_secs }
     }
 
     /// Slabs this scheduler holds reserved.

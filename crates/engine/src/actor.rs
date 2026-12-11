@@ -168,6 +168,11 @@ pub struct TorrentCounters {
     /// second (zero while asleep), so listings need no actor hop.
     pub download_bps: AtomicU64,
     pub upload_bps: AtomicU64,
+    /// What the readers ask of the cache burst (`burst::publish`): readahead
+    /// milliseconds of the least-covered download-bound reader plus one (0:
+    /// none), and the clock tick it was published at.
+    pub(crate) burst_demand: AtomicU64,
+    pub(crate) burst_demand_at: AtomicU64,
 }
 
 impl TorrentCounters {
@@ -539,6 +544,11 @@ impl Actor {
         self.counters.connected_seeders.store(0, Ordering::Relaxed);
         // Nothing counted since the last tick may be lost from the totals.
         self.mirror_sched();
+        crate::burst::publish(
+            &self.counters,
+            seedpipe_sched::BurstDemand::NONE,
+            self.clock.now(),
+        );
         for gauge in [
             &self.counters.unchoked,
             &self.counters.pieces_resident,
@@ -713,6 +723,7 @@ impl Actor {
         self.suspend_sched(now);
         self.activity = Activity::Asleep;
         self.mirror_sched();
+        crate::burst::publish(&self.counters, seedpipe_sched::BurstDemand::NONE, now);
         self.counters.asleep.store(true, Ordering::Release);
         tracing::debug!(torrent = %self.meta.name, "torrent asleep");
     }
@@ -830,6 +841,12 @@ impl Actor {
             verified,
             partial,
             reserved_slabs: self.sched.reserved_slabs(),
+            cap_bytes: self.sched.cap_bytes(),
+            readahead_secs: if state == "asleep" {
+                None
+            } else {
+                self.sched.burst_demand().readahead_secs
+            },
             timeouts: counters.timeouts,
             evictions: counters.evictions,
             dropped_slow: counters.slow_drops,
@@ -911,6 +928,12 @@ impl Actor {
                 .store(replaceable, Ordering::Relaxed);
             self.note_quality(now);
             self.mirror_sched();
+            let demand = if awake {
+                self.sched.burst_demand()
+            } else {
+                seedpipe_sched::BurstDemand::NONE
+            };
+            crate::burst::publish(&self.counters, demand, now);
         }
     }
 
