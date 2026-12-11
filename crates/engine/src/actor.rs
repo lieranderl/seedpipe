@@ -626,10 +626,17 @@ impl Actor {
                         hints,
                     }
                 } else {
+                    // A closed HTTP range that stops before the end of the file.
+                    let end = self
+                        .sched
+                        .geometry()
+                        .file_span(file)
+                        .and_then(|span| (state.end < span.end).then_some(state.end));
                     Event::ReaderOpen {
                         id,
                         file,
                         pos,
+                        end,
                         hints,
                     }
                 });

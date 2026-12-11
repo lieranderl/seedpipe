@@ -164,6 +164,8 @@ enum SimEv {
         peer: usize,
         conn: u32,
         msg: Down,
+        /// Already through the shared downlink (`NetConfig::downlink`).
+        linked: bool,
     },
     ServeDone {
         peer: usize,
@@ -185,6 +187,8 @@ enum SimEv {
     Reopen {
         player: usize,
         pos: u64,
+        /// Bytes the new stream reads (`PlaySpec::range` for a retry).
+        len: Option<u64>,
     },
     /// The connector's once-a-second pass (only with a peer cap).
     ConnTick,
@@ -248,6 +252,9 @@ struct Peer {
     r_rate: u64,
     up_last: Tick,
     down_last: Tick,
+    /// Delivery time of this connection's last message through the shared
+    /// downlink: later messages may not overtake it.
+    link_hold: Tick,
     // Engine side.
     l_has: BitSet,
     l_choked: bool,
@@ -283,6 +290,8 @@ struct Player {
     cur: Option<Reader>,
     user_paused: bool,
     opened_once: bool,
+    /// Next entry of `PlaySpec::chain` to open.
+    chain_next: usize,
 }
 
 struct Sim<'a, D: Driver> {
@@ -318,6 +327,8 @@ struct Sim<'a, D: Driver> {
     dialing: usize,
     /// The cache burst policy, with [`Scenario::burst`].
     burst: Option<Burst>,
+    /// When the shared downlink (`NetConfig::downlink`) is free again.
+    link_free: Tick,
 }
 
 impl<'a, D: Driver> Sim<'a, D> {
@@ -350,6 +361,7 @@ impl<'a, D: Driver> Sim<'a, D> {
                     r_rate: spec.rate,
                     up_last: 0,
                     down_last: 0,
+                    link_hold: 0,
                     l_choked: true,
                     l_outbox: Vec::new(),
                     l_flush_armed: false,
@@ -367,6 +379,7 @@ impl<'a, D: Driver> Sim<'a, D> {
                 cur: None,
                 user_paused: false,
                 opened_once: false,
+                chain_next: 0,
             })
             .collect();
         let mut rep = empty_report(scn, budget.cap(), budget.emergency());
@@ -423,6 +436,7 @@ impl<'a, D: Driver> Sim<'a, D> {
                 burst.set_limit(b.limit);
                 burst
             }),
+            link_free: 0,
         }
     }
 
@@ -660,10 +674,40 @@ impl<'a, D: Driver> Sim<'a, D> {
                     self.remote_recv(peer, msg);
                 }
             }
-            SimEv::Down { peer, conn, msg } => {
-                if self.live(peer, conn) {
-                    self.local_recv(peer, msg);
+            SimEv::Down {
+                peer,
+                conn,
+                msg,
+                linked,
+            } => {
+                if !self.live(peer, conn) {
+                    return;
                 }
+                if !linked && let Some(rate) = self.scn.net.downlink {
+                    // Through the shared downlink in arrival order; a block
+                    // takes its transmission time, and a connection's messages
+                    // keep their order.
+                    let mut at = self.now.max(self.peers[peer].link_hold);
+                    if let Down::Block { key, .. } = &msg {
+                        let size = self.geom.block_size(*key) as u64;
+                        self.link_free = at.max(self.link_free) + hash::duration(size, rate);
+                        at = self.link_free;
+                    }
+                    self.peers[peer].link_hold = at;
+                    if at > self.now {
+                        self.push(
+                            at,
+                            SimEv::Down {
+                                peer,
+                                conn,
+                                msg,
+                                linked: true,
+                            },
+                        );
+                        return;
+                    }
+                }
+                self.local_recv(peer, msg);
             }
             SimEv::ServeDone { peer, conn } => {
                 if self.live(peer, conn) {
@@ -715,10 +759,10 @@ impl<'a, D: Driver> Sim<'a, D> {
                     );
                 }
             }
-            SimEv::Reopen { player, pos } => {
+            SimEv::Reopen { player, pos, len } => {
                 if self.players[player].cur.is_none() {
                     let file = self.players[player].file;
-                    self.open_reader(player, file, pos, false);
+                    self.open_reader(player, file, pos, len, false);
                 }
             }
             SimEv::ConnTick => self.conn_tick(),
@@ -776,7 +820,8 @@ impl<'a, D: Driver> Sim<'a, D> {
                 self.close_reader(pi);
                 self.players[pi].file = file;
                 let initial = !self.players[pi].opened_once;
-                self.open_reader(pi, file, span.start + off, initial);
+                let len = self.players[pi].spec.range;
+                self.open_reader(pi, file, span.start + off, len, initial);
             }
             Action::Seek { player, off } => {
                 let Some(pi) = self.player_index(player) else {
@@ -788,14 +833,15 @@ impl<'a, D: Driver> Sim<'a, D> {
                 };
                 let pos = span.start + off;
                 let initial = !self.players[pi].opened_once;
+                let len = self.players[pi].spec.range;
                 match self.players[pi].spec.seek_style {
                     SeekStyle::CloseThenOpen => {
                         self.close_reader(pi);
-                        self.open_reader(pi, file, pos, initial);
+                        self.open_reader(pi, file, pos, len, initial);
                     }
                     SeekStyle::OpenThenClose => {
                         let old = self.players[pi].cur.take();
-                        self.open_reader(pi, file, pos, initial);
+                        self.open_reader(pi, file, pos, len, initial);
                         if let Some(r) = old {
                             self.retire_reader(r);
                         }

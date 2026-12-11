@@ -138,17 +138,29 @@ impl Scheduler {
     /// that had room at the snapshot and is not window-limited, so equal-rate
     /// peers never skip each other and a supply-limited swarm (every fast peer
     /// busy) keeps using its slow peers. A peer with no rate sample yet
-    /// is never held back here. Snapshots are refreshed every `eta_refresh`; the
+    /// is never held back here. A peer `slow_eta_own` times slower than
+    /// `top_rate` is judged by its snapshot plus the bytes it was given since
+    /// (other peers, and every holder it is compared with, by their snapshots
+    /// only). Snapshots are refreshed every `eta_refresh`; the
     /// fill and the I4 check read the same state and pass the same deadline
     /// (`Reader::slow_dl_secs`), so they agree.
     pub(crate) fn slow_skip(&self, s: usize, p: usize, dl_secs: f64, whole_piece: bool) -> bool {
         let Some(Some(me)) = self.peers.get(s) else {
             return false;
         };
-        let Some(mine) = self.slow_eta(me, p, whole_piece) else {
+        let Some(mut mine) = self.slow_eta(me, p, whole_piece) else {
             return false;
         };
         let rs = self.rel_slow(me);
+        if self.cfg.slow_eta_own > 0.0 && me.snap_rate * self.cfg.slow_eta_own < self.top_rate {
+            // Work given to this clearly slower peer since the snapshot
+            // (earlier in this fill, or since the last refresh) sits ahead of
+            // the piece too. It only grows within a turn, so the I4 check
+            // agrees. Not for peers about as fast as the best: among equals,
+            // each would look worse than the others' stale snapshots and all
+            // would hold back.
+            mine += me.live_bytes.saturating_sub(me.snap_live) as f64 / me.snap_rate;
+        }
         let thr = if rs {
             dl_secs / self.cfg.slow_slack
         } else {

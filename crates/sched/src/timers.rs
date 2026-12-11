@@ -134,6 +134,12 @@ impl Scheduler {
                 t = t.min(until);
             }
             t = t.min(r.next_ladder_due(&self.cfg));
+            // The seek window's end: the critical range narrows back then.
+            if r.seek_wide
+                && let Some(at) = r.seek_at
+            {
+                t = t.min(at.saturating_add(self.cfg.seek_rescue));
+            }
         }
         t
     }
@@ -156,6 +162,7 @@ impl Scheduler {
         for p in self.peers.iter_mut().flatten() {
             p.eta_snap = p.eta(now, 0);
             p.snap_rate = p.cap_rate(now).max(1.0);
+            p.snap_live = p.live_bytes;
             p.snap_capped = p.bdp_blocks(&self.cfg, now) >= p.hard_max(&self.cfg);
             p.snap_room = p.live < p.fill_depth(&self.cfg, now);
             p.sat_note(now, 0, &self.cfg);

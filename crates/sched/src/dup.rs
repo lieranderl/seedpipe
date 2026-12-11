@@ -9,7 +9,13 @@
 //! arrive after the reader needs it, is moved to a holder `slow_ratio` times
 //! faster that would deliver it sooner: by a free retraction if the request is
 //! still unsent, else raced by one copy from the bucket. A rescue never counts as a timeout, a snub or a parole strike, and
-//! never touches parole pieces.
+//! never touches parole pieces. For `seek_rescue` after a seek, the rescue
+//! guards the reader's whole critical and urgent span.
+//!
+//! Re-arming (`urgent_rearm`): a request sent as readahead has no lateness
+//! check. When its piece enters a reader's critical or urgent range while it
+//! is the block's only copy, it gets one, due when its peer should deliver it
+//! (`dup_late_fraction` slack) or at the block's deadline if that is sooner.
 
 use seedpipe_types::{BLOCK_LEN, BlockKey, Gen, SlabBudget, Tick, ticks};
 use smallvec::SmallVec;
@@ -17,7 +23,7 @@ use smallvec::SmallVec;
 use crate::api::Command;
 use crate::peer::ReqState;
 use crate::piece::{MAX_OPEN, PState};
-use crate::reader::{CRIT, RState};
+use crate::reader::{CRIT, RState, URG};
 use crate::{NEVER, Scheduler};
 
 /// Duplicate traffic budget.
@@ -363,7 +369,7 @@ impl Scheduler {
         budget: &mut dyn SlabBudget,
         out: &mut Vec<Command>,
     ) {
-        if self.cfg.head_rescue_pieces == 0 || now < self.rescue_at {
+        if (self.cfg.head_rescue_pieces == 0 && self.cfg.seek_rescue == 0) || now < self.rescue_at {
             return;
         }
         self.rescue_at = now + self.cfg.eta_refresh;
@@ -388,16 +394,30 @@ impl Scheduler {
     /// Readers whose head the rescue guards: open (a paused player reads
     /// nothing), and download-bound or waiting.
     pub(crate) fn rescue_readers(&self) -> impl Iterator<Item = &crate::reader::Reader> {
-        self.readers
-            .iter()
-            .filter(|r| r.st == RState::Open && (r.bulk || r.waiting.is_some()))
+        let (now, cfg) = (self.now, &self.cfg);
+        self.readers.iter().filter(move |r| {
+            r.st == RState::Open
+                && ((cfg.head_rescue_pieces > 0 && (r.bulk || r.waiting.is_some()))
+                    || r.after_seek(now, cfg))
+        })
     }
 
-    /// Partial critical pieces of the guarded readers, less parole pieces.
+    /// The pieces the rescue guards for reader `r`: its critical range, and
+    /// for `seek_rescue` after a seek its urgent range too.
+    fn rescue_span(&self, r: &crate::reader::Reader) -> std::ops::Range<u32> {
+        let c = r.ranges[CRIT].clone();
+        if r.after_seek(self.now, &self.cfg) && !r.ranges[URG].is_empty() {
+            c.start..r.ranges[URG].end.max(c.end)
+        } else {
+            c
+        }
+    }
+
+    /// Partial pieces of the guarded readers' spans, less parole pieces.
     fn rescue_pieces(&self) -> SmallVec<[u32; 8]> {
         let mut pieces = SmallVec::new();
         for r in self.rescue_readers() {
-            for p in r.ranges[CRIT].clone() {
+            for p in self.rescue_span(r) {
                 let pc = &self.pieces[p as usize];
                 if pc.st == PState::Partial && !pc.solo() && !pieces.contains(&p) {
                     pieces.push(p);
@@ -409,13 +429,17 @@ impl Scheduler {
 
     /// Keep the candidates of each guarded reader's first `head_rescue_pieces`
     /// pieces that have any (pieces whose blocks all sit on fast peers do not
-    /// count).
+    /// count); all of them for a reader just after a seek.
     fn keep_head_pieces(&self, todo: &mut Vec<Rescue>) {
-        let n = self.cfg.head_rescue_pieces as usize;
         let mut keep: SmallVec<[u32; 8]> = SmallVec::new();
         for r in self.rescue_readers() {
+            let n = if r.after_seek(self.now, &self.cfg) {
+                usize::MAX
+            } else {
+                self.cfg.head_rescue_pieces as usize
+            };
             let has = |p: &u32| todo.iter().any(|t| t.key.piece.0 == *p);
-            keep.extend(r.ranges[CRIT].clone().filter(has).take(n));
+            keep.extend(self.rescue_span(r).filter(has).take(n));
         }
         todo.retain(|t| keep.contains(&t.key.piece.0));
     }
@@ -478,9 +502,96 @@ impl Scheduler {
         let off = self.lay.offset(g);
         let piece = self.lay.key(g).piece.0;
         self.rescue_readers()
-            .filter(|r| r.ranges[CRIT].contains(&piece))
+            .filter(|r| self.rescue_span(r).contains(&piece))
             .map(|r| r.slow_dl_secs(off, &self.cfg))
             .fold(f64::INFINITY, f64::min)
+    }
+
+    /// `urgent_rearm` (see the module docs): arm the lateness check of live
+    /// requests in pieces that entered some active reader's critical or
+    /// urgent span since the last call (`Reader::armed`). Run at the end of
+    /// every replan; walks the request lists only when a span gained pieces.
+    pub(crate) fn rearm_urgent(&mut self, now: Tick) {
+        if !self.cfg.urgent_rearm {
+            return;
+        }
+        let mut gained: SmallVec<[std::ops::Range<u32>; 4]> = SmallVec::new();
+        for r in &mut self.readers {
+            let span = if r.active() {
+                r.ranges[CRIT].start..r.ranges[URG].end.max(r.ranges[CRIT].end)
+            } else {
+                0..0
+            };
+            if span.is_empty() {
+                r.armed = 0..0;
+                continue;
+            }
+            let old = std::mem::replace(&mut r.armed, span.clone());
+            if old.is_empty() || old.end <= span.start || span.end <= old.start {
+                gained.push(span);
+                continue;
+            }
+            if span.start < old.start {
+                gained.push(span.start..old.start);
+            }
+            if old.end < span.end {
+                gained.push(old.end..span.end);
+            }
+        }
+        if gained.is_empty() {
+            return;
+        }
+        let (frac, floor, median) = (
+            self.cfg.dup_late_fraction,
+            self.cfg.dup_late_floor,
+            self.median_lat,
+        );
+        for s in 0..self.peers.len() {
+            let Some(mut pr) = self.peers.get_mut(s).and_then(Option::take) else {
+                continue;
+            };
+            if pr.live > 0 {
+                let rate = pr.cap_rate(now).max(1.0);
+                let (sampled, base) = (pr.sampled(), pr.base_lat.unwrap_or(0));
+                let mut ahead = 0u64;
+                for e in pr.reqs.iter_mut() {
+                    if e.state != ReqState::Live {
+                        continue;
+                    }
+                    // The peer serves its queue in order (as in `collect_rescues`).
+                    ahead += e.len as u64;
+                    let p = e.key.piece.0;
+                    if e.dup_at != NEVER
+                        || !gained.iter().any(|g| g.contains(&p))
+                        || e.generation != self.pieces[p as usize].generation
+                        || self.have.get(self.lay.gblock(e.key))
+                        || self.block_open_copies(e.key) != Some(1)
+                    {
+                        continue;
+                    }
+                    let off = self.lay.offset(self.lay.gblock(e.key));
+                    let dl = self
+                        .readers
+                        .iter()
+                        .filter(|r| r.active() && r.wants_urgent(p))
+                        .map(|r| r.deadline_secs(off, &self.cfg))
+                        .fold(f64::INFINITY, f64::min);
+                    if !dl.is_finite() {
+                        continue;
+                    }
+                    let left = if sampled {
+                        base + (ahead as f64 / rate * 1e6) as Tick
+                    } else {
+                        2 * median
+                    };
+                    let late = left + ((left as f64 * frac) as Tick).max(floor);
+                    let due = late.min(ticks::from_secs_f64(dl).max(floor));
+                    e.dup_at = now + due;
+                    pr.next_due = pr.next_due.min(e.dup_at);
+                }
+            }
+            self.peers[s] = Some(pr);
+        }
     }
 
     /// Move or race one head block, if a holder `slow_ratio` times faster would

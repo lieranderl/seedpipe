@@ -77,10 +77,15 @@ pub enum Event {
         verdict: Option<bool>,
     },
     /// An HTTP stream started reading `file` at absolute torrent offset `pos`.
+    /// `end` is the absolute end (exclusive) of a closed HTTP range that stops
+    /// before the end of the file (`bytes=a-b`), `None` for an open range or a
+    /// whole-file request. With `SchedConfig::range_end` a seek's reader
+    /// fetches nothing past it (see there for when it is ignored).
     ReaderOpen {
         id: ReaderId,
         file: FileIdx,
         pos: u64,
+        end: Option<u64>,
         hints: MediaHints,
     },
     /// Like `ReaderOpen`, for a reader nobody consumes from: a prebuffer that warms
@@ -385,6 +390,45 @@ pub struct SchedConfig {
     /// Seeders' rates count this much more when ranking peers to drop
     /// (desktop and TV: 1.5).
     pub seed_bonus: f64,
+    /// Seek latency on slow swarms (DESIGN §8 "Seeks on slow swarms"): a live
+    /// request whose piece enters a reader's critical or urgent range while it
+    /// is the block's only copy gets a lateness check (it had none as
+    /// readahead), due when its peer should deliver it or at the block's
+    /// deadline if that is sooner (desktop and TV: true).
+    pub urgent_rearm: bool,
+    /// For this long after a seek (a fresh open or a move that is not a
+    /// continuation) the head rescue guards the reader's whole critical and
+    /// urgent span, not only the first `head_rescue_pieces` critical pieces
+    /// of a download-bound or waiting reader (desktop and TV: 3 s; 0 off).
+    /// It uses the same duplicate bucket and copy limits.
+    pub seek_rescue: Tick,
+    /// For `seek_rescue` after a seek, the critical range reaches at least
+    /// this far past the seek point, so the critical push spreads the first
+    /// bytes block by block over every holder instead of the class fill
+    /// handing whole pieces to single peers (desktop and TV: 4 MiB; 0 off).
+    pub seek_critical_bytes: u64,
+    /// A fresh reader of a file starts its urgent span from the consumption
+    /// rate the file's last reader measured (`adv_own`), not the 1 MiB/s
+    /// floor. Off on desktop and TV: on peers that ignore cancels the wider
+    /// span queues work the next seek never reads
+    /// (`sim_fifo_peers_ignore_cancel` seek p90 191 -> 254 ms on seed 1), and
+    /// it gained nothing measurable on the seek benches.
+    pub seek_rate_carry: bool,
+    /// Honour `ReaderOpen::end` for a seek: a closed range is wanted (and
+    /// urgent, up to the urgent limit) only to its end, with no readahead past
+    /// it. The end is ignored for the file's first reader and for a closed
+    /// range that carries a stream on (its predecessor was open-ended or its
+    /// closed range ends within a piece of the new start), so a client that
+    /// reads in back-to-back closed chunks keeps its readahead (desktop and
+    /// TV: true).
+    pub range_end: bool,
+    /// The slow rule judges a peer whose rate snapshot times this is below
+    /// the second-best peer's (`top_rate`) by its eta snapshot plus the bytes
+    /// given to it since the snapshot, so one fill cannot hand a slower peer
+    /// several pieces near their deadline (desktop and TV: 1.5; 0 off).
+    /// Peers about as fast as the best keep the snapshot alone: among equals
+    /// each would look worse than the others' stale snapshots.
+    pub slow_eta_own: f64,
 }
 
 impl Default for SchedConfig {
@@ -456,14 +500,36 @@ impl Default for SchedConfig {
             turnover_every: ticks::secs(2),
             turnover_dials: 4,
             seed_bonus: 1.5,
+            urgent_rearm: true,
+            seek_rescue: ticks::secs(3),
+            seek_critical_bytes: 4 * MIB,
+            seek_rate_carry: false,
+            range_end: true,
+            slow_eta_own: 1.5,
         }
     }
 }
 
 impl SchedConfig {
+    /// `self` with the seek switches off (`urgent_rearm`, `seek_rescue`,
+    /// `seek_critical_bytes`, `seek_rate_carry`, `range_end`,
+    /// `slow_eta_own`): the 6b0135a scheduler.
+    pub fn without_seek_fixes(self) -> Self {
+        Self {
+            urgent_rearm: false,
+            seek_rescue: 0,
+            seek_critical_bytes: 0,
+            seek_rate_carry: false,
+            range_end: false,
+            slow_eta_own: 0.0,
+            ..self
+        }
+    }
+
     /// The TV profile: the single source of TV scheduler values. The fill-side
-    /// fast-seeder values (slow rule, head rescue) equal the desktop ones;
-    /// turnover is gentler (fewer peers, slower links, less CPU for churn).
+    /// fast-seeder values (slow rule, head rescue) and the seek switches equal
+    /// the desktop ones; turnover is gentler (fewer peers, slower links, less
+    /// CPU for churn).
     pub fn tv() -> Self {
         Self {
             turnover_probation: ticks::secs(25),

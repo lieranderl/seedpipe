@@ -28,6 +28,10 @@ pub(crate) struct Reader {
     pub id: ReaderId,
     pub file: FileIdx,
     pub span: ByteRange,
+    /// End (exclusive) of what the reader will read: the end of a closed HTTP
+    /// range (`ReaderOpen::end`, with `SchedConfig::range_end`), else the end
+    /// of the file. Nothing past it is wanted.
+    pub end: u64,
     pub hints: MediaHints,
     pub pos: u64,
     /// Playback rate EWMA, bytes/s.
@@ -45,7 +49,7 @@ pub(crate) struct Reader {
     /// from it, so the seed tightens deadlines without widening urgent work; a wide
     /// urgent span right after a seek queues work that peers ignoring cancels still
     /// serve ahead of the next seek.
-    adv_own: f64,
+    pub adv_own: f64,
     adv_from: (Tick, u64),
     /// Advance rate EWMA with unclamped samples (same τ): what the reader actually
     /// consumed, bursts after a wait included. Only `adv_estimate` reads it.
@@ -75,6 +79,16 @@ pub(crate) struct Reader {
     pub window_secs: u64,
     /// Start of the last seek (the first 4 blocks after it get more duplicate copies).
     pub seek_pos: u64,
+    /// When the reader last started somewhere new (a fresh open or a seek
+    /// move; a continuation keeps its predecessor's): the seek rescue guards
+    /// its urgent span for `SchedConfig::seek_rescue` after it.
+    pub seek_at: Option<Tick>,
+    /// The last replan widened the critical range for the seek window
+    /// (`seek_critical_bytes`): a timer replans once the window ends.
+    pub seek_wide: bool,
+    /// Pieces of the critical and urgent span whose live requests have had
+    /// their lateness checks armed (`Scheduler::rearm_urgent`).
+    pub armed: Range<u32>,
     /// Critical, Urgent, Readahead piece ranges and their frontier cursors.
     pub ranges: [Range<u32>; 3],
     pub cursors: [u32; 3],
@@ -112,6 +126,7 @@ impl Reader {
             id,
             file,
             span,
+            end: span.end,
             hints,
             pos,
             rate,
@@ -132,6 +147,9 @@ impl Reader {
             urgent_limit: cfg.min_window,
             window_secs: 0,
             seek_pos: pos,
+            seek_at: None,
+            seek_wide: false,
+            armed: 0..0,
             ranges: [0..0, 0..0, 0..0],
             cursors: [0; 3],
             index: SmallVec::new(),
@@ -147,6 +165,17 @@ impl Reader {
     /// Open or paused: has wants.
     pub fn active(&self) -> bool {
         matches!(self.st, RState::Open | RState::Paused)
+    }
+
+    /// Open, not a prebuffer, and within `SchedConfig::seek_rescue` of its
+    /// last seek.
+    pub fn after_seek(&self, now: Tick, cfg: &SchedConfig) -> bool {
+        self.st == RState::Open
+            && !self.prebuffer
+            && cfg.seek_rescue > 0
+            && self
+                .seek_at
+                .is_some_and(|t| now < t.saturating_add(cfg.seek_rescue))
     }
 
     /// Open and limited by the download: it reads flat out (`bulk`), waits for
@@ -345,6 +374,7 @@ impl Scheduler {
         id: ReaderId,
         file: FileIdx,
         pos: u64,
+        end: Option<u64>,
         hints: MediaHints,
         prebuffer: bool,
         now: Tick,
@@ -364,6 +394,28 @@ impl Scheduler {
         let cont = self.readers.iter().position(|o| {
             o.file == file && o.pos <= pos && pos <= o.pos + o.readahead.max(self.lay.piece_len)
         });
+        // A closed range's end is honoured only for a seek: a start somewhere
+        // new while the file has another (open or lingering) reader. A closed
+        // range that carries a stream on is a client reading the file in
+        // chunks (or probing inside a prebuffer's window), and the first
+        // request for a file may be the first of such chunks: their end says
+        // nothing about where the stream stops, and stopping there would
+        // start every chunk cold. A carried-on stream is one whose predecessor
+        // was open-ended or whose own closed range ends at (or within a piece
+        // of) the new start.
+        let honour_end = match cont {
+            Some(i) => {
+                let o = &self.readers[i];
+                o.end < o.span.end && pos > o.end.saturating_add(self.lay.piece_len)
+            }
+            None => self.readers.iter().any(|o| o.file == file),
+        };
+        if self.cfg.range_end
+            && honour_end
+            && let Some(e) = end
+        {
+            r.end = e.clamp(pos, span.end);
+        }
         if let Some(i) = cont {
             let o = &self.readers[i];
             r.rate = o.rate;
@@ -371,6 +423,14 @@ impl Scheduler {
             r.window = o.window;
             r.readahead = o.readahead;
             r.seek_pos = o.seek_pos;
+            // A player taking over a prebuffer starts playback: it gets the
+            // seek window as a fresh open would (the prebuffer never had one).
+            r.seek_at = if o.prebuffer && !prebuffer {
+                r.seek_pos = pos;
+                Some(now)
+            } else {
+                o.seek_at
+            };
             // The same consumer: keep its consumption state, or the first replan
             // shrinks the readahead and makes what it just fetched far ahead the
             // first eviction victims. adv_from stays unset so the reconnect gap is
@@ -394,16 +454,28 @@ impl Scheduler {
             // slow peers are given the very pieces the player waits on. Start from
             // how fast the file's last reader consumed, or failing that what the
             // swarm supplies, clamped as samples are; real consumption corrects it
-            // within a few seconds (τ = 3 s). Only deadlines use it: `adv_own` stays
-            // at zero, so the urgent span grows with measured consumption as before.
+            // within a few seconds (τ = 3 s). Only deadlines use it: without
+            // `seek_rate_carry`, `adv_own` stays at zero, so the urgent span grows
+            // with measured consumption as before.
             let limit = 2.0 * self.supply_rate(now);
             let last = self
                 .readers
                 .iter()
                 .filter(|o| o.file == file && !o.prebuffer && o.adv_rate > 0.0)
                 .max_by_key(|o| o.last_move)
-                .map(|o| o.adv_rate);
-            r.adv_rate = last.unwrap_or_else(|| self.supply_rate(now)).min(limit);
+                .map(|o| (o.adv_rate, o.adv_own));
+            r.adv_rate = last
+                .map_or_else(|| self.supply_rate(now), |l| l.0)
+                .min(limit);
+            // With `seek_rate_carry` the urgent span starts from what the last
+            // reader measured, so the bytes a seek reads in its first seconds
+            // are urgent work (with lateness checks) rather than readahead.
+            if self.cfg.seek_rate_carry
+                && let Some((_, own)) = last
+            {
+                r.adv_own = own.min(limit);
+            }
+            r.seek_at = Some(now);
         }
         self.readers.push(r);
         self.replan(now, out);
@@ -471,6 +543,8 @@ impl Scheduler {
         } else {
             r.pos = pos;
             r.seek_pos = pos;
+            // Re-aiming a prebuffer is not a seek anyone waits on.
+            r.seek_at = (!r.prebuffer).then_some(now);
             r.last_move = now;
             r.adv_from = (now, pos);
             // Consumption is re-measured from the new position, as for a new reader
@@ -690,8 +764,17 @@ impl Scheduler {
             // The position range, the pins and one more piece to make progress with
             // fit in the cap, so this reader alone never protects all of it.
             let room = cap_pieces.saturating_sub(r.pinned_bytes / pl + 1).max(1) as u32;
-            set_ranges(r, cfg, lay, keep_behind, room);
+            // Right after a seek the critical range covers the first
+            // `seek_critical_bytes` from the seek point (`seek_rescue`).
+            let seek_crit = if r.after_seek(now, cfg) {
+                r.seek_pos.saturating_add(cfg.seek_critical_bytes)
+            } else {
+                0
+            };
+            r.seek_wide = seek_crit > 0;
+            set_ranges(r, cfg, lay, keep_behind, room, seek_crit);
         }
+        self.rearm_urgent(now);
         self.touch_wanted_partials(now);
         self.sync_evictable(out);
         self.dirty_all = true;
@@ -871,6 +954,7 @@ fn set_ranges(
     lay: &crate::piece::Layout,
     keep_behind: u64,
     room: u32,
+    seek_crit: u64,
 ) {
     let span = r.span;
     // The urgent horizon is time to deadline: use the real consumption rate, as
@@ -879,26 +963,36 @@ fn set_ranges(
     let pos = r.pos;
     let prot_lo = pos.saturating_sub(keep_behind).max(span.start);
     let mut prot: SmallVec<[Range<u32>; 8]> = SmallVec::new();
-    if span.is_empty() || pos >= span.end {
+    // A closed range read to its end wants nothing more (its end may sit on a
+    // piece boundary: the piece at `pos` is past it).
+    if span.is_empty() || pos >= span.end || (r.end < span.end && pos >= r.end) {
         r.ranges = [0..0, 0..0, 0..0];
     } else {
+        // A closed range (`Reader::end`) wants nothing past its end; the
+        // piece the reader is in stays wanted.
+        let stop = r.end.max(pos + 1).min(span.end);
         let p0 = (pos / lay.piece_len) as u32;
         let lo = ((prot_lo / lay.piece_len) as u32).max((p0 + 1).saturating_sub(room));
         let limit = lo + room;
         let crit_end = lay
-            .piece_end_for((pos + cfg.critical_bytes).min(span.end))
+            .piece_end_for((pos + cfg.critical_bytes).max(seek_crit).min(stop))
             .min(limit)
             .max(p0 + 1);
         // Capping the urgent span keeps distant partial pieces from crowding out
         // critical work.
         let urg_bytes = (rate * ticks::as_secs_f64(cfg.urgent_horizon)) as u64;
-        let urg_off = pos.saturating_add(urg_bytes.min(r.urgent_limit));
+        let mut urg_off = pos.saturating_add(urg_bytes.min(r.urgent_limit));
+        if stop < span.end {
+            // All of a short closed range is due soon: the client reads it
+            // and leaves.
+            urg_off = urg_off.max(stop.min(pos.saturating_add(r.urgent_limit)));
+        }
         let urg_end = lay
-            .piece_end_for(urg_off.min(span.end))
+            .piece_end_for(urg_off.min(stop))
             .min(limit)
             .max(crit_end);
         let ra_end = lay
-            .piece_end_for((pos + r.readahead).min(span.end))
+            .piece_end_for((pos + r.readahead).min(stop))
             .min(limit)
             .max(urg_end);
         r.ranges = [p0..crit_end, crit_end..urg_end, urg_end..ra_end];

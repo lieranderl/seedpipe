@@ -2890,6 +2890,7 @@ fn memory_and_slow_rule_hold_a_block_back_for_different_readers() {
         id: ReaderId(2),
         file: seedpipe_types::FileIdx(1),
         pos: 64 * MIB,
+        end: None,
         hints: crate::MediaHints {
             bytes_per_sec: None,
             index,
@@ -2954,6 +2955,7 @@ fn open_at(sim: &mut Sim, id: u64, file: u32, pos: u64) -> ReaderId {
         id: ReaderId(id),
         file: seedpipe_types::FileIdx(file),
         pos,
+        end: None,
         hints: Default::default(),
     });
     ReaderId(id)

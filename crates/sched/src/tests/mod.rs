@@ -7,6 +7,7 @@ mod bench;
 mod fast;
 mod parole;
 mod prop;
+mod seek;
 mod turnover;
 mod unit;
 
@@ -88,7 +89,31 @@ impl H {
         Self::files(piece_len, &[total], cap, cfg)
     }
 
+    /// `cfg` as shipped except the seek window (`seek_rescue = 0`, which also
+    /// leaves `seek_critical_bytes` unused): every other seek switch
+    /// (`urgent_rearm`, `range_end`, `slow_eta_own`) runs as in production.
+    /// The window deliberately changes the first 3 s after every open (a 4 MiB
+    /// critical range, rescue over the whole urgent span), which is exactly
+    /// when most of these tests look; with it on 16 of them see that instead
+    /// of the rule they pin down. Tests of the window use [`H::seek`].
     pub fn files(piece_len: u32, lens: &[u64], cap: u64, cfg: SchedConfig) -> Self {
+        Self::files_raw(
+            piece_len,
+            lens,
+            cap,
+            SchedConfig {
+                seek_rescue: 0,
+                ..cfg
+            },
+        )
+    }
+
+    /// Like [`H::new`], keeping the seek switches of `cfg`.
+    pub fn seek(piece_len: u32, total: u64, cap: u64, cfg: SchedConfig) -> Self {
+        Self::files_raw(piece_len, &[total], cap, cfg)
+    }
+
+    fn files_raw(piece_len: u32, lens: &[u64], cap: u64, cfg: SchedConfig) -> Self {
         let g = Arc::new(Geometry::new(piece_len, lens).unwrap());
         let cfg = SchedConfig {
             cap_bytes: cap,
@@ -198,6 +223,7 @@ impl H {
             id: ReaderId(id),
             file: FileIdx(file),
             pos,
+            end: None,
             hints,
         })
     }

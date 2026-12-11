@@ -55,6 +55,17 @@ date when cutting the release.
 - A stream that reads as fast as the swarm delivers may now read ahead into
   95% of the cache instead of 80%, so more slow peers can finish their pieces
   in time. The cache cap still holds.
+- Faster seeks on slow swarms. Right after a seek the first 4 MiB are spread
+  block by block over the fastest peers, a slow peer is no longer given
+  several pieces at once that it cannot finish in time, and blocks the reader
+  will soon need are moved or fetched again from faster peers when a slow one
+  holds them up. In the simulator, a player that seeks with an open range
+  (`Range: bytes=N-`, as VLC and most players do) waits about 13% less at the
+  median on a slow TV swarm (1.27 s to 1.11 s). A client that seeks with a
+  closed range (`bytes=a-b`) now gets only that range fetched, with no
+  readahead past its end, and waits about 40% less (1.27 s to 0.76 s). A
+  client that reads a file in back-to-back closed chunks keeps its full
+  readahead.
 - The Android TV app targets Android 17 (API 37). On Android 17 and later it
   asks at launch for **Nearby devices** (local network access), which phones,
   the API, DLNA and LSD need there; if declined for good, it says how to allow

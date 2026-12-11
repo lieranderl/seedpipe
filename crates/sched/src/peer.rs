@@ -173,6 +173,9 @@ pub(crate) struct Peer {
     pub eta_snap: Option<Tick>,
     /// `cap_rate` when `eta_snap` was taken (whole-piece cost in the slow rule).
     pub snap_rate: f64,
+    /// `live_bytes` when `eta_snap` was taken: with `slow_eta_own`, what the
+    /// peer was given since then counts in its own eta.
+    pub snap_live: u64,
     /// When `eta_snap` was taken, the bandwidth-delay product reached the
     /// protocol ceiling (`hard_max`): the peer is window-limited.
     pub snap_capped: bool,
@@ -252,6 +255,7 @@ impl Peer {
             next_due: NEVER,
             eta_snap: None,
             snap_rate: 1.0,
+            snap_live: 0,
             snap_capped: false,
             snap_room: false,
             sat_bytes: 0,

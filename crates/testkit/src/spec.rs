@@ -279,6 +279,20 @@ pub struct PlaySpec {
     pub announce_bitrate: bool,
     /// After a `Fail`, re-open at the same position after this long.
     pub retry_after_fail: Option<Tick>,
+    /// Bytes each stream opened by the script reads before it closes (a
+    /// client that asked for a closed range, or that stops reading). `None`:
+    /// to the end of the file.
+    pub range: Option<u64>,
+    /// Tell the scheduler where a stream that stops before the end of the
+    /// file ends (`Event::ReaderOpen::end`), as the engine does for a closed
+    /// HTTP range. Without it the stream looks like an open range that the
+    /// client abandons.
+    pub announce_end: bool,
+    /// Back-to-back streams, as the seek bench issues them: each time a
+    /// stream has read to its end, open the next `(file offset, bytes)` after
+    /// `chain_gap`. Each is a seek sample.
+    pub chain: Vec<(u64, u64)>,
+    pub chain_gap: Tick,
 }
 
 impl PlaySpec {
@@ -291,6 +305,10 @@ impl PlaySpec {
             seek_style: SeekStyle::CloseThenOpen,
             announce_bitrate: false,
             retry_after_fail: None,
+            range: None,
+            announce_end: false,
+            chain: Vec::new(),
+            chain_gap: 0,
         }
     }
     /// Reads as fast as data arrives.
@@ -314,6 +332,19 @@ impl PlaySpec {
     }
     pub fn retry_after_fail(mut self, t: Tick) -> Self {
         self.retry_after_fail = Some(t);
+        self
+    }
+    /// Streams read `len` bytes, then close (see [`PlaySpec::range`]);
+    /// `announce` passes their end to the scheduler.
+    pub fn range(mut self, len: u64, announce: bool) -> Self {
+        self.range = Some(len);
+        self.announce_end = announce;
+        self
+    }
+    /// Back-to-back ranged streams (see [`PlaySpec::chain`]).
+    pub fn chain(mut self, streams: Vec<(u64, u64)>, gap: Tick) -> Self {
+        self.chain = streams;
+        self.chain_gap = gap;
         self
     }
 }
@@ -409,6 +440,9 @@ pub struct NetConfig {
     pub moved_min_interval: Tick,
     /// A reader that has not pulled bytes for this long is reported `ReaderPaused`.
     pub pause_after: Tick,
+    /// Our own download link in bytes/s, shared by every connection: blocks
+    /// queue for it in arrival order. `None`: unlimited.
+    pub downlink: Option<u64>,
 }
 
 impl Default for NetConfig {
@@ -419,6 +453,7 @@ impl Default for NetConfig {
             reader_quantum: ticks::ms(10),
             moved_min_interval: ticks::ms(50),
             pause_after: ticks::secs(30),
+            downlink: None,
         }
     }
 }

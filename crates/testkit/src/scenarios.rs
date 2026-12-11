@@ -19,15 +19,23 @@ fn rng(seed: u64, stream: u64) -> SmallRng {
 
 /// `s` with every fast-seeder behaviour of the scheduler switched off: the
 /// bandwidth-relative slow rule (`slow_ratio` infinite), the head rescue
-/// (`head_rescue_pieces` 0), turnover (`without_turnover`) and the bulk
-/// readahead share (R2b, `bulk_readahead_share` equal to `readahead_share`).
-/// The scheduler then makes exactly the 0.7.0 decisions (`tests/sim.rs`
+/// (`head_rescue_pieces` 0), turnover (`without_turnover`), the bulk
+/// readahead share (R2b, `bulk_readahead_share` equal to `readahead_share`)
+/// and the seek switches (`without_seek_fixes`). The scheduler then makes
+/// exactly the 0.7.0 decisions (`tests/sim.rs`
 /// `legacy_switches_reproduce_0_7_0`).
 pub fn legacy(s: Scenario) -> Scenario {
-    let mut s = without_turnover(s);
+    let mut s = without_seek_fixes(without_turnover(s));
     s.sched.slow_ratio = f64::INFINITY;
     s.sched.head_rescue_pieces = 0;
     s.sched.bulk_readahead_share = s.sched.readahead_share;
+    s
+}
+
+/// `s` with the seek switches off (`SchedConfig::without_seek_fixes`): the
+/// 6b0135a scheduler.
+pub fn without_seek_fixes(mut s: Scenario) -> Scenario {
+    s.sched = s.sched.without_seek_fixes();
     s
 }
 
@@ -755,4 +763,135 @@ pub fn burst_shrink(seed: u64) -> Scenario {
         .at(ticks::secs(20), Action::BurstLimit { bytes: 32 * MIB })
         .at(ticks::secs(26), Action::BurstLimit { bytes: 128 * MIB })
         .at(ticks::secs(40), Action::Close { player: 0 })
+}
+
+/// One seek-bench swarm (the RT-G2 seek runs behind the seek switches): a
+/// 4 GiB file with 256 KiB pieces, many slow peers and a few faster ones
+/// behind our own download link, read the way the bench does: the first
+/// 16 MiB, then 16 back-to-back 4 MiB ranges at random offsets.
+struct SeekMix {
+    name: &'static str,
+    slow: u64,
+    mid: u64,
+    fast: u64,
+    downlink: u64,
+    tv: bool,
+}
+
+impl SeekMix {
+    fn build(&self, seed: u64, closed: bool) -> Scenario {
+        let file = 4 * GIB;
+        let mut r = rng(seed, 51);
+        let mut s = Scenario::new(self.name, seed, 256 * KIB as u32, &[file]).cap(64 * MIB);
+        let n = self.slow + self.mid + self.fast;
+        for i in 0..n {
+            // Mostly 0.1-0.35 MB/s, as the box saw them (top-12 median 320
+            // KB/s, p90 1.2 MB/s); every third slow peer holds part of the
+            // file.
+            let (rate, rtt, jitter) = if i < self.slow {
+                let j = Jitter::Histogram(vec![
+                    (ticks::ms(20), 90),
+                    (ticks::ms(150), 9),
+                    (ticks::ms(800), 1),
+                ]);
+                (r.random_range(100_000..350_000), r.random_range(60..250), j)
+            } else {
+                let j = Jitter::Exp {
+                    mean: ticks::ms(5),
+                    cap: ticks::ms(50),
+                };
+                if i < self.slow + self.mid {
+                    (
+                        r.random_range(400_000..1_000_000),
+                        r.random_range(40..150),
+                        j,
+                    )
+                } else {
+                    (
+                        r.random_range(1_200_000..2_000_000),
+                        r.random_range(30..100),
+                        j,
+                    )
+                }
+            };
+            let mut p = PeerSpec::seeder(rate, ticks::ms(rtt))
+                .jitter(jitter)
+                .join_at(ticks::ms(r.random_range(0..1500)));
+            if i < self.slow && i % 3 == 2 {
+                p = p.holdings(Holdings::Fraction(r.random_range(0.5..0.95)));
+            }
+            s = s.peer(p);
+        }
+        let seeks = (0..16)
+            .map(|_| (r.random_range(0..file - 4 * MIB) & !0xFFFF, 4 * MIB))
+            .collect();
+        s.seek_unit = 4 * MIB;
+        s.net.downlink = Some(self.downlink);
+        if self.tv {
+            s = s.sched_config(seedpipe_sched::SchedConfig::tv());
+            s.hash.pool_threads = 1;
+        }
+        s.player(
+            PlaySpec::download()
+                .range(16 * MIB, closed)
+                .chain(seeks, ticks::ms(50)),
+        )
+        .at(
+            ticks::secs(2),
+            Action::Open {
+                player: 0,
+                file: 0,
+                off: 0,
+            },
+        )
+        .duration(ticks::secs(150))
+    }
+}
+
+/// `sim_seek_tv`: the RT-G2 seek bench. 40 peers (32 at 0.1-0.35 MB/s, 6 at
+/// 0.4-1, 2 at 1.2-2) behind a 12 MiB/s link (2.4 GHz Wi-Fi), TV profile,
+/// 64 MiB, one hash thread. `closed`: the ranges are closed and the
+/// scheduler is told their end (`ReaderOpen::end`); else they look like
+/// open ranges the client abandons after 4 MiB.
+pub fn seek_tv(seed: u64, closed: bool) -> Scenario {
+    SeekMix {
+        name: "sim_seek_tv",
+        slow: 32,
+        mid: 6,
+        fast: 2,
+        downlink: 12 * MIB,
+        tv: true,
+    }
+    .build(seed, closed)
+}
+
+/// `sim_seek_desktop`: the same bench on the desktop profile: 80 peers (66
+/// slow, 10 moderate, 4 fast) behind a 40 MB/s link, 64 MiB.
+pub fn seek_desktop(seed: u64, closed: bool) -> Scenario {
+    SeekMix {
+        name: "sim_seek_desktop",
+        slow: 66,
+        mid: 10,
+        fast: 4,
+        downlink: 40_000_000,
+        tv: false,
+    }
+    .build(seed, closed)
+}
+
+/// `sim_chunked_tv`: the `seek_tv` swarm read by a 1.5 MB/s player that asks
+/// for the file in back-to-back closed `chunk`-byte ranges from the start
+/// (as Safari/AVPlayer and some DLNA renderers do), 20 ms between requests,
+/// each end announced. Only the first range is a fresh start; the rest carry
+/// the stream on and must keep its readahead.
+pub fn chunked_tv(seed: u64, chunk: u64) -> Scenario {
+    const RATE: u64 = 1_500_000;
+    let mut s = seek_tv(seed, true);
+    s.name = "sim_chunked_tv".into();
+    let n = RATE * 150 / chunk + 2;
+    let chain = (1..n).map(|k| (k * chunk, chunk)).collect();
+    s.players[0] = PlaySpec::player(RATE)
+        .range(chunk, true)
+        .chain(chain, ticks::ms(20));
+    s
 }

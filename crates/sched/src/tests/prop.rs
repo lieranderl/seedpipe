@@ -447,6 +447,10 @@ fn run(
                     id: ReaderId(id as u64),
                     file: FileIdx(f as u32),
                     pos,
+                    // A third of the opens are closed ranges (`range_end`).
+                    end: (frac % 3 == 0).then(|| {
+                        (pos + 1 + frac as u64 * 7919 % (span.len() / 8 + 1)).min(span.end)
+                    }),
                     hints: MediaHints::default(),
                 }
             }

@@ -21,6 +21,15 @@ impl Scheduler {
         out: &mut Vec<Command>,
     ) {
         self.expire_lingering(now, out);
+        // A seek window ran out: narrow the widened critical range back to
+        // `critical_bytes`, as the rescue policy already has.
+        if self
+            .readers
+            .iter()
+            .any(|r| r.seek_wide && !r.after_seek(now, &self.cfg))
+        {
+            self.replan(now, out);
+        }
         let steps = self.cfg.stall_ladder;
         let mut failed: SmallVec<[usize; 4]> = SmallVec::new();
         let mut boost = false;

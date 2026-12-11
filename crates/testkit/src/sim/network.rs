@@ -4,6 +4,9 @@
 
 use super::*;
 
+/// Data queued for our downlink beyond which senders back off.
+const LINK_QUEUE: Tick = ticks::ms(100);
+
 impl<D: Driver> Sim<'_, D> {
     pub(super) fn one_way(&mut self, i: usize) -> Tick {
         let p = &mut self.peers[i];
@@ -34,7 +37,15 @@ impl<D: Driver> Sim<'_, D> {
         let at = (self.now + ow).max(p.down_last);
         p.down_last = at;
         let conn = p.conn;
-        self.push(at, SimEv::Down { peer: i, conn, msg });
+        self.push(
+            at,
+            SimEv::Down {
+                peer: i,
+                conn,
+                msg,
+                linked: false,
+            },
+        );
     }
 
     pub(super) fn join(&mut self, i: usize) {
@@ -56,6 +67,7 @@ impl<D: Driver> Sim<'_, D> {
         p.r_after_block.clear();
         p.up_last = now;
         p.down_last = now;
+        p.link_hold = now;
         p.l_has = p.r_has.clone();
         p.l_choked = true;
         p.l_outbox.clear();
@@ -257,7 +269,13 @@ impl<D: Driver> Sim<'_, D> {
             return;
         };
         p.r_serving = Some(key);
-        let dur = hash::duration(self.geom.block_size(key) as u64, p.r_rate);
+        let mut dur = hash::duration(self.geom.block_size(key) as u64, p.r_rate);
+        // Our downlink's queue holds at most `LINK_QUEUE` of data: beyond it the
+        // senders slow down (TCP), each by the same delay, so the link is shared.
+        if self.scn.net.downlink.is_some() {
+            let limit = self.now + LINK_QUEUE;
+            dur = dur.max(self.link_free.saturating_sub(limit));
+        }
         let conn = p.conn;
         self.push(self.now + dur, SimEv::ServeDone { peer: i, conn });
     }
