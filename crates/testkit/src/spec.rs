@@ -145,6 +145,16 @@ pub struct PeerSpec {
     pub ignores_cancel: bool,
     /// Probability that a block it sends is corrupt (its piece then fails the hash).
     pub corrupt: f64,
+    /// Known but not connected at start: with [`Scenario::peer_cap`] set, the peer
+    /// waits in the standby pool (the engine's peer book) until a slot opens or a
+    /// replacement dial goes out. Ignored without a cap.
+    pub standby: bool,
+    /// The book has a seed or fast hint for this peer (PEX seed flag, or a good
+    /// last connection), so it is dialed before unhinted standby peers. A
+    /// failed dial clears it, as the book drops an unconfirmed claim.
+    pub seed_hint: bool,
+    /// A standby peer whose dials time out (a stale address, or behind NAT).
+    pub unreachable: bool,
 }
 
 impl PeerSpec {
@@ -165,7 +175,27 @@ impl PeerSpec {
             choke: ChokePolicy::default(),
             ignores_cancel: false,
             corrupt: 0.0,
+            standby: false,
+            seed_hint: false,
+            unreachable: false,
         }
+    }
+
+    /// Start in the standby pool instead of joining at `join_at` (needs
+    /// [`Scenario::peer_cap`]).
+    pub fn standby(mut self) -> Self {
+        self.standby = true;
+        self
+    }
+    /// The book knows this peer as a seeder, so it is dialed first.
+    pub fn seed_hint(mut self) -> Self {
+        self.seed_hint = true;
+        self
+    }
+    /// Every dial to this standby peer times out.
+    pub fn unreachable(mut self) -> Self {
+        self.unreachable = true;
+        self
     }
 
     pub fn jitter(mut self, j: Jitter) -> Self {
@@ -426,6 +456,15 @@ pub struct Scenario {
     pub net: NetConfig,
     pub hash: HashConfig,
     pub limits: Limits,
+    /// The engine's peer target. `None` (the default): every peer joins at its
+    /// `join_at` and nothing models the connector. With a cap, standby peers wait
+    /// in a pool and a once-a-second connection tick fills free slots, dials past
+    /// the cap while the scheduler reports replaceable peers, and trims overflow
+    /// through [`crate::Driver::turnover`].
+    pub peer_cap: Option<usize>,
+    /// Replacement dials allowed past `peer_cap` at once (the engine's
+    /// `replace_dials`); connected peers never exceed `peer_cap + replace_dials`.
+    pub replace_dials: usize,
 }
 
 impl Scenario {
@@ -445,7 +484,15 @@ impl Scenario {
             net: NetConfig::default(),
             hash: HashConfig::default(),
             limits: Limits::default(),
+            peer_cap: None,
+            replace_dials: 4,
         }
+    }
+
+    /// Cap the connected peers at `n` (see [`Scenario::peer_cap`]).
+    pub fn peer_cap(mut self, n: usize) -> Self {
+        self.peer_cap = Some(n);
+        self
     }
 
     pub fn cap(mut self, bytes: u64) -> Self {

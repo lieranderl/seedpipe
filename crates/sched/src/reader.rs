@@ -87,6 +87,12 @@ pub(crate) struct Reader {
     pub pinned_bytes: u64,
     pub waiting: Option<(PieceIdx, Tick)>,
     pub ladder: u8,
+    /// Peak-hold of the torrent download rate while the reader is download-bound
+    /// (half-life about 10 s; 0 otherwise), refreshed with the eta snapshots. The
+    /// slow rule's deadlines run at least this fast (`slow_dl_secs`), so a stall
+    /// that drags the advance rate down does not loosen them and let slow peers
+    /// nearer the head.
+    pub plan_rate: f64,
 }
 
 impl Reader {
@@ -134,12 +140,24 @@ impl Reader {
             pinned_bytes: 0,
             waiting: None,
             ladder: 0,
+            plan_rate: 0.0,
         }
     }
 
     /// Open or paused: has wants.
     pub fn active(&self) -> bool {
         matches!(self.st, RState::Open | RState::Paused)
+    }
+
+    /// Open and limited by the download: it reads flat out (`bulk`), waits for
+    /// data, is on the stall ladder, or waited in the last 3 s. Turnover toward
+    /// fast seeders runs only while some reader is.
+    pub fn throughput_bound(&self, now: Tick) -> bool {
+        self.st == RState::Open
+            && (self.bulk
+                || self.waiting.is_some()
+                || self.ladder >= 1
+                || (self.last_wait != 0 && now.saturating_sub(self.last_wait) <= ticks::secs(3)))
     }
 
     pub fn rate_eff(&self, cfg: &SchedConfig) -> f64 {
@@ -210,6 +228,20 @@ impl Reader {
     /// Seconds until the player reaches `off` (0 for bytes behind it).
     pub fn deadline_secs(&self, off: u64, cfg: &SchedConfig) -> f64 {
         off.saturating_sub(self.pos) as f64 / self.deadline_rate(cfg)
+    }
+
+    /// Seconds until the player reaches `off`, as the slow rule sees it: at
+    /// `plan_rate` if that is faster, so a stalled download-bound reader keeps
+    /// the deadlines it had while data flowed. Only the slow rule's deadline
+    /// (the fill, the critical push and I4); EDF order and the player's own
+    /// deadlines keep `deadline_secs`. With the relative rule off
+    /// (`slow_ratio` infinite) it is `deadline_secs`.
+    pub fn slow_dl_secs(&self, off: u64, cfg: &SchedConfig) -> f64 {
+        let mut rate = self.deadline_rate(cfg);
+        if cfg.slow_ratio.is_finite() {
+            rate = rate.max(self.plan_rate);
+        }
+        off.saturating_sub(self.pos) as f64 / rate
     }
 
     /// Advance-rate sample for a continuation move to `new_pos` (τ = 3 s). Moves
@@ -350,6 +382,7 @@ impl Scheduler {
                 r.adv_start = o.adv_start;
                 r.bulk = o.bulk;
                 r.last_wait = o.last_wait;
+                r.plan_rate = o.plan_rate;
             }
             if matches!(o.st, RState::Lingering(_)) {
                 self.readers.remove(i);

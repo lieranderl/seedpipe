@@ -211,6 +211,10 @@ pub enum DropReason {
     /// target shrank (a paused player keeps only its best peers warm, a starving
     /// reader's extra peers go when the burst ends).
     Replaced,
+    /// Replaced: far slower than the best peers while a stream needed
+    /// throughput (`Scheduler::drop_worst_peers`). Not a ban: the engine only
+    /// redials it later than others.
+    Slow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -321,6 +325,58 @@ pub struct SchedConfig {
     pub default_lat: Tick,
     /// How often peer eta snapshots (used by the slow-peer rule) are refreshed.
     pub eta_refresh: Tick,
+    /// Bandwidth-relative slow rule: a sampled peer whose rate times this is
+    /// below the second-best peer's rate is "rel-slow" (desktop and TV: 2.0). It
+    /// starts a piece only with `slow_slack` slack against the deadline, and
+    /// gives way to a holder this much faster and this much sooner. `INFINITY`
+    /// turns the rule off, with the peak-hold deadlines and the critical push's
+    /// whole-piece eta (exactly the 0.7.0 rule).
+    pub slow_ratio: f64,
+    /// Deadline slack a rel-slow peer needs to start a piece (desktop and TV: 2.0).
+    pub slow_slack: f64,
+    /// Head rescue: in each bulk or waiting reader's first this many partial
+    /// critical pieces, a block whose only copy sits on a rel-slow peer is moved
+    /// (unsent) or raced (on the wire) to a faster holder (desktop and TV: 2;
+    /// 0 turns the rescue off).
+    pub head_rescue_pieces: u32,
+    /// Head rescue may retract an unsent request and reissue it (desktop and TV:
+    /// true); false races every rescued block with a duplicate instead.
+    pub rescue_retract: bool,
+    /// Turnover toward fast seeders: while a stream is throughput-bound, a peer
+    /// connected at least this long (desktop 15 s, TV 25 s) may be judged slow
+    /// and replaced (`DropReason::Slow`).
+    pub turnover_probation: Tick,
+    /// Saturated time (requests kept at depth) a peer needs before its
+    /// saturated rate counts (desktop and TV: 3 s). A peer the fill starved
+    /// (full cache, slow rule) is never judged on its rate.
+    pub turnover_sat_min: Tick,
+    /// A peer is slow below min(`turnover_fast_enough`, max(this fraction of
+    /// the third-best peer's rate, min(`turnover_slow_floor`, half that
+    /// rate))) (desktop and TV: 0.25). This and the floor at 0 turn turnover
+    /// off.
+    pub turnover_slow_frac: f64,
+    /// Bytes/s below which a peer is slow if it is also under half the
+    /// third-best peer's rate (desktop and TV: 256 KiB/s). The half keeps a
+    /// swarm where everyone is about as slow (our link is the limit) from
+    /// churning.
+    pub turnover_slow_floor: u64,
+    /// Bytes/s at or above which a peer is never slow (desktop 2 MiB/s, TV
+    /// 1 MiB/s).
+    pub turnover_fast_enough: u64,
+    /// Sampled, unchoked peers needed before anyone is judged slow (desktop
+    /// and TV: 8).
+    pub turnover_min_peers: u32,
+    /// Most of the connected peers that count as slow at once (desktop and
+    /// TV: 0.25).
+    pub turnover_max_share: f64,
+    /// At most one slow drop per this long (desktop 2 s, TV 5 s).
+    pub turnover_every: Tick,
+    /// Slow peers counted in `replaceable` (desktop 4, TV 3): the connector's
+    /// replacement dials past the peer cap, which this mirrors.
+    pub turnover_dials: u32,
+    /// Seeders' rates count this much more when ranking peers to drop
+    /// (desktop and TV: 1.5).
+    pub seed_bonus: f64,
 }
 
 impl Default for SchedConfig {
@@ -377,6 +433,35 @@ impl Default for SchedConfig {
             initial_rtt: ticks::secs(1),
             default_lat: ticks::ms(100),
             eta_refresh: ticks::ms(100),
+            slow_ratio: 2.0,
+            slow_slack: 2.0,
+            head_rescue_pieces: 2,
+            rescue_retract: true,
+            turnover_probation: ticks::secs(15),
+            turnover_sat_min: ticks::secs(3),
+            turnover_slow_frac: 0.25,
+            turnover_slow_floor: 256 * 1024,
+            turnover_fast_enough: 2 * MIB,
+            turnover_min_peers: 8,
+            turnover_max_share: 0.25,
+            turnover_every: ticks::secs(2),
+            turnover_dials: 4,
+            seed_bonus: 1.5,
+        }
+    }
+}
+
+impl SchedConfig {
+    /// The TV profile: the single source of TV scheduler values. The fill-side
+    /// fast-seeder values (slow rule, head rescue) equal the desktop ones;
+    /// turnover is gentler (fewer peers, slower links, less CPU for churn).
+    pub fn tv() -> Self {
+        Self {
+            turnover_probation: ticks::secs(25),
+            turnover_fast_enough: 1024 * 1024,
+            turnover_every: ticks::secs(5),
+            turnover_dials: 3,
+            ..Self::default()
         }
     }
 }
@@ -404,6 +489,14 @@ pub struct SchedStats {
     pub bans: u64,
     /// Parole generations dropped because their owner stopped (DESIGN §7).
     pub parole_given_up: u64,
+    /// Head rescue: unsent head requests on a rel-slow peer moved to a faster
+    /// holder (also counted in `retracts`, never in `duplicates`).
+    pub rescue_retracts: u64,
+    /// Head rescue: on-wire head requests on a rel-slow peer raced by a copy
+    /// on a faster holder (also counted in `duplicates`).
+    pub rescue_dups: u64,
+    /// Peers disconnected as slow while a stream needed throughput.
+    pub slow_drops: u64,
 }
 
 /// Snapshot of one peer's scheduling state (for tests, the simulator and metrics).

@@ -14,6 +14,20 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Changed
+
+- Faster streams on swarms full of slow peers. While a stream needs
+  throughput, seedpipe now replaces peers far slower than the best ones with
+  fresh connections, dialling seeders and peers that were fast before first,
+  so the peer list fills with the fastest seeders instead of the first peers
+  to connect. Replacement slows down once enough fast seeders are connected,
+  and stays off while the download limit, or a link where every peer is about
+  as slow, is what holds the stream back. Slow peers no longer hold the blocks right at the reader's
+  position: those go to faster peers, and a head block stuck on a slow peer is
+  moved or fetched again from a faster one. `GET
+  /api/v1/torrents/{ih}/status` reports `peers.dropped_slow`,
+  `requests.rescue_retracts` and `requests.rescue_dups`.
+
 ## [0.7.0] - 2026-12-09
 
 ### Added

@@ -17,10 +17,12 @@
 //! - `blocks`: peer events, arrivals, rejects, cancels and retracts
 //! - `hash`: incremental hashing, publish, reset and strikes
 //! - `evict`: protection, victim choice, MarkEvictable
-//! - `dup`: duplicate token bucket, late-block duplicates, endgame
-//! - `timers`: request timeouts, snub and idle rules, `next_wakeup`
+//! - `dup`: duplicate token bucket, late-block duplicates, endgame, head rescue
+//! - `timers`: request timeouts, snub and idle rules, slow-rule snapshots,
+//!   `next_wakeup`
 //! - `ladder`: stall watchdog per reader
-//! - `score`: which peers to drop when the engine needs room
+//! - `score`: which peers to drop when the engine needs room, and turnover
+//!   toward fast seeders (slow peers under demand)
 //! - `invariants`: I1–I8 (test and sim builds)
 
 mod api;
@@ -125,9 +127,35 @@ pub struct Scheduler {
     pub(crate) best_eta: Option<Tick>,
     /// The two lowest eta snapshots and their peers: the slow rule's fast path.
     pub(crate) fast2: [Option<(Tick, u32)>; 2],
+    /// Second-highest rate snapshot of a sampled, unchoked, unsnubbed peer (the
+    /// highest when only one is sampled): the bar of the bandwidth-relative slow
+    /// rule (`rel_slow`). Snapshot, like `fast2`.
+    pub(crate) top_rate: f64,
+    /// A sampled, unchoked, unsnubbed peer that is not rel-slow had room at the
+    /// snapshot (`Peer::snap_room`). Without one the swarm is supply-limited:
+    /// the critical push then spreads the head over every peer by block eta
+    /// rather than judging rel-slow peers by the whole piece. Snapshot, like
+    /// `top_rate`.
+    pub(crate) fast_room: bool,
+    /// When the snapshots were last refreshed (decay of `Reader::plan_rate`).
+    pub(crate) snap_at: Tick,
+    /// Next head rescue pass (`rescue_head`), and whether the last one found
+    /// head blocks on rel-slow peers (the duplicate budget's floor then applies).
+    pub(crate) rescue_at: Tick,
+    pub(crate) rescue_pending: bool,
+    /// When the last peer was dropped as slow (`DropReason::Slow`; pacing).
+    pub(crate) last_slow_drop: Option<Tick>,
+    /// Slow drops in a row that found no new fast peer, and how many fast
+    /// peers there were at the last one (turnover settling, `score.rs`).
+    pub(crate) slow_unproductive: u32,
+    pub(crate) fast_at_drop: usize,
+    /// The engine's download limit is what holds the torrent back
+    /// (`set_link_bound`): no peer is judged slow.
+    pub(crate) link_bound: bool,
     pub(crate) median_lat: Tick,
     pub(crate) scratch_cands: Vec<fill::Cand>,
     pub(crate) scratch_late: Vec<(u32, BlockKey, Gen)>,
+    pub(crate) scratch_rescue: Vec<dup::Rescue>,
     pub(crate) scratch_ticks: Vec<Tick>,
     /// Parole generations whose owner stopped this turn (`run_give_ups`).
     pub(crate) give_ups: Vec<parole::GiveUp>,
@@ -202,9 +230,19 @@ impl Scheduler {
             drops: 0,
             best_eta: None,
             fast2: [None, None],
+            top_rate: 0.0,
+            fast_room: false,
+            snap_at: 0,
+            rescue_at: 0,
+            rescue_pending: false,
+            last_slow_drop: None,
+            slow_unproductive: 0,
+            fast_at_drop: 0,
+            link_bound: false,
             median_lat: cfg.default_lat,
             scratch_cands: Vec::with_capacity(256),
             scratch_late: Vec::with_capacity(64),
+            scratch_rescue: Vec::new(),
             scratch_ticks: Vec::with_capacity(256),
             give_ups: Vec::new(),
             parole_lost: Vec::new(),
@@ -226,6 +264,13 @@ impl Scheduler {
 
     pub fn config(&self) -> &SchedConfig {
         &self.cfg
+    }
+
+    /// Whether the engine's download limit is the binding constraint (the
+    /// download runs near it). Replacing peers then cannot raise throughput,
+    /// so turnover judges no peer slow while it is set.
+    pub fn set_link_bound(&mut self, bound: bool) {
+        self.link_bound = bound;
     }
 
     /// Release payload and peer state before sleeping. Paused readers keep their

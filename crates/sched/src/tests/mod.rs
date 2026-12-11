@@ -4,8 +4,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod bench;
+mod fast;
 mod parole;
 mod prop;
+mod turnover;
 mod unit;
 
 use std::collections::VecDeque;

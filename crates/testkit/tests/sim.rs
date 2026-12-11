@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use seedpipe_testkit::check::{apply_env, dump_json, scenario_seed};
 use seedpipe_testkit::{
-    Action, Checks, LatencyStats, PlaySpec, Scenario, SimReport, run, scenarios,
+    Action, Checks, LatencyStats, PeerReport, PlaySpec, Scenario, SimReport, run, scenarios,
 };
 use seedpipe_types::{Tick, ticks};
 
@@ -375,4 +375,307 @@ fn sim_seq_download() {
         format!("TARGET: download {mbs:.1} MB/s < 15 MB/s"),
     );
     c.finish();
+}
+
+/// Runs a fast-seeder scenario with invariants checked every 32nd event (they
+/// are long) and the shared checks: clean, no Fail, and the golden values.
+fn hol_run(name: &str, scn: Scenario) -> (SimReport, Checks) {
+    let (_, use_golden) = scenario_seed();
+    let mut scn = apply_env(scn);
+    scn.limits.check_every = scn.limits.check_every.max(32);
+    let rep = run(&scn);
+    show(&rep);
+    let mut c = Checks::new(name);
+    common(&mut c, &rep, true);
+    let offered = rep.fast_offered() as f64 / 1e6;
+    for p in rep.fast_set() {
+        c.note(format!(
+            "fast peer {} ({:.1} MB/s) connected {:.1} s, {:.0}% used",
+            p.slot.0,
+            p.rate as f64 / 1e6,
+            ticks::as_secs_f64(p.connected_time),
+            p.utilisation() * 100.0
+        ));
+    }
+    c.note(format!(
+        "read {:.1} MB/s of {offered:.1} MB/s offered by the fast set; head wait p90 {:.0} ms; peak partials {}; peak verified ahead {:.1} MiB",
+        rep.bytes.read_by_players as f64 / 1e6 / ticks::as_secs_f64(rep.sim_end),
+        ms(rep.head_wait_stats(0).p90),
+        rep.memory.peak_partials,
+        rep.peak_verified_ahead_mib()
+    ));
+    if use_golden {
+        let mut metrics = rep.golden_metrics();
+        metrics.extend(rep.throughput_metrics());
+        c.golden(&golden(name), &metrics, 0.10);
+    }
+    (rep, c)
+}
+
+/// Read rate over `[from, to)` seconds must reach `share` of the fast set's rate.
+fn read_share(c: &mut Checks, rep: &SimReport, from: u64, to: u64, share: f64) {
+    let got = rep.read_rate(ticks::secs(from), ticks::secs(to)) / 1e6;
+    let want = rep.fast_offered() as f64 / 1e6 * share;
+    c.target(
+        got >= want,
+        format!(
+            "TARGET: read {got:.1} MB/s over t={from}..{to} s < {want:.1} MB/s ({:.0}% of the fast set)",
+            share * 100.0
+        ),
+    );
+}
+
+/// Fast seeders connected by `by` seconds (and never disconnected since).
+fn fast_by(rep: &SimReport, by: u64) -> Vec<&PeerReport> {
+    rep.fast_set()
+        .filter(|p| p.last_join.is_some_and(|t| t <= ticks::secs(by)))
+        .collect()
+}
+
+/// At least `n` fast seeders connected by `by` seconds; none ever dropped, and
+/// each one connected used for at least 80% of its rate while connected.
+fn fast_joined(c: &mut Checks, rep: &SimReport, n: usize, by: u64) {
+    let joined = fast_by(rep, by).len();
+    c.target(
+        joined >= n,
+        format!("TARGET: {joined} fast peers connected by {by} s (want >= {n})"),
+    );
+    for p in rep.fast_set().filter(|p| p.last_join.is_some()) {
+        c.target(
+            p.disconnected.is_none(),
+            format!(
+                "TARGET: fast peer {} was disconnected ({:?})",
+                p.slot.0, p.disconnected
+            ),
+        );
+        c.target(
+            p.utilisation() >= 0.8,
+            format!(
+                "TARGET: fast peer {} used {:.0}% < 80% while connected",
+                p.slot.0,
+                p.utilisation() * 100.0
+            ),
+        );
+    }
+}
+
+/// Read rate over `[from, to)` seconds must reach `share` of the rate of the
+/// fast seeders connected by `from`.
+fn read_share_connected(c: &mut Checks, rep: &SimReport, from: u64, to: u64, share: f64) {
+    let got = rep.read_rate(ticks::secs(from), ticks::secs(to)) / 1e6;
+    let fast: u64 = fast_by(rep, from).iter().map(|p| p.rate).sum();
+    let want = fast as f64 / 1e6 * share;
+    c.target(
+        got >= want,
+        format!(
+            "TARGET: read {got:.1} MB/s over t={from}..{to} s < {want:.1} MB/s ({:.0}% of the fast seeders connected by {from} s)",
+            share * 100.0
+        ),
+    );
+}
+
+/// Turnover settles: fewer than a quarter as many slow drops in the last 30 s
+/// as in the first 30 s after probation.
+fn turnover_settles(c: &mut Checks, rep: &SimReport, scn: &Scenario) {
+    let count = |from: Tick| {
+        let to = from + ticks::secs(30);
+        rep.slow_drop_times
+            .iter()
+            .filter(|&&t| t >= from && t < to)
+            .count()
+    };
+    let first = count(scn.sched.turnover_probation);
+    let last = count(scn.duration.saturating_sub(ticks::secs(30)));
+    c.note(format!(
+        "slow drops: {first} in the first 30 s after probation, {last} in the last 30 s"
+    ));
+    c.target(
+        last * 4 <= first.max(4),
+        format!("TARGET: turnover does not settle: {first} slow drops early, {last} late"),
+    );
+}
+
+/// Connected peers never exceed the cap plus the replacement dials.
+fn within_peer_cap(c: &mut Checks, rep: &SimReport, scn: &Scenario) {
+    let limit = scn.peer_cap.map_or(usize::MAX, |n| n + scn.replace_dials);
+    c.require(
+        rep.peak_connected() as usize <= limit,
+        format!("{} peers connected > {limit}", rep.peak_connected()),
+    );
+}
+
+/// The mean use of the fast seeders over their connected time.
+fn fast_use(rep: &SimReport) -> f64 {
+    let fast: Vec<f64> = rep.fast_set().map(PeerReport::utilisation).collect();
+    fast.iter().sum::<f64>() / fast.len().max(1) as f64
+}
+
+/// 116 slow peers hold the head while 4 fast seeders (connected last) idle: the
+/// fill must keep slow peers off the head and rescue head blocks they hold.
+/// Fast-seeder use varies by seed (fast seeders that join after slow peers
+/// took the readahead start unsampled), so it is gated over five seeds.
+#[test]
+fn sim_hol_connected() {
+    let (seed, _) = scenario_seed();
+    let (rep, mut c) = hol_run("sim_hol_connected", scenarios::hol_connected(seed));
+    read_share(&mut c, &rep, 10, 30, 0.7);
+    let late = rep.head_wait_stats(ticks::secs(10));
+    c.target(
+        late.max <= ticks::ms(1500),
+        format!(
+            "TARGET: reader waited {:.0} ms after t=10 s (want <= 1500 ms)",
+            ms(late.max)
+        ),
+    );
+    // From t=10 s: in the first second 116 unsampled peers each start a piece,
+    // before any rate sample lets the slow rule tell them apart.
+    let partials = rep.peak_partials_from(ticks::secs(10));
+    c.target(
+        partials < 60,
+        format!("TARGET: {partials} partial pieces at peak after t=10 s (want < 60)"),
+    );
+    c.target(
+        rep.dup_pct() <= 5.0,
+        format!("TARGET: dup {:.2}% > 5%", rep.dup_pct()),
+    );
+    let others: Vec<u64> = (1..=5).filter(|&s| s != seed).take(4).collect();
+    let mut uses: Vec<f64> = std::thread::scope(|s| {
+        let runs: Vec<_> = others
+            .iter()
+            .map(|&seed| {
+                s.spawn(move || {
+                    let mut scn = apply_env(scenarios::hol_connected(seed));
+                    scn.limits.check_every = scn.limits.check_every.max(32);
+                    let rep = run(&scn);
+                    assert!(
+                        rep.violations.is_empty(),
+                        "seed {seed}: {:?}",
+                        rep.violations
+                    );
+                    fast_use(&rep)
+                })
+            })
+            .collect();
+        runs.into_iter()
+            .map(|r| r.join().expect("seed run"))
+            .collect()
+    });
+    uses.insert(0, fast_use(&rep));
+    let mean = uses.iter().sum::<f64>() / uses.len() as f64;
+    c.note(format!(
+        "fast seeders used {uses:.2?} over seeds {seed}, {others:?} (mean {mean:.2})"
+    ));
+    c.target(
+        uses.iter().all(|&u| u >= 0.65) && mean >= 0.7,
+        format!("TARGET: fast seeders used {uses:.2?} (want each >= 65%, mean >= 70%)"),
+    );
+    c.finish();
+}
+
+/// The desktop profile at its 80-peer target, all slow; a realistic book of
+/// 124 more (seeders claimed by PEX, a quarter of the rest stale) holds 4 fast
+/// seeders anywhere. Turnover must find most of them, use them, and settle.
+#[test]
+fn sim_hol_desktop() {
+    let (seed, _) = scenario_seed();
+    let scn = scenarios::hol_desktop(seed);
+    let (rep, mut c) = hol_run("sim_hol_desktop", scn.clone());
+    within_peer_cap(&mut c, &rep, &scn);
+    fast_joined(&mut c, &rep, 3, 90);
+    read_share_connected(&mut c, &rep, 90, 150, 0.6);
+    turnover_settles(&mut c, &rep, &scn);
+    c.finish();
+}
+
+/// The TV profile (40 peers, 32 MiB, one hash thread), all slow; a realistic
+/// book of 63 more holds 3 fast 3-5 MB/s seeders. At the TV's slower pace
+/// turnover must find one and use it, and the read must not sag like the
+/// 1.2 MiB/s box stall.
+#[test]
+fn sim_hol_tv() {
+    let (seed, _) = scenario_seed();
+    let scn = scenarios::hol_tv(seed);
+    let (rep, mut c) = hol_run("sim_hol_tv", scn.clone());
+    within_peer_cap(&mut c, &rep, &scn);
+    fast_joined(&mut c, &rep, 1, 100);
+    read_share_connected(&mut c, &rep, 100, 120, 0.5);
+    let end = scn.duration / ticks::secs(1);
+    let worst = (75..=end.saturating_sub(5))
+        .map(|from| {
+            let mbs = rep.read_rate(ticks::secs(from), ticks::secs(from + 5)) / 1e6;
+            (mbs, from)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    if let Some((mbs, from)) = worst {
+        c.target(
+            mbs >= 1.5,
+            format!(
+                "TARGET: read {mbs:.2} MB/s over t={from}..{} s < 1.5 MB/s",
+                from + 5
+            ),
+        );
+    }
+    c.finish();
+}
+
+/// A uniformly slow capped swarm: turnover may churn slow for slow, but must cost
+/// at most 5% of the throughput and no extra waiting.
+#[test]
+fn sim_uniform_slow_capped() {
+    let (seed, _) = scenario_seed();
+    let scn = scenarios::uniform_slow_capped(seed);
+    let (rep, mut c) = hol_run("sim_uniform_slow_capped", scn.clone());
+    within_peer_cap(&mut c, &rep, &scn);
+    let mut off = scenarios::without_turnover(scn);
+    off.limits.check_every = off.limits.check_every.max(32);
+    let base = run(&off);
+    let (got, want) = (rep.bytes.read_by_players, base.bytes.read_by_players);
+    c.target(
+        got as f64 >= want as f64 * 0.95,
+        format!("TARGET: read {got} bytes < 95% of {want} without turnover"),
+    );
+    let total_wait = |r: &SimReport| r.readers.waits.iter().map(|w| w.1).sum::<Tick>();
+    let (wait, base_wait) = (total_wait(&rep), total_wait(&base));
+    c.target(
+        wait as f64 <= base_wait as f64 * 1.1 + 500_000.0,
+        format!(
+            "TARGET: reader waited {:.0} ms in all vs {:.0} ms without turnover",
+            ms(wait),
+            ms(base_wait)
+        ),
+    );
+    c.finish();
+}
+
+/// With every fast-seeder behaviour switched off (`scenarios::legacy`), the
+/// scheduler makes exactly the 0.7.0 decisions: the full JSON report of three
+/// rate-mixed runs (heterogeneous peers, seeks, a flat-out download) matches,
+/// byte for byte, the report the 0.7.0 scheduler gave (`tests/legacy_0_7_0/`,
+/// recorded with `sim_run <scenario> <seed> 1 --json` on 0.7.0, less the later
+/// "throughput" key). If the report format changes, record them again from a
+/// 0.7.0 checkout with the new report code.
+#[test]
+fn legacy_switches_reproduce_0_7_0() {
+    type Make = fn(u64) -> Scenario;
+    let cases: [(&str, Make, u64); 3] = [
+        ("dup_mixed", scenarios::dup_mixed, 1),
+        ("random_mix_7", scenarios::random_mix, 7),
+        ("seq_download", scenarios::seq_download_small_pieces, 1),
+    ];
+    for (name, make, seed) in cases {
+        let mut scn = scenarios::legacy(make(seed));
+        // Checking invariants less often changes nothing the scheduler does.
+        scn.limits.check_every = 32;
+        let json = run(&scn).to_json();
+        let json = match json.find(",\"throughput\":") {
+            Some(i) => format!("{}}}", &json[..i]),
+            None => json,
+        };
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("legacy_0_7_0")
+            .join(format!("{name}.json"));
+        let want = std::fs::read_to_string(&path).expect("0.7.0 report");
+        assert_eq!(json, want.trim_end(), "{name} differs from 0.7.0");
+    }
 }

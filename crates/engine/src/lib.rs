@@ -123,6 +123,9 @@ pub struct EngineConfig {
     pub peer_target: usize,
     /// Concurrent dials per torrent.
     pub dial_concurrency: usize,
+    /// Fresh connections dialled (or accepted) past the peer target at once to
+    /// replace useless or slow peers (desktop 4, TV 3).
+    pub replace_dials: usize,
     pub peer_id: Id20,
     /// Scheduler tuning; `cap_bytes` is overridden by `cache_bytes`.
     pub sched: SchedConfig,
@@ -217,6 +220,8 @@ impl EngineConfig {
             cache_bytes: 32 << 20,
             peer_target: 40,
             dial_concurrency: 16,
+            replace_dials: 3,
+            sched: SchedConfig::tv(),
             hash_threads: Some(1),
             upnp: false,
             ..Self::default()
@@ -277,6 +282,7 @@ impl Default for EngineConfig {
             cache_bytes: 64 << 20,
             peer_target: 80,
             dial_concurrency: 32,
+            replace_dials: 4,
             peer_id: Id20::new(id),
             sched: SchedConfig::default(),
             hash_threads: None,
@@ -1375,6 +1381,7 @@ impl Engine {
         let counters = Arc::new(TorrentCounters {
             engine: self.inner.metrics.clone(),
             peer_cap: AtomicUsize::new(self.inner.cfg.peer_target),
+            replace_dials: AtomicUsize::new(self.inner.cfg.replace_dials),
             ..TorrentCounters::default()
         });
         let banned = Arc::new(std::sync::Mutex::new(banlist::BanList::default()));
@@ -2099,7 +2106,7 @@ struct Connector {
     cancel: CancellationToken,
     activity: watch::Receiver<Option<CancellationToken>>,
     /// Peers named over PEX by this torrent's peers (BEP 11), to vet and dial.
-    learned: mpsc::Receiver<SocketAddr>,
+    learned: mpsc::Receiver<(SocketAddr, bool)>,
     /// The local addresses changed ([`Engine::reannounce`]).
     reannounce: watch::Receiver<()>,
 }
@@ -2110,6 +2117,8 @@ const METADATA_TIMED_OUT: &str = "timed out";
 
 /// Candidate peers remembered per torrent.
 const BOOK_CAPACITY: usize = 2000;
+/// A peer dropped as slow is not dialled again for this long.
+const SLOW_BACKOFF: Duration = Duration::from_secs(600);
 /// The store key of the DHT's saved node id and routing table nodes.
 const DHT_NODES_KEY: &str = "dht/nodes";
 /// At most one discovery restart per this long (DESIGN §10: re-announce ≤ 1/30 s).
@@ -2211,7 +2220,7 @@ async fn save_known(
 
 /// Keep the torrent near its peer target: dial discovered peers, and redial ones
 /// that failed or dropped, with the `PeerBook` backoff (1 s doubling to 60 s).
-async fn connect(mut c: Connector, mut closed: mpsc::Receiver<SocketAddr>) {
+async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor::CloseNote)>) {
     let ctx = SourceCtx {
         peer_id: c.peer_id,
         port: c.port,
@@ -2368,11 +2377,14 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<SocketAddr>) {
                     discovering = true;
                 }
             }
-            Some(a) = c.learned.recv(), if active.is_some() => {
+            Some((a, seed)) = c.learned.recv(), if active.is_some() => {
                 if let Some(a) = seedpipe_discovery::pex_candidate(a, local_ok) {
                     found += 1;
                     c.counters.engine.peers_discovered.fetch_add(1, Ordering::Relaxed);
                     book.add(a);
+                    if seed {
+                        book.claim_seed(a);
+                    }
                 }
             }
             Some((addr, phase, res)) = done.recv() => {
@@ -2410,18 +2422,11 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<SocketAddr>) {
                     }
                 }
             }
-            Some(addr) = closed.recv() => {
+            Some((addr, note)) = closed.recv() => {
                 let now = std::time::Instant::now();
                 if let Some(since) = live.remove(&addr) {
                     noted.remove(&addr);
-                    // The book may have evicted it while it was connected.
-                    book.add(addr);
-                    // A peer that stayed a while starts its backoff afresh; one that
-                    // drops soon after the handshake keeps doubling it.
-                    if now.duration_since(since) >= GOOD_CONNECTION {
-                        book.record_success(addr, now);
-                    }
-                    book.record_failure(addr, now);
+                    note_closed(&mut book, &mut known, addr, note, now.duration_since(since), now);
                 } else if dialing.contains(&addr) {
                     closed_early.insert(addr);
                 }
@@ -2467,13 +2472,15 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<SocketAddr>) {
             .saturating_sub(peers.max(live.len()) + dialing.len())
             .min(c.dials.saturating_sub(dialing.len()));
         if room == 0 && peers.max(live.len()) >= cap {
-            // At the cap: a few dials look for replacements of useless peers.
+            // At the cap: a few dials look for replacements of useless or slow
+            // peers. Newcomers already past the cap count against them.
+            let over = peers.max(live.len()).saturating_sub(cap);
             room = c
                 .counters
                 .replaceable
                 .load(Ordering::Relaxed)
-                .min(actor::REPLACE_DIALS)
-                .saturating_sub(dialing.len());
+                .min(c.counters.replace_dials.load(Ordering::Relaxed))
+                .saturating_sub(dialing.len() + over);
         }
         if room == 0 {
             continue;
@@ -2684,11 +2691,9 @@ async fn accept_loop(
                                 && !t.inner.counters.asleep.load(Ordering::Acquire)
                                 && t.inner.counters.peers.load(Ordering::Relaxed)
                                     < t.inner.counters.peer_cap.load(Ordering::Relaxed)
-                                        + t.inner
-                                            .counters
-                                            .replaceable
-                                            .load(Ordering::Relaxed)
-                                            .min(actor::REPLACE_DIALS)
+                                        + t.inner.counters.replaceable.load(Ordering::Relaxed).min(
+                                            t.inner.counters.replace_dials.load(Ordering::Relaxed),
+                                        )
                         });
                     let local = t.as_ref().map(|_| Handshake::new(ih, peer_id, CAPS));
                     found = t;
@@ -2744,6 +2749,36 @@ fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Remember how an outbound connection to `addr` that lasted `lasted` ended.
+/// A peer that stayed a while starts its redial backoff afresh; one that drops
+/// soon after the handshake keeps doubling it. One dropped as slow waits
+/// [`SLOW_BACKOFF`] and is no longer a known peer; a seeder or a fast peer is
+/// dialled first next time, here and (as a known peer) after a restart.
+fn note_closed(
+    book: &mut PeerBook,
+    known: &mut known_peers::KnownPeers,
+    addr: SocketAddr,
+    note: actor::CloseNote,
+    lasted: Duration,
+    now: std::time::Instant,
+) {
+    // The book may have evicted it while it was connected.
+    book.add(addr);
+    if note == actor::CloseNote::Slow {
+        book.demote(addr, SLOW_BACKOFF, now);
+        known.forget(addr);
+        return;
+    }
+    if lasted >= GOOD_CONNECTION {
+        book.record_success(addr, now);
+    }
+    book.record_failure(addr, now);
+    if let actor::CloseNote::Good { seed, fast } = note {
+        book.hint(addr, seed, fast);
+        known.note(addr);
+    }
+}
+
 /// Keep newly made tracker clients in `slot`; when making them failed, the
 /// ones already there (HTTP-capable, if without UDP) rather than none, so a
 /// failed rebuild never costs a torrent its trackers.
@@ -2785,6 +2820,64 @@ mod private_tests {
         let id = EngineConfig::default().peer_id.0;
         assert_eq!(id[..8], PEER_ID_PREFIX);
         assert!(id[8..].iter().all(u8::is_ascii_digit));
+    }
+
+    /// How a connection ended orders the next dials: a fast peer's close puts
+    /// it first in the book and at the front of the known peers (saved in the
+    /// same format), a slow drop holds it back for `SLOW_BACKOFF` and forgets
+    /// it, a plain close only backs off.
+    #[test]
+    fn closes_order_the_book_and_known_peers_by_quality() {
+        let a = |last: u8| SocketAddr::from(([198, 51, 100, last], 6881));
+        let now = std::time::Instant::now();
+        let mut book = PeerBook::new(16);
+        let mut known = known_peers::KnownPeers::default();
+        for i in 1..=4 {
+            book.add(a(i));
+            known.note(a(i));
+        }
+        let long = GOOD_CONNECTION;
+        note_closed(
+            &mut book,
+            &mut known,
+            a(1),
+            actor::CloseNote::Good {
+                seed: false,
+                fast: true,
+            },
+            long,
+            now,
+        );
+        note_closed(
+            &mut book,
+            &mut known,
+            a(2),
+            actor::CloseNote::Slow,
+            long,
+            now,
+        );
+        note_closed(
+            &mut book,
+            &mut known,
+            a(3),
+            actor::CloseNote::Plain,
+            long,
+            now,
+        );
+        let first: Vec<SocketAddr> = known.iter().collect();
+        assert_eq!(first, [a(1), a(4), a(3)]);
+        let later = now + Duration::from_secs(5);
+        let order = book.candidates(later);
+        assert_eq!(order[0], a(1));
+        assert!(!order.contains(&a(2)), "held back");
+        assert!(book.candidates(now + SLOW_BACKOFF).contains(&a(2)));
+        let saved = known.encode();
+        assert_eq!(
+            known_peers::KnownPeers::decode(&saved)
+                .iter()
+                .collect::<Vec<_>>(),
+            first
+        );
     }
 
     /// A failed rebuild of the shared tracker clients keeps the cached ones

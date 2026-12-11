@@ -17,6 +17,26 @@ fn rng(seed: u64, stream: u64) -> SmallRng {
     SmallRng::seed_from_u64(mix_seed(seed, stream))
 }
 
+/// `s` with every fast-seeder behaviour of the scheduler switched off: the
+/// bandwidth-relative slow rule (`slow_ratio` infinite), the head rescue
+/// (`head_rescue_pieces` 0) and turnover (`without_turnover`). The scheduler
+/// then makes exactly the 0.7.0 decisions (`tests/sim.rs`
+/// `legacy_switches_reproduce_0_7_0`).
+pub fn legacy(s: Scenario) -> Scenario {
+    let mut s = without_turnover(s);
+    s.sched.slow_ratio = f64::INFINITY;
+    s.sched.head_rescue_pieces = 0;
+    s
+}
+
+/// `s` with turnover toward fast seeders switched off (`turnover_slow_frac`
+/// and `turnover_slow_floor` 0): only useless peers are ever replaced.
+pub fn without_turnover(mut s: Scenario) -> Scenario {
+    s.sched.turnover_slow_frac = 0.0;
+    s.sched.turnover_slow_floor = 0;
+    s
+}
+
 /// The §12 sim reference swarm: `n` have-all seeders at 5 MB/s with 50 ms RTT.
 pub fn reference_seeders(s: Scenario, n: u64) -> Scenario {
     let mut s = s;
@@ -510,4 +530,191 @@ pub fn slow_swarm(seed: u64, cap: u64) -> Scenario {
             },
         )
         .duration(ticks::secs(180))
+}
+
+/// One head-of-line swarm (the real-swarm stall behind the fast-seeder work): a
+/// 4 GiB file with 256 KiB pieces read flat out from 1 s by many slow peers and
+/// a few fast seeders.
+struct HolMix {
+    name: &'static str,
+    cap: u64,
+    peer_cap: Option<usize>,
+    /// Slow peers connected from the start (joining in the first 2 s).
+    slow: u64,
+    /// Fast seeders connected after every slow one (joining at 2-3 s).
+    fast: u64,
+    /// Slow peers in the standby pool.
+    pool_slow: u64,
+    /// Fast seeders in the standby pool, at random places in it.
+    pool_fast: u64,
+    slow_rate: (u64, u64),
+    fast_rate: (u64, u64),
+    fast_rtt_ms: (u64, u64),
+    duration: Tick,
+}
+
+impl HolMix {
+    fn build(&self, seed: u64) -> Scenario {
+        let mut r = rng(seed, 31);
+        let mut s = Scenario::new(self.name, seed, 256 * KIB as u32, &[4 * GIB]).cap(self.cap);
+        s.peer_cap = self.peer_cap;
+        for i in 0..self.slow {
+            let p = self.slow_peer(&mut r, i);
+            s = s.peer(p.join_at(ticks::ms(r.random_range(0..2000))));
+        }
+        for _ in 0..self.fast {
+            let p = self.fast_peer(&mut r);
+            s = s.peer(p.join_at(ticks::ms(r.random_range(2000..3000))));
+        }
+        // The book as the engine fills it: every seeder claimed as one (the
+        // PEX seed flag), a quarter of the rest stale, the fast seeders
+        // anywhere among them.
+        let mut pool: Vec<PeerSpec> = (0..self.pool_slow)
+            .map(|i| {
+                let p = self.slow_peer(&mut r, self.slow + i).standby();
+                if i % 4 == 3 { p.unreachable() } else { p }
+            })
+            .collect();
+        for _ in 0..self.pool_fast {
+            let at = r.random_range(0..=pool.len());
+            pool.insert(at, self.fast_peer(&mut r).standby());
+        }
+        for p in pool {
+            s = s.peer(if matches!(p.holdings, Holdings::All) {
+                p.seed_hint()
+            } else {
+                p
+            });
+        }
+        s.player(PlaySpec::download())
+            .at(
+                ticks::secs(1),
+                Action::Open {
+                    player: 0,
+                    file: 0,
+                    off: 0,
+                },
+            )
+            .duration(self.duration)
+    }
+
+    /// slow_swarm's jitter, long RTTs; every third holds only part of the file,
+    /// every tenth chokes us now and then.
+    fn slow_peer(&self, r: &mut SmallRng, i: u64) -> PeerSpec {
+        let rate = r.random_range(self.slow_rate.0..self.slow_rate.1);
+        let mut p = PeerSpec::seeder(rate, ticks::ms(r.random_range(100..600))).jitter(
+            Jitter::Histogram(vec![
+                (ticks::ms(20), 90),
+                (ticks::ms(150), 9),
+                (ticks::ms(800), 1),
+            ]),
+        );
+        if i % 3 == 2 {
+            p = p.holdings(Holdings::Fraction(r.random_range(0.3..0.95)));
+        }
+        if i % 10 == 9 {
+            p = p.flap(Flap {
+                mean_unchoked: ticks::secs(15),
+                mean_choked: ticks::secs(5),
+            });
+        }
+        p
+    }
+
+    fn fast_peer(&self, r: &mut SmallRng) -> PeerSpec {
+        let rate = r.random_range(self.fast_rate.0..self.fast_rate.1);
+        let rtt = r.random_range(self.fast_rtt_ms.0..self.fast_rtt_ms.1);
+        PeerSpec::seeder(rate, ticks::ms(rtt)).jitter(Jitter::Exp {
+            mean: ticks::ms(2),
+            cap: ticks::ms(20),
+        })
+    }
+}
+
+const HOL_SLOW: (u64, u64) = (100_000, 400_000);
+const HOL_FAST: (u64, u64) = (8_000_000, 12_000_000);
+
+/// `sim_hol_connected`: 116 slow peers and 4 fast seeders, all connected (the
+/// fast ones last), 64 MiB cap, 30 s. Isolates the fill-side slow rule and head
+/// rescue from turnover: slow peers take head blocks and the reader waits on
+/// them. (With 76 slow peers the 0.7.0 scheduler stalled only for 5-10 s and
+/// then used the fast seeders at about half their rate; 116 makes the stall
+/// last, as on the real swarm.)
+pub fn hol_connected(seed: u64) -> Scenario {
+    HolMix {
+        name: "sim_hol_connected",
+        cap: 64 * MIB,
+        peer_cap: None,
+        slow: 116,
+        fast: 4,
+        pool_slow: 0,
+        pool_fast: 0,
+        slow_rate: HOL_SLOW,
+        fast_rate: HOL_FAST,
+        fast_rtt_ms: (30, 80),
+        duration: ticks::secs(30),
+    }
+    .build(seed)
+}
+
+/// `sim_hol_desktop`: the desktop profile at its 80-peer target, filled with slow
+/// peers; the pool holds 40 more slow ones and 4 hinted fast seeders. 64 MiB, 90 s.
+pub fn hol_desktop(seed: u64) -> Scenario {
+    HolMix {
+        name: "sim_hol_desktop",
+        cap: 64 * MIB,
+        peer_cap: Some(80),
+        slow: 80,
+        fast: 0,
+        pool_slow: 120,
+        pool_fast: 4,
+        slow_rate: HOL_SLOW,
+        fast_rate: HOL_FAST,
+        fast_rtt_ms: (30, 80),
+        duration: ticks::secs(150),
+    }
+    .build(seed)
+}
+
+/// `sim_hol_tv`: the TV profile (40 peers, 32 MiB, one hash thread) filled with
+/// slow peers; the pool holds 30 more slow ones and 3 hinted 3-5 MB/s seeders.
+/// 120 s.
+pub fn hol_tv(seed: u64) -> Scenario {
+    let mut s = HolMix {
+        name: "sim_hol_tv",
+        cap: 32 * MIB,
+        peer_cap: Some(40),
+        slow: 40,
+        fast: 0,
+        pool_slow: 60,
+        pool_fast: 3,
+        slow_rate: HOL_SLOW,
+        fast_rate: (3_000_000, 5_000_000),
+        fast_rtt_ms: (40, 120),
+        duration: ticks::secs(120),
+    }
+    .build(seed)
+    .sched_config(seedpipe_sched::SchedConfig::tv());
+    s.hash.pool_threads = 1;
+    s
+}
+
+/// `sim_uniform_slow_capped`: 30 connected peers and 40 in the pool, all at
+/// 0.2-0.4 MB/s. Nobody is much faster than anyone else, so replacing peers can
+/// only cost; it bounds the churn of the absolute slow floor. 64 MiB, 90 s.
+pub fn uniform_slow_capped(seed: u64) -> Scenario {
+    HolMix {
+        name: "sim_uniform_slow_capped",
+        cap: 64 * MIB,
+        peer_cap: Some(30),
+        slow: 30,
+        fast: 0,
+        pool_slow: 40,
+        pool_fast: 0,
+        slow_rate: (200_000, 400_000),
+        fast_rate: HOL_FAST,
+        fast_rtt_ms: (30, 80),
+        duration: ticks::secs(90),
+    }
+    .build(seed)
 }

@@ -20,6 +20,9 @@ pub(crate) struct SchedulerTelemetry {
     pub reserved_slabs: u64,
     pub timeouts: u64,
     pub evictions: u64,
+    pub dropped_slow: u64,
+    pub rescue_retracts: u64,
+    pub rescue_dups: u64,
     pub down_bps: u64,
     pub up_bps: u64,
     pub readers: HashMap<ReaderId, (u64, u8)>,
@@ -39,6 +42,13 @@ pub struct TorrentTelemetry {
     pub reserved_bytes: u64,
     pub request_timeouts: u64,
     pub evictions: u64,
+    /// Peers dropped as slow while a stream needed throughput (turnover toward
+    /// fast seeders).
+    pub dropped_slow: u64,
+    /// Head requests on slow peers moved to a faster peer before they were
+    /// sent, and raced by a copy on a faster peer once on the wire.
+    pub rescue_retracts: u64,
+    pub rescue_dups: u64,
     pub download_bytes_per_sec: u64,
     pub upload_bytes_per_sec: u64,
     pub downloaded_bytes: u64,
@@ -90,6 +100,9 @@ impl TorrentHandle {
                 state: "asleep",
                 timeouts: counters.request_timeouts.load(Ordering::Relaxed),
                 evictions: counters.evictions.load(Ordering::Relaxed),
+                dropped_slow: counters.dropped_slow.load(Ordering::Relaxed),
+                rescue_retracts: counters.rescue_retracts.load(Ordering::Relaxed),
+                rescue_dups: counters.rescue_dups.load(Ordering::Relaxed),
                 ..SchedulerTelemetry::default()
             }
         } else {
@@ -139,6 +152,9 @@ impl TorrentHandle {
             reserved_bytes: stats.reserved_slabs * seedpipe_types::SLAB_LEN as u64,
             request_timeouts: stats.timeouts,
             evictions: stats.evictions,
+            dropped_slow: stats.dropped_slow,
+            rescue_retracts: stats.rescue_retracts,
+            rescue_dups: stats.rescue_dups,
             download_bytes_per_sec: stats.down_bps,
             upload_bytes_per_sec: stats.up_bps,
             downloaded_bytes: counters.bytes_received.load(Ordering::Relaxed),

@@ -263,6 +263,7 @@ pub(crate) async fn torrent(State(engine): State<Engine>, Path(ih): Path<String>
             "connected": stats.connected, "unchoked": stats.unchoked,
             "inbound": stats.inbound, "outbound": stats.connected - stats.inbound,
             "target": stats.peer_target, "dials_in_flight": stats.dials_in_flight,
+            "dropped_slow": stats.dropped_slow,
         },
         "transfer": {
             "download_bytes_per_sec": stats.download_bytes_per_sec,
@@ -282,6 +283,7 @@ pub(crate) async fn torrent(State(engine): State<Engine>, Path(ih): Path<String>
         "requests": {
             "on_wire": stats.requests_on_wire, "target_depth": stats.request_depth,
             "timeouts": stats.request_timeouts,
+            "rescue_retracts": stats.rescue_retracts, "rescue_dups": stats.rescue_dups,
         },
         "stall_warnings": stats.stall_warnings,
         "streams": streams,

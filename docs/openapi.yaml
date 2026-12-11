@@ -2182,7 +2182,7 @@ components:
         piece_size_bytes: {$ref: '#/components/schemas/Count'}
         peers:
           type: object
-          required: [connected, unchoked, inbound, outbound, target, dials_in_flight]
+          required: [connected, unchoked, inbound, outbound, target, dials_in_flight, dropped_slow]
           additionalProperties: {$ref: '#/components/schemas/Count'}
         transfer:
           type: object
@@ -2194,7 +2194,7 @@ components:
           additionalProperties: {$ref: '#/components/schemas/Count'}
         requests:
           type: object
-          required: [on_wire, target_depth, timeouts]
+          required: [on_wire, target_depth, timeouts, rescue_retracts, rescue_dups]
           additionalProperties: {$ref: '#/components/schemas/Count'}
         stall_warnings: {$ref: '#/components/schemas/Count'}
         streams: {type: array, items: {$ref: '#/components/schemas/Stream'}}

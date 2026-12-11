@@ -5,7 +5,7 @@
 //! Each peer keeps a lower bound of its earliest timer (`next_due`); a turn only walks
 //! the lists of peers whose bound has passed, and recomputes those bounds exactly.
 
-use seedpipe_types::{SlabBudget, Tick};
+use seedpipe_types::{SlabBudget, Tick, ticks};
 
 use crate::api::{Command, DropReason};
 use crate::peer::ReqState;
@@ -138,9 +138,11 @@ impl Scheduler {
         t
     }
 
-    /// Refresh the eta snapshots behind the slow-peer rule and the median latency
-    /// used for unsampled peers, at most every `eta_refresh`.
-    /// Returns whether it did.
+    /// Refresh the eta snapshots behind the slow-peer rule (per peer eta and rate,
+    /// `top_rate`, each reader's `plan_rate`) and the median latency used for
+    /// unsampled peers, at most every `eta_refresh`. Every input of `slow_skip`
+    /// but the reader's position changes only here, so the fill and the I4 check
+    /// agree. Returns whether it did.
     pub(crate) fn refresh_snapshots(&mut self, now: Tick) -> bool {
         if now < self.eta_refresh_at {
             return false;
@@ -148,11 +150,22 @@ impl Scheduler {
         self.eta_refresh_at = now + self.cfg.eta_refresh;
         let mut best: Option<Tick> = None;
         let mut fast2: [Option<(Tick, u32)>; 2] = [None, None];
+        let mut top = [0.0f64; 2];
         let mut lats = std::mem::take(&mut self.scratch_ticks);
         lats.clear();
         for p in self.peers.iter_mut().flatten() {
             p.eta_snap = p.eta(now, 0);
             p.snap_rate = p.cap_rate(now).max(1.0);
+            p.snap_capped = p.bdp_blocks(&self.cfg, now) >= p.hard_max(&self.cfg);
+            p.snap_room = p.live < p.fill_depth(&self.cfg, now);
+            p.sat_note(now, 0, &self.cfg);
+            if p.sampled() && !p.choked && !p.snubbed {
+                if p.snap_rate > top[0] {
+                    top = [p.snap_rate, top[0]];
+                } else if p.snap_rate > top[1] {
+                    top[1] = p.snap_rate;
+                }
+            }
             if let Some(e) = p.eta_snap {
                 best = Some(best.map_or(e, |b| b.min(e)));
                 let slot = p.slot.0;
@@ -170,6 +183,13 @@ impl Scheduler {
         }
         self.best_eta = best;
         self.fast2 = fast2;
+        self.top_rate = if top[1] > 0.0 { top[1] } else { top[0] };
+        let bar = self.top_rate / self.cfg.slow_ratio;
+        self.fast_room =
+            self.peers.iter().flatten().any(|p| {
+                p.sampled() && !p.choked && !p.snubbed && p.snap_room && p.snap_rate >= bar
+            });
+        self.refresh_plan_rates(now);
         if !lats.is_empty() {
             let mid = lats.len() / 2;
             let (_, m, _) = lats.select_nth_unstable(mid);
@@ -179,5 +199,21 @@ impl Scheduler {
         // Slow flags may have changed for anyone.
         self.dirty_all = true;
         true
+    }
+
+    /// Peak-hold of the download rate for each open download-bound reader,
+    /// halving every 10 s (`Reader::plan_rate`); 0 for a paused one.
+    fn refresh_plan_rates(&mut self, now: Tick) {
+        let dt = now.saturating_sub(self.snap_at) as f64;
+        self.snap_at = now;
+        let keep = (-dt * std::f64::consts::LN_2 / ticks::secs(10) as f64).exp();
+        let rate = self.rate_dl.get(now);
+        for r in &mut self.readers {
+            r.plan_rate = if r.bulk && r.st == RState::Open {
+                rate.max(r.plan_rate * keep)
+            } else {
+                0.0
+            };
+        }
     }
 }

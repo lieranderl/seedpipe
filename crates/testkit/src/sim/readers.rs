@@ -92,6 +92,7 @@ impl<D: Driver> Sim<'_, D> {
         }
         if let Some(s) = r.waiting_since {
             self.rep.readers.max_wait = self.rep.readers.max_wait.max(self.now - s);
+            self.rep.readers.waits.push((s, self.now - s));
         }
         if let Some(at) = self.pending_samples.iter().position(|&s| s == r.sample) {
             self.pending_samples.swap_remove(at);
@@ -213,6 +214,7 @@ impl<D: Driver> Sim<'_, D> {
                 advanced = true;
                 if let Some(s) = r.waiting_since.take() {
                     self.rep.readers.max_wait = self.rep.readers.max_wait.max(now - s);
+                    self.rep.readers.waits.push((s, now - s));
                 }
                 r.waiting = None;
             } else {

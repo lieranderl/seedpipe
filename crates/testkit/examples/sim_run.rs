@@ -1,8 +1,12 @@
 //! Run one preset scenario and print its report:
-//! `cargo run --release -p seedpipe-testkit --example sim_run -- seek_storm [seed] [check_every] [--json]`
+//! `cargo run --release -p seedpipe-testkit --example sim_run -- seek_storm [seed] [check_every] [--json] [--legacy]`
+//!
+//! `--legacy` turns the fast-seeder behaviours off (`scenarios::legacy`), which
+//! reproduces the 0.7.0 scheduler.
 //!
 //! Presets: seek_storm, dup_mixed, large_pieces_small_cap, fifo_ignore_cancel,
-//! zero_holders, dead_holder, random_mix.
+//! zero_holders, dead_holder, random_mix, seq_download, hol_connected, hol_desktop,
+//! hol_tv, uniform_slow_capped.
 
 use std::time::Instant;
 
@@ -21,6 +25,10 @@ fn main() {
         "dead_holder" => scenarios::dead_holder,
         "random_mix" => scenarios::random_mix,
         "seq_download" => scenarios::seq_download_small_pieces,
+        "hol_connected" => scenarios::hol_connected,
+        "hol_desktop" => scenarios::hol_desktop,
+        "hol_tv" => scenarios::hol_tv,
+        "uniform_slow_capped" => scenarios::uniform_slow_capped,
         other => {
             eprintln!("unknown scenario {other}");
             std::process::exit(2);
@@ -31,6 +39,9 @@ fn main() {
         scn.limits.check_every = n;
     }
     scn.limits.strict = false;
+    if args.iter().any(|a| a == "--legacy") {
+        scn = scenarios::legacy(scn);
+    }
     let t = Instant::now();
     let rep = run(&scn);
     let wall = t.elapsed();

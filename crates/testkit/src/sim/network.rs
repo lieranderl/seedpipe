@@ -43,8 +43,10 @@ impl<D: Driver> Sim<'_, D> {
         }
         let n = self.geom.num_pieces() as usize;
         let now = self.now;
+        self.rep.peers[i].last_join = Some(now);
         let p = &mut self.peers[i];
         p.connected = true;
+        p.joined_at = now;
         p.conn += 1;
         p.r_choking = true;
         p.r_forced = false;
@@ -82,6 +84,9 @@ impl<D: Driver> Sim<'_, D> {
     /// Close the connection (both sides forget everything in flight).
     pub(super) fn drop_peer(&mut self, i: usize) {
         let p = &mut self.peers[i];
+        if p.connected {
+            self.rep.peers[i].connected_time += self.now - p.joined_at;
+        }
         p.connected = false;
         p.r_queue.clear();
         p.r_serving = None;
