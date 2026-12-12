@@ -75,7 +75,7 @@ Torrent streaming is usually a sequential mode added to a general-purpose client
 - **It stays light.** The standard binary has no runtime dependencies and is about 12–14 MiB on Linux, macOS and Android (18 MiB on Windows); the engine inside the TV app is 7–11 MiB. RAM use is capped by design, so it suits TV boxes with 1–2 GiB of memory, single-board computers and small home servers.
 - **It works with your player.** Plain HTTP byte ranges and M3U playlists, with no player or browser plugin to install.
 
-Measured on 11 and 12 December 2026 on a Mac and on one Android TV box, against seedpipe 0.7.0 and TorrServer, the server that torrent catalog apps such as Lampa usually play through. "New" is the next, unreleased version; same torrent, same 64 MiB cache, cold runs taking turns. New and TorrServer ran side by side on 12 December, 0.7.0 on 11 December ([full benchmark and caveats](docs/vs-torrserver.md)):
+Measured on 11 and 12 December 2026 on a Mac and on one Android TV box, against seedpipe 0.7.0 and TorrServer, the server that torrent catalog apps such as Lampa usually play through. "New" is 1.0.0; same torrent, same 64 MiB cache, cold runs taking turns. New and TorrServer ran side by side on 12 December, 0.7.0 on 11 December ([full benchmark and caveats](docs/vs-torrserver.md)):
 
 | Medians | New | 0.7.0 | TorrServer |
 |---|---|---|---|
@@ -110,7 +110,7 @@ The [full feature list](docs/features.md) has every detail.
 
 seedpipe is young: the first release was in December 2026, and it has one developer.
 
-- **Versions are 0.x.** A minor version may still change the CLI, the configuration, the REST API or the storage format; the [changelog](CHANGELOG.md) says when one does.
+- **1.x is stable.** From 1.0.0 the `/api/v1` REST API, the CLI flags, the configuration and the storage format stay compatible across 1.x releases; the [changelog](CHANGELOG.md) lists every change.
 - **It has run on few devices.** So far it has been tried by hand on a Mac, two Android TV boxes and, over DLNA, one Samsung TV; Linux and Windows are covered by the automated tests. If you run it on something else, please [tell us how it went](https://github.com/lieranderl/seedpipe/discussions).
 - **What it is not.** seedpipe is not a download client: there is no disk cache, and a file larger than the cache streams through it. It has no built-in search or catalog (Lampa's parsers, Jackett or Prowlarr find torrents), no transcoding in the engine, and no BitTorrent v2 yet.
 
