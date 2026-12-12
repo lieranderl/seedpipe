@@ -37,7 +37,9 @@ date when cutting the release.
   /api/v1/torrents/{ih}/status` reports `cache.cap_bytes`, `cache.burst` and
   `cache.bound_readahead_secs`, `seedpipe status` shows an active burst, and
   `/metrics` has `seedpipe_cache_burst_limit_bytes` and
-  `seedpipe_cache_burst_target_bytes`.
+  `seedpipe_cache_burst_target_bytes`. The burst raises peak memory while
+  streaming: with `--cache 64MiB` the median peak was 156 MiB on a Mac (0.7.0:
+  88 MiB) and 114 MiB PSS on the RT-G2 TV box (0.7.0: 81 MiB).
 
 ### Changed
 
@@ -51,7 +53,11 @@ date when cutting the release.
   hold the blocks right at the reader's position: those go to faster peers,
   and a head block stuck on a slow peer is moved or fetched again from a
   faster one. `GET /api/v1/torrents/{ih}/status` reports `peers.dropped_slow`,
-  `requests.rescue_retracts` and `requests.rescue_dups`.
+  `requests.rescue_retracts` and `requests.rescue_dups`. Together with the
+  95% read-ahead and the cache burst below, sustained download on the public
+  Ubuntu swarm went from 15.2 to 37.7 MiB/s on a Mac and from 7.6 to
+  11.0 MiB/s on the RT-G2 TV box (medians of cold runs; TorrServer: 52.3 and
+  10.4 MiB/s). See [docs/vs-torrserver.md](docs/vs-torrserver.md).
 - A stream that reads as fast as the swarm delivers may now read ahead into
   95% of the cache instead of 80%, so more slow peers can finish their pieces
   in time. The cache cap still holds.
@@ -65,15 +71,25 @@ date when cutting the release.
   closed range (`bytes=a-b`) now gets only that range fetched, with no
   readahead past its end, and waits about 40% less (1.27 s to 0.76 s). A
   client that reads a file in back-to-back closed chunks keeps its full
-  readahead.
+  readahead. Measured on the RT-G2 TV box, the median seek went from 2.48 s
+  to 1.95 s with open ranges (TorrServer: 1.28 s, still faster) and from
+  2.44 s to 1.18 s with closed ranges (TorrServer: 1.30 s); on a Mac, from
+  0.41 s to 0.19 s (TorrServer: 0.10 s).
 - The Android TV app targets Android 17 (API 37). On Android 17 and later it
   asks at launch for **Nearby devices** (local network access), which phones,
   the API, DLNA and LSD need there; if declined for good, it says how to allow
   it in Android's settings and does not ask again. Playback on the TV works
   either way.
+- The web console's player uses hls.js 1.7.5 (was 1.6.19) and its icons
+  Lucide 1.90 (was 1.86).
 - Rust dependencies updated to their latest compatible releases (among them
   serde 1.0.230, hyper 1.13.1, rustls 0.23.49, socket2 0.6.7, chrono 0.4.46
   and leaky-bucket 1.1.4).
+
+### Fixed
+
+- The Android TV app's Home screen no longer draws a dark line across the
+  bottom of the poster rows: the rows now fade out at the screen edge.
 
 ## [0.7.0] - 2026-12-09
 

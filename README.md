@@ -71,21 +71,25 @@ seedpipe play 'part of the title' --exec mpv
 
 Torrent streaming is usually a sequential mode added to a general-purpose client, or a large server built for a NAS. seedpipe is designed only for playback, and for small devices:
 
-- **Playback starts sooner.** A deadline-driven scheduler fetches the bytes the player needs next before anything else, and races slow peers for the first blocks after a seek.
+- **Playback comes first.** A deadline-driven scheduler fetches the bytes the player needs next before anything else, and races slow peers for the first blocks after a seek.
 - **It stays light.** The standard binary has no runtime dependencies and is about 12–14 MiB on Linux, macOS and Android (18 MiB on Windows); the engine inside the TV app is 7–11 MiB. RAM use is capped by design, so it suits TV boxes with 1–2 GiB of memory, single-board computers and small home servers.
 - **It works with your player.** Plain HTTP byte ranges and M3U playlists, with no player or browser plugin to install.
 
-Measured with the 0.1.0 TV app on one Android TV box against TorrServer, the server that torrent catalog apps such as Lampa usually play through ([full benchmark](docs/vs-torrserver.md)):
+Measured on 11 and 12 December 2026 on a Mac and on one Android TV box, against seedpipe 0.7.0 and TorrServer, the server that torrent catalog apps such as Lampa usually play through. "New" is the next, unreleased version; same torrent, same 64 MiB cache, cold runs taking turns ([full benchmark and caveats](docs/vs-torrserver.md)):
 
-| Same box, same torrent, same 64 MiB cache | seedpipe | TorrServer |
-|---|---|---|
-| Magnet to file list | **1.2 s** | 3.8 s |
-| Start of playback (first 16 MiB) | **2.5 s** | 5.4 s |
-| Sustained download | **16.8 MiB/s** | 9.4 MiB/s |
-| CPU while streaming | **54 %** of one core | 152 % |
-| Memory at rest (PSS) | **43 MiB** | 123 MiB |
-| Memory 15 s after a stream | **50 MiB** | 175 MiB |
-| Engine binary (armv7) | **6.7 MiB** | 61.4 MiB |
+| Medians | New | 0.7.0 | TorrServer |
+|---|---|---|---|
+| Sustained download, Mac | 37.7 MiB/s | 15.2 MiB/s | **52.3 MiB/s** |
+| Sustained download, TV box (2.4 GHz Wi-Fi) | **11.0 MiB/s** | 7.6 MiB/s | 10.4 MiB/s |
+| Seek, open range as players send, TV box | 1.95 s | 2.48 s | **1.28 s** |
+| Seek, closed range, TV box | **1.18 s** | 2.44 s | 1.30 s |
+| Magnet to file list, Mac | **0.42 s** | 2.66 s | 1.65 s |
+| CPU time per run, TV box | **24 s** | 28 s | 72 s |
+| Memory at rest, TV box (PSS) | 14 MiB | **13 MiB** | 153 MiB |
+| Memory while streaming, peak, TV box (PSS) | 114 MiB | **81 MiB** | 162 MiB |
+| Engine binary (armv7) | **7.5 MiB** | – | 61.4 MiB |
+
+TorrServer still sustains more on the Mac and seeks faster with open ranges; on the TV box, sustained speed and closed-range seeks are about even, and so is the start of playback on both machines. While a stream downloads flat out, the new cache burst lets the cache grow above `--cache` (up to 256 MiB on desktop and 128 MiB on the TV, only into free memory), which raises peak memory. On the TV box seedpipe ran as the command-line server, without the TV app's UI. TorrServer also has far more features.
 
 ## Features
 
@@ -264,7 +268,7 @@ Lists page with stable cursors, `.torrent` URLs from indexers such as Jackett an
 | [Releasing](docs/release.md) | Release pipeline, artefacts, signing and size gates |
 | [Docker](docs/guide.md#docker) | The image, Docker Compose and `make image` |
 | [DLNA for smart TVs](docs/guide.md#dlna-for-smart-tvs) | Playing the library on smart TVs, Kodi and VLC over DLNA |
-| [Benchmark](docs/vs-torrserver.md) | seedpipe and TorrServer head to head on an Android TV box, and a feature comparison |
+| [Benchmark](docs/vs-torrserver.md) | seedpipe and TorrServer head to head on a Mac and an Android TV box, and a feature comparison |
 | [Changelog](CHANGELOG.md) | What changed in each release |
 | [Privacy](PRIVACY.md) | What seedpipe stores, and what third parties and the LAN see |
 | [Security](SECURITY.md) | Supported versions, reporting a vulnerability, the security model |
