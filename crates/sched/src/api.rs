@@ -429,6 +429,87 @@ pub struct SchedConfig {
     /// Peers about as fast as the best keep the snapshot alone: among equals
     /// each would look worse than the others' stale snapshots.
     pub slow_eta_own: f64,
+    /// Read-ahead gate after an open-range seek: a reader that started
+    /// somewhere new while the file had another reader (a player's seek, not
+    /// the file's first request or a prebuffer) and gave no range end wants
+    /// nothing past `seek_pos + gate + ramp` for `seek_ra_hold` after the
+    /// seek, where `gate` is the larger of this and `seek_ra_gate_secs` of
+    /// the link rate, and `ramp` grows with what the reader has read since
+    /// the seek (`seek_ra_ramp`, `seek_ra_ramp_after`). The pieces the player
+    /// waits on then get the download link and the peers' queues to
+    /// themselves, as a closed range's do, instead of sharing them with
+    /// readahead the player may never read (TV: 4 MiB; desktop 0, off: on
+    /// the desktop seek bench's slow swarm a player reading 32 MiB after each
+    /// seek took 11-16% longer with it, whatever its size, hold or ramp, as
+    /// slow peers start the pieces after the head late; 0 off).
+    pub seek_ra_gate: u64,
+    /// Seconds of the link's peak download rate the gate covers when that is
+    /// more than `seek_ra_gate`: on a fast link 4 MiB is only a blink, and
+    /// the gate would slow a player filling its buffer after the seek
+    /// (desktop 0.25, about 10 MB at 40 MB/s, used once the gate is on; TV 0:
+    /// the fixed size only).
+    pub seek_ra_gate_secs: f64,
+    /// Readahead bytes the gate lets past it per byte read since the seek,
+    /// until the reader has read the whole gate (desktop and TV: 1.25). A
+    /// steeper ramp starts the pieces past the gate sooner: 2.0 kept a player
+    /// reading 32 MiB after each seek within 2% of bb818f3's fill without the
+    /// cache burst (1.25: +4.8% wait), but cost the TV seek 12% (p50 785 ->
+    /// 878 ms) and doubled the waste of abandoned 4 MiB reads.
+    pub seek_ra_ramp: f64,
+    /// The same once the reader has read the whole gate: the head is in, the
+    /// player is filling its buffer (desktop and TV: 3.0).
+    pub seek_ra_ramp_after: f64,
+    /// The gate opens fully this long after the seek at the latest (desktop
+    /// and TV: 3 s).
+    pub seek_ra_hold: Tick,
+    /// The gate bounds the urgent span as well as the readahead; the critical
+    /// range keeps its `seek_critical_bytes` (desktop and TV: true).
+    pub seek_ra_gate_urgent: bool,
+    /// No gate once this torrent has downloaded faster than this (bytes/s;
+    /// the highest rate seen at a snapshot, `link_max`): the gate pays where
+    /// readahead and the head share a link the swarm can fill (2.4 GHz Wi-Fi,
+    /// 100 Mbit Ethernet), and costs where the link is faster than the swarm,
+    /// as fewer wanted pieces put more duplicates on the head (`dup_mixed`
+    /// with the TV profile and no downlink limit: mean seek +4.5%). The sim's
+    /// TV swarm behind a 12 MiB/s link peaks near 12 MB/s. 0: no limit (TV:
+    /// 14 MB/s; desktop: gate off).
+    pub seek_ra_gate_max_rate: f64,
+    /// Playback start after a container probe: players open `bytes=0-`, read
+    /// the index at the end of the file (MP4 `moov`, MKV Cues) and reopen
+    /// near the start. A reopen within this many bytes past the start of an
+    /// open or lingering first-open reader of the file, at most
+    /// `start_probe_secs` after that reader started, is playback start too:
+    /// a first open, not a seek (desktop and TV: 16 MiB; 0 off).
+    pub start_probe_bytes: u64,
+    /// See `start_probe_bytes` (desktop and TV: 10 s).
+    pub start_probe_secs: Tick,
+    /// A move forward over verified pieces only (a download-bound reader
+    /// draining what completed behind the piece it waited on, in one
+    /// throttled move) is playback, not a seek, for the read-ahead gate and
+    /// `burst_min_run`: the reader keeps its first open and gets no gate
+    /// (desktop and TV: true).
+    pub drain_is_playback: bool,
+    /// `burst_need_room` counts only a peer with room that holds a piece no
+    /// one has verified just past an open reader's readahead: work a longer
+    /// readahead would give it. A peer with nothing we want (an early
+    /// leecher the reader has passed) sits below its depth for good and says
+    /// nothing about what more cache would buy (desktop and TV: true).
+    pub burst_room_ahead: bool,
+    /// A download-bound reader that seeked within this long, after a run
+    /// shorter than this that read less than `burst_min_run_bytes` (a seek
+    /// storm), asks the cache burst for no memory: a player that seeks every
+    /// few seconds never fills a bigger readahead. A file's first open, and a
+    /// seek that ends a longer run, ask at once (desktop and TV: 5 s; 0 off).
+    pub burst_min_run: Tick,
+    /// See `burst_min_run`: a run that read this much is no seek storm
+    /// either, however short (desktop and TV: 16 MiB; 0: time only).
+    pub burst_min_run_bytes: u64,
+    /// Readers ask the cache burst for memory only while some unchoked,
+    /// unsnubbed, sampled peer had room below its fill depth at a snapshot
+    /// within this long: idle capacity a longer readahead can put to work.
+    /// With every peer kept at depth the swarm sets the rate and more cache
+    /// only holds memory (desktop and TV: 1 s; 0 off).
+    pub burst_need_room: Tick,
 }
 
 impl Default for SchedConfig {
@@ -506,6 +587,20 @@ impl Default for SchedConfig {
             seek_rate_carry: false,
             range_end: true,
             slow_eta_own: 1.5,
+            seek_ra_gate: 0,
+            seek_ra_gate_secs: 0.25,
+            seek_ra_ramp: 1.25,
+            seek_ra_ramp_after: 3.0,
+            seek_ra_hold: ticks::secs(3),
+            seek_ra_gate_urgent: true,
+            seek_ra_gate_max_rate: 0.0,
+            start_probe_bytes: 16 << 20,
+            start_probe_secs: ticks::secs(10),
+            drain_is_playback: true,
+            burst_room_ahead: true,
+            burst_min_run: ticks::secs(5),
+            burst_min_run_bytes: 16 << 20,
+            burst_need_room: ticks::secs(1),
         }
     }
 }
@@ -513,7 +608,9 @@ impl Default for SchedConfig {
 impl SchedConfig {
     /// `self` with the seek switches off (`urgent_rearm`, `seek_rescue`,
     /// `seek_critical_bytes`, `seek_rate_carry`, `range_end`,
-    /// `slow_eta_own`): the 6b0135a scheduler.
+    /// `slow_eta_own`, `seek_ra_gate`): the 6b0135a scheduler. The burst
+    /// gates stay: they are cache policy, and 6b0135a's burst is its own
+    /// switch (`without_burst_gate`).
     pub fn without_seek_fixes(self) -> Self {
         Self {
             urgent_rearm: false,
@@ -522,20 +619,45 @@ impl SchedConfig {
             seek_rate_carry: false,
             range_end: false,
             slow_eta_own: 0.0,
+            ..self.without_seek_gate()
+        }
+    }
+
+    /// `self` with the read-ahead gate after open-range seeks off
+    /// (`seek_ra_gate` 0): the bb818f3 seek handling.
+    pub fn without_seek_gate(self) -> Self {
+        Self {
+            seek_ra_gate: 0,
+            ..self
+        }
+    }
+
+    /// `self` with the cache burst asked for memory by every download-bound
+    /// reader, as 6b0135a did (`burst_min_run` and `burst_need_room` 0).
+    pub fn without_burst_gate(self) -> Self {
+        Self {
+            burst_min_run: 0,
+            burst_need_room: 0,
             ..self
         }
     }
 
     /// The TV profile: the single source of TV scheduler values. The fill-side
     /// fast-seeder values (slow rule, head rescue) and the seek switches equal
-    /// the desktop ones; turnover is gentler (fewer peers, slower links, less
-    /// CPU for churn).
+    /// the desktop ones, but for the read-ahead gate after open-range seeks,
+    /// which is on with a fixed size (`seek_ra_gate` 4 MiB,
+    /// `seek_ra_gate_secs` 0: the RT-G2's open-range seeks were 1.65x its
+    /// closed ones); turnover is gentler (fewer peers, slower links, less CPU
+    /// for churn).
     pub fn tv() -> Self {
         Self {
             turnover_probation: ticks::secs(25),
             turnover_fast_enough: 1024 * 1024,
             turnover_every: ticks::secs(5),
             turnover_dials: 3,
+            seek_ra_gate: 4 * 1024 * 1024,
+            seek_ra_gate_secs: 0.0,
+            seek_ra_gate_max_rate: 14e6,
             ..Self::default()
         }
     }
@@ -572,6 +694,10 @@ pub struct SchedStats {
     pub rescue_dups: u64,
     /// Peers disconnected as slow while a stream needed throughput.
     pub slow_drops: u64,
+    /// Replans that closed the read-ahead gate on a reader that was not gated
+    /// (`SchedConfig::seek_ra_gate`): about one per open-range seek. A debug
+    /// counter, to see that the gate fires.
+    pub gated_seeks: u64,
 }
 
 /// Snapshot of one peer's scheduling state (for tests, the simulator and metrics).

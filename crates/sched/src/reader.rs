@@ -86,6 +86,35 @@ pub(crate) struct Reader {
     /// The last replan widened the critical range for the seek window
     /// (`seek_critical_bytes`): a timer replans once the window ends.
     pub seek_wide: bool,
+    /// Started where no other reader of its file (prebuffers aside) was
+    /// open or lingering: playback starting, not a seek. A continuation keeps
+    /// it, a seek move clears it. The read-ahead gate and the burst's
+    /// `burst_min_run` leave such a reader alone. A reopen near the start
+    /// soon after a first open (a player's container probe,
+    /// `start_probe_bytes`) is one too.
+    pub first_open: bool,
+    /// When the reader last started somewhere new that a player waits on,
+    /// other than playback start: a seek open or a seek move, not a first
+    /// open, a prebuffer (re-aimed or not) or a drain of verified pieces.
+    /// `burst_min_run` counts from it; a continuation keeps it. Left unset
+    /// for a seek that ends a long run (`Reader::long_run`): only a seek
+    /// storm holds the burst back.
+    pub seeked_at: Option<Tick>,
+    /// When and where the reader's run started: its open (a continuation's
+    /// predecessor's) or its last seek move; a drain keeps it. A seek after
+    /// a long run is no seek storm (`burst_min_run`, `burst_min_run_bytes`).
+    pub run_from: (Tick, u64),
+    /// The request had no end (`ReaderOpen::end` was `None`): a player's open
+    /// range. A continuation keeps it. Only these are gated after a seek: a
+    /// closed range already wants nothing past its end, and a chunked client
+    /// (closed ranges whose end is not honoured) needs its readahead.
+    pub open_ended: bool,
+    /// The read-ahead gate applies (`SchedConfig::seek_ra_gate`): an
+    /// open-ended reader that started with a seek, or a continuation of one.
+    pub gate: bool,
+    /// The last replan cut the reader's wants at the gate: a timer replans
+    /// when `seek_ra_hold` ends.
+    pub gated: bool,
     /// Pieces of the critical and urgent span whose live requests have had
     /// their lateness checks armed (`Scheduler::rearm_urgent`).
     pub armed: Range<u32>,
@@ -149,6 +178,12 @@ impl Reader {
             seek_pos: pos,
             seek_at: None,
             seek_wide: false,
+            first_open: false,
+            seeked_at: None,
+            run_from: (now, pos),
+            open_ended: true,
+            gate: false,
+            gated: false,
             armed: 0..0,
             ranges: [0..0, 0..0, 0..0],
             cursors: [0; 3],
@@ -176,6 +211,52 @@ impl Reader {
             && self
                 .seek_at
                 .is_some_and(|t| now < t.saturating_add(cfg.seek_rescue))
+    }
+
+    /// The offset past which the read-ahead gate lets the reader want nothing
+    /// now (`SchedConfig::seek_ra_gate`), `u64::MAX` when the gate is open.
+    /// `link_rate` (bytes/s) sizes the gate with `seek_ra_gate_secs`;
+    /// `link_max`, the torrent's highest download rate, above
+    /// `seek_ra_gate_max_rate` opens it. Before
+    /// the reader has read the gate `g` past the seek point, readahead grows
+    /// by `seek_ra_ramp` per byte read, after it by `seek_ra_ramp_after`.
+    pub fn gate_end(&self, now: Tick, cfg: &SchedConfig, link_rate: f64, link_max: f64) -> u64 {
+        if !self.gate
+            || cfg.seek_ra_gate == 0
+            || self.st != RState::Open
+            || self.prebuffer
+            || self.end < self.span.end
+            || (cfg.seek_ra_gate_max_rate > 0.0 && link_max > cfg.seek_ra_gate_max_rate)
+        {
+            return u64::MAX;
+        }
+        let Some(at) = self.seek_at else {
+            return u64::MAX;
+        };
+        if now >= at.saturating_add(cfg.seek_ra_hold) {
+            return u64::MAX;
+        }
+        let g = cfg
+            .seek_ra_gate
+            .max((cfg.seek_ra_gate_secs * link_rate).max(0.0) as u64);
+        let read = self.pos.saturating_sub(self.seek_pos);
+        let ramp = cfg.seek_ra_ramp.max(0.0);
+        let ra = if read <= g {
+            read as f64 * ramp
+        } else {
+            g as f64 * ramp + (read - g) as f64 * cfg.seek_ra_ramp_after.max(0.0)
+        };
+        self.seek_pos.saturating_add(g).saturating_add(ra as u64)
+    }
+
+    /// The run this reader is on lasted `burst_min_run` or read
+    /// `burst_min_run_bytes` by `now`: a seek that ends it is no seek storm,
+    /// so the next run asks the burst at once.
+    pub fn long_run(&self, now: Tick, cfg: &SchedConfig) -> bool {
+        let (t, from) = self.run_from;
+        now.saturating_sub(t) >= cfg.burst_min_run
+            || (cfg.burst_min_run_bytes > 0
+                && self.pos.saturating_sub(from) >= cfg.burst_min_run_bytes)
     }
 
     /// Open and limited by the download: it reads flat out (`bulk`), waits for
@@ -389,6 +470,23 @@ impl Scheduler {
         let pos = pos.clamp(span.start, span.end);
         let mut r = Reader::new(id, file, span, pos, hints, now, &self.cfg);
         r.prebuffer = prebuffer;
+        r.open_ended = end.is_none();
+        // Playback starting: no other reader of the file but prebuffers (a
+        // player taking over a prebuffer's window is a continuation below).
+        // A reopen near the start soon after a first open is playback start
+        // after a container probe (`start_probe_bytes`).
+        let probe = self.cfg.start_probe_bytes;
+        r.first_open = !self.readers.iter().any(|o| o.file == file && !o.prebuffer)
+            || (probe > 0
+                && self.readers.iter().any(|o| {
+                    o.file == file
+                        && !o.prebuffer
+                        && o.first_open
+                        && o.seek_pos <= pos
+                        && pos - o.seek_pos < probe
+                        && o.seek_at
+                            .is_some_and(|t| now.saturating_sub(t) <= self.cfg.start_probe_secs)
+                }));
         // Continuation test: an open or lingering reader of the same file whose window
         // covers the new start hands over its plan.
         let cont = self.readers.iter().position(|o| {
@@ -423,13 +521,23 @@ impl Scheduler {
             r.window = o.window;
             r.readahead = o.readahead;
             r.seek_pos = o.seek_pos;
+            // A player taking over a prebuffer is a first open as a fresh open
+            // would be (computed above: re-aiming the prebuffer says nothing
+            // about it); a continuation of a player keeps its predecessor's.
+            if !o.prebuffer {
+                r.first_open = o.first_open;
+            }
+            r.open_ended = o.open_ended;
+            r.gate = o.gate && !o.prebuffer;
+            r.gated = r.gate && o.gated;
             // A player taking over a prebuffer starts playback: it gets the
             // seek window as a fresh open would (the prebuffer never had one).
-            r.seek_at = if o.prebuffer && !prebuffer {
+            (r.seek_at, r.seeked_at) = if o.prebuffer && !prebuffer {
                 r.seek_pos = pos;
-                Some(now)
+                (Some(now), (!r.first_open).then_some(now))
             } else {
-                o.seek_at
+                r.run_from = o.run_from;
+                (o.seek_at, o.seeked_at)
             };
             // The same consumer: keep its consumption state, or the first replan
             // shrinks the readahead and makes what it just fetched far ahead the
@@ -464,6 +572,13 @@ impl Scheduler {
                 .filter(|o| o.file == file && !o.prebuffer && o.adv_rate > 0.0)
                 .max_by_key(|o| o.last_move)
                 .map(|o| (o.adv_rate, o.adv_own));
+            // The run this seek ends: the file's most recent player.
+            let long_run = self
+                .readers
+                .iter()
+                .filter(|o| o.file == file && !o.prebuffer)
+                .max_by_key(|o| o.last_move)
+                .is_some_and(|o| o.long_run(now, &self.cfg));
             r.adv_rate = last
                 .map_or_else(|| self.supply_rate(now), |l| l.0)
                 .min(limit);
@@ -476,6 +591,9 @@ impl Scheduler {
                 r.adv_own = own.min(limit);
             }
             r.seek_at = Some(now);
+            r.seeked_at = (!r.first_open && !long_run).then_some(now);
+            // A player's seek with an open range: gate its readahead.
+            r.gate = r.open_ended && !r.first_open;
         }
         self.readers.push(r);
         self.replan(now, out);
@@ -502,6 +620,19 @@ impl Scheduler {
             } else {
                 self.lay.piece_start(c.end as usize)
             }
+        };
+        // A move forward over verified pieces only: the reader drained what
+        // completed behind the piece it waited on (`drain_is_playback`).
+        let drained = {
+            let r = &self.readers[i];
+            let pos = pos.clamp(r.span.start, r.span.end);
+            self.cfg.drain_is_playback
+                && !r.prebuffer
+                && pos > r.pos
+                && self
+                    .lay
+                    .pieces_in(r.pos, pos)
+                    .all(|p| self.pver.get(p as usize))
         };
         let cfg = &self.cfg;
         let r = &mut self.readers[i];
@@ -541,10 +672,22 @@ impl Scheduler {
             self.clear_boosts();
             self.replan(now, out);
         } else {
+            // Before the move: the run it ends.
+            let long_run = r.long_run(now, cfg);
             r.pos = pos;
             r.seek_pos = pos;
             // Re-aiming a prebuffer is not a seek anyone waits on.
             r.seek_at = (!r.prebuffer).then_some(now);
+            if drained {
+                // Playback went on through data we had: no seek anyone waits
+                // on, so no gate, and the first open and burst standing stay.
+                r.gate = false;
+            } else if !r.prebuffer {
+                r.first_open = false;
+                r.seeked_at = (!long_run).then_some(now);
+                r.run_from = (now, pos);
+                r.gate = r.open_ended;
+            }
             r.last_move = now;
             r.adv_from = (now, pos);
             // Consumption is re-measured from the new position, as for a new reader
@@ -728,6 +871,8 @@ impl Scheduler {
         let bulk_room = (cap * bulk_share).min(cap - keep_behind as f64 - pl as f64);
         let avail_bulk = (bulk_room - pinned_total as f64 - crit_total as f64).max(avail);
         let cap_pieces = self.cap_bytes / pl;
+        let (link_rate, link_max) = (self.dl_peak.1, self.link_max);
+        let mut gated_seeks = 0;
 
         for r in &mut self.readers {
             if r.st == RState::Open {
@@ -772,8 +917,13 @@ impl Scheduler {
                 0
             };
             r.seek_wide = seek_crit > 0;
-            set_ranges(r, cfg, lay, keep_behind, room, seek_crit);
+            let gate_end = r.gate_end(now, cfg, link_rate, link_max);
+            let gated = gate_end != u64::MAX;
+            gated_seeks += u64::from(gated && !r.gated);
+            r.gated = gated;
+            set_ranges(r, cfg, lay, keep_behind, room, seek_crit, gate_end);
         }
+        self.stats.gated_seeks += gated_seeks;
         self.rearm_urgent(now);
         self.touch_wanted_partials(now);
         self.sync_evictable(out);
@@ -955,6 +1105,7 @@ fn set_ranges(
     keep_behind: u64,
     room: u32,
     seek_crit: u64,
+    gate_end: u64,
 ) {
     let span = r.span;
     // The urgent horizon is time to deadline: use the real consumption rate, as
@@ -987,12 +1138,22 @@ fn set_ranges(
             // and leaves.
             urg_off = urg_off.max(stop.min(pos.saturating_add(r.urgent_limit)));
         }
+        // The read-ahead gate after an open-range seek (`gate_end`; MAX when
+        // open) bounds the readahead and, with `seek_ra_gate_urgent`, the
+        // urgent span (a flat-out reader's measured rate would carry it past
+        // the gate); the critical range keeps its seek span.
+        let gate_stop = gate_end.max(pos + 1);
+        let urg_stop = if cfg.seek_ra_gate_urgent {
+            stop.min(gate_stop)
+        } else {
+            stop
+        };
         let urg_end = lay
-            .piece_end_for(urg_off.min(stop))
+            .piece_end_for(urg_off.min(urg_stop))
             .min(limit)
             .max(crit_end);
         let ra_end = lay
-            .piece_end_for((pos + r.readahead).min(stop))
+            .piece_end_for((pos + r.readahead).min(stop).min(gate_stop))
             .min(limit)
             .max(urg_end);
         r.ranges = [p0..crit_end, crit_end..urg_end, urg_end..ra_end];

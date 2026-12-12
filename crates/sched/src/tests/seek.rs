@@ -81,6 +81,7 @@ fn seek_reader_takes_the_urgent_rate_its_predecessor_measured() {
         let cfg = SchedConfig {
             seek_rate_carry: carry,
             seek_critical_bytes: 0,
+            seek_ra_gate: 0,
             ..SchedConfig::default()
         };
         let mut h = swarm(cfg, PL, &[5e6; 4]);
@@ -397,4 +398,519 @@ fn closed_range_read_to_its_end_wants_nothing() {
         "{i:?}"
     );
     h.s.check_invariants(&h.b).unwrap();
+}
+
+/// The TV profile's read-ahead gate (`seek_ra_gate` 4 MiB, fixed size).
+fn gate_cfg() -> SchedConfig {
+    SchedConfig::tv()
+}
+
+fn reader(h: &H, id: u64) -> &crate::reader::Reader {
+    h.s.readers
+        .iter()
+        .find(|r| r.id == ReaderId(id) && r.st == crate::reader::RState::Open)
+        .unwrap()
+}
+
+/// Read-ahead gate (`seek_ra_gate`): an open-range seek wants nothing past
+/// the gate until the reader has read through it (ramping with what it read,
+/// faster once the gate is read) or `seek_ra_hold` passes.
+#[test]
+fn open_seek_gates_readahead_until_the_head_is_read() {
+    let mut h = swarm(gate_cfg(), PL, &[5e6; 4]);
+    // The file's first request: not a seek, full readahead.
+    h.open(9, 0, None);
+    assert!(wanted_end(&h, 9) > 40, "first open ungated");
+    assert_eq!(h.s.stats().gated_seeks, 0);
+    h.ev(Event::ReaderClosed(ReaderId(9)));
+    // An open-range seek: 4 MiB = 16 pieces past the seek point.
+    open_range(&mut h, 1, 1000 * PL, None);
+    assert_eq!(wanted_end(&h, 1), 1016);
+    assert!(reader(&h, 1).gated);
+    assert_eq!(h.s.stats().gated_seeks, 1);
+    // 1 MiB read: the gate opens by 1.25 MiB more (`seek_ra_ramp`).
+    let t = h.now + ticks::ms(200);
+    h.at(t);
+    h.moved(1, 1004 * PL);
+    assert_eq!(wanted_end(&h, 1), 1021);
+    // The gate read: 4 MiB x 1.25 = 20 pieces past it.
+    let t = h.now + ticks::ms(200);
+    h.at(t);
+    h.moved(1, 1016 * PL);
+    assert_eq!(wanted_end(&h, 1), 1036);
+    // One more MiB past the gate opens 3 MiB (`seek_ra_ramp_after`).
+    let t = h.now + ticks::ms(200);
+    h.at(t);
+    h.moved(1, 1020 * PL);
+    assert_eq!(wanted_end(&h, 1), 1048);
+    assert_eq!(h.s.stats().gated_seeks, 1, "one gate per seek");
+    // The hold ends: the readahead opens.
+    let t = h.now + ticks::secs(3);
+    h.at(t);
+    h.moved(1, 1021 * PL);
+    assert!(wanted_end(&h, 1) > 1080);
+    assert!(!reader(&h, 1).gated);
+    h.s.check_invariants(&h.b).unwrap();
+
+    // A seek move of an open-ended reader is gated as well.
+    let t = h.now + ticks::ms(200);
+    h.at(t);
+    h.moved(1, 1500 * PL);
+    assert_eq!(wanted_end(&h, 1), 1516);
+    assert_eq!(h.s.stats().gated_seeks, 2);
+
+    // Without a move the hold ends the gate (a timer replans).
+    let mut h = swarm(gate_cfg(), PL, &[5e6; 4]);
+    h.open(9, 0, None);
+    open_range(&mut h, 1, 1000 * PL, None);
+    assert_eq!(wanted_end(&h, 1), 1016);
+    assert!(
+        h.s.next_wakeup()
+            .is_some_and(|w| w <= h.now + ticks::secs(3))
+    );
+    let t = h.now + ticks::secs(3);
+    tick_at(&mut h, t);
+    assert!(wanted_end(&h, 1) > 1040);
+
+    // Off (the desktop default, and `without_seek_gate`): no gate.
+    for cfg in [SchedConfig::default(), gate_cfg().without_seek_gate()] {
+        let mut h = swarm(cfg, PL, &[5e6; 4]);
+        h.open(9, 0, None);
+        open_range(&mut h, 1, 1000 * PL, None);
+        assert!(wanted_end(&h, 1) > 1040);
+        assert_eq!(h.s.stats().gated_seeks, 0);
+    }
+}
+
+/// Playback start is never gated: a file's first open, a player opening
+/// while only a prebuffer of the file exists, a player taking over a
+/// prebuffer, and the prebuffer itself, even when re-aimed.
+#[test]
+fn first_open_and_prebuffer_are_never_gated() {
+    let mut h = swarm(gate_cfg(), PL, &[5e6; 4]);
+    open_range(&mut h, 1, 1000 * PL, None);
+    assert!(reader(&h, 1).first_open && !reader(&h, 1).gated);
+    assert!(wanted_end(&h, 1) > 1040);
+
+    // A prebuffer elsewhere, then the player opens somewhere else again.
+    let mut h = swarm(gate_cfg(), PL, &[5e6; 4]);
+    prebuffer(&mut h, 2, 100 * PL);
+    assert!(!reader(&h, 2).gated);
+    open_range(&mut h, 1, 1000 * PL, None);
+    assert!(reader(&h, 1).first_open && !reader(&h, 1).gated);
+    assert!(wanted_end(&h, 1) > 1040);
+    // Re-aiming the prebuffer is no seek.
+    let t = h.now + ticks::secs(1);
+    h.at(t);
+    h.moved(2, 3000 * PL);
+    assert!(!reader(&h, 2).gate && !reader(&h, 2).gated);
+
+    // A player taking over a prebuffer.
+    let mut h = swarm(gate_cfg(), PL, &[5e6; 4]);
+    prebuffer(&mut h, 2, 100 * PL);
+    open_range(&mut h, 1, 100 * PL, None);
+    assert!(!reader(&h, 1).gate);
+    assert!(wanted_end(&h, 1) > 140);
+    assert_eq!(h.s.stats().gated_seeks, 0);
+}
+
+/// A closed range already wants nothing past its end: no gate, the whole
+/// range is wanted.
+#[test]
+fn closed_range_seek_is_not_gated() {
+    let mut h = swarm(gate_cfg(), PL, &[5e6; 4]);
+    h.open(9, 0, None);
+    let pos = 1000 * PL;
+    open_range(&mut h, 1, pos, Some(pos + 12 * MIB));
+    assert!(!reader(&h, 1).gate && !reader(&h, 1).gated);
+    assert_eq!(wanted_end(&h, 1), 1048);
+    assert_eq!(h.s.stats().gated_seeks, 0);
+}
+
+/// A client reading the file in back-to-back closed chunks: the first chunk
+/// is a first open, the next ones carry it on, and a chunk somewhere new is a
+/// closed range; none is gated, so every chunk keeps its readahead.
+#[test]
+fn chunked_continuation_inherits_no_gate() {
+    let mut h = swarm(gate_cfg(), PL, &[5e6; 4]);
+    open_range(&mut h, 1, 0, Some(2 * MIB));
+    assert!(!reader(&h, 1).gate);
+    let t = h.now + ticks::ms(500);
+    h.at(t);
+    h.moved(1, 2 * MIB);
+    h.ev(Event::ReaderClosed(ReaderId(1)));
+    open_range(&mut h, 2, 2 * MIB, Some(4 * MIB));
+    let r = reader(&h, 2);
+    assert!(r.first_open && !r.gate && !r.gated);
+    assert!(
+        wanted_end(&h, 2) > 40,
+        "the continuation keeps its readahead"
+    );
+    // The same client seeks: a closed chunk elsewhere, then its next chunk.
+    h.ev(Event::ReaderClosed(ReaderId(2)));
+    open_range(&mut h, 3, 1000 * PL, Some(1000 * PL + 2 * MIB));
+    assert!(!reader(&h, 3).gate);
+    let t = h.now + ticks::ms(500);
+    h.at(t);
+    h.moved(3, 1000 * PL + 2 * MIB);
+    h.ev(Event::ReaderClosed(ReaderId(3)));
+    open_range(&mut h, 4, 1000 * PL + 2 * MIB, Some(1000 * PL + 4 * MIB));
+    assert!(!reader(&h, 4).gate && !reader(&h, 4).gated);
+    assert_eq!(h.s.stats().gated_seeks, 0);
+    h.s.check_invariants(&h.b).unwrap();
+}
+
+/// `seek_ra_gate_secs` sizes the gate from the link's peak rate: 0.25 s of
+/// 40 MB/s is 10 MB (39 pieces of 256 KiB), more than the fixed 4 MiB.
+#[test]
+fn gate_scales_with_link_rate() {
+    let cfg = SchedConfig {
+        seek_ra_gate_secs: 0.25,
+        seek_ra_gate_max_rate: 0.0,
+        ..gate_cfg()
+    };
+    let mut h = swarm(cfg.clone(), PL, &[5e6; 4]);
+    h.open(9, 0, None);
+    let now = h.now;
+    h.s.dl_peak = (now, 40e6);
+    open_range(&mut h, 1, 1000 * PL, None);
+    assert_eq!(wanted_end(&h, 1), 1039);
+    // A slow link keeps the fixed size.
+    let mut h = swarm(cfg, PL, &[5e6; 4]);
+    h.open(9, 0, None);
+    let now = h.now;
+    h.s.dl_peak = (now, 4e6);
+    open_range(&mut h, 1, 1000 * PL, None);
+    assert_eq!(wanted_end(&h, 1), 1016);
+    // The peak-hold follows the download rate and halves every 30 s.
+    let now = h.now;
+    h.s.dl_peak = (now, 40e6);
+    tick_at(&mut h, now + ticks::secs(30));
+    let peak = h.s.dl_peak.1;
+    assert!((19e6..=21e6).contains(&peak), "{peak}");
+}
+
+/// Burst demand (`burst_min_run`): a download-bound reader in a seek storm
+/// (it seeked after a run under 5 s that read under 16 MiB) asks for no
+/// memory for 5 s; a file's first open, and a seek that ends a longer run,
+/// ask at once.
+#[test]
+fn burst_demand_ignores_recent_seekers_but_not_first_opens() {
+    let cfg = SchedConfig {
+        burst_need_room: 0,
+        ..SchedConfig::default()
+    };
+    let bound = |h: &mut H, id: u64| {
+        for r in &mut h.s.readers {
+            r.bulk = r.id == ReaderId(id) && r.st == crate::reader::RState::Open;
+        }
+        h.s.burst_demand().bound()
+    };
+    let mut h = swarm(cfg.clone(), PL, &[5e6; 4]);
+    h.open(1, 0, None);
+    assert!(bound(&mut h, 1), "first open asks at once");
+    // A seek 1 s in (a short run): held.
+    let t = h.now + ticks::secs(1);
+    tick_at(&mut h, t);
+    h.moved(1, 1000 * PL);
+    assert!(!bound(&mut h, 1), "a seek storm does not ask");
+    // Another reader of the file seeks elsewhere 1 s later: held too.
+    let t = h.now + ticks::secs(1);
+    tick_at(&mut h, t);
+    h.open(2, 1500 * PL, None);
+    assert!(!bound(&mut h, 2));
+    let t = h.now + ticks::secs(5);
+    tick_at(&mut h, t);
+    assert!(bound(&mut h, 2), "5 s on it does");
+    // Reader 2 seeks after its 5 s run: no storm, it asks at once.
+    h.moved(2, 300 * PL);
+    assert!(bound(&mut h, 2), "a seek after a long run asks at once");
+    // A short run that read 16 MiB is no storm either.
+    let t = h.now + ticks::secs(1);
+    tick_at(&mut h, t);
+    h.moved(2, 1200 * PL);
+    assert!(!bound(&mut h, 2));
+    let t = h.now + ticks::ms(500);
+    tick_at(&mut h, t);
+    h.moved(2, 1200 * PL + 16 * MIB);
+    let t = h.now + ticks::ms(500);
+    tick_at(&mut h, t);
+    h.moved(2, 200 * PL);
+    assert!(bound(&mut h, 2), "a 16 MiB run asks at once");
+    // Off: every download-bound reader asks.
+    let mut h = swarm(cfg.without_burst_gate(), PL, &[5e6; 4]);
+    h.open(1, 0, None);
+    h.moved(1, 1000 * PL);
+    h.open(2, 1500 * PL, None);
+    assert!(bound(&mut h, 1) && bound(&mut h, 2));
+}
+
+/// Burst demand (`burst_need_room`): only while some unchoked, sampled peer
+/// with room below its fill depth at a snapshot within the last second could
+/// be given work by a longer readahead (`burst_room_ahead`).
+#[test]
+fn burst_demand_needs_an_idle_peer() {
+    let bound = |h: &mut H| {
+        for r in &mut h.s.readers {
+            r.bulk = r.st == crate::reader::RState::Open;
+        }
+        h.s.burst_demand().bound()
+    };
+    // Four seeders kept at depth: the swarm sets the rate.
+    let mut h = swarm(SchedConfig::default(), PL, &[5e6; 4]);
+    h.open(1, 0, None);
+    let t = h.now + ticks::ms(1100);
+    tick_at(&mut h, t);
+    assert!(!bound(&mut h), "every peer at depth");
+    // A fifth peer holds only pieces past the readahead: nothing to do now,
+    // work for a longer readahead.
+    let ra_end = h.s.readers[0].ranges[crate::reader::RA].end;
+    let ahead: Vec<u32> = (ra_end..ra_end + 8).collect();
+    h.join(4, Some(&ahead), true);
+    h.sample(4, 5e6, ticks::ms(30));
+    h.unchoke(4);
+    let t = h.now + ticks::ms(100);
+    tick_at(&mut h, t);
+    assert!(h.now - h.s.room_at <= ticks::secs(1));
+    assert!(bound(&mut h));
+    // Every peer choked: nobody can take more work, whatever the cache.
+    for s in 0..5 {
+        h.ev(Event::Choked(PeerSlot(s)));
+    }
+    let t = h.now + ticks::ms(1100);
+    tick_at(&mut h, t);
+    assert!(!bound(&mut h));
+    // Off: the demand stands.
+    let mut h = swarm(SchedConfig::default().without_burst_gate(), PL, &[5e6; 4]);
+    h.open(1, 0, None);
+    for s in 0..4 {
+        h.ev(Event::Choked(PeerSlot(s)));
+    }
+    let t = h.now + ticks::secs(2);
+    tick_at(&mut h, t);
+    assert!(bound(&mut h));
+}
+
+/// Review regression: a peer with room that holds nothing past the reader's
+/// readahead (a leecher whose part of the file the reader has passed) never
+/// gets work from more cache, so it must not hold the
+/// `burst_need_room` gate open. One that holds pieces just past the
+/// readahead does.
+#[test]
+fn burst_room_ignores_a_peer_with_nothing_ahead() {
+    let bound = |h: &mut H| {
+        for r in &mut h.s.readers {
+            r.bulk = r.st == crate::reader::RState::Open;
+        }
+        h.s.burst_demand().bound()
+    };
+    let behind: Vec<u32> = (100..108).collect();
+    let run = |cfg: SchedConfig, has: &[u32]| {
+        let mut h = swarm(cfg, PL, &[5e6; 4]);
+        h.open(1, 1000 * PL, None);
+        let t = h.now + ticks::ms(1100);
+        tick_at(&mut h, t);
+        h.join(4, Some(has), true);
+        h.sample(4, 5e6, ticks::ms(30));
+        h.unchoke(4);
+        let mut out = Vec::new();
+        for k in 1..=3 {
+            let t = h.now + ticks::ms(400 * k);
+            tick_at(&mut h, t);
+            out.push(bound(&mut h));
+        }
+        assert!(h.s.peers[4].as_ref().unwrap().snap_room);
+        h.s.check_invariants(&h.b).unwrap();
+        (out, h.s.readers[0].ranges[crate::reader::RA].end)
+    };
+    let (got, _) = run(SchedConfig::default(), &behind);
+    assert_eq!(
+        got, [false; 3],
+        "a peer with nothing ahead is no idle capacity"
+    );
+    let (got, _) = run(
+        SchedConfig {
+            burst_room_ahead: false,
+            ..SchedConfig::default()
+        },
+        &behind,
+    );
+    assert_eq!(got, [true; 3], "off: any peer with room counts (092b205)");
+    // A peer holding the pieces just past the readahead is idle capacity.
+    let (_, ra_end) = run(SchedConfig::default(), &behind);
+    let ahead: Vec<u32> = (ra_end..ra_end + 8).collect();
+    let (got, _) = run(SchedConfig::default(), &ahead);
+    assert_eq!(got, [true; 3]);
+}
+
+/// The TV gate with the burst's need-room gate off and no link-rate limit:
+/// the review regressions below test the seek classification alone.
+fn class_cfg() -> SchedConfig {
+    SchedConfig {
+        burst_need_room: 0,
+        seek_ra_gate_max_rate: 0.0,
+        ..gate_cfg()
+    }
+}
+
+/// Whether reader `id` alone, made download-bound, asks the burst for memory.
+fn burst_bound(h: &mut H, id: u64) -> bool {
+    for r in &mut h.s.readers {
+        r.bulk = r.id == ReaderId(id) && r.st == crate::reader::RState::Open;
+    }
+    h.s.burst_demand().bound()
+}
+
+/// Review regression: a player taking over a prebuffer that was re-aimed
+/// (the TV app posts the prebuffer again at the resume point) starts
+/// playback just as one taking over a prebuffer that never moved: a first
+/// open, ungated, asking the burst at once.
+#[test]
+fn player_taking_over_a_reaimed_prebuffer_is_a_first_open() {
+    for reaim in [false, true] {
+        let mut h = swarm(class_cfg(), PL, &[5e6; 4]);
+        prebuffer(&mut h, 2, if reaim { 0 } else { 1000 * PL });
+        if reaim {
+            let t = h.now + ticks::secs(1);
+            h.at(t);
+            h.moved(2, 1000 * PL);
+        }
+        let t = h.now + ticks::secs(1);
+        h.at(t);
+        open_range(&mut h, 1, 1000 * PL, None);
+        let r = reader(&h, 1);
+        assert!(r.first_open, "reaim {reaim}");
+        assert!(r.seeked_at.is_none() && !r.gate, "reaim {reaim}");
+        assert!(burst_bound(&mut h, 1), "reaim {reaim}: asks at once");
+        assert_eq!(h.s.stats().gated_seeks, 0);
+    }
+    // A player that already plays the file: its takeover of a prebuffer
+    // elsewhere is a seek (no first open), held from the burst.
+    let mut h = swarm(class_cfg(), PL, &[5e6; 4]);
+    h.open(9, 0, None);
+    prebuffer(&mut h, 2, 1000 * PL);
+    open_range(&mut h, 1, 1000 * PL, None);
+    assert!(!reader(&h, 1).first_open && reader(&h, 1).seeked_at.is_some());
+    assert!(!burst_bound(&mut h, 1));
+}
+
+/// Review regression: a download-bound reader whose throttled move jumps
+/// past its readahead over verified pieces only drained what completed: it
+/// keeps its first open, gets no gate and still asks the burst. A move over
+/// a piece we do not have is a seek.
+#[test]
+fn drain_over_verified_pieces_is_not_a_seek() {
+    let run = |cfg: SchedConfig| {
+        let h = H::seek(PL as u32, 512 * MIB, 64 * MIB, cfg);
+        let mut sim = super::Sim::new(h);
+        for s in 0..4 {
+            sim.add_peer(s, super::Link::new(ticks::ms(20), 2e6));
+            sim.h.sample(s, 2e6, ticks::ms(20));
+        }
+        let c = sim.h.open(1, 0, None);
+        sim.absorb(&c);
+        let t = sim.h.now + ticks::secs(2);
+        sim.run_until(t);
+        let held = (0..).take_while(|&p| sim.h.s.pver.get(p)).count() as u64;
+        assert!(held >= 4, "{held} pieces verified");
+        // Its readahead shrank (cache pressure): the jump passes it.
+        sim.h.s.readers[0].readahead = PL;
+        let c = sim.h.moved(1, held * PL);
+        sim.absorb(&c);
+        let r = reader(&sim.h, 1);
+        let drained = (r.first_open, r.gate, r.seeked_at.is_none());
+        let bound = burst_bound(&mut sim.h, 1);
+        // Then a real seek, past pieces we do not have.
+        let c = sim.h.moved(1, 1000 * PL);
+        sim.absorb(&c);
+        let r = reader(&sim.h, 1);
+        let seek = (r.first_open, r.gate, r.seeked_at.is_none());
+        sim.h.s.check_invariants(&sim.h.b).unwrap();
+        (drained, bound, seek)
+    };
+    let (drained, bound, seek) = run(class_cfg());
+    assert_eq!(drained, (true, false, true));
+    assert!(bound, "a drain keeps the burst");
+    assert_eq!(seek, (false, true, false));
+    // Off: the drain is a seek, as in 092b205.
+    let (drained, bound, _) = run(SchedConfig {
+        drain_is_playback: false,
+        ..class_cfg()
+    });
+    assert_eq!(drained, (false, true, false));
+    assert!(!bound);
+}
+
+/// Review regression: players probe the container first (`bytes=0-`, then
+/// the index near the end, then back near the start). The reopen near the
+/// start is playback start, not a seek: no gate, the burst at once. A reopen
+/// further in is a seek.
+#[test]
+fn reopen_after_a_container_probe_is_playback_start() {
+    let eof = 512 * MIB - 2 * MIB;
+    let probe = |cfg: SchedConfig, back: u64| {
+        let mut h = swarm(cfg, PL, &[5e6; 4]);
+        h.open(1, 0, None);
+        assert!(reader(&h, 1).first_open);
+        // It reads the header: the reopen near the start is behind it.
+        let t = h.now + ticks::ms(300);
+        h.at(t);
+        h.moved(1, 4 * MIB);
+        assert!(reader(&h, 1).first_open);
+        h.ev(Event::ReaderClosed(ReaderId(1)));
+        open_range(&mut h, 2, eof, None);
+        assert!(
+            !reader(&h, 2).first_open && reader(&h, 2).gate,
+            "the index probe is a seek"
+        );
+        let t = h.now + ticks::ms(300);
+        h.at(t);
+        h.ev(Event::ReaderClosed(ReaderId(2)));
+        open_range(&mut h, 3, back, None);
+        let r = reader(&h, 3);
+        let got = (r.first_open, r.gate, r.seeked_at.is_none());
+        (got, burst_bound(&mut h, 3))
+    };
+    let start = (true, false, true);
+    assert_eq!(probe(class_cfg(), 64 * KIB), (start, true));
+    assert_eq!(probe(class_cfg(), 8 * MIB), (start, true));
+    // 200 MiB in (past the first reader's readahead too) is a seek.
+    assert_eq!(probe(class_cfg(), 200 * MIB), ((false, true, false), false));
+    // Off: the reopen is a seek, as in 092b205.
+    let off = SchedConfig {
+        start_probe_bytes: 0,
+        ..class_cfg()
+    };
+    assert_eq!(probe(off, 64 * KIB), ((false, true, false), false));
+}
+
+/// Review regression: the TV gate pays where readahead and the head share a
+/// link the swarm fills; once the torrent has downloaded faster than
+/// `seek_ra_gate_max_rate` (the link outruns the swarm) it only puts
+/// duplicates on the head, so it stays open.
+#[test]
+fn gate_stays_open_on_a_fast_link() {
+    let gated = |peak: f64| {
+        let mut h = swarm(gate_cfg(), PL, &[5e6; 4]);
+        h.open(9, 0, None);
+        h.s.link_max = peak;
+        open_range(&mut h, 1, 1000 * PL, None);
+        (wanted_end(&h, 1), h.s.stats().gated_seeks)
+    };
+    assert_eq!(gated(8e6), (1016, 1), "a 2.4 GHz Wi-Fi rate: gated");
+    let (end, n) = gated(40e6);
+    assert!(end > 1040 && n == 0, "{end} {n}");
+    // Off: gated whatever the link.
+    let mut h = swarm(
+        SchedConfig {
+            seek_ra_gate_max_rate: 0.0,
+            ..gate_cfg()
+        },
+        PL,
+        &[5e6; 4],
+    );
+    h.open(9, 0, None);
+    h.s.link_max = 40e6;
+    open_range(&mut h, 1, 1000 * PL, None);
+    assert_eq!(wanted_end(&h, 1), 1016);
 }

@@ -142,6 +142,17 @@ pub struct Scheduler {
     pub(crate) fast_room: bool,
     /// When the snapshots were last refreshed (decay of `Reader::plan_rate`).
     pub(crate) snap_at: Tick,
+    /// Peak-hold of the download rate (when, bytes/s), halving every 30 s,
+    /// refreshed with the snapshots: the link rate that sizes the read-ahead
+    /// gate (`SchedConfig::seek_ra_gate_secs`; only kept while that is on).
+    pub(crate) dl_peak: (Tick, f64),
+    /// The highest download rate seen at a snapshot (bytes/s), no decay: a
+    /// floor on what the link carries (`SchedConfig::seek_ra_gate_max_rate`;
+    /// only kept while that is on).
+    pub(crate) link_max: f64,
+    /// The last snapshot at which an unchoked, unsnubbed, sampled peer had
+    /// room below its fill depth (`SchedConfig::burst_need_room`).
+    pub(crate) room_at: Tick,
     /// Next head rescue pass (`rescue_head`), and whether the last one found
     /// head blocks on rel-slow peers (the duplicate budget's floor then applies).
     pub(crate) rescue_at: Tick,
@@ -236,6 +247,9 @@ impl Scheduler {
             top_rate: 0.0,
             fast_room: false,
             snap_at: 0,
+            dl_peak: (0, 0.0),
+            link_max: 0.0,
+            room_at: 0,
             rescue_at: 0,
             rescue_pending: false,
             last_slow_drop: None,
@@ -435,18 +449,31 @@ impl Scheduler {
 
     /// What this torrent's readers ask of the cache burst: the seconds of
     /// consumption the readahead covers for the least-covered download-bound
-    /// reader. None while the engine's download limit holds the torrent back:
-    /// more readahead would not make it faster.
+    /// reader. None while the engine's download limit holds the torrent back
+    /// or every peer is kept at depth (`burst_need_room`): more readahead
+    /// would not make it faster. A reader that seeked within
+    /// `burst_min_run` (`Reader::seeked_at`) does not count; a file's first
+    /// open does at once.
     pub fn burst_demand(&self) -> BurstDemand {
-        if self.link_bound {
+        let now = self.now;
+        if self.link_bound
+            || (self.cfg.burst_need_room > 0
+                && now.saturating_sub(self.room_at) > self.cfg.burst_need_room)
+        {
             return BurstDemand::NONE;
         }
-        let dl = self.rate_dl.get(self.now);
+        let dl = self.rate_dl.get(now);
+        let min_run = self.cfg.burst_min_run;
         let readahead_secs = self
             .readers
             .iter()
-            .filter(|r| r.st == RState::Open && r.bulk)
-            .map(|r| r.readahead as f64 / r.window_rate(dl, self.now))
+            .filter(|r| {
+                r.st == RState::Open
+                    && r.bulk
+                    && (min_run == 0
+                        || r.seeked_at.is_none_or(|t| now.saturating_sub(t) >= min_run))
+            })
+            .map(|r| r.readahead as f64 / r.window_rate(dl, now))
             .reduce(f64::min);
         BurstDemand { readahead_secs }
     }

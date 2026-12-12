@@ -918,13 +918,20 @@ impl<'a, D: Driver> Sim<'a, D> {
     }
 
     /// Another torrent (or a burst shrink) needs memory: evict up to `slabs` of
-    /// evictable pieces, oldest first, and report `Evicted` for each.
+    /// evictable pieces, oldest first, and report `Evicted` for each. The
+    /// scheduler acts on each `Evicted` at once and may evict or reset a later
+    /// victim itself: a victim that is no longer an evictable published piece
+    /// is skipped (evicting it again was a harness error, not the
+    /// scheduler's).
     fn pressure(&mut self, slabs: u32) {
         let protected: Vec<PieceIdx> = self.reader_pieces();
         let victims = self
             .store
             .pressure_victims(slabs, |p| protected.contains(&p));
         for v in victims {
+            if !self.store.evictable_published(v) {
+                continue;
+            }
             match self.store.evict(v) {
                 Ok(read) => {
                     if !read {

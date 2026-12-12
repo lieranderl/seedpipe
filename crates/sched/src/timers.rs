@@ -140,6 +140,12 @@ impl Scheduler {
             {
                 t = t.min(at.saturating_add(self.cfg.seek_rescue));
             }
+            // The read-ahead gate's hold ends: the readahead opens then.
+            if r.gated
+                && let Some(at) = r.seek_at
+            {
+                t = t.min(at.saturating_add(self.cfg.seek_ra_hold));
+            }
         }
         t
     }
@@ -159,6 +165,7 @@ impl Scheduler {
         let mut top = [0.0f64; 2];
         let mut lats = std::mem::take(&mut self.scratch_ticks);
         lats.clear();
+        let mut room = false;
         for p in self.peers.iter_mut().flatten() {
             p.eta_snap = p.eta(now, 0);
             p.snap_rate = p.cap_rate(now).max(1.0);
@@ -167,6 +174,7 @@ impl Scheduler {
             p.snap_room = p.live < p.fill_depth(&self.cfg, now);
             p.sat_note(now, 0, &self.cfg);
             if p.sampled() && !p.choked && !p.snubbed {
+                room |= p.snap_room;
                 if p.snap_rate > top[0] {
                     top = [p.snap_rate, top[0]];
                 } else if p.snap_rate > top[1] {
@@ -188,6 +196,18 @@ impl Scheduler {
                 lats.push(l);
             }
         }
+        if room && (!self.cfg.burst_room_ahead || self.room_ahead()) {
+            self.room_at = now;
+        }
+        if self.cfg.seek_ra_gate > 0 && self.cfg.seek_ra_gate_max_rate > 0.0 {
+            self.link_max = self.link_max.max(self.rate_dl.get(now));
+        }
+        if self.cfg.seek_ra_gate > 0 && self.cfg.seek_ra_gate_secs > 0.0 {
+            // Peak-hold of the download rate, half-life 30 s.
+            let (at, peak) = self.dl_peak;
+            let keep = 0.5f64.powf(ticks::as_secs_f64(now.saturating_sub(at)) / 30.0);
+            self.dl_peak = (now, (peak * keep).max(self.rate_dl.get(now)));
+        }
         self.best_eta = best;
         self.fast2 = fast2;
         self.top_rate = if top[1] > 0.0 { top[1] } else { top[0] };
@@ -206,6 +226,41 @@ impl Scheduler {
         // Slow flags may have changed for anyone.
         self.dirty_all = true;
         true
+    }
+
+    /// Whether a peer with room at this snapshot holds a piece no one has
+    /// verified just past an open reader's readahead (`burst_room_ahead`):
+    /// work a longer readahead would give it. Looks at most `ROOM_AHEAD`
+    /// pieces past each reader and stops at the first such piece.
+    fn room_ahead(&self) -> bool {
+        const ROOM_AHEAD: u32 = 256;
+        let n = self.lay.num_pieces as u32;
+        let idle = |p: &&crate::peer::Peer| p.sampled() && !p.choked && !p.snubbed && p.snap_room;
+        for r in self.readers.iter().filter(|r| r.st == RState::Open) {
+            let from = r.ranges.iter().map(|x| x.end).max().unwrap_or(0);
+            if from == 0 {
+                continue;
+            }
+            let head = ((r.pos / self.lay.piece_len) as u32).min(from);
+            let len = (from - head).clamp(1, ROOM_AHEAD);
+            let to = from
+                .saturating_add(len)
+                .min(self.lay.piece_end_for(r.end))
+                .min(n);
+            for i in from..to {
+                if !self.pver.get(i as usize)
+                    && self
+                        .peers
+                        .iter()
+                        .flatten()
+                        .filter(idle)
+                        .any(|p| p.holds(i as usize))
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Peak-hold of the download rate for each open download-bound reader,

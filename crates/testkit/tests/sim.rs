@@ -924,8 +924,10 @@ fn sim_seek_tv() {
     seek_bench("sim_seek_tv", |s| scenarios::seek_tv(s, true), 0.75, 0.9);
 }
 
-/// The same with open ranges the client abandons after 4 MiB: readahead is
-/// fetched as before, the seek must still be no slower (-13% measured).
+/// The same with open ranges the client abandons after 4 MiB. The TV
+/// profile's read-ahead gate (`seek_ra_gate`) keeps readahead out of the
+/// head's way after each seek, so the seek must be no slower than without
+/// the seek switches (-30% p50 measured over seeds 1-15).
 #[test]
 fn sim_seek_tv_open() {
     seek_bench(
@@ -946,6 +948,394 @@ fn sim_seek_desktop() {
         0.9,
         0.9,
     );
+}
+
+/// Mean seek p50, p90 (ms), MiB downloaded and chain time (s: from the first
+/// open until the last seek's unit was readable) of `make` over 9 seeds with
+/// the platform's TV burst, as shipped and as bb818f3 ran it (the read-ahead
+/// gate and the burst gates off: `SchedConfig::without_seek_gate`,
+/// `without_burst_gate`). Every run must be clean, with no Fail and every
+/// seek complete; seed 1 is checked against `golden_name` if given, with
+/// invariants checked after every event (else every `check_every`).
+fn gate_bench(
+    c: &mut Checks,
+    make: fn(u64) -> Scenario,
+    golden_name: Option<&str>,
+    check_every: u32,
+) -> [[f64; 4]; 2] {
+    let (seed, use_golden) = scenario_seed();
+    let mut acc = [[0.0f64; 4]; 2];
+    let seeds = seed..seed + 9;
+    for s in seeds.clone() {
+        let mut scn = tv_allowance_ramp(apply_env(make(s)).burst(128 << 20));
+        scn.limits.check_every = if s == seed && golden_name.is_some() {
+            1
+        } else {
+            check_every
+        };
+        let mut off = scn.clone();
+        off.sched = off.sched.without_seek_gate().without_burst_gate();
+        let rep = run(&scn);
+        let base = run(&off);
+        if s == seed {
+            show(&rep);
+        }
+        let [a_on, a_off] = &mut acc;
+        for (r, a) in [(&rep, a_on), (&base, a_off)] {
+            common(c, r, true);
+            c.require(
+                r.seek_stats().count == 16 && r.incomplete_seeks(true) == 0,
+                format!("seed {s}: {} of 16 seeks completed", r.seek_stats().count),
+            );
+            let st = r.seek_stats();
+            let start = r.seeks.first().map_or(0, |x| x.opened_at);
+            let chain = r
+                .seeks
+                .iter()
+                .filter_map(|x| x.latency.map(|l| x.opened_at + l))
+                .max()
+                .unwrap_or(0);
+            a[0] += ms(st.p50);
+            a[1] += ms(st.p90);
+            a[2] += r.bytes.downloaded as f64 / MIB as f64;
+            a[3] += ticks::as_secs_f64(chain.saturating_sub(start));
+        }
+        c.note(format!(
+            "seed {s}: seek p50 {:.0} ms p90 {:.0} ms, {} MiB down (gates off: {:.0} / {:.0} ms, {} MiB), {} gated",
+            ms(rep.seek_stats().p50),
+            ms(rep.seek_stats().p90),
+            rep.bytes.downloaded >> 20,
+            ms(base.seek_stats().p50),
+            ms(base.seek_stats().p90),
+            base.bytes.downloaded >> 20,
+            rep.sched.gated_seeks,
+        ));
+        if s == seed
+            && use_golden
+            && !seek_fixes_off_by_env()
+            && let Some(name) = golden_name
+        {
+            c.golden(&golden(name), &rep.golden_metrics(), 0.10);
+        }
+    }
+    let n = seeds.count() as f64;
+    for a in &mut acc {
+        for v in a.iter_mut() {
+            *v /= n;
+        }
+    }
+    c.note(format!(
+        "mean seek p50 {:.0} ms p90 {:.0} ms, {:.0} MiB down, chain {:.1} s; gates off {:.0} / {:.0} ms, {:.0} MiB, {:.1} s",
+        acc[0][0], acc[0][1], acc[0][2], acc[0][3], acc[1][0], acc[1][1], acc[1][2], acc[1][3]
+    ));
+    acc
+}
+
+/// The RT-G2 open-range seek bench behind the Wi-Fi downlink model
+/// (`scenarios::wifi_downlink`: a 300 ms bottleneck queue, 500 ms of each
+/// peer's upload that a Cancel cannot reach), which reproduces the box's
+/// open/closed gap (1.58x in the sim over 15 seeds, 1.65x on the box). The
+/// read-ahead gate keeps the readahead out of the head's way: seek p50 and
+/// p90 at most 0.8 and 0.85 of bb818f3's, and at most 0.7 of its download
+/// (seeds 1-15: 1272/1495 -> 882/1086 ms, 294 -> 168 MiB).
+#[test]
+fn sim_seek_tv_open_wifi() {
+    let mut c = Checks::new("sim_seek_tv_open_wifi");
+    let [on, off] = gate_bench(
+        &mut c,
+        |s| scenarios::wifi_downlink(scenarios::seek_tv(s, false)),
+        Some("sim_seek_tv_open_wifi"),
+        64,
+    );
+    if seek_fixes_off_by_env() {
+        c.note("SEEDPIPE_SIM_NO_SEEK_FIXES: gate targets skipped");
+        c.finish();
+        return;
+    }
+    c.target(
+        on[0] <= 0.8 * off[0] && on[1] <= 0.85 * off[1],
+        format!(
+            "TARGET: mean seek p50/p90 {:.0}/{:.0} ms, gates off {:.0}/{:.0} ms",
+            on[0], on[1], off[0], off[1]
+        ),
+    );
+    c.target(
+        on[2] <= 0.7 * off[2],
+        format!(
+            "TARGET: {:.0} MiB downloaded, gates off {:.0} MiB",
+            on[2], off[2]
+        ),
+    );
+    c.finish();
+}
+
+/// Open-range seeks that each read 32 MiB (`scenarios::long_reads`: a
+/// player filling its buffer after the seek) on the TV seek bench: the gate
+/// must still speed up the seek (p50 at most 0.85 of bb818f3's) and cost the
+/// buffer fill at most 3% (the chain of 16 seeks; seeds 1-15: 63.6 -> 64.3
+/// s).
+#[test]
+fn sim_seek_open_long_reads() {
+    let mut c = Checks::new("sim_seek_open_long_reads");
+    let [on, off] = gate_bench(
+        &mut c,
+        |s| scenarios::long_reads(scenarios::seek_tv(s, false)),
+        None,
+        256,
+    );
+    if seek_fixes_off_by_env() {
+        c.note("SEEDPIPE_SIM_NO_SEEK_FIXES: gate targets skipped");
+        c.finish();
+        return;
+    }
+    c.target(
+        on[0] <= 0.85 * off[0],
+        format!(
+            "TARGET: mean seek p50 {:.0} ms, gates off {:.0} ms",
+            on[0], off[0]
+        ),
+    );
+    c.target(
+        on[3] <= 1.03 * off[3],
+        format!("TARGET: chain {:.1} s, gates off {:.1} s", on[3], off[3]),
+    );
+    c.finish();
+}
+
+/// Mean over `seeds` of `metric` with the scheduler as shipped and with
+/// `off` applied to it (every run clean, no Fail).
+fn paired(
+    c: &mut Checks,
+    seeds: &[u64],
+    make: impl Fn(u64) -> Scenario,
+    off: impl Fn(seedpipe_sched::SchedConfig) -> seedpipe_sched::SchedConfig,
+    metric: impl Fn(&SimReport) -> f64,
+) -> (f64, f64) {
+    let (mut on, mut base) = (0.0, 0.0);
+    for &s in seeds {
+        let mut scn = apply_env(make(s));
+        scn.limits.check_every = 1024;
+        let mut o = scn.clone();
+        o.sched = off(o.sched);
+        for (scn, acc) in [(&scn, &mut on), (&o, &mut base)] {
+            let rep = run(scn);
+            common(c, &rep, true);
+            *acc += metric(&rep);
+        }
+    }
+    let n = seeds.len() as f64;
+    (on / n, base / n)
+}
+
+fn mean_seek_ms(rep: &SimReport) -> f64 {
+    let lat: Vec<f64> = rep
+        .seeks
+        .iter()
+        .filter(|x| !x.initial)
+        .filter_map(|x| x.latency.map(ms))
+        .collect();
+    lat.iter().sum::<f64>() / lat.len().max(1) as f64
+}
+
+fn peak_cap_mib(rep: &SimReport) -> f64 {
+    (rep.memory.peak_cap_slabs as u64 * seedpipe_types::SLAB_LEN as u64) as f64 / MIB as f64
+}
+
+fn read_mb(rep: &SimReport) -> f64 {
+    rep.bytes.read_by_players as f64 / 1e6
+}
+
+/// Review regression (burst gates on a seeking player): only a seek storm
+/// (a seek after a run under `burst_min_run` that read under
+/// `burst_min_run_bytes`) holds the burst back. On `dup_mixed` (a seek every
+/// 6 s, desktop 256 MiB burst) 092b205 held every seek's reader for 5 s and
+/// the mean seek rose 14.5% over 15 seeds; it must stay within 6% of the
+/// burst gates off. `large_pieces_small_cap` (a seek every 8 s) waited 12.9%
+/// longer; within 4%. The seek storm keeps its memory gain.
+#[test]
+fn sim_burst_gates_spare_seeking_players() {
+    let mut c = Checks::new("sim_burst_gates_spare_seeking_players");
+    let off = |c: seedpipe_sched::SchedConfig| c.without_burst_gate();
+    let seeds: Vec<u64> = (1..=6).collect();
+    let (on, base) = paired(
+        &mut c,
+        &seeds,
+        |s| scenarios::dup_mixed(s).burst(256 * MIB),
+        off,
+        mean_seek_ms,
+    );
+    c.note(format!(
+        "dup_mixed mean seek {on:.0} ms, burst gates off {base:.0} ms"
+    ));
+    c.target(
+        on <= 1.06 * base,
+        format!("TARGET: dup_mixed mean seek {on:.0} ms > 1.06 x {base:.0} ms"),
+    );
+    let wait = |r: &SimReport| r.readers.waits.iter().map(|w| w.1).sum::<Tick>() as f64;
+    let (on, base) = paired(
+        &mut c,
+        &seeds,
+        |s| scenarios::large_pieces_small_cap(s).burst(256 * MIB),
+        off,
+        wait,
+    );
+    c.target(
+        on <= 1.04 * base,
+        format!(
+            "TARGET: large_pieces_small_cap reader wait {:.1} s > 1.04 x {:.1} s",
+            on / 1e6,
+            base / 1e6
+        ),
+    );
+    let (on, base) = paired(
+        &mut c,
+        &seeds[..3],
+        |s| scenarios::seek_storm(s).burst(256 * MIB),
+        off,
+        peak_cap_mib,
+    );
+    c.note(format!(
+        "seek_storm peak cap {on:.0} MiB, burst gates off {base:.0} MiB"
+    ));
+    c.target(
+        on <= 80.0,
+        format!("TARGET: seek_storm peak cap {on:.0} MiB > 80 MiB"),
+    );
+    c.finish();
+}
+
+/// Review regression (`burst_room_ahead`): a peer with room but nothing
+/// past the reader's readahead (a leecher holding only the first 2 MiB)
+/// must not hold the `burst_need_room` gate open. 092b205 let the burst grow
+/// to its 256 MiB limit on `uniform_slow_capped` with one such peer (as with
+/// the gates off); it must stay under 0.6 of that.
+#[test]
+fn sim_burst_room_ignores_a_peer_with_nothing_ahead() {
+    // The first 8 pieces: 2 MiB of the 4 GiB file.
+    const FIRST_PIECES: std::ops::Range<u32> = 0..8;
+    use seedpipe_testkit::spec::{Holdings, PeerSpec};
+    let mut c = Checks::new("sim_burst_room_ignores_a_peer_with_nothing_ahead");
+    let make = |s| {
+        scenarios::uniform_slow_capped(s).burst(256 * MIB).peer(
+            PeerSpec::seeder(1_000_000, ticks::ms(60))
+                .holdings(Holdings::Pieces(vec![FIRST_PIECES])),
+        )
+    };
+    let (on, base) = paired(
+        &mut c,
+        &[1, 2, 3],
+        make,
+        |c| c.without_burst_gate(),
+        peak_cap_mib,
+    );
+    c.note(format!(
+        "peak cap {on:.0} MiB, burst gates off {base:.0} MiB"
+    ));
+    c.target(
+        on <= 0.6 * base,
+        format!("TARGET: peak cap {on:.0} MiB > 0.6 x {base:.0} MiB"),
+    );
+    c.finish();
+}
+
+/// Review regressions (playback start and drains misread as seeks): a
+/// download-bound reader that drains verified pieces in one throttled move
+/// (`drain_is_playback`; `hol_connected` seed 10 read 6.4% less in 092b205)
+/// and a player's reopen near the start after a container probe
+/// (`start_probe_bytes`: `bytes=0-`, the index 2 MiB before the end at
+/// +300 ms, back to 64 KiB at +600 ms; seeds 1 and 12 read 9% and 6% less)
+/// keep the burst a playback start gets: they read as much as with
+/// `burst_min_run` off.
+#[test]
+fn sim_drain_and_probe_are_playback() {
+    let mut c = Checks::new("sim_drain_and_probe_are_playback");
+    let off = |c: seedpipe_sched::SchedConfig| seedpipe_sched::SchedConfig {
+        burst_min_run: 0,
+        ..c
+    };
+    let (on, base) = paired(
+        &mut c,
+        &[10],
+        |s| scenarios::hol_connected(s).burst(256 * MIB),
+        off,
+        read_mb,
+    );
+    c.target(
+        on >= 0.995 * base,
+        format!("TARGET: drain: read {on:.0} MB < {base:.0} MB"),
+    );
+    let probe = |s| {
+        let mut scn = scenarios::hol_connected(s).burst(256 * MIB);
+        let open = scn
+            .script
+            .iter()
+            .find(|(_, a)| matches!(a, Action::Open { .. }))
+            .map_or(0, |x| x.0);
+        let eof = scn.files[0] - 2 * MIB;
+        scn = scn
+            .at(
+                open + ticks::ms(300),
+                Action::Seek {
+                    player: 0,
+                    off: eof,
+                },
+            )
+            .at(
+                open + ticks::ms(600),
+                Action::Seek {
+                    player: 0,
+                    off: 64 << 10,
+                },
+            );
+        scn.script.sort_by_key(|x| x.0);
+        scn
+    };
+    let (on, base) = paired(&mut c, &[1, 12], probe, off, read_mb);
+    c.target(
+        on >= 0.995 * base,
+        format!("TARGET: probe: read {on:.0} MB < {base:.0} MB"),
+    );
+    c.finish();
+}
+
+/// Review regression (`seek_ra_gate_max_rate`): the TV gate only pays where
+/// readahead and the head share a link the swarm can fill. `dup_mixed` with
+/// the TV profile and no downlink limit (its swarm peaks near 18 MB/s) made
+/// the mean seek 4.5% slower with the gate in 092b205; once the torrent has
+/// downloaded faster than 14 MB/s the gate stays open, so seeks are within
+/// 3% of the gate off. Behind a 12 MiB/s link the gate still pays.
+#[test]
+fn sim_seek_gate_off_on_a_fast_link() {
+    let mut c = Checks::new("sim_seek_gate_off_on_a_fast_link");
+    let tv = |s| {
+        let mut scn = tv_allowance_ramp(scenarios::dup_mixed(s).burst(128 * MIB));
+        scn.sched = seedpipe_sched::SchedConfig::tv();
+        scn
+    };
+    let seeds: Vec<u64> = (1..=6).collect();
+    let off = |c: seedpipe_sched::SchedConfig| c.without_seek_gate();
+    let (on, base) = paired(&mut c, &seeds, tv, off, mean_seek_ms);
+    c.note(format!(
+        "uncapped: mean seek {on:.0} ms, gate off {base:.0} ms"
+    ));
+    c.target(
+        on <= 1.03 * base,
+        format!("TARGET: uncapped mean seek {on:.0} ms > 1.03 x {base:.0} ms"),
+    );
+    let wifi = |s| {
+        let mut scn = tv(s);
+        scn.net.downlink = Some(12 * MIB);
+        scenarios::wifi_downlink(scn)
+    };
+    let (on, base) = paired(&mut c, &seeds, wifi, off, mean_seek_ms);
+    c.note(format!(
+        "12 MiB/s link: mean seek {on:.0} ms, gate off {base:.0} ms"
+    ));
+    c.target(
+        on <= base,
+        format!("TARGET: 12 MiB/s link mean seek {on:.0} ms > {base:.0} ms"),
+    );
+    c.finish();
 }
 
 /// A player that reads the file in back-to-back closed 2 MiB ranges at

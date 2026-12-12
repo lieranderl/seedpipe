@@ -443,6 +443,17 @@ pub struct NetConfig {
     /// Our own download link in bytes/s, shared by every connection: blocks
     /// queue for it in arrival order. `None`: unlimited.
     pub downlink: Option<u64>,
+    /// Data the downlink's bottleneck buffer holds before the senders back
+    /// off (TCP fills a drop-tail buffer). 100 ms is a well-behaved link; a
+    /// 2.4 GHz Wi-Fi access point with a deep buffer holds several hundred
+    /// ms (`scenarios::wifi_downlink`). Only with `downlink`.
+    pub link_queue: Tick,
+    /// Time of its upload rate each remote peer has committed to its socket
+    /// send buffer: the first `ceil(rate * send_buffer / block)` queued
+    /// requests are past the reach of a Cancel and are sent whatever we say
+    /// (libtorrent reads requests into its send buffer ahead of the socket,
+    /// and the kernel buffer adds more). 0: only the block being sent.
+    pub send_buffer: Tick,
 }
 
 impl Default for NetConfig {
@@ -454,6 +465,8 @@ impl Default for NetConfig {
             moved_min_interval: ticks::ms(50),
             pause_after: ticks::secs(30),
             downlink: None,
+            link_queue: ticks::ms(100),
+            send_buffer: 0,
         }
     }
 }

@@ -397,6 +397,13 @@ impl Store {
         Ok(read)
     }
 
+    /// A published piece marked evictable: what `pressure_victims` picks.
+    pub fn evictable_published(&self, piece: PieceIdx) -> bool {
+        self.slots
+            .get(piece.usize())
+            .is_some_and(|s| s.state == PieceState::Published && s.evictable)
+    }
+
     pub fn set_evictable(&mut self, piece: PieceIdx, on: bool, now: Tick) {
         if let Some(s) = self.slots.get_mut(piece.usize())
             && s.evictable != on

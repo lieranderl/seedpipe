@@ -4,9 +4,6 @@
 
 use super::*;
 
-/// Data queued for our downlink beyond which senders back off.
-const LINK_QUEUE: Tick = ticks::ms(100);
-
 impl<D: Driver> Sim<'_, D> {
     pub(super) fn one_way(&mut self, i: usize) -> Tick {
         let p = &mut self.peers[i];
@@ -164,11 +161,22 @@ impl<D: Driver> Sim<'_, D> {
             }
             Up::Cancel(key) => {
                 self.rep.peers[i].cancels_received += 1;
+                let sb = self.scn.net.send_buffer;
+                let block = self.geom.block_size(key) as u64;
                 let p = &mut self.peers[i];
                 if p.spec.ignores_cancel {
                     return;
                 }
-                if let Some(at) = p.r_queue.iter().position(|k| *k == key) {
+                // Requests already in the send buffer go out whatever we say.
+                let committed = if sb == 0 {
+                    0
+                } else {
+                    let bytes = (p.r_rate as u128 * sb as u128 / ticks::secs(1) as u128) as u64;
+                    bytes.div_ceil(block.max(1)) as usize
+                };
+                if let Some(at) = p.r_queue.iter().position(|k| *k == key)
+                    && at >= committed
+                {
                     p.r_queue.remove(at);
                     self.rep.peers[i].cancels_honored += 1;
                     if self.peers[i].spec.fast {
@@ -270,10 +278,11 @@ impl<D: Driver> Sim<'_, D> {
         };
         p.r_serving = Some(key);
         let mut dur = hash::duration(self.geom.block_size(key) as u64, p.r_rate);
-        // Our downlink's queue holds at most `LINK_QUEUE` of data: beyond it the
-        // senders slow down (TCP), each by the same delay, so the link is shared.
+        // Our downlink's queue holds at most `NetConfig::link_queue` of data:
+        // beyond it the senders slow down (TCP), each by the same delay, so
+        // the link is shared.
         if self.scn.net.downlink.is_some() {
-            let limit = self.now + LINK_QUEUE;
+            let limit = self.now + self.scn.net.link_queue;
             dur = dur.max(self.link_free.saturating_sub(limit));
         }
         let conn = p.conn;

@@ -1101,11 +1101,12 @@ impl Actor {
             detail.join(" ")
         ));
         lines.push(format!(
-            "sched peers={peers} unchoked={unchoked} snubbed={snubbed} sampled={sampled} on_wire={on_wire} crit={crit} depth={depth} est={:.1}MB/s{} timeouts={} dups={} reserved={} cap={}MiB",
+            "sched peers={peers} unchoked={unchoked} snubbed={snubbed} sampled={sampled} on_wire={on_wire} crit={crit} depth={depth} est={:.1}MB/s{} timeouts={} dups={} gated_seeks={} reserved={} cap={}MiB",
             rate / 1e6,
             got_mbs.map_or(String::new(), |m| format!(" got={m:.1}MB/s")),
             st.timeouts,
             st.duplicates,
+            st.gated_seeks,
             self.sched.reserved_slabs(),
             self.sched.cap_bytes() >> 20
         ));

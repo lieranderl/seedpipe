@@ -20,12 +20,15 @@ fn rng(seed: u64, stream: u64) -> SmallRng {
 /// `s` with every fast-seeder behaviour of the scheduler switched off: the
 /// bandwidth-relative slow rule (`slow_ratio` infinite), the head rescue
 /// (`head_rescue_pieces` 0), turnover (`without_turnover`), the bulk
-/// readahead share (R2b, `bulk_readahead_share` equal to `readahead_share`)
-/// and the seek switches (`without_seek_fixes`). The scheduler then makes
+/// readahead share (R2b, `bulk_readahead_share` equal to `readahead_share`),
+/// the seek switches (`without_seek_fixes`) and the burst gates
+/// (`SchedConfig::without_burst_gate`; 0.7.0 had no burst). The scheduler
+/// then makes
 /// exactly the 0.7.0 decisions (`tests/sim.rs`
 /// `legacy_switches_reproduce_0_7_0`).
 pub fn legacy(s: Scenario) -> Scenario {
     let mut s = without_seek_fixes(without_turnover(s));
+    s.sched = s.sched.without_burst_gate();
     s.sched.slow_ratio = f64::INFINITY;
     s.sched.head_rescue_pieces = 0;
     s.sched.bulk_readahead_share = s.sched.readahead_share;
@@ -737,10 +740,15 @@ pub fn uniform_slow_capped(seed: u64) -> Scenario {
 /// (the cap must be back at 32 MiB about 10 s later). The player must never
 /// stall, and the cap must bound what is held at every moment.
 pub fn burst_shrink(seed: u64) -> Scenario {
-    let s = Scenario::new("sim_burst_shrink", seed, 2 * MIB as u32, &[2 * GIB, GIB])
+    let mut s = Scenario::new("sim_burst_shrink", seed, 2 * MIB as u32, &[2 * GIB, GIB])
         .cap(32 * MIB)
         .burst(128 * MIB)
         .duration(ticks::secs(60));
+    // This tests the burst's grow and shrink mechanics. The 8 equal seeders
+    // keep every peer at depth, so `burst_need_room` would (rightly: the
+    // download reads the same, 1587 vs 1589 MB over 15 seeds) never let it
+    // grow.
+    s.sched.burst_need_room = 0;
     reference_seeders(s, 8)
         .player(PlaySpec::download())
         .player(PlaySpec::player(2_000_000))
@@ -877,6 +885,40 @@ pub fn seek_desktop(seed: u64, closed: bool) -> Scenario {
         tv: false,
     }
     .build(seed, closed)
+}
+
+/// `s` behind a bufferbloated downlink, as the RT-G2 sees on 2.4 GHz Wi-Fi:
+/// the access point's buffer holds `WIFI_LINK_QUEUE` of data before the
+/// senders back off, and each remote peer has `WIFI_SEND_BUFFER` of its rate
+/// committed to its socket, past the reach of a Cancel. Readahead requested
+/// before a seek then still arrives ahead of the seek's head, which is what
+/// makes open-range seeks on the box 1.65x slower than closed ones (the plain
+/// model gives 1.2x). Only changes a scenario with a downlink
+/// (`NetConfig::downlink`).
+pub fn wifi_downlink(mut s: Scenario) -> Scenario {
+    if s.net.downlink.is_some() {
+        s.net.link_queue = WIFI_LINK_QUEUE;
+        s.net.send_buffer = WIFI_SEND_BUFFER;
+    }
+    s
+}
+
+/// Bottleneck queue of the Wi-Fi downlink model (`wifi_downlink`).
+pub const WIFI_LINK_QUEUE: Tick = ticks::ms(300);
+/// Uncancellable send buffer per remote peer (`wifi_downlink`).
+pub const WIFI_SEND_BUFFER: Tick = ticks::ms(500);
+
+/// `s` with every seek after the first range reading 32 MiB instead of the
+/// bench's 4 MiB: a player filling its buffer after a seek. What the
+/// read-ahead gate (`SchedConfig::seek_ra_gate`) costs once the head is in
+/// shows in how long the chain takes.
+pub fn long_reads(mut s: Scenario) -> Scenario {
+    for p in &mut s.players {
+        for c in &mut p.chain {
+            c.1 = 32 * MIB;
+        }
+    }
+    s
 }
 
 /// `sim_chunked_tv`: the `seek_tv` swarm read by a 1.5 MB/s player that asks
