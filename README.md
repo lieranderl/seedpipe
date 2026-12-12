@@ -75,22 +75,22 @@ Torrent streaming is usually a sequential mode added to a general-purpose client
 - **It stays light.** The standard binary has no runtime dependencies and is about 12–14 MiB on Linux, macOS and Android (18 MiB on Windows); the engine inside the TV app is 7–11 MiB. RAM use is capped by design, so it suits TV boxes with 1–2 GiB of memory, single-board computers and small home servers.
 - **It works with your player.** Plain HTTP byte ranges and M3U playlists, with no player or browser plugin to install.
 
-Measured on 11 and 12 December 2026 on a Mac and on one Android TV box, against seedpipe 0.7.0 and TorrServer, the server that torrent catalog apps such as Lampa usually play through. "New" is 1.0.0; same torrent, same 64 MiB cache, cold runs taking turns. New and TorrServer ran side by side on 12 December, 0.7.0 on 11 December ([full benchmark and caveats](docs/vs-torrserver.md)):
+Measured on 12 December 2026 on a Mac and on one Android TV box, against TorrServer, the server that torrent catalog apps such as Lampa usually play through: same torrent, same 64 MiB cache, cold runs taking turns ([full benchmark and caveats](docs/vs-torrserver.md)):
 
-| Medians | New | 0.7.0 | TorrServer |
-|---|---|---|---|
-| Seek, open range as players send, TV box | **0.98 s** | 2.48 s | 1.22 s |
-| Seek, closed range, TV box | **1.07 s** | 2.44 s | 1.21 s |
-| Seek, open range, Mac | 0.19 s | 0.54 s | **0.12 s** |
-| Sustained download, TV box (2.4 GHz Wi-Fi) | **11.4 MiB/s** | 7.6 MiB/s | 10.3 MiB/s |
-| Sustained download, Mac | **42.6 MiB/s** | 15.2 MiB/s | 38.8 MiB/s |
-| Magnet to file list, Mac | **0.73 s** | 2.66 s | 1.13 s |
-| CPU time per run, TV box | **22 s** | 28 s | 87 s |
-| Memory at rest, TV box (PSS) | **13 MiB** | **13 MiB** | 128 MiB |
-| Memory while streaming, peak, TV box (PSS) | 86 MiB | **81 MiB** | 167 MiB |
-| Engine binary (armv7) | **7.5 MiB** | – | 61.4 MiB |
+| Medians | seedpipe 1.0.0 | TorrServer |
+|---|---|---|
+| Seek, open range as players send, TV box | **0.98 s** | 1.22 s |
+| Seek, closed range, TV box | **1.07 s** | 1.21 s |
+| Seek, open range, Mac | 0.19 s | **0.12 s** |
+| Sustained download, TV box (2.4 GHz Wi-Fi) | **11.4 MiB/s** | 10.3 MiB/s |
+| Sustained download, Mac | **42.6 MiB/s** | 38.8 MiB/s |
+| Magnet to file list, Mac | **0.73 s** | 1.13 s |
+| CPU time per run, TV box | **22 s** | 87 s |
+| Memory at rest, TV box (PSS) | **13 MiB** | 128 MiB |
+| Memory while streaming, peak, TV box (PSS) | **86 MiB** | 167 MiB |
+| Engine binary (armv7) | **7.5 MiB** | 61.4 MiB |
 
-On the TV box, seeks with the open ranges players send are now as fast as TorrServer's at the median (the 0.98 against 1.22 s gap is within noise), and TorrServer keeps a shorter tail (90th percentile 1.62 against 1.74 s, worst seek 1.89 against 3.54 s). On the Mac TorrServer still seeks faster with open ranges. Sustained speed is about even on both machines: on 11 December TorrServer sustained more on the Mac (52.3 against 37.7 MiB/s), so the swarm moves that number more than the servers do. While a stream reads on flat out, the cache burst lets the cache grow above `--cache` (up to 256 MiB on desktop and 128 MiB on the TV, only into free memory); it no longer grows for seeking players, and peak memory is near 0.7.0's on the TV box and half the previous build's on the Mac. On the TV box seedpipe ran as the command-line server, without the TV app's UI. TorrServer also has far more features.
+On the TV box, seeks with the open ranges players send are as fast as TorrServer's at the median (the 0.98 against 1.22 s gap is within noise), and TorrServer keeps a shorter tail (90th percentile 1.62 against 1.74 s, worst seek 1.89 against 3.54 s). On the Mac TorrServer still seeks faster with open ranges. Sustained speed is about even on both machines, and the swarm moves it from day to day more than the servers do. While a stream reads on flat out, the cache burst lets the cache grow above `--cache` (up to 256 MiB on desktop and 128 MiB on the TV, only into free memory); it does not grow for seeking players. On the TV box seedpipe ran as the command-line server, without the TV app's UI. TorrServer also has far more features.
 
 ## Features
 
