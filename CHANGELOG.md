@@ -45,10 +45,12 @@ date when cutting the release.
   after reading the file's index at its end all count at once. In the
   simulator that holds the peak cache of a seek storm at 73 MiB instead of
   167 MiB, with throughput on fast seeders and seek times of players that
-  seek every few seconds unchanged. The burst raised peak memory while streaming: with
-  `--cache 64MiB` the median peak was 156 MiB on a Mac (0.7.0: 88 MiB) and
-  114 MiB PSS on the RT-G2 TV box (0.7.0: 81 MiB) before it grew only for such
-  streams; not yet measured since.
+  seek every few seconds unchanged. Before it grew only for such streams,
+  the burst raised peak memory while streaming: with `--cache 64MiB` the median peak was
+  156 MiB on a Mac (0.7.0: 88 MiB) and 114 MiB PSS on the RT-G2 TV box (0.7.0:
+  81 MiB). Now it is 84 MiB on the Mac (178 MiB for the build before, in the
+  same runs) and 86 MiB PSS on the box (100 MiB), with sustained download
+  unchanged within noise.
 
 ### Changed
 
@@ -80,10 +82,11 @@ date when cutting the release.
   closed range (`bytes=a-b`) now gets only that range fetched, with no
   readahead past its end, and waits about 40% less (1.27 s to 0.76 s). A
   client that reads a file in back-to-back closed chunks keeps its full
-  readahead. Measured on the RT-G2 TV box, the median seek went from 2.48 s
-  to 1.95 s with open ranges (TorrServer: 1.28 s, still faster) and from
-  2.44 s to 1.18 s with closed ranges (TorrServer: 1.30 s); on a Mac, from
-  0.41 s to 0.19 s (TorrServer: 0.10 s).
+  readahead. Measured on the RT-G2 TV box before the read-ahead gate below,
+  the median seek went from 2.48 s to 1.95 s with open ranges (TorrServer:
+  1.28 s, still faster; the gate then brought it to 0.98 s) and from 2.44 s
+  to 1.18 s with closed ranges (TorrServer: 1.30 s); on a Mac, from 0.41 s
+  to 0.19 s (TorrServer: 0.10 s).
 - Faster open-range seeks on the Android TV app. After a player seeks with an
   open range (`Range: bytes=N-`, as VLC, MX Player, Just Player and
   ExoPlayer-based players do), seedpipe now fetches only the first 4 MiB past
@@ -96,8 +99,14 @@ date when cutting the release.
   swarm the median open-range seek drops by 30% (1.12 s to 0.79 s; 1.27 s to
   0.88 s with the box's Wi-Fi modelled) and a 4 MiB seek downloads about 40%
   less, while a player that reads 32 MiB after each seek fills its buffer
-  about 1% later. Not yet measured on the box. Desktop keeps its read-ahead:
-  there the gate slowed a player filling its buffer after a seek by 11-17%.
+  about 1% later. On the RT-G2 TV box the median open-range seek went from
+  1.68 s to 0.98 s (TorrServer: 1.22 s, now even within noise; TorrServer's
+  tail is shorter, 1.62 against 1.74 s at the 90th percentile) and a 4 MiB
+  seek downloads 9 MiB instead of 21 MiB; closed ranges and sustained speed
+  did not change. Desktop keeps its
+  read-ahead: there the gate slowed a player filling its buffer after a seek
+  by 11-17%, so open-range seeks on a Mac are unchanged (0.19 s; TorrServer:
+  0.12 s). See [docs/vs-torrserver.md](docs/vs-torrserver.md).
 - The Android TV app targets Android 17 (API 37). On Android 17 and later it
   asks at launch for **Nearby devices** (local network access), which phones,
   the API, DLNA and LSD need there; if declined for good, it says how to allow

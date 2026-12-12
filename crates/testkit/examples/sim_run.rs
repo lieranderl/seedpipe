@@ -3,7 +3,8 @@
 //!
 //! `--legacy` turns the fast-seeder behaviours off (`scenarios::legacy`), which
 //! reproduces the 0.7.0 scheduler; `--no-seek-fixes` turns only the seek
-//! switches off (`scenarios::without_seek_fixes`, the 6b0135a scheduler).
+//! switches off (`scenarios::without_seek_fixes`, the scheduler before the
+//! seek fixes).
 //!
 //! `SEEK_OFF=rearm,rescue,crit,end,own,gate,gurg` turns single seek switches off
 //! (`gate`: the read-ahead gate after open-range seeks, `gurg`: only its cap

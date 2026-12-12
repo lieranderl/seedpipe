@@ -142,7 +142,7 @@ pub fn seek_fixes_off_by_env() -> bool {
 /// after a violation (all violations are still reported and still fail the test),
 /// so the rest of the metrics can be inspected. `SEEDPIPE_SIM_NO_SEEK_FIXES=1`
 /// runs with the seek switches off (`scenarios::without_seek_fixes`), to
-/// compare against the 6b0135a scheduler.
+/// compare against the scheduler before the seek fixes.
 pub fn apply_env(mut scn: crate::Scenario) -> crate::Scenario {
     if seek_fixes_off_by_env() {
         scn = crate::scenarios::without_seek_fixes(scn);

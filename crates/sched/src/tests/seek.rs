@@ -180,7 +180,10 @@ fn one_fill_does_not_stack_pieces_on_a_slow_peer() {
         late
     };
     assert_eq!(stacked(1.5), 0);
-    assert!(stacked(0.0) > 0, "the 6b0135a rule judged each piece alone");
+    assert!(
+        stacked(0.0) > 0,
+        "before the seek fixes, each piece was judged alone"
+    );
 }
 
 /// A readahead request (no lateness check) whose piece the reader approaches
@@ -735,7 +738,10 @@ fn burst_room_ignores_a_peer_with_nothing_ahead() {
         },
         &behind,
     );
-    assert_eq!(got, [true; 3], "off: any peer with room counts (092b205)");
+    assert_eq!(
+        got, [true; 3],
+        "off: any peer with room counts, as in the first version of the burst gates"
+    );
     // A peer holding the pieces just past the readahead is idle capacity.
     let (_, ra_end) = run(SchedConfig::default(), &behind);
     let ahead: Vec<u32> = (ra_end..ra_end + 8).collect();
@@ -832,7 +838,7 @@ fn drain_over_verified_pieces_is_not_a_seek() {
     assert_eq!(drained, (true, false, true));
     assert!(bound, "a drain keeps the burst");
     assert_eq!(seek, (false, true, false));
-    // Off: the drain is a seek, as in 092b205.
+    // Off: the drain is a seek, as in the first version of the burst gates.
     let (drained, bound, _) = run(SchedConfig {
         drain_is_playback: false,
         ..class_cfg()
@@ -876,7 +882,7 @@ fn reopen_after_a_container_probe_is_playback_start() {
     assert_eq!(probe(class_cfg(), 8 * MIB), (start, true));
     // 200 MiB in (past the first reader's readahead too) is a seek.
     assert_eq!(probe(class_cfg(), 200 * MIB), ((false, true, false), false));
-    // Off: the reopen is a seek, as in 092b205.
+    // Off: the reopen is a seek, as in the first version of the burst gates.
     let off = SchedConfig {
         start_probe_bytes: 0,
         ..class_cfg()

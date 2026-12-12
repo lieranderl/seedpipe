@@ -36,7 +36,7 @@ pub fn legacy(s: Scenario) -> Scenario {
 }
 
 /// `s` with the seek switches off (`SchedConfig::without_seek_fixes`): the
-/// 6b0135a scheduler.
+/// scheduler before the seek fixes.
 pub fn without_seek_fixes(mut s: Scenario) -> Scenario {
     s.sched = s.sched.without_seek_fixes();
     s

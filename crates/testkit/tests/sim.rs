@@ -841,10 +841,10 @@ fn sim_burst_shrink() {
 
 /// The seek bench of the seek switches (DESIGN §8 "Seeks on slow swarms"):
 /// `make(seed)` over seeds 1-9 with the switches on and off
-/// (`scenarios::without_seek_fixes`, the 6b0135a scheduler). Every run is
-/// clean with no Fail and completes every seek; the mean seek p50 with the
-/// switches must be at most `p50_ratio` of the mean without (p90 at most
-/// `p90_ratio`), and seed 1 is checked against the golden values.
+/// (`scenarios::without_seek_fixes`, the scheduler before the seek fixes).
+/// Every run is clean with no Fail and completes every seek; the mean seek p50
+/// with the switches must be at most `p50_ratio` of the mean without (p90 at
+/// most `p90_ratio`), and seed 1 is checked against the golden values.
 fn seek_bench(name: &str, make: fn(u64) -> Scenario, p50_ratio: f64, p90_ratio: f64) {
     let (seed, use_golden) = scenario_seed();
     let mut c = Checks::new(name);
@@ -952,11 +952,11 @@ fn sim_seek_desktop() {
 
 /// Mean seek p50, p90 (ms), MiB downloaded and chain time (s: from the first
 /// open until the last seek's unit was readable) of `make` over 9 seeds with
-/// the platform's TV burst, as shipped and as bb818f3 ran it (the read-ahead
-/// gate and the burst gates off: `SchedConfig::without_seek_gate`,
-/// `without_burst_gate`). Every run must be clean, with no Fail and every
-/// seek complete; seed 1 is checked against `golden_name` if given, with
-/// invariants checked after every event (else every `check_every`).
+/// the platform's TV burst, as shipped and as it ran before the read-ahead
+/// gate and the burst gates (both off: `SchedConfig::without_seek_gate`,
+/// `without_burst_gate`). Every run must be clean, with no Fail and every seek
+/// complete; seed 1 is checked against `golden_name` if given, with invariants
+/// checked after every event (else every `check_every`).
 fn gate_bench(
     c: &mut Checks,
     make: fn(u64) -> Scenario,
@@ -1035,8 +1035,8 @@ fn gate_bench(
 /// (`scenarios::wifi_downlink`: a 300 ms bottleneck queue, 500 ms of each
 /// peer's upload that a Cancel cannot reach), which reproduces the box's
 /// open/closed gap (1.58x in the sim over 15 seeds, 1.65x on the box). The
-/// read-ahead gate keeps the readahead out of the head's way: seek p50 and
-/// p90 at most 0.8 and 0.85 of bb818f3's, and at most 0.7 of its download
+/// read-ahead gate keeps the readahead out of the head's way: seek p50 and p90
+/// at most 0.8 and 0.85 of the gates off, and at most 0.7 of its download
 /// (seeds 1-15: 1272/1495 -> 882/1086 ms, 294 -> 168 MiB).
 #[test]
 fn sim_seek_tv_open_wifi() {
@@ -1069,11 +1069,10 @@ fn sim_seek_tv_open_wifi() {
     c.finish();
 }
 
-/// Open-range seeks that each read 32 MiB (`scenarios::long_reads`: a
-/// player filling its buffer after the seek) on the TV seek bench: the gate
-/// must still speed up the seek (p50 at most 0.85 of bb818f3's) and cost the
-/// buffer fill at most 3% (the chain of 16 seeks; seeds 1-15: 63.6 -> 64.3
-/// s).
+/// Open-range seeks that each read 32 MiB (`scenarios::long_reads`: a player
+/// filling its buffer after the seek) on the TV seek bench: the gate must
+/// still speed up the seek (p50 at most 0.85 of the gates off) and cost the
+/// buffer fill at most 3% (the chain of 16 seeks; seeds 1-15: 63.6 -> 64.3 s).
 #[test]
 fn sim_seek_open_long_reads() {
     let mut c = Checks::new("sim_seek_open_long_reads");
@@ -1145,13 +1144,14 @@ fn read_mb(rep: &SimReport) -> f64 {
     rep.bytes.read_by_players as f64 / 1e6
 }
 
-/// Review regression (burst gates on a seeking player): only a seek storm
-/// (a seek after a run under `burst_min_run` that read under
+/// Review regression (burst gates on a seeking player): only a seek storm (a
+/// seek after a run under `burst_min_run` that read under
 /// `burst_min_run_bytes`) holds the burst back. On `dup_mixed` (a seek every
-/// 6 s, desktop 256 MiB burst) 092b205 held every seek's reader for 5 s and
-/// the mean seek rose 14.5% over 15 seeds; it must stay within 6% of the
-/// burst gates off. `large_pieces_small_cap` (a seek every 8 s) waited 12.9%
-/// longer; within 4%. The seek storm keeps its memory gain.
+/// 6 s, desktop 256 MiB burst) the first version of the burst gates held
+/// every seek's reader for 5 s and the mean seek rose 14.5% over 15 seeds; it
+/// must stay within 6% of the burst gates off. `large_pieces_small_cap` (a
+/// seek every 8 s) waited 12.9% longer; within 4%. The seek storm keeps its
+/// memory gain.
 #[test]
 fn sim_burst_gates_spare_seeking_players() {
     let mut c = Checks::new("sim_burst_gates_spare_seeking_players");
@@ -1204,11 +1204,11 @@ fn sim_burst_gates_spare_seeking_players() {
     c.finish();
 }
 
-/// Review regression (`burst_room_ahead`): a peer with room but nothing
-/// past the reader's readahead (a leecher holding only the first 2 MiB)
-/// must not hold the `burst_need_room` gate open. 092b205 let the burst grow
-/// to its 256 MiB limit on `uniform_slow_capped` with one such peer (as with
-/// the gates off); it must stay under 0.6 of that.
+/// Review regression (`burst_room_ahead`): a peer with room but nothing past
+/// the reader's readahead (a leecher holding only the first 2 MiB) must not
+/// hold the `burst_need_room` gate open. The first version of the burst gates
+/// let the burst grow to its 256 MiB limit on `uniform_slow_capped` with one
+/// such peer (as with the gates off); it must stay under 0.6 of that.
 #[test]
 fn sim_burst_room_ignores_a_peer_with_nothing_ahead() {
     // The first 8 pieces: 2 MiB of the 4 GiB file.
@@ -1240,11 +1240,11 @@ fn sim_burst_room_ignores_a_peer_with_nothing_ahead() {
 
 /// Review regressions (playback start and drains misread as seeks): a
 /// download-bound reader that drains verified pieces in one throttled move
-/// (`drain_is_playback`; `hol_connected` seed 10 read 6.4% less in 092b205)
-/// and a player's reopen near the start after a container probe
-/// (`start_probe_bytes`: `bytes=0-`, the index 2 MiB before the end at
-/// +300 ms, back to 64 KiB at +600 ms; seeds 1 and 12 read 9% and 6% less)
-/// keep the burst a playback start gets: they read as much as with
+/// (`drain_is_playback`; `hol_connected` seed 10 read 6.4% less with the first
+/// version of the burst gates) and a player's reopen near the start after a
+/// container probe (`start_probe_bytes`: `bytes=0-`, the index 2 MiB before
+/// the end at +300 ms, back to 64 KiB at +600 ms; seeds 1 and 12 read 9% and
+/// 6% less) keep the burst a playback start gets: they read as much as with
 /// `burst_min_run` off.
 #[test]
 fn sim_drain_and_probe_are_playback() {
@@ -1301,9 +1301,9 @@ fn sim_drain_and_probe_are_playback() {
 /// Review regression (`seek_ra_gate_max_rate`): the TV gate only pays where
 /// readahead and the head share a link the swarm can fill. `dup_mixed` with
 /// the TV profile and no downlink limit (its swarm peaks near 18 MB/s) made
-/// the mean seek 4.5% slower with the gate in 092b205; once the torrent has
-/// downloaded faster than 14 MB/s the gate stays open, so seeks are within
-/// 3% of the gate off. Behind a 12 MiB/s link the gate still pays.
+/// the mean seek 4.5% slower with the first version of the gate; once the
+/// torrent has downloaded faster than 14 MB/s the gate stays open, so seeks
+/// are within 3% of the gate off. Behind a 12 MiB/s link the gate still pays.
 #[test]
 fn sim_seek_gate_off_on_a_fast_link() {
     let mut c = Checks::new("sim_seek_gate_off_on_a_fast_link");

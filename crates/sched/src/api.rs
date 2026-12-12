@@ -452,9 +452,9 @@ pub struct SchedConfig {
     /// Readahead bytes the gate lets past it per byte read since the seek,
     /// until the reader has read the whole gate (desktop and TV: 1.25). A
     /// steeper ramp starts the pieces past the gate sooner: 2.0 kept a player
-    /// reading 32 MiB after each seek within 2% of bb818f3's fill without the
-    /// cache burst (1.25: +4.8% wait), but cost the TV seek 12% (p50 785 ->
-    /// 878 ms) and doubled the waste of abandoned 4 MiB reads.
+    /// reading 32 MiB after each seek within 2% of its fill before the gate,
+    /// without the cache burst (1.25: +4.8% wait), but cost the TV seek 12%
+    /// (p50 785 -> 878 ms) and doubled the waste of abandoned 4 MiB reads.
     pub seek_ra_ramp: f64,
     /// The same once the reader has read the whole gate: the head is in, the
     /// player is filling its buffer (desktop and TV: 3.0).
@@ -608,9 +608,9 @@ impl Default for SchedConfig {
 impl SchedConfig {
     /// `self` with the seek switches off (`urgent_rearm`, `seek_rescue`,
     /// `seek_critical_bytes`, `seek_rate_carry`, `range_end`,
-    /// `slow_eta_own`, `seek_ra_gate`): the 6b0135a scheduler. The burst
-    /// gates stay: they are cache policy, and 6b0135a's burst is its own
-    /// switch (`without_burst_gate`).
+    /// `slow_eta_own`, `seek_ra_gate`): the scheduler before the seek fixes.
+    /// The burst gates stay: they are cache policy, and the burst as it was
+    /// before them is its own switch (`without_burst_gate`).
     pub fn without_seek_fixes(self) -> Self {
         Self {
             urgent_rearm: false,
@@ -624,7 +624,7 @@ impl SchedConfig {
     }
 
     /// `self` with the read-ahead gate after open-range seeks off
-    /// (`seek_ra_gate` 0): the bb818f3 seek handling.
+    /// (`seek_ra_gate` 0): the seek handling before the gate.
     pub fn without_seek_gate(self) -> Self {
         Self {
             seek_ra_gate: 0,
@@ -633,7 +633,8 @@ impl SchedConfig {
     }
 
     /// `self` with the cache burst asked for memory by every download-bound
-    /// reader, as 6b0135a did (`burst_min_run` and `burst_need_room` 0).
+    /// reader, as the first version of the burst did (`burst_min_run` and
+    /// `burst_need_room` 0).
     pub fn without_burst_gate(self) -> Self {
         Self {
             burst_min_run: 0,
