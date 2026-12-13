@@ -14,6 +14,16 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Desktop HLS after a GStreamer install or upgrade.** `seedpipe serve
+  --web-hls` no longer exits with "GStreamer worker check timed out" while
+  GStreamer scans its plugins for the first time, which can take longer than
+  the former 15 s limit, above all on macOS. It now waits up to 3 minutes,
+  says so after 3 s, and stops at once on Ctrl-C or SIGTERM (`seedpipe stop`
+  gets no answer until the scan ends). A conversion started just after an
+  upgrade gets the same time.
+
 ## [1.0.0] - 2026-12-12
 
 The first stable release. The `/api/v1` REST API, the CLI flags, the
