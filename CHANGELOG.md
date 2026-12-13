@@ -24,7 +24,9 @@ date when cutting the release.
 - **Android TV, Home.** The torrent count and Settings stay on screen in
   Russian and with a long search. The focused poster keeps its round corners,
   and the colour behind the title fades out on every side without stripes.
-- **Android TV in Russian.** Speeds and seconds are written "кБ/с" and "с".
+  The heading of an empty library is centred over its text.
+- **Android TV in Russian.** Speeds and seconds are written "кБ/с" and "с",
+  and Settings shows "Спрашивать каждый раз" for the video player.
 
 ## [1.0.0] - 2026-12-12
 

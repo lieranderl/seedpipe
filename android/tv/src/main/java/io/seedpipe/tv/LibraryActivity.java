@@ -1267,7 +1267,9 @@ public final class LibraryActivity extends Activity {
         hero.setVisibility(View.GONE);
         notice.setVisibility(View.VISIBLE);
         notice.removeAllViews();
-        notice.addView(bold(label(heading, 34, TEXT)));
+        TextView head = bold(label(heading, 34, TEXT));
+        head.setGravity(Gravity.CENTER);
+        notice.addView(head);
         TextView body = label(text, 18, SOFT);
         body.setGravity(Gravity.CENTER);
         notice.addView(body, margins(-2, -2, 0, dp(10), 0, 0));
@@ -2506,7 +2508,7 @@ public final class LibraryActivity extends Activity {
     /** "Ask every time", or the default player's name. */
     String preferredPlayerName() {
         var prefs = getSharedPreferences("player", MODE_PRIVATE);
-        return prefs.getString("component", null) == null ? "Ask every time" : prefs.getString("name", "Saved player");
+        return prefs.getString("component", null) == null ? I18n.t("Ask every time") : prefs.getString("name", I18n.t("Saved player"));
     }
 
     /** Our own chooser, so a player can be kept as the default ("Always"). */
