@@ -14,6 +14,12 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Magnet links can no longer crash the daemon.** A link whose file selection
+  (`so=`) named a huge range made seedpipe abort or fail the request while
+  listing the files. The selection, which seedpipe never used, is now ignored.
+
 ## [1.0.0] - 2026-12-12
 
 The first stable release. The `/api/v1` REST API, the CLI flags, the
