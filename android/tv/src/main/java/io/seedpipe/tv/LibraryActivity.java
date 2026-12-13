@@ -112,6 +112,8 @@ public final class LibraryActivity extends Activity {
     private static final int RING = 6;
     /** A focused poster's zoom: it grows by 2.5 dp at the top and bottom, inside the ring's 3 dp stroke. */
     private static final float ZOOM = 1.03f;
+    /** Lines a fact under Detail's poster may take: State needs three in Russian with a large font. */
+    private static final int FACT_LINES = 3;
     /** The widest the Search button gets with a search in it, in dp. */
     private static final int SEARCH_W = 170;
     /** Size of the colour glow in Home's top right corner, in dp. */
@@ -1879,7 +1881,9 @@ public final class LibraryActivity extends Activity {
         page.setClipChildren(false);
 
         LinearLayout side = column();
-        side.addView(tile(torrent, 200, 300, 24), new LinearLayout.LayoutParams(dp(200), dp(300)));
+        int posterHeight = detailPosterHeight();
+        int posterWidth = posterHeight * 2 / 3;
+        side.addView(tile(torrent, posterWidth, posterHeight, 24), new LinearLayout.LayoutParams(dp(posterWidth), dp(posterHeight)));
         info(side, I18n.t("Size"), 16).setText(size(torrent.optLong("size_bytes")));
         detailSeeders = info(side, I18n.t("Seeders"), 8);
         detailState = info(side, I18n.t("State"), 8);
@@ -1991,11 +1995,31 @@ public final class LibraryActivity extends Activity {
         if (target != null) target.requestFocus();
     }
 
+    /**
+     * Detail's poster height in dp: 300, or less when a larger system font needs the room for the
+     * facts under it, which cannot scroll. Counts the longest State, as it changes while shown.
+     */
+    private int detailPosterHeight() {
+        int state = 0;
+        for (String line : STATE_LINES) state = Math.max(state, factHeight(line, 16));
+        int facts = 3 * factHeight("0", 15) + 2 * factHeight("0", 16) + state + dp(16 + 8 + 8);
+        int room = getResources().getDisplayMetrics().heightPixels - 2 * dp(27) - facts;
+        return Math.max(120, Math.min(300, (int) (room / density)));
+    }
+
+    private int factHeight(String text, int size) {
+        TextView view = label(text, size, TEXT);
+        view.setMaxLines(FACT_LINES);
+        view.measure(View.MeasureSpec.makeMeasureSpec(dp(200), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        return view.getMeasuredHeight();
+    }
+
     /** Adds a fact under Detail's poster, its name over its value (returned), so both get the full width. */
     private TextView info(LinearLayout side, String name, int top) {
         side.addView(label(name, 15, MUTED), margins(-1, -2, 0, dp(top), 0, 0));
         TextView value = label("", 16, TEXT);
-        value.setMaxLines(2);
+        value.setMaxLines(FACT_LINES);
         side.addView(value);
         return value;
     }
