@@ -23,6 +23,12 @@ date when cutting the release.
   has no password and shows the library and **Continue watching** to every
   device on the network.
 
+### Fixed
+
+- **Windows: incoming peers with an automatic port.** When Windows reserved the
+  UDP side of the port picked, as it does for Hyper-V, WSL and Docker, seedpipe
+  gave up and only made outgoing connections. It now picks another port.
+
 ## [1.0.1] - 2026-12-13
 
 ### Fixed
