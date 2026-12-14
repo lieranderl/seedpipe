@@ -410,6 +410,13 @@ fn now() -> Instant {
     tokio::time::Instant::now().into_std()
 }
 
+type Dialled = Result<PeerConnection<BoxConn>, DialError>;
+
+/// Whether we may not dial the address at all (the blocklist has it).
+fn forbidden(error: &DialError) -> bool {
+    matches!(error, DialError::Connect(e) if e.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
 /// The dials of a metadata lookup: fresh addresses first and with little patience,
 /// like the torrent's own, then the failed ones again with the [`PeerBook`]'s
 /// backoff. An address that answered is not dialled again.
@@ -421,7 +428,7 @@ struct Dials<'a, F> {
     book: PeerBook,
     /// Dialling, or answered.
     taken: HashSet<SocketAddr>,
-    dialing: FuturesUnordered<BoxFuture<'a, (SocketAddr, Option<PeerConnection<BoxConn>>)>>,
+    dialing: FuturesUnordered<BoxFuture<'a, (SocketAddr, Dialled)>>,
     /// The failures of addresses that may still bring the lookup on, and the
     /// guards that keep it going for them.
     hopeful: HashMap<SocketAddr, (u32, InflightGuard)>,
@@ -430,7 +437,7 @@ struct Dials<'a, F> {
 impl<'a, F, D> Dials<'a, F>
 where
     F: Fn(SocketAddr, Patience) -> D,
-    D: Future<Output = Option<PeerConnection<BoxConn>>> + Send + 'a,
+    D: Future<Output = Dialled> + Send + 'a,
 {
     fn new(
         candidates: BoxStream<'a, (SocketAddr, InflightGuard)>,
@@ -469,41 +476,51 @@ where
         }
     }
 
+    fn failed(&mut self, addr: SocketAddr, error: &DialError) {
+        self.progress.dial_failed(addr, error);
+        if forbidden(error) {
+            // It stays taken: never dialled again.
+            self.hopeful.remove(&addr);
+            return;
+        }
+        self.taken.remove(&addr);
+        self.book.record_failure(addr, now());
+        if let Some((failures, _)) = self.hopeful.get_mut(&addr) {
+            *failures += 1;
+            if *failures >= HOPEFUL_TRIES {
+                self.hopeful.remove(&addr);
+            }
+        }
+    }
+
     /// The next peer that answered; `None` once nothing can bring another.
     async fn next(&mut self) -> Option<(PeerConnection<BoxConn>, (SocketAddr, InflightGuard))> {
         loop {
             self.fill();
             let resting = self.book.len() > self.taken.len();
             tokio::select! {
-                candidate = self.candidates.next() => {
-                    let (addr, guard) = candidate?;
-                    let addr = normalize(addr);
-                    // A full book takes no more, so it never drops an address.
-                    if self.book.len() < MAX_DISCOVERY_PEERS && self.book.add(addr) {
-                        self.progress.heard_of(addr);
-                        self.hopeful.insert(addr, (0, guard));
-                    }
+                       candidate = self.candidates.next() => {
+                           let (addr, guard) = candidate?;
+                           let addr = normalize(addr);
+                           // A full book takes no more, so it never drops an address.
+                           if self.book.len() < MAX_DISCOVERY_PEERS && self.book.add(addr) {
+                               self.progress.heard_of(addr);
+                               self.hopeful.insert(addr, (0, guard));
+                           }
+                       }
+                       Some((addr, dialled)) = self.dialing.next() => match dialled {
+                Ok(connection) => {
+                    self.progress.reached(addr);
+                    let guard = match self.hopeful.remove(&addr) {
+                        Some((_, guard)) => guard,
+                        None => self.inflight.enter(),
+                    };
+                    return Some((connection, (addr, guard)));
                 }
-                Some((addr, connection)) = self.dialing.next() => {
-                    if let Some(connection) = connection {
-                        self.progress.reached(addr);
-                        let guard = match self.hopeful.remove(&addr) {
-                            Some((_, guard)) => guard,
-                            None => self.inflight.enter(),
-                        };
-                        return Some((connection, (addr, guard)));
-                    }
-                    self.taken.remove(&addr);
-                    self.book.record_failure(addr, now());
-                    if let Some((failures, _)) = self.hopeful.get_mut(&addr) {
-                        *failures += 1;
-                        if *failures >= HOPEFUL_TRIES {
-                            self.hopeful.remove(&addr);
-                        }
-                    }
-                }
-                () = tokio::time::sleep(RETRY_EVERY), if resting => {}
-            }
+                Err(error) => self.failed(addr, &error),
+            },
+            () = tokio::time::sleep(RETRY_EVERY), if resting => {}
+                   }
         }
     }
 }
@@ -579,11 +596,7 @@ pub async fn resolve_metadata_with_progress(
                 lock(&progress.reachable).insert(addr);
             }
         };
-        dialer
-            .open_peer(addr, handshake, patience, &step)
-            .await
-            .inspect_err(|error| progress.dial_failed(addr, error))
-            .ok()
+        dialer.open_peer(addr, handshake, patience, &step).await
     };
     let dials = Dials::new(candidates.boxed(), dial, progress, inflight.clone());
     let mut first_connection = true;
