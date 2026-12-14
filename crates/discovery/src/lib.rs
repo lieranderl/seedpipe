@@ -100,6 +100,12 @@ pub trait PeerSource: Send + Sync {
         &[]
     }
 
+    /// Addresses that failed a moment ago: the torrent tries them after every
+    /// other one. Most sources have none.
+    fn failed(&self) -> &[SocketAddr] {
+        &[]
+    }
+
     /// Peers the source is connected to, for the torrent to use from now on;
     /// none are left. Most sources have none.
     fn take_connected(&self) -> Vec<Connected> {
@@ -155,13 +161,14 @@ impl PeerSource for ManualSource {
 pub type Connected = (SocketAddr, PeerConnection<BoxConn>);
 
 /// What the metadata lookup leaves the torrent ([`MetadataProgress::take_warm`]):
-/// the peers still connected, the addresses that answered (dialled first), and the
-/// others it heard of. Discovered, not configured: local filtering stays as it is.
-/// Its stream has the others only once: they are not discovered again on every
-/// restart of discovery.
+/// the peers still connected, the addresses that answered (dialled first), those that
+/// failed (dialled last), and the others it heard of. Discovered, not configured:
+/// local filtering stays as it is. Its stream has the others only once: they are not
+/// discovered again on every restart of discovery.
 #[derive(Default)]
 pub struct WarmSource {
     seeds: Vec<SocketAddr>,
+    failed: Vec<SocketAddr>,
     connected: Mutex<Vec<Connected>>,
     heard_of: Mutex<Vec<SocketAddr>>,
 }
@@ -173,6 +180,10 @@ impl PeerSource for WarmSource {
 
     fn seeds(&self) -> &[SocketAddr] {
         &self.seeds
+    }
+
+    fn failed(&self) -> &[SocketAddr] {
+        &self.failed
     }
 
     fn take_connected(&self) -> Vec<Connected> {
@@ -353,12 +364,17 @@ const PEX_QUEUE: usize = 256;
 pub struct MetadataProgress {
     /// Addresses that took a connection, whatever came of it.
     reachable: Mutex<HashSet<SocketAddr>>,
+    /// Those whose handshake is still going on, the latest last.
+    handshaking: Mutex<Vec<SocketAddr>>,
     last_error: Mutex<Option<String>>,
     warm: Mutex<WarmSource>,
 }
 
 /// How many addresses that answered a metadata lookup [`MetadataProgress`] keeps.
 pub const WARM_PEERS: usize = 64;
+/// How many addresses in the middle of their handshake are dialled first too: the
+/// latest, as a silent peer stays in it longest and would hold a dial for seconds.
+const WARM_HANDSHAKES: usize = 8;
 /// How many of the addresses a metadata lookup heard of [`MetadataProgress`] keeps.
 const HEARD_OF: usize = 1024;
 
@@ -373,13 +389,35 @@ impl MetadataProgress {
         lock(&self.last_error).clone()
     }
 
-    /// The peers found so far, as a source for the torrent, leaving none.
+    /// The peers found so far, as a source for the torrent, leaving none. The
+    /// latest addresses whose handshake the end of the lookup cut short count as
+    /// having answered, after those that finished it.
     pub fn take_warm(&self) -> WarmSource {
-        std::mem::take(&mut *lock(&self.warm))
+        let mut warm = std::mem::take(&mut *lock(&self.warm));
+        let handshaking = std::mem::take(&mut *lock(&self.handshaking));
+        for addr in handshaking.into_iter().rev().take(WARM_HANDSHAKES) {
+            if !warm.seeds.contains(&addr) {
+                warm.seeds.push(addr);
+            }
+        }
+        warm.failed.retain(|addr| !warm.seeds.contains(addr));
+        let sorted: HashSet<_> = warm.seeds.iter().chain(&warm.failed).copied().collect();
+        lock(&warm.heard_of).retain(|addr| !sorted.contains(addr));
+        warm
+    }
+
+    /// `addr` took our connection.
+    fn connected_to(&self, addr: SocketAddr) {
+        lock(&self.reachable).insert(addr);
+        let mut handshaking = lock(&self.handshaking);
+        if !handshaking.contains(&addr) {
+            handshaking.push(addr);
+        }
     }
 
     /// `addr` finished its handshake.
     fn reached(&self, addr: SocketAddr) {
+        lock(&self.handshaking).retain(|a| *a != addr);
         let seeds = &mut lock(&self.warm).seeds;
         if seeds.len() < WARM_PEERS {
             seeds.push(addr);
@@ -396,6 +434,11 @@ impl MetadataProgress {
 
     fn dial_failed(&self, addr: SocketAddr, error: &DialError) {
         *lock(&self.last_error) = Some(format!("{addr}: {error}"));
+        lock(&self.handshaking).retain(|a| *a != addr);
+        let failed = &mut lock(&self.warm).failed;
+        if failed.len() < HEARD_OF && !failed.contains(&addr) {
+            failed.push(addr);
+        }
     }
 }
 
@@ -593,7 +636,7 @@ pub async fn resolve_metadata_with_progress(
         let refusable = dialer.encryption() == Encryption::Require;
         let step = |step| {
             if !refusable || step != DialStep::Connected {
-                lock(&progress.reachable).insert(addr);
+                progress.connected_to(addr);
             }
         };
         dialer.open_peer(addr, handshake, patience, &step).await
@@ -654,6 +697,41 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn a_lookup_leaves_each_address_once_where_it_belongs() {
+        let at = |port| SocketAddr::from(([198, 51, 100, 7], port));
+        let refused = || DialError::Connect(std::io::ErrorKind::ConnectionRefused.into());
+        let progress = MetadataProgress::default();
+        for port in 1..=20 {
+            progress.heard_of(at(port));
+        }
+        // 1 finished its handshake at the second try, 2 took the connection and hung
+        // up, 3 refused twice, 4 was not dialled yet.
+        progress.connected_to(at(1));
+        progress.connected_to(at(2));
+        for port in [1, 2, 3, 3] {
+            progress.dial_failed(at(port), &refused());
+        }
+        progress.connected_to(at(1));
+        progress.reached(at(1));
+        // 10 to 20 were in the middle of it, 20 after a first try that failed.
+        progress.dial_failed(at(20), &refused());
+        for port in 10..=20 {
+            progress.connected_to(at(port));
+        }
+        let warm = progress.take_warm();
+        let latest = (13..=20).rev().map(at);
+        assert_eq!(
+            warm.seeds,
+            [at(1)].into_iter().chain(latest).collect::<Vec<_>>()
+        );
+        assert_eq!(warm.failed, [at(2), at(3)]);
+        let untried = (4..=12).map(at).collect::<Vec<_>>();
+        assert_eq!(*lock(&warm.heard_of), untried);
+        assert_eq!(progress.connected(), 13, "still counted");
+        assert!(progress.take_warm().seeds.is_empty(), "taken once");
+    }
 
     /// CORE-24 for PEX: a peer cannot point us at this host or its link unless
     /// the user configured a source.

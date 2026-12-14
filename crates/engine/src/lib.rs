@@ -2356,21 +2356,17 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
     let mut known = load_known(c.store.clone(), c.info_hash).await;
     {
         let now = std::time::Instant::now();
-        for (i, addr) in known.iter().enumerate() {
-            if blocked(addr) {
-                continue;
-            }
-            book.add(addr);
-            let when = now
-                .checked_sub(Duration::from_millis(i as u64))
-                .unwrap_or(now);
-            book.record_success(addr, when);
-        }
         // The metadata lookup's peers answered moments ago: ahead of known peers.
-        for &addr in c.sources.iter().flat_map(|source| source.seeds()) {
-            if !blocked(addr) {
-                book.add(addr);
-                book.record_success(addr, now);
+        let seeds = c.sources.iter().flat_map(|source| source.seeds()).copied();
+        for (i, addr) in seeds.chain(known.iter()).enumerate() {
+            if !blocked(addr) && book.add(addr) {
+                let when = now.checked_sub(Duration::from_millis(i as u64));
+                book.record_success(addr, when.unwrap_or(now));
+            }
+        }
+        for &addr in c.sources.iter().flat_map(|source| source.failed()) {
+            if !blocked(addr) && book.add(addr) {
+                book.record_failure(addr, now);
             }
         }
     }

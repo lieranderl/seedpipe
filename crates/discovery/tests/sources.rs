@@ -948,10 +948,10 @@ async fn resolve_keeps_the_addresses_that_answered() {
         let warm = progress.take_warm();
         assert_eq!(warm.seeds(), kept);
         assert!(warm.take_connected().is_empty(), "it hung up");
-        // Every address it heard of goes on to the torrent, but only once: discovery
-        // restarts must not count them again.
-        let heard: HashSet<_> = warm.start(info_hash, ctx.clone()).collect().await;
-        assert_eq!(heard, at.iter().copied().collect());
+        // The others go to the back of the torrent's queue.
+        let failed: HashSet<_> = warm.failed().iter().copied().collect();
+        let others = at.iter().copied().filter(|addr| !kept.contains(addr));
+        assert_eq!(failed, others.collect());
         assert_eq!(warm.start(info_hash, ctx).count().await, 0);
         assert!(progress.take_warm().seeds().is_empty(), "taken once");
     }
