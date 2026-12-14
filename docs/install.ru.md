@@ -162,7 +162,7 @@ seedpipe написан на чистом Rust, не считая двух кр�
 
 ## Возможности сборки
 
-Исполняемые файлы командной строки из релизов, пакет Homebrew и образ Docker собраны с возможностями по умолчанию; APK для ТВ собран с `persist`, `web-ui`, `lampa` и `dlna`. Для остальных нужна сборка из исходников.
+Исполняемые файлы командной строки из релизов, пакет Homebrew и образ Docker собраны с возможностями по умолчанию; APK для ТВ собран с `persist`, `web-ui`, `lampa`, `dlna` и `mse`. Для остальных нужна сборка из исходников.
 
 | Возможность Cargo | По умолчанию | Что добавляет |
 |---|---|---|
@@ -171,13 +171,13 @@ seedpipe написан на чистом Rust, не считая двух кр�
 | `api-docs` | вкл. | Интерактивный справочник API по адресу `/api/docs` |
 | `lampa` | вкл. | Плагин для Lampa по адресу `/seedpipe.js` |
 | `proxy` | выкл. | `--proxy socks5://…`, `--bind-interface`, `--bind-address` |
-| `mse` | выкл. | Шифрование протокола BitTorrent, `--encryption` |
+| `mse` | вкл. | Шифрование протокола BitTorrent, `--encryption` |
 | `blocklist` | выкл. | Список блокировки IP для пиров, `--blocklist` |
 | `mdns` | выкл. | `serve --mdns` объявляет службу в сети как `HOST.local` (только Unix) |
 | `dlna` | выкл. | `serve --dlna`: медиасервер DLNA только для чтения для смарт-телевизоров, Kodi и VLC в локальной сети |
 
 ```bash
-cargo build --locked --release -p seedpipe --features proxy,mse,blocklist
+cargo build --locked --release -p seedpipe --features proxy,blocklist
 cargo build --locked --release -p seedpipe --no-default-features --features persist   # самая компактная сборка службы
 ```
 

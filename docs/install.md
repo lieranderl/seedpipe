@@ -202,7 +202,7 @@ seedpipe is pure Rust plus two C crypto libraries (ring and aws-lc), so it build
 
 ## Build features
 
-The command-line release binaries, Homebrew and the Docker image are built with the default features; the TV APK is built with `persist`, `web-ui`, `lampa` and `dlna`. The others need a build from source.
+The command-line release binaries, Homebrew and the Docker image are built with the default features; the TV APK is built with `persist`, `web-ui`, `lampa`, `dlna` and `mse`. The others need a build from source.
 
 | Cargo feature | Default | Adds |
 |---|---|---|
@@ -211,13 +211,13 @@ The command-line release binaries, Homebrew and the Docker image are built with 
 | `api-docs` | on | The interactive API reference at `/api/docs` |
 | `lampa` | on | The Lampa plugin at `/seedpipe.js` |
 | `proxy` | off | `--proxy socks5://…`, `--bind-interface`, `--bind-address` |
-| `mse` | off | BitTorrent protocol encryption, `--encryption` |
+| `mse` | on | BitTorrent protocol encryption, `--encryption` |
 | `blocklist` | off | An IP blocklist for peers, `--blocklist` |
 | `mdns` | off | `serve --mdns` advertises the daemon as `HOST.local` (Unix only) |
 | `dlna` | off | `serve --dlna`: a read-only DLNA media server for smart TVs, Kodi and VLC on the LAN |
 
 ```bash
-cargo build --locked --release -p seedpipe --features proxy,mse,blocklist
+cargo build --locked --release -p seedpipe --features proxy,blocklist
 cargo build --locked --release -p seedpipe --no-default-features --features persist   # smallest daemon
 ```
 
