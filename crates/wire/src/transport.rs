@@ -12,8 +12,6 @@ use tokio::{
 };
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-use crate::TransportKind;
-
 pub trait Connection: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Connection for T {}
 
@@ -170,37 +168,13 @@ impl Dialer {
 
     /// [`Dialer::connect`], waiting as `patience` says.
     pub async fn connect_with(&self, addr: SocketAddr, patience: Patience) -> io::Result<BoxConn> {
-        Ok(self.race(addr, patience).await?.0)
-    }
-
-    /// Whether there is a uTP transport to dial with.
-    pub(crate) fn has_utp(&self) -> bool {
-        self.utp.is_some()
-    }
-
-    /// Connect over uTP alone, for an address whose TCP connection was no use.
-    pub(crate) async fn connect_utp(
-        &self,
-        addr: SocketAddr,
-    ) -> io::Result<(BoxConn, TransportKind)> {
-        let utp = self.utp.as_ref().ok_or(io::ErrorKind::Unsupported)?;
-        self.attempt(utp.as_ref(), TransportKind::Utp, addr, UTP_CONNECT)
-            .await
-    }
-
-    /// [`Dialer::connect_with`], naming the transport that won.
-    pub(crate) async fn race(
-        &self,
-        addr: SocketAddr,
-        patience: Patience,
-    ) -> io::Result<(BoxConn, TransportKind)> {
         let (tcp_limit, utp_limit) = patience.limits();
-        let tcp = self.attempt(self.tcp.as_ref(), TransportKind::Tcp, addr, tcp_limit);
+        let tcp = self.attempt(self.tcp.as_ref(), addr, tcp_limit);
         tokio::pin!(tcp);
         let Some(utp) = &self.utp else {
             return tcp.await;
         };
-        let utp = self.attempt(utp.as_ref(), TransportKind::Utp, addr, utp_limit);
+        let utp = self.attempt(utp.as_ref(), addr, utp_limit);
         tokio::pin!(utp);
 
         tokio::select! {
@@ -227,11 +201,11 @@ impl Dialer {
     /// the transport `kind` names (TCP's when there is no uTP transport).
     pub async fn wrap_inbound(
         &self,
-        kind: TransportKind,
+        kind: crate::TransportKind,
         connection: BoxConn,
     ) -> io::Result<BoxConn> {
         let transport = match (kind, &self.utp) {
-            (TransportKind::Utp, Some(utp)) => utp,
+            (crate::TransportKind::Utp, Some(utp)) => utp,
             _ => &self.tcp,
         };
         transport.wrap_inbound(connection).await
@@ -240,15 +214,13 @@ impl Dialer {
     async fn attempt(
         &self,
         transport: &dyn Transport,
-        kind: TransportKind,
         addr: SocketAddr,
         limit: Duration,
-    ) -> io::Result<(BoxConn, TransportKind)> {
+    ) -> io::Result<BoxConn> {
         let _permit = self.pending.acquire().await.map_err(io::Error::other)?;
-        let connection = timeout(limit, transport.connect(addr))
+        timeout(limit, transport.connect(addr))
             .await
-            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "peer connection timed out"))??;
-        Ok((connection, kind))
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "peer connection timed out"))?
     }
 }
 

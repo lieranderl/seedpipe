@@ -24,8 +24,8 @@ use futures::{
     stream::{self, BoxStream},
 };
 use seedpipe_wire::{
-    Capabilities, DialError, Dialer, Handshake, Id20, MetadataError, Patience,
-    fetch_metadata_with_pex,
+    Capabilities, DialError, DialStep, Dialer, Encryption, Handshake, Id20, MetadataError,
+    Patience, fetch_metadata_with_pex,
 };
 use tokio::sync::{Notify, broadcast, mpsc};
 
@@ -347,7 +347,7 @@ impl MetadataProgress {
         self.connected.load(Ordering::Relaxed)
     }
 
-    /// The latest peer that could not be reached, and why.
+    /// The latest peer that could not be connected to or failed its handshake, and why.
     pub fn last_error(&self) -> Option<String> {
         self.last_error
             .lock()
@@ -448,7 +448,12 @@ pub async fn resolve_metadata_with_progress(
                 // The handshake is part of the dial, so a peer that never
                 // finishes it does not hold one of the few metadata sessions.
                 let answered = AtomicBool::new(false);
-                let step = |_| {
+                // With encryption required, a peer that refuses it is no use.
+                let refusable = dialer.encryption() == Encryption::Require;
+                let step = |step| {
+                    if refusable && step == DialStep::Connected {
+                        return;
+                    }
                     if !answered.swap(true, Ordering::Relaxed) {
                         progress.connected.fetch_add(1, Ordering::Relaxed);
                         progress.reached(addr);

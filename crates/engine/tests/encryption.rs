@@ -107,14 +107,9 @@ async fn prefer_falls_back_to_plaintext_and_require_does_not() {
     let eng = engine(Encryption::Require).await;
     let t = eng.add(fx.meta(), opts).unwrap();
     let _reader = t.open(FileIdx(0), 0).unwrap();
-    // A dial counts once its uTP retry has failed too.
-    let dials = || eng.metrics().peer_dials.iter().map(|(_, n)| n).sum::<u64>();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while dials() == 0 && tokio::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(t.counters().peers.load(Ordering::Relaxed), 0);
-    let failed = dials();
+    let failed = eng.metrics().peer_dials.iter().map(|(_, n)| n).sum::<u64>();
     assert!(failed >= 1, "the plaintext seeder was dialled and refused");
     eng.shutdown().await;
 }
@@ -133,7 +128,7 @@ async fn dial_in(eng: &Engine, ih: Id20, encrypt: bool) -> bool {
         .await
         .unwrap();
     let io: BoxConn = if encrypt {
-        match mse::initiate(sock, &ih).await {
+        match mse::initiate(sock, &ih, b"").await {
             Ok(stream) => Box::new(stream),
             Err(_) => return false,
         }
