@@ -108,6 +108,7 @@ pub struct PeerConnection<S> {
     inbound: Inbound,
     write_failed: bool,
     spoke: bool,
+    encrypted: bool,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> PeerConnection<S> {
@@ -121,7 +122,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> PeerConnection<S> {
     #[cfg(feature = "mse")]
     pub(crate) async fn open_sent(io: S, local: &Handshake) -> Result<Self, WireError> {
         let (io, remote) = crate::handshake::handshake_sent(io, local).await?;
-        Ok(Self::new(io, local, remote))
+        Ok(Self {
+            encrypted: true,
+            ..Self::new(io, local, remote)
+        })
     }
 
     /// Accept an inbound connection for whichever torrent `lookup` knows (by the
@@ -148,6 +152,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> PeerConnection<S> {
             },
             write_failed: false,
             spoke: false,
+            encrypted: false,
         }
     }
 
@@ -164,6 +169,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> PeerConnection<S> {
     /// connection's first message (BEP 3).
     pub fn spoke(&self) -> bool {
         self.spoke
+    }
+
+    /// Whether we dialled it and it completed an MSE exchange.
+    pub fn dialled_encrypted(&self) -> bool {
+        self.encrypted
     }
 
     /// Have [`PeerConnection::receive`] return `frames` again, ahead of

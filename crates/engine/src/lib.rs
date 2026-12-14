@@ -2380,13 +2380,19 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
     // Addresses handed to the actor (with when), and dials in progress.
     let mut live: HashMap<SocketAddr, std::time::Instant> = HashMap::new();
     // The metadata lookup's connections go on as this torrent's first peers.
-    let mut warm: Vec<_> = c.sources.iter().flat_map(|s| s.take_connected()).collect();
+    // Asleep, it has no use for them.
+    let warm = c.sources.iter().flat_map(|s| s.take_connected());
+    let mut warm: Vec<_> = warm.filter(|_| active.is_some()).collect();
     if let Some(phase) = active.clone() {
         warm.retain(|&(addr, _)| !blocked(addr));
         let now = std::time::Instant::now();
         live.extend(warm.iter().map(|&(addr, _)| (addr, now)));
+        let encrypted = warm.iter().filter(|(_, c)| c.dialled_encrypted()).count();
+        let totals = &c.counters.engine.encrypted_peers;
+        (0..encrypted).for_each(|_| totals.inc(crate::metrics::OUTBOUND));
         tracing::debug!(
             peers = warm.len(),
+            encrypted,
             "taking over the metadata lookup's peers"
         );
         let tx = c.tx.clone();

@@ -239,6 +239,10 @@ pub(crate) async fn run(conn: PeerConnection<BoxConn>, ctx: PeerCtx) {
         tracing::debug!(slot = ctx.slot.0, error = %e, "peer announce failed");
         stop.cancel();
     }
+    // Extensions the peer offered before this session (to a metadata lookup).
+    if rd.extensions() != PeerExtendedMessageIds::default() {
+        ctx.outbox.control(Ctl::Extensions(rd.extensions()));
+    }
     let mut reader = ReadLoop {
         ctx: &ctx,
         fast,
