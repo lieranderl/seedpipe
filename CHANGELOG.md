@@ -59,6 +59,9 @@ date when cutting the release.
 - **A magnet link plays from the peers that sent its file list.** seedpipe used
   to hang up on them and connect again, which often failed on networks where
   few connections get through.
+- **A magnet link no longer gets stuck when a peer hangs up.** If the only peer
+  sending the file list hung up part way, seedpipe asked no other peer for the
+  rest and gave up after a minute. It now goes on with the next one.
 - **Magnet links give up on dead addresses sooner and try failed ones again.**
   The first try waits 1.5 seconds instead of 4, and a peer that failed is tried
   again after 1, 2, 4 seconds and so on.

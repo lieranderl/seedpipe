@@ -331,13 +331,12 @@ async fn fetch<G: Send + 'static>(
             planner = None;
             admitted_size = 0;
         }
-        if !sizes.contains(&Some(admitted_size)) {
-            assembler = None;
-            planner = None;
+        if planner.is_none() || !sizes.contains(&Some(admitted_size)) {
             let size = match solo {
                 Some((peer, _)) => sizes[peer],
                 None => most_reported(&sizes),
             };
+            // With nobody ready, what has arrived waits for a peer with the same size.
             if let Some(size) = size {
                 let candidate = MetadataAssembler::new(info_hash, size)?;
                 planner = Some(MetadataRequests::new(candidate.piece_count())?);
