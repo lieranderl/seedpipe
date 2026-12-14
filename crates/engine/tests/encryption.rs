@@ -107,9 +107,14 @@ async fn prefer_falls_back_to_plaintext_and_require_does_not() {
     let eng = engine(Encryption::Require).await;
     let t = eng.add(fx.meta(), opts).unwrap();
     let _reader = t.open(FileIdx(0), 0).unwrap();
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    // A dial counts once its uTP retry has failed too.
+    let dials = || eng.metrics().peer_dials.iter().map(|(_, n)| n).sum::<u64>();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while dials() == 0 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     assert_eq!(t.counters().peers.load(Ordering::Relaxed), 0);
-    let failed = eng.metrics().peer_dials.iter().map(|(_, n)| n).sum::<u64>();
+    let failed = dials();
     assert!(failed >= 1, "the plaintext seeder was dialled and refused");
     eng.shutdown().await;
 }

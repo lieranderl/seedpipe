@@ -52,6 +52,13 @@ date when cutting the release.
   hour away. A new stall now asks again, a minute after the first announce at
   the earliest, then less and less often; a private torrent's tracker is still
   asked only at its own interval.
+- **Peers are tried over uTP when the network cuts TCP.** Some networks let a
+  TCP connection through and then reset the BitTorrent handshake on it, so
+  seedpipe could know hundreds of peers and connect to almost none. Such a peer
+  now gets a second try over uTP (UDP), for playback and magnet links alike.
+- **Silent peers hold up a magnet link less.** Four peers that accepted a
+  connection and never answered the handshake could block the file list for 8
+  seconds at a time.
 - **Slow HTTP trackers are heard.** They had 2 seconds to answer; now 10.
 - **Windows: incoming peers with an automatic port.** When Windows reserved the
   UDP side of the port picked, as it does for Hyper-V, WSL and Docker, seedpipe
