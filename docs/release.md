@@ -268,7 +268,7 @@ built APK carries both.
 
 `.github/scripts/size-gate.sh NAME FILE` compares an artefact with its line in
 [`.github/size-baseline`](../.github/size-baseline) and fails when it grew more
-than 8% (`SIZE_GATE_PERCENT`). CI runs it on every pull request and push to `main` for the
+than 10% (`SIZE_GATE_PERCENT`). CI runs it on every pull request and push to `main` for the
 static Linux x86_64 binary (`ci.yml`, job `size`) and the Android binaries and
 TV libraries (`android.yml`); the release jobs run it on everything they build.
 
@@ -369,8 +369,8 @@ Requests from outside the container are network control, so the image sets
 `SEEDPIPE_LAN_CONTROL=1` and the daemon refuses to start without a token. UPnP
 is off (`serve --no-upnp`); publish the BitTorrent port yourself. Append
 `serve --no-upnp --web-ui` for the browser console. The binary is the release
-build, with the default features, so the image has no `--dlna` (and DLNA's
-multicast discovery would need host networking anyway; see the
+build, with the default features; `serve --dlna` in a container also needs
+host networking, for DLNA's multicast discovery (see the
 [user guide](guide.md#dlna-for-smart-tvs)). The smoke test in the `image` job
 checks `--version`, a healthy start with a token on a fresh volume (`/healthz`),
 an authenticated API call, and the refusal without a token.

@@ -257,12 +257,12 @@ TorrServer's next generation ("Silo", a rewrite on its own branch) ships 32–39
 | HTTPS | Own certificate (`--tls-cert`, `--tls-key`) or self-signed (`--tls-self-signed`) | Self-signed or own certificate, reloaded live; Let's Encrypt guides; force-HTTPS modes |
 | Web UI | Console: library, add, sort and search, stats, settings, in-browser MP4/WebM player; API docs with Try it | Web UI: library, settings, cache view |
 | API | REST under `/api/v1`, OpenAPI description, CORS for web apps | Action-style JSON, Swagger page, MCP endpoint for AI agents |
-| DLNA | Yes, opt-in: in the TV app (**DLNA for smart TVs**, off by default) and in desktop builds with the `dlna` feature (`serve --dlna`; not in the release archives, Homebrew, Scoop or the Docker image). Read-only, LAN-only, Continue watching and episode order, SRT subtitles for Samsung; tried by hand on a Samsung Tizen TV and a Mi TV box | Yes (optional) |
+| DLNA | Yes, opt-in: in the TV app (**DLNA for smart TVs**, off by default) and on the command line (`serve --dlna`). Read-only, LAN-only, Continue watching and episode order, SRT subtitles for Samsung; tried by hand on a Samsung Tizen TV and a Mi TV box | Yes (optional) |
 | FUSE, WebDAV, Telegram bot | No | Yes (optional) |
 | Disk cache | No: RAM only, by design | Optional |
 | Transcoding | No (non-goal) | GStreamer builds on desktop (not Android) |
 | Subtitles | Sidecar SRT/VTT (as WebVTT), ASS/SSA; handed to external players | Sidecar SRT/ASS/SSA/VTT to WebVTT, cp1251 support |
-| Peer encryption (MSE/PE) | Optional build feature, untested against other clients | Yes |
+| Peer encryption (MSE/PE) | Yes, preferred by default, with a plaintext fallback | Yes |
 | BitTorrent v2 | No | No (only on an experimental branch) |
 | Device testing | By hand: the RT-G2 box above; for DLNA, a Samsung Tizen TV and a Mi TV box | Wide real-world use |
 | Community | One developer | 3,276 GitHub stars, 401 forks |

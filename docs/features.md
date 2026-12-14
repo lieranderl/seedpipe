@@ -42,12 +42,13 @@ Everything seedpipe does, by area. The [README](../README.md) has the short list
 **Networking**
 
 - TCP and uTP, IPv4 and IPv6 dual-stack, the Fast extension (BEP 6) and magnet metadata exchange (BEP 9/10).
-- DHT with a persisted routing table, HTTP and UDP trackers, PEX, Local Service Discovery.
+- DHT with a persisted routing table, HTTP and UDP trackers (a torrent's own and, unless it is private, a built-in list of public ones), PEX, Local Service Discovery.
 - UPnP and NAT-PMP/PCP port mapping, and an outbound-only mode when no port can be opened.
 - Download and upload rate limits applied live.
 - Smart-ban for peers that send corrupt data.
 - Private torrents (BEP 27) stay off the DHT, PEX and LSD.
-- Opt-in build features: protocol encryption (MSE/PE), SOCKS5 proxy, interface binding for VPNs, an IP blocklist, and mDNS.
+- Protocol encryption (MSE/PE), preferred by default with a plaintext fallback.
+- Opt-in build features: SOCKS5 proxy, interface binding for VPNs, an IP blocklist, and mDNS.
 
 **Observability**
 
@@ -59,5 +60,5 @@ Everything seedpipe does, by area. The [README](../README.md) has the short list
 
 - An **Android TV app** with the engine built in: one APK, no separate server. It shows a notification when a newer release is out, and installs it from **Settings > About** once you confirm.
 - A **[Lampa](lampa.md) plugin** served by seedpipe itself, which plays Lampa's search results through seedpipe.
-- A **[DLNA media server](guide.md#dlna-for-smart-tvs)**, off by default, that smart TVs (Samsung, LG, Sony and others), Kodi and VLC can browse and play from with nothing installed; so far it has been tried by hand on a Samsung Tizen TV and a Mi TV box. The TV app has it as a switch (**DLNA for smart TVs**); on desktop it is the `dlna` build feature and `serve --dlna` (the desktop and Android command-line release binaries and the Docker image are built without it; the TV APK has it).
+- A **[DLNA media server](guide.md#dlna-for-smart-tvs)**, off by default, that smart TVs (Samsung, LG, Sony and others), Kodi and VLC can browse and play from with nothing installed; so far it has been tried by hand on a Samsung Tizen TV and a Mi TV box. The TV app has it as a switch (**DLNA for smart TVs**); the command line has it as `serve --dlna`, in every release build.
 - Runs as a service: systemd, launchd or Windows (NSSM).
