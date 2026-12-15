@@ -8,7 +8,9 @@ use std::{
 };
 
 use futures::StreamExt;
-use seedpipe_discovery::{ManualSource, PeerBook, PeerSource, PexSource, SourceCtx, discover};
+use seedpipe_discovery::{
+    ManualSource, Origin, PeerBook, PeerSource, PexSource, SourceCtx, discover,
+};
 use seedpipe_wire::Id20;
 
 fn peer(port: u16) -> SocketAddr {
@@ -39,8 +41,9 @@ async fn merged_sources_deduplicate_and_filter_invalid_candidates() {
         candidates.next().await.unwrap(),
         candidates.next().await.unwrap(),
     ];
-    seen.sort_unstable();
-    assert_eq!(seen, [peer(5555), public]);
+    seen.sort_unstable_by_key(|&(addr, _)| addr);
+    // Each comes with its source's origin.
+    assert_eq!(seen, [(peer(5555), Origin::Other), (public, Origin::Pex)]);
 }
 
 /// CORE-24: loopback and link-local candidates are dialled only from configured
@@ -63,7 +66,8 @@ async fn local_candidates_come_only_from_configured_sources() {
             stats: None,
         },
         &sources,
-    );
+    )
+    .map(|(addr, _)| addr);
     for local in [
         "127.0.0.1:80",
         "127.8.0.1:80",
@@ -1078,4 +1082,68 @@ fn claimed_seeds_rank_only_among_untried_peers_and_drop_out_on_failure() {
     book.claim_seed(peer(3));
     let after = now + Duration::from_secs(601);
     assert_eq!(*book.candidates(after).last().unwrap(), peer(3));
+}
+
+#[test]
+fn untried_peers_are_dialled_by_source_interleaved() {
+    let now = Instant::now();
+    let mut book = PeerBook::new(64);
+    let origins = [
+        Origin::Tracker,
+        Origin::PexReachable,
+        Origin::Pex,
+        Origin::Dht,
+    ];
+    for (i, origin) in origins.into_iter().enumerate() {
+        for n in 0..8 {
+            assert!(book.add_from(peer(100 * (i as u16 + 1) + n), origin));
+        }
+    }
+    let order: Vec<Origin> = book
+        .candidates(now)
+        .into_iter()
+        .map(|addr| book.origin(addr))
+        .collect();
+    assert_eq!(order.len(), 32);
+    assert_eq!(order[..2], [Origin::Tracker, Origin::PexReachable]);
+    // Of the first 10 dials: 4 tracker, 3 reachable PEX, 2 PEX and 1 DHT.
+    let count = |o| order[..10].iter().filter(|&&x| x == o).count();
+    assert_eq!(
+        origins.map(count),
+        [4, 3, 2, 1],
+        "classes are interleaved, not strict: {order:?}"
+    );
+    assert_eq!(order[9], Origin::Dht);
+    // A failed tracker peer still waits behind every untried one.
+    book.record_failure(peer(100), now);
+    let later = now + Duration::from_secs(120);
+    assert_eq!(*book.candidates(later).last().unwrap(), peer(100));
+}
+
+#[test]
+fn a_dht_peer_is_not_starved_by_many_tracker_peers() {
+    let now = Instant::now();
+    let mut book = PeerBook::new(512);
+    for n in 0..200 {
+        book.add_from(peer(1000 + n), Origin::Tracker);
+    }
+    book.add_from(peer(7), Origin::Dht);
+    let order = book.candidates(now);
+    let at = order.iter().position(|&a| a == peer(7)).unwrap();
+    assert_eq!(at, 4, "the DHT peer goes after 4 tracker peers");
+}
+
+#[test]
+fn a_peer_named_again_keeps_its_most_promising_origin() {
+    let mut book = PeerBook::new(8);
+    assert!(book.add_from(peer(1), Origin::Dht));
+    assert!(!book.add_from(peer(1), Origin::Pex));
+    assert_eq!(book.origin(peer(1)), Origin::Pex);
+    assert!(!book.add_from(peer(1), Origin::Tracker));
+    assert!(!book.add_from(peer(1), Origin::Dht));
+    assert!(!book.add(peer(1)));
+    assert_eq!(book.origin(peer(1)), Origin::Tracker);
+    assert!(book.add(peer(2)));
+    assert_eq!(book.origin(peer(2)), Origin::Other);
+    assert_eq!(book.origin(peer(3)), Origin::Other);
 }

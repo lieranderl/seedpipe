@@ -111,6 +111,12 @@ async fn prefer_falls_back_to_plaintext_and_require_does_not() {
     assert_eq!(t.counters().peers.load(Ordering::Relaxed), 0);
     let failed = eng.metrics().peer_dials.iter().map(|(_, n)| n).sum::<u64>();
     assert!(failed >= 1, "the plaintext seeder was dialled and refused");
+    // A manual peer's dials count under the "other" origin, each once.
+    let by_origin: Vec<_> = t.counters().dial_origins().collect();
+    let total: u64 = t.counters().dial_results().map(|(_, n)| n).sum();
+    assert_eq!(by_origin.len(), 1, "{by_origin:?}");
+    assert_eq!(by_origin[0].0, "other");
+    assert_eq!(by_origin[0].1.iter().sum::<u64>(), total);
     eng.shutdown().await;
 }
 

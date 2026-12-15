@@ -69,7 +69,7 @@ pub use seedpipe_discovery::http_client;
 /// Make ring the rustls crypto provider; needed before any `reqwest` client is built.
 pub use seedpipe_discovery::install_crypto_provider;
 use seedpipe_discovery::{
-    DhtNodes, DhtSource, LsdSource, ManualSource, MetadataProgress, PeerBook, PeerSource,
+    DhtNodes, DhtSource, LsdSource, ManualSource, MetadataProgress, Origin, PeerBook, PeerSource,
     SourceCtx, TrackerClients, TrackerSource, Transfer, TransferStats, WarmSource, discover,
     parse_magnet, resolve_metadata_with_progress,
 };
@@ -2219,7 +2219,7 @@ struct Connector {
     cancel: CancellationToken,
     activity: watch::Receiver<Option<CancellationToken>>,
     /// Peers named over PEX by this torrent's peers (BEP 11), to vet and dial.
-    learned: mpsc::Receiver<(SocketAddr, bool)>,
+    learned: mpsc::Receiver<(SocketAddr, u8)>,
     /// The local addresses changed ([`Engine::reannounce`]).
     reannounce: watch::Receiver<()>,
 }
@@ -2410,14 +2410,16 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
         let now = std::time::Instant::now();
         // The metadata lookup's peers answered moments ago: ahead of known peers.
         let seeds = c.sources.iter().flat_map(|source| source.seeds()).copied();
-        for (i, addr) in seeds.chain(known.iter()).enumerate() {
-            if !blocked(addr) && book.add(addr) {
+        let seeds = seeds.map(|addr| (addr, Origin::Lookup));
+        let known_ones = known.iter().map(|addr| (addr, Origin::Known));
+        for (i, (addr, origin)) in seeds.chain(known_ones).enumerate() {
+            if !blocked(addr) && book.add_from(addr, origin) {
                 let when = now.checked_sub(Duration::from_millis(i as u64));
                 book.record_success(addr, when.unwrap_or(now));
             }
         }
         for &addr in c.sources.iter().flat_map(|source| source.failed()) {
-            if !blocked(addr) && book.add(addr) {
+            if !blocked(addr) && book.add_from(addr, Origin::Lookup) {
                 book.record_failure(addr, now);
             }
         }
@@ -2471,6 +2473,7 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
         SocketAddr,
         CancellationToken,
         Patience,
+        Origin,
         Result<(), &'static str>,
     );
     let (done_tx, mut done) = mpsc::channel::<Done>(done_capacity);
@@ -2552,11 +2555,11 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                 }
             }
             a = addrs.next(), if discovering => match a {
-                Some(a) => {
+                Some((a, origin)) => {
                     found += 1;
                     c.counters.engine.peers_discovered.fetch_add(1, Ordering::Relaxed);
                     if !blocked(a) {
-                        book.add(a);
+                        book.add_from(a, origin);
                     }
                 }
                 None => discovering = false,
@@ -2581,17 +2584,17 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                     discovering = true;
                 }
             }
-            Some((a, seed)) = c.learned.recv(), if active.is_some() => {
+            Some((a, flags)) = c.learned.recv(), if active.is_some() => {
                 if let Some(a) = seedpipe_discovery::pex_candidate(a, local_ok) {
                     found += 1;
                     c.counters.engine.peers_discovered.fetch_add(1, Ordering::Relaxed);
-                    book.add(a);
-                    if seed {
+                    book.add_from(a, pex_origin(flags));
+                    if flags & peer::PEX_SEED != 0 {
                         book.claim_seed(a);
                     }
                 }
             }
-            Some((addr, phase, patience, res)) = done.recv() => {
+            Some((addr, phase, patience, origin, res)) = done.recv() => {
                 if phase.is_cancelled() {
                     continue;
                 }
@@ -2604,7 +2607,7 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                     Ok(()) if !closed_before_done => {
                         // Only a connection that lasts resets the redial backoff.
                         dial_ok += 1;
-                        c.counters.dial(DialResult::Ok);
+                        c.counters.dial(DialResult::Ok, origin);
                         if known.contains(addr) {
                             totals.known_peer_dials.inc(0);
                         }
@@ -2614,7 +2617,7 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                         let why = result.err().unwrap_or(CLOSED_EARLY);
                         *fail_why.entry(why).or_default() += 1;
                         dial_fail += 1;
-                        c.counters.dial(dial_result(why));
+                        c.counters.dial(dial_result(why), origin);
                         if patience == Patience::Long && why == "connect timeout" {
                             book.record_failure_within(addr, now, SCARCE_BACKOFF);
                         } else {
@@ -2741,6 +2744,7 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                 .store(dialing.len(), Ordering::Relaxed);
             let fresh = book.untried(addr) && !known.contains(addr);
             let patience = dial_patience(waiting, slots, fresh);
+            let origin = book.origin(addr);
             let dialer = c.dialer.clone();
             let engine_totals = c.counters.engine.clone();
             let tx = c.tx.clone();
@@ -2769,11 +2773,21 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                     () = phase.cancelled() => return,
                     res = connect => res,
                 };
-                let _ = done_tx.send((addr, phase, patience, res)).await;
+                let _ = done_tx.send((addr, phase, patience, origin, res)).await;
             });
         }
         let started = dialing.values().copied();
         late_at = dial_room(c.dials, peers.max(live.len()), started, now).1;
+    }
+}
+
+/// Where a peer PEX named came from: a peer that connected to it (the BEP 11
+/// reachable flag), or just a peer that heard of it.
+fn pex_origin(flags: u8) -> Origin {
+    if flags & peer::PEX_REACHABLE != 0 {
+        Origin::PexReachable
+    } else {
+        Origin::Pex
     }
 }
 
@@ -3107,6 +3121,16 @@ mod private_tests {
         let id = EngineConfig::default().peer_id.0;
         assert_eq!(id[..8], PEER_ID_PREFIX);
         assert!(id[8..].iter().all(u8::is_ascii_digit));
+    }
+
+    /// A PEX peer that the sender connected to (BEP 11 flag 0x10) is dialled
+    /// ahead of one it only heard of; the seed flag alone does not do that.
+    #[test]
+    fn the_pex_reachable_flag_picks_the_origin() {
+        assert_eq!(pex_origin(0x10), Origin::PexReachable);
+        assert_eq!(pex_origin(0x12), Origin::PexReachable);
+        assert_eq!(pex_origin(0x02), Origin::Pex);
+        assert_eq!(pex_origin(0), Origin::Pex);
     }
 
     /// How a connection ended orders the next dials: a fast peer's close puts

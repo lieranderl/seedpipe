@@ -21,6 +21,10 @@ date when cutting the release.
   as TorrServer does, so a link with dead trackers or none finds more peers.
   Turn it off with `--no-public-trackers` or **Public trackers** in Settings;
   it is also off while DHT is off.
+- **Connection attempts by source.** `seedpipe status INFO_HASH` and the
+  API's `dial_sources` show how many connection attempts went to addresses
+  from trackers, LSD, PEX, the DHT and the rest, and how many of them
+  connected.
 - **Why a torrent has few peers.** The TV app's statistics, `seedpipe status
   INFO_HASH` and the API show how many peers are known, how many connected ones
   are seeders, and how the connection attempts ended (no answer, refused, hung
@@ -48,6 +52,10 @@ date when cutting the release.
   connection request every second, and tries an address that did not answer
   again within 4 seconds instead of up to a minute. Big swarms keep the quick
   first try.
+- **Addresses more likely to answer are tried first.** New addresses from
+  trackers and the LAN go first, then ones another peer says it connected to,
+  then other peers' tips, then the DHT, interleaved so DHT peers still get
+  their turn early.
 - **DLNA for smart TVs is in every release build.** `serve --dlna` (or
   `"dlna": true` in the config file) now works in the release archives,
   Homebrew, Scoop and the Docker image (there with host networking), not only
