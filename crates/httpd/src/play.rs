@@ -1,12 +1,13 @@
 //! `POST /api/v1/play`: one call from a link to a playable URL (API-3).
 //!
-//! Registers the link if needed (waiting like an add), picks the file (the
+//! Registers the link if needed (waiting for a magnet's metadata up to
+//! `wait_seconds`, 60 s by default, where an add waits 20 s), picks the file (the
 //! main video unless named), starts warming it, and returns a signed stream
 //! URL and playlist, so an integration needs one round trip instead of four.
 //! Inputs are checked before anything changes, except `file` and
 //! `start_bytes`, which need the metadata the add fetches.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     Extension, Json,
@@ -32,7 +33,12 @@ struct PlayInput {
     start_bytes: Option<u64>,
     prebuffer_seconds: Option<f64>,
     ttl_seconds: Option<u64>,
+    wait_seconds: Option<u64>,
 }
+
+/// How long a play waits for a new magnet's metadata unless told otherwise:
+/// longer than an add, so one call covers most of the engine's lookup.
+const PLAY_WAIT: Duration = Duration::from_secs(60);
 
 #[derive(Serialize)]
 struct Play {
@@ -61,7 +67,7 @@ struct Play {
 const BAD_PLAY: Problem = Problem::new(
     StatusCode::BAD_REQUEST,
     "invalid-play-request",
-    "send a JSON object with link and optional file, start_bytes, prebuffer_seconds (0 or more) and ttl_seconds",
+    "send a JSON object with link and optional file, start_bytes, prebuffer_seconds (0 or more), ttl_seconds and wait_seconds (0 to 120)",
 );
 const PLAY_MEDIA_TYPE: Problem = Problem::new(
     StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -92,6 +98,8 @@ pub(crate) async fn play(
     }
     let ttl = input.ttl_seconds.unwrap_or(DEFAULT_PLAYBACK_TTL_SECS);
     api::check_playback_ttl(ttl).map_err(IntoResponse::into_response)?;
+    let wait = api::metadata_wait(input.wait_seconds, PLAY_WAIT)
+        .ok_or_else(|| BAD_PLAY.into_response())?;
     let link = api::add_link(&engine, input.link.trim())
         .await
         .map_err(IntoResponse::into_response)?;
@@ -102,7 +110,7 @@ pub(crate) async fn play(
     let (entry, created) = match hash.and_then(|ih| engine.entry(&ih)) {
         Some(entry) => (entry, false),
         None => {
-            let (torrent, created) = api::resolve(&engine, link, TorrentDetails::default())
+            let (torrent, created) = api::resolve(&engine, link, TorrentDetails::default(), wait)
                 .await
                 .map_err(|problem| api::with_add_job(&engine, problem, hash))?;
             (Entry::Active(torrent), created)
