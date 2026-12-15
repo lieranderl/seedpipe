@@ -174,13 +174,14 @@ impl Dialer {
 
     /// Race TCP and uTP to `addr`, TCP first, or uTP first when `utp_first`
     /// (the address answered only over uTP before); the other joins after
-    /// [`UTP_HEAD_START`]. Returns the winner and its transport.
+    /// [`UTP_HEAD_START`]. Returns the winner, its transport, and whether the
+    /// other transport failed (rather than lost the race or never started).
     pub(crate) async fn race(
         &self,
         addr: SocketAddr,
         patience: Patience,
         utp_first: bool,
-    ) -> io::Result<(BoxConn, crate::TransportKind)> {
+    ) -> io::Result<(BoxConn, crate::TransportKind, bool)> {
         use crate::TransportKind;
         let (tcp_limit, utp_limit) = patience.limits();
         let tcp = async {
@@ -188,18 +189,20 @@ impl Dialer {
             Ok((attempt.await?, TransportKind::Tcp))
         };
         let Some(utp) = &self.utp else {
-            return tcp.await;
+            let (connection, kind) = tcp.await?;
+            return Ok((connection, kind, false));
         };
         let resend = (patience == Patience::Long).then_some(UTP_SYN_EVERY);
         let utp = async {
             let attempt = self.attempt(utp.as_ref(), addr, utp_limit, resend);
             Ok((attempt.await?, TransportKind::Utp))
         };
-        if utp_first {
-            head_start(utp, tcp).await
+        let ((connection, kind), other_failed) = if utp_first {
+            head_start(utp, tcp).await?
         } else {
-            head_start(tcp, utp).await
-        }
+            head_start(tcp, utp).await?
+        };
+        Ok((connection, kind, other_failed))
     }
 
     /// Pass an accepted connection through the [`Transport::wrap_inbound`] of
@@ -256,28 +259,29 @@ impl Dialer {
 
 /// Run `first`, and `second` too once `first` has had [`UTP_HEAD_START`] or
 /// failed; the first to connect wins, and a failure waits for the other.
+/// Returns the winner and whether the other one failed.
 async fn head_start<T>(
     first: impl Future<Output = io::Result<T>>,
     second: impl Future<Output = io::Result<T>>,
-) -> io::Result<T> {
+) -> io::Result<(T, bool)> {
     tokio::pin!(first);
     tokio::pin!(second);
     tokio::select! {
         biased;
         result = &mut first => match result {
-            Ok(connection) => return Ok(connection),
-            Err(_) => return second.await,
+            Ok(connection) => return Ok((connection, false)),
+            Err(_) => return Ok((second.await?, true)),
         },
         () = sleep(UTP_HEAD_START) => {}
     }
     tokio::select! {
         result = &mut first => match result {
-            Ok(connection) => Ok(connection),
-            Err(_) => second.await,
+            Ok(connection) => Ok((connection, false)),
+            Err(_) => Ok((second.await?, true)),
         },
         result = &mut second => match result {
-            Ok(connection) => Ok(connection),
-            Err(_) => first.await,
+            Ok(connection) => Ok((connection, false)),
+            Err(_) => Ok((first.await?, true)),
         },
     }
 }
@@ -434,10 +438,10 @@ mod tests {
         let utp = Arc::new(Answering(asked.clone(), start));
         let dialer = Dialer::tv(Arc::new(Silent), Some(utp));
         let addr = SocketAddr::from(([127, 0, 0, 1], 6881));
-        let (_, kind) = dialer.race(addr, Patience::Full, false).await.unwrap();
-        assert_eq!(kind, TransportKind::Utp);
+        let (_, kind, tcp_failed) = dialer.race(addr, Patience::Full, false).await.unwrap();
+        assert_eq!((kind, tcp_failed), (TransportKind::Utp, false));
         let at = start.elapsed();
-        let (_, kind) = dialer.race(addr, Patience::Full, true).await.unwrap();
+        let (_, kind, _) = dialer.race(addr, Patience::Full, true).await.unwrap();
         assert_eq!(kind, TransportKind::Utp);
         let asked = asked.lock().unwrap().clone();
         assert_eq!(asked, [UTP_HEAD_START, at]);

@@ -457,3 +457,45 @@ async fn a_timed_out_exchange_does_not_mark_the_peer_plaintext_only() {
     assert_eq!(seen.lock().unwrap().len(), 2, "MSE, then plaintext");
     assert_eq!(route, Route::default());
 }
+
+/// Answers at once with a peer that completes the handshake as its `Handshake`.
+struct Handshaking(Handshake);
+
+impl seedpipe_wire::Transport for Handshaking {
+    fn connect(&self, _: SocketAddr) -> seedpipe_wire::ConnectFuture<'_> {
+        let remote = self.0;
+        Box::pin(async move {
+            let (ours, theirs) = tokio::io::duplex(1024);
+            tokio::spawn(async move {
+                if let Ok((io, _)) = handshake(theirs, &remote, Role::Inbound).await {
+                    std::future::pending::<()>().await;
+                    drop(io);
+                }
+            });
+            Ok(Box::new(ours) as seedpipe_wire::BoxConn)
+        })
+    }
+}
+
+/// A peer is learned as uTP-only when TCP failed, not when uTP merely won
+/// the race (TCP's SYN lost on the way); once learned, a dial that uTP wins
+/// again keeps it.
+#[tokio::test(start_paused = true)]
+async fn utp_is_learned_only_when_tcp_failed() {
+    use seedpipe_wire::{Patience, Route};
+    let info = Id20::new([8; 20]);
+    let local = Handshake::new(info, Id20::new([1; 20]), Capabilities::default());
+    let remote = Handshake::new(info, Id20::new([2; 20]), Capabilities::default());
+    let addr = SocketAddr::from(([127, 0, 0, 1], 6881));
+    let utp = || Some(Arc::new(Handshaking(remote)) as Arc<dyn seedpipe_wire::Transport>);
+    let lost_syn = Dialer::tv(Arc::new(Silent), utp());
+    let refused = Dialer::tv(Arc::new(Refusing), utp());
+
+    let dial = lost_syn.open_peer_via(addr, &local, Patience::Full, Route::default(), &|_| {});
+    assert_eq!(dial.await.unwrap().1, Route::default(), "TCP still waiting");
+    let dial = refused.open_peer_via(addr, &local, Patience::Full, Route::default(), &|_| {});
+    let route = dial.await.unwrap().1;
+    assert_eq!(route, Route::new(false, true), "TCP refused");
+    let dial = lost_syn.open_peer_via(addr, &local, Patience::Full, route, &|_| {});
+    assert_eq!(dial.await.unwrap().1, route, "uTP first, and it won");
+}

@@ -74,7 +74,8 @@ impl Route {
     const UTP: u8 = 2;
 
     /// `plaintext`: the peer took only plaintext (it refused MSE: hung up
-    /// on it or replied without it). `utp`: it connected over uTP (TCP lost the race).
+    /// on it or replied without it). `utp`: it answered only over uTP (TCP
+    /// failed).
     pub const fn new(plaintext: bool, utp: bool) -> Self {
         Self(if plaintext { Self::PLAINTEXT } else { 0 } | if utp { Self::UTP } else { 0 })
     }
@@ -85,7 +86,7 @@ impl Route {
         self.0 & Self::PLAINTEXT != 0
     }
 
-    /// The peer answered over uTP: start uTP first, without TCP's head start.
+    /// The peer answered only over uTP: start uTP first, without TCP's head start.
     pub const fn utp(self) -> bool {
         self.0 & Self::UTP != 0
     }
@@ -137,11 +138,14 @@ impl Dialer {
         #[cfg(feature = "mse")]
         let skip_mse = self.encryption == Encryption::Prefer && route.plaintext();
         #[cfg(feature = "mse")]
-        let (patience, utp_first, refused) = if self.encryption != Encryption::Off && !skip_mse {
+        let (patience, utp_first, refused, utp_only) = if self.encryption != Encryption::Off
+            && !skip_mse
+        {
             let raced = self.race(addr, patience, route.utp()).await;
-            let (io, kind) = raced.map_err(DialError::Connect)?;
+            let (io, kind, other_failed) = raced.map_err(DialError::Connect)?;
             step(DialStep::Connected);
             let utp = kind == crate::TransportKind::Utp;
+            let utp_only = utp_only_by(kind, route.utp(), other_failed);
             let payload = local.encode();
             let exchange = crate::mse::initiate(io, &local.info_hash, &payload);
             let (error, refused) = match tokio::time::timeout(INITIATE_TIMEOUT, exchange).await {
@@ -149,7 +153,7 @@ impl Dialer {
                     step(DialStep::Encrypted);
                     let opened = PeerConnection::open_sent(Box::new(stream) as BoxConn, local);
                     let opened = opened.await.map_err(DialError::Handshake)?;
-                    return Ok((opened, Route::new(false, utp)));
+                    return Ok((opened, Route::new(false, utp_only)));
                 }
                 // It answered: hung up, or replied without MSE.
                 Ok(Err(error)) => (error, true),
@@ -169,27 +173,33 @@ impl Dialer {
                 Patience::Long => Patience::Long,
                 _ => Patience::Full,
             };
-            (patience, utp, refused)
+            (patience, utp, refused, utp_only)
         } else {
-            (patience, route.utp(), false)
+            (patience, route.utp(), false, route.utp())
         };
         #[cfg(not(feature = "mse"))]
-        let (utp_first, refused) = (route.utp(), false);
+        let (utp_first, refused, utp_only) = (route.utp(), false, route.utp());
         if self.encryption == Encryption::Require && !Encryption::SUPPORTED {
             return Err(DialError::Connect(unsupported()));
         }
         // Plaintext-only: it refused MSE now, or did before and was not asked.
         let plaintext = refused || route.plaintext();
         let raced = self.race(addr, patience, utp_first).await;
-        let (io, kind) = raced.map_err(DialError::Connect)?;
+        let (io, kind, other_failed) = raced.map_err(DialError::Connect)?;
         step(DialStep::Connected);
         let opened = PeerConnection::open(io, local, Role::Outbound).await;
         let opened = opened.map_err(DialError::Handshake)?;
-        Ok((
-            opened,
-            Route::new(plaintext, kind == crate::TransportKind::Utp),
-        ))
+        let utp = utp_only_by(kind, utp_only, other_failed);
+        Ok((opened, Route::new(plaintext, utp)))
     }
+}
+
+/// Whether a dial that `kind` won shows the peer answers only over uTP: TCP
+/// failed (refused, timed out), or it was known so and TCP did not win. uTP
+/// winning the race alone, as when TCP's SYN was lost, does not count, or
+/// the peer would stay on uTP for good.
+fn utp_only_by(kind: crate::TransportKind, known: bool, tcp_failed: bool) -> bool {
+    kind == crate::TransportKind::Utp && (known || tcp_failed)
 }
 
 /// The plaintext handshake's first bytes: its length, then the protocol name.
