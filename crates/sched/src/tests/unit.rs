@@ -2454,6 +2454,47 @@ fn a_probed_index_range_is_fetched_right_after_the_head() {
     );
 }
 
+/// A probe range at the end of the file (MKV Cues last, MP4 moov after mdat)
+/// overlaps the generic tail: its pieces are pinned and charged once, so they do
+/// not take readahead budget twice.
+#[test]
+fn a_probed_index_range_at_the_end_is_pinned_once() {
+    use crate::MediaHints;
+    use seedpipe_types::{ByteRange, FileIdx};
+    let open = |h: &mut H, index: &[ByteRange]| {
+        h.ev(Event::ReaderOpen {
+            id: ReaderId(1),
+            file: FileIdx(0),
+            pos: 0,
+            end: None,
+            hints: MediaHints {
+                bytes_per_sec: None,
+                index: index.iter().copied().collect(),
+            },
+        });
+    };
+    // 2 MiB pieces, 64 MiB cache: the Cues in the last 900 KiB share the tail's piece.
+    let mut h = H::files(2 * MIB as u32, &[512 * MIB], 64 * MIB, no_dup());
+    open(&mut h, &[ByteRange::new(512 * MIB - 900 * KIB, 512 * MIB)]);
+    let r = &h.s.readers[0];
+    assert_eq!(r.index.as_slice(), [0..1, 255..256, 1..2], "{:?}", r.index);
+    assert_eq!(r.pinned_bytes, 6 * MIB);
+    // 256 KiB pieces: an index inside the 1 MiB tail leaves the tail's other pieces.
+    let mut h = H::files(256 * KIB as u32, &[512 * MIB], 64 * MIB, no_dup());
+    open(
+        &mut h,
+        &[ByteRange::new(512 * MIB - 700 * KIB, 512 * MIB - 600 * KIB)],
+    );
+    let r = &h.s.readers[0];
+    assert_eq!(
+        r.index.as_slice(),
+        [0..1, 2045..2046, 1..2, 2044..2045, 2046..2048],
+        "{:?}",
+        r.index
+    );
+    assert_eq!(r.pinned_bytes, 6 * 256 * KIB);
+}
+
 #[test]
 fn prebuffer_moves_are_seeks_and_hand_over_no_rate() {
     use crate::MediaHints;

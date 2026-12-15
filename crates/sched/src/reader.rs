@@ -1102,8 +1102,9 @@ impl Scheduler {
 /// Head min(4 MiB, 2 pieces), prober ranges, tail max(1 MiB, 1 piece), as piece
 /// ranges, truncated so the total stays under the pinned share of the cap. The
 /// prober ranges (a seek index the player reads right after the head) take the
-/// budget after the head's first piece and before the rest of it, and skip
-/// pieces already pinned. Also the mask of entries that are prober ranges.
+/// budget after the head's first piece and before the rest of it. Every
+/// candidate skips pieces already pinned, so each piece counts once against the
+/// budget. Also the mask of entries that are prober ranges.
 fn pinned_ranges(
     r: &Reader,
     cfg: &SchedConfig,
@@ -1127,49 +1128,61 @@ fn pinned_ranges(
     let tail_len = cfg.tail_pin_bytes.max(pl);
     let head = to_pieces(span.start, (span.start + head_len).min(span.end));
     let head_first = head.start..(head.start + 1).min(head.end);
-    // (pieces, a prober range, the tail)
-    let mut cand: SmallVec<[(Range<u64>, bool, bool); 8]> = SmallVec::new();
-    cand.push((head_first.clone(), false, false));
+    // (pieces, a prober range)
+    let mut cand: SmallVec<[(Range<u64>, bool); 8]> = SmallVec::new();
+    cand.push((head_first.clone(), false));
     for x in &r.hints.index {
         let x = x.intersect(&span);
         if !x.is_empty() {
-            cand.push((to_pieces(x.start, x.end), true, false));
+            cand.push((to_pieces(x.start, x.end), true));
         }
     }
-    cand.push((head_first.end..head.end, false, false));
+    cand.push((head_first.end..head.end, false));
     let tail = to_pieces(span.end.saturating_sub(tail_len).max(span.start), span.end);
-    cand.push((tail, false, true));
+    cand.push((tail, false));
     let mut used = 0u64;
-    for (mut c, hint, is_tail) in cand {
-        if !is_tail {
-            // A probe range often starts in the head: count its pieces once.
-            for o in &out {
-                if o.contains(&c.start) {
-                    c.start = o.end.min(c.end);
+    'cand: for (c, hint) in cand {
+        // A probe range often starts in the head, and one at the end of the file
+        // overlaps the tail: count each piece once, keeping what no earlier
+        // range covers.
+        let mut parts: SmallVec<[Range<u64>; 8]> = SmallVec::new();
+        parts.push(c);
+        for o in &out {
+            let mut next: SmallVec<[Range<u64>; 8]> = SmallVec::new();
+            for p in parts {
+                if o.start >= p.end || o.end <= p.start {
+                    next.push(p);
+                    continue;
+                }
+                for q in [p.start..o.start, o.end..p.end] {
+                    if !q.is_empty() {
+                        next.push(q);
+                    }
                 }
             }
+            parts = next;
         }
-        if c.is_empty() {
-            continue;
-        }
-        // The rest of the head joins its first piece when nothing came between.
-        let join = !hint && out.len() == 1 && out[0].end == c.start && c.start == head_first.end;
-        if !join && out.len() == out.inline_size() {
-            break;
-        }
-        let room = cap.saturating_sub(used) / pl;
-        let n = (c.end - c.start).min(room);
-        if n == 0 {
-            break;
-        }
-        used += n * pl;
-        if join {
-            out[0].end = c.start + n;
-        } else {
-            if hint {
-                hinted |= 1 << out.len();
+        for c in parts {
+            // The rest of the head joins its first piece when nothing came between.
+            let join =
+                !hint && out.len() == 1 && out[0].end == c.start && c.start == head_first.end;
+            if !join && out.len() == out.inline_size() {
+                break 'cand;
             }
-            out.push(c.start..c.start + n);
+            let room = cap.saturating_sub(used) / pl;
+            let n = (c.end - c.start).min(room);
+            if n == 0 {
+                break 'cand;
+            }
+            used += n * pl;
+            if join {
+                out[0].end = c.start + n;
+            } else {
+                if hint {
+                    hinted |= 1 << out.len();
+                }
+                out.push(c.start..c.start + n);
+            }
         }
     }
     (out, hinted)
