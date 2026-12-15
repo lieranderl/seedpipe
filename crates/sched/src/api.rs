@@ -531,6 +531,14 @@ pub struct SchedConfig {
     /// With every peer kept at depth the swarm sets the rate and more cache
     /// only holds memory (desktop and TV: 1 s; 0 off).
     pub burst_need_room: Tick,
+    /// A player-paced reader asks the cache burst for the cap that lets its
+    /// readahead cover this many seconds of playback (at most its window), when
+    /// the configured cap clamps it shorter and the download rate is at least
+    /// `burst_paced_ratio` times what the open readers consume (desktop and
+    /// TV: 20 s; 0 off).
+    pub burst_paced_secs: u64,
+    /// See `burst_paced_secs` (desktop and TV: 1.5).
+    pub burst_paced_ratio: f64,
 }
 
 impl Default for SchedConfig {
@@ -623,6 +631,8 @@ impl Default for SchedConfig {
             burst_min_run: ticks::secs(5),
             burst_min_run_bytes: 16 << 20,
             burst_need_room: ticks::secs(1),
+            burst_paced_secs: 20,
+            burst_paced_ratio: 1.5,
         }
     }
 }

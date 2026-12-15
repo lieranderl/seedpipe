@@ -178,8 +178,10 @@ pub struct TorrentCounters {
     pub upload_bps: AtomicU64,
     /// What the readers ask of the cache burst (`burst::publish`): readahead
     /// milliseconds of the least-covered download-bound reader plus one (0:
-    /// none), and the clock tick it was published at.
+    /// none), the cap a player-paced reader asks for (doubled, plus one when
+    /// it may grow; 0: none), and the clock tick they were published at.
     pub(crate) burst_demand: AtomicU64,
+    pub(crate) burst_paced: AtomicU64,
     pub(crate) burst_demand_at: AtomicU64,
 }
 

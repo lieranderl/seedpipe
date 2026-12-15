@@ -77,6 +77,11 @@ pub(crate) struct Reader {
     /// Maximum urgent span, frozen with the window while lingering.
     urgent_limit: u64,
     pub window_secs: u64,
+    /// The cap in bytes at which this reader's readahead would cover
+    /// `SchedConfig::burst_paced_secs` of playback at the current split of the
+    /// cache (0: download-bound, a prebuffer, not open, or off). Asked of the
+    /// cache burst (`Scheduler::burst_demand`).
+    pub paced_need: u64,
     /// Start of the last seek (the first 4 blocks after it get more duplicate copies).
     pub seek_pos: u64,
     /// When the reader last started somewhere new (a fresh open or a seek
@@ -178,6 +183,7 @@ impl Reader {
             readahead: cfg.min_window,
             urgent_limit: cfg.min_window,
             window_secs: 0,
+            paced_need: 0,
             seek_pos: pos,
             seek_at: None,
             seek_wide: false,
@@ -929,6 +935,23 @@ impl Scheduler {
                 // Keep the urgent minimum useful without borrowing another reader's share.
                 let urgent_floor = cfg.min_window.min((cap * fraction) as u64);
                 r.urgent_limit = window.max(urgent_floor);
+                // The cap at which the window would hold its playback-sized
+                // readahead, up to `burst_paced_secs`: what is reserved, plus
+                // this reader's share of it, over the readahead share (R2).
+                r.paced_need = if r.bulk
+                    || r.prebuffer
+                    || cfg.burst_paced_secs == 0
+                    || cfg.readahead_share <= 0.0
+                {
+                    0
+                } else {
+                    let rate = r.rate.max(1.0);
+                    let want = (rate * t.min(cfg.burst_paced_secs) as f64).max(lo);
+                    let reserved = (pinned_total + crit_total) as f64;
+                    ((want / fraction + reserved) / cfg.readahead_share) as u64
+                };
+            } else {
+                r.paced_need = 0;
             }
             // The position range, the pins and one more piece to make progress with
             // fit in the cap, so this reader alone never protects all of it.

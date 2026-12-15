@@ -29,6 +29,15 @@ date when cutting the release.
 
 ### Changed
 
+- **More buffer for a playing video when the swarm comes and goes.** The
+  cache burst now also grows for a player reading at its own pace when the
+  cache holds less than about 20 s of video ahead and the peers send clearly
+  faster than it plays, and keeps that while the player reads it, even
+  through a stall of the swarm. On the TV's 32 MiB a 20 Mbit/s video got
+  about 8 s ahead; in the simulator, on a swarm that stalls for 15-30 s at a
+  time, such a player stalled 1.2 s in 4 minutes instead of 45.6 s, holding
+  68 MiB on average instead of 58 (at most 128 MiB on the TV, 256 MiB on
+  desktop, only within free memory, as before).
 - **A slow stream no longer fails while its data still arrives.** The stall
   timeout (`--stall-timeout`, 30 s) now counts from the last data received for
   the part the player waits on, not from the start of the wait, so a large
