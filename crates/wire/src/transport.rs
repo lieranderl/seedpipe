@@ -233,14 +233,18 @@ impl Dialer {
             };
             let mut tries = FuturesUnordered::new();
             let mut next = tokio::time::Instant::now();
+            // None at the limit itself: the timeout would drop it unsent, or
+            // librqbit-utp (4 connects per address at most) refuse it.
+            let last = next + limit;
             loop {
                 tokio::select! {
-                    () = tokio::time::sleep_until(next) => {
+                    () = tokio::time::sleep_until(next), if next < last => {
                         tries.push(transport.connect(addr));
                         next += every;
                     }
                     // An error is an answer (a reset): no use asking again.
                     Some(result) = tries.next() => return result,
+                    else => return std::future::pending().await,
                 }
             }
         };
@@ -386,6 +390,38 @@ mod tests {
     impl Transport for Silent {
         fn connect(&self, _: SocketAddr) -> ConnectFuture<'_> {
             Box::pin(std::future::pending())
+        }
+    }
+
+    /// Never answers, and counts how often it was asked.
+    struct Counting(Arc<Mutex<usize>>);
+
+    impl Transport for Counting {
+        fn connect(&self, _: SocketAddr) -> ConnectFuture<'_> {
+            *self.0.lock().unwrap() += 1;
+            Box::pin(std::future::pending())
+        }
+    }
+
+    /// Refuses at once.
+    struct Refusing;
+
+    impl Transport for Refusing {
+        fn connect(&self, _: SocketAddr) -> ConnectFuture<'_> {
+            Box::pin(async { Err(io::ErrorKind::ConnectionRefused.into()) })
+        }
+    }
+
+    /// A long dial to a silent address sends a uTP SYN each second of its
+    /// 4 s, none at the limit: four, as many as librqbit-utp tracks.
+    #[tokio::test(start_paused = true)]
+    async fn a_long_dial_sends_at_most_four_utp_syns() {
+        let addr = SocketAddr::from(([127, 0, 0, 1], 6881));
+        for tcp in [Arc::new(Refusing) as Arc<dyn Transport>, Arc::new(Silent)] {
+            let asked = Arc::new(Mutex::new(0));
+            let dialer = Dialer::tv(tcp, Some(Arc::new(Counting(asked.clone()))));
+            assert!(dialer.connect_with(addr, Patience::Long).await.is_err());
+            assert_eq!(*asked.lock().unwrap(), 4);
         }
     }
 
