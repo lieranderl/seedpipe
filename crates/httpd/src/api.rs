@@ -1260,7 +1260,8 @@ async fn add(State(engine): State<Engine>, req: Request) -> Result<Response, Pro
                 .get("link")
                 .and_then(serde_json::Value::as_str)
                 .ok_or(BAD_LINK)?;
-            if let Some(seconds) = input.get("wait_seconds") {
+            // null means unset, as in a play's body.
+            if let Some(seconds) = input.get("wait_seconds").filter(|v| !v.is_null()) {
                 let seconds = seconds.as_u64().filter(|_| query.wait_seconds.is_none());
                 wait = metadata_wait(Some(seconds.ok_or(INVALID_WAIT)?), ADD_WAIT)
                     .ok_or(INVALID_WAIT)?;

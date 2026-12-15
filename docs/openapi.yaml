@@ -1738,7 +1738,7 @@ components:
           required: [link]
           properties:
             link: {type: string, description: 'BitTorrent v1 magnet, hexadecimal info hash, or http(s) URL of a .torrent file, which the server fetches (16 MiB, 20 s, 5 redirects; a redirect to a magnet is followed; only public addresses, on every hop, unless the daemon runs with serve --fetch-private).'}
-            wait_seconds: {type: integer, minimum: 0, maximum: 120, default: 20, description: 'How long to wait for a new magnet''s metadata before answering 503; as the query parameter, which it may not repeat.'}
+            wait_seconds: {type: [integer, 'null'], minimum: 0, maximum: 120, default: 20, description: 'How long to wait for a new magnet''s metadata before answering 503; as the query parameter, which it may not repeat. null means the default.'}
     AddTorrentForm:
       description: A link or an uploaded .torrent file (exactly one), with optional display information.
       allOf:
@@ -1776,7 +1776,7 @@ components:
         start_bytes: {$ref: '#/components/schemas/Count', description: 'File-relative offset to warm from. Default: the resume offset of an in-progress mark, else 0.'}
         prebuffer_seconds: {type: number, minimum: 0, default: 10, description: Seconds of media to warm; 0 starts no session. Values above 600 are capped.}
         ttl_seconds: {type: integer, minimum: 1, maximum: 43200, default: 14400, description: Lifetime of the signed URLs.}
-        wait_seconds: {type: integer, minimum: 0, maximum: 120, default: 65, description: 'How long to wait for a new magnet''s metadata before answering 503; the wait ends as soon as it arrives. The default is 5 s past the metadata timeout, so a play that waits it out gets 504 metadata-timeout.'}
+        wait_seconds: {type: [integer, 'null'], minimum: 0, maximum: 120, default: 65, description: 'How long to wait for a new magnet''s metadata before answering 503 (null means the default); the wait ends as soon as it arrives. The default is 5 s past the metadata timeout, so a play that waits it out gets 504 metadata-timeout.'}
     Play:
       type: object
       required: [info_hash, created, file_index, file_name, size_bytes, url, playlist, expires_in_seconds, start_bytes]

@@ -523,12 +523,17 @@ async fn metadata_waits_follow_wait_seconds() {
         assert_eq!(kind, want, "{path} {body}");
     }
     assert!(engine.list().is_empty() && !engine.is_resolving(&"01".repeat(20).parse().unwrap()));
+    // A null wait_seconds is the default on both endpoints.
     let (play_default, add_default, play_short, add_query, add_body, add_now) = tokio::join!(
-        post_json(addr, "/api/v1/play", format!(r#"{{"link":"{}"}}"#, link(2))),
+        post_json(
+            addr,
+            "/api/v1/play",
+            format!(r#"{{"link":"{}","wait_seconds":null}}"#, link(2))
+        ),
         post_json(
             addr,
             "/api/v1/torrents",
-            format!(r#"{{"link":"{}"}}"#, link(3))
+            format!(r#"{{"link":"{}","wait_seconds":null}}"#, link(3))
         ),
         post_json(
             addr,
