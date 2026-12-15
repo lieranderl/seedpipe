@@ -116,6 +116,34 @@ fn peer_book_backs_off_and_prioritizes_last_good() {
     assert_eq!(book.candidates(now), [peer(2)]);
 }
 
+/// The book keeps how each address last connected, survives what reorders
+/// the address (a demotion, a lost good standing), forgets it when told, and
+/// keeps it under the IPv4 form of a mapped address.
+#[test]
+fn peer_book_remembers_and_forgets_how_a_peer_answered() {
+    use seedpipe_wire::Route;
+    let now = Instant::now();
+    let mut book = PeerBook::new(4);
+    let plain = Route::new(true, false);
+    let utp = Route::new(false, true);
+    assert!(book.add(peer(1)));
+    assert!(book.add(peer(2)));
+    assert_eq!(book.route(peer(1)), Route::default());
+    book.set_route(peer(1), plain);
+    book.set_route(peer(2), utp);
+    book.set_route(peer(3), plain);
+    assert_eq!(book.route(peer(3)), Route::default(), "not in the book");
+    book.demote(peer(1), Duration::from_secs(1), now);
+    book.forget_good(peer(2));
+    book.record_failure(peer(2), now);
+    assert_eq!((book.route(peer(1)), book.route(peer(2))), (plain, utp));
+    let mapped: SocketAddr = "[::ffff:127.0.0.1]:2".parse().unwrap();
+    assert_eq!(book.route(mapped), utp);
+    book.set_route(peer(2), Route::default());
+    assert_eq!(book.route(peer(2)), Route::default());
+    assert_eq!(Route::from_bits(plain.to_bits() | 0x80), plain);
+}
+
 #[test]
 fn peer_book_caps_backoff_when_asked() {
     let now = Instant::now();

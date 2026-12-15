@@ -77,7 +77,7 @@ use seedpipe_sched::SchedConfig;
 use seedpipe_store::{PoolConfig, SlabPool, TorrentShared};
 use seedpipe_types::{Clock, FileIdx, ReaderId, Tick};
 use seedpipe_wire::{
-    Capabilities, DialError, DialStep, Dialer, Handshake, Patience, PeerConnection,
+    Capabilities, DialError, DialStep, Dialer, Handshake, Patience, PeerConnection, Route,
     SocketSupervisor, TcpTransport, Transport, TransportKind, WireError,
 };
 pub use seedpipe_wire::{Encryption, Id20};
@@ -2416,6 +2416,7 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
             if !blocked(addr) && book.add_from(addr, origin) {
                 let when = now.checked_sub(Duration::from_millis(i as u64));
                 book.record_success(addr, when.unwrap_or(now));
+                book.set_route(addr, known.route(addr));
             }
         }
         for &addr in c.sources.iter().flat_map(|source| source.failed()) {
@@ -2474,7 +2475,7 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
         CancellationToken,
         Patience,
         Origin,
-        Result<(), &'static str>,
+        Result<Route, &'static str>,
     );
     let (done_tx, mut done) = mpsc::channel::<Done>(done_capacity);
     // Dial failures by reason, for the debug line.
@@ -2494,7 +2495,7 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                 let now = std::time::Instant::now();
                 for (&addr, &since) in &live {
                     if now.duration_since(since) >= KNOWN_AFTER {
-                        known.note(addr);
+                        known.note(addr, book.route(addr));
                     }
                 }
                 // Removed or shutting down: leave the swarm (trackers' `stopped`).
@@ -2511,7 +2512,7 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                 let now = std::time::Instant::now();
                 for (&addr, &since) in &live {
                     if now.duration_since(since) >= KNOWN_AFTER {
-                        known.note(addr);
+                        known.note(addr, book.route(addr));
                     }
                 }
                 noted.clear();
@@ -2603,8 +2604,13 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                 let now = std::time::Instant::now();
                 let closed_before_done = closed_early.remove(&addr);
                 let totals = &c.counters.engine;
+                // How it connected, for the next dial to skip what lost; a
+                // failed dial forgets it, so a peer that changed is relearned.
+                let route = *res.as_ref().unwrap_or(&Route::default());
+                book.set_route(addr, route);
+                known.set_route(addr, route);
                 match res {
-                    Ok(()) if !closed_before_done => {
+                    Ok(_) if !closed_before_done => {
                         // Only a connection that lasts resets the redial backoff.
                         dial_ok += 1;
                         c.counters.dial(DialResult::Ok, origin);
@@ -2651,7 +2657,7 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                 let now = std::time::Instant::now();
                 for (&addr, &since) in &live {
                     if now.duration_since(since) >= KNOWN_AFTER && noted.insert(addr) {
-                        known.note(addr);
+                        known.note(addr, book.route(addr));
                     }
                 }
                 if now.duration_since(last_save) >= SAVE_KNOWN_EVERY {
@@ -2745,6 +2751,7 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
             let fresh = book.untried(addr) && !known.contains(addr);
             let patience = dial_patience(waiting, slots, fresh);
             let origin = book.origin(addr);
+            let route = book.route(addr);
             let dialer = c.dialer.clone();
             let engine_totals = c.counters.engine.clone();
             let tx = c.tx.clone();
@@ -2757,8 +2764,8 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                             engine_totals.encrypted_peers.inc(crate::metrics::OUTBOUND);
                         }
                     };
-                    let conn = dialer
-                        .open_peer(addr, &local, patience, &step)
+                    let (conn, route) = dialer
+                        .open_peer_via(addr, &local, patience, route, &step)
                         .await
                         .map_err(|e| dial_error(&e, patience))?;
                     tx.send(ActorMsg::NewPeer {
@@ -2767,7 +2774,8 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                         activity: Some(phase.clone()),
                     })
                     .await
-                    .map_err(|_| "actor gone")
+                    .map_err(|_| "actor gone")?;
+                    Ok(route)
                 };
                 let res = tokio::select! {
                     () = phase.cancelled() => return,
@@ -3008,7 +3016,7 @@ fn note_closed(
     book.record_failure(addr, now);
     if let actor::CloseNote::Good { seed, fast } = note {
         book.hint(addr, seed, fast);
-        known.note(addr);
+        known.note(addr, book.route(addr));
     }
 }
 
@@ -3145,7 +3153,7 @@ mod private_tests {
         let mut known = known_peers::KnownPeers::default();
         for i in 1..=4 {
             book.add(a(i));
-            known.note(a(i));
+            known.note(a(i), Route::default());
         }
         let long = GOOD_CONNECTION;
         note_closed(

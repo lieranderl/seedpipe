@@ -219,7 +219,7 @@ With daemon state enabled, the web console, `PUT /api/v1/settings` and the TV ap
 
 Two cargo features add privacy modules: `mse`, on by default, and `blocklist`, off by default (`cargo build --release -p seedpipe --features blocklist`).
 
-With `--encryption prefer`, the default, seedpipe opens each outbound connection with an MSE/PE exchange (768-bit Diffie-Hellman, then RC4 both ways) and redials in plaintext when the peer does not answer it; inbound it accepts both. `require` refuses plaintext peers both ways, which also means fewer peers. Magnet metadata fetches follow the same policy. Encryption hides the protocol from traffic shaping; it does not authenticate peers or hide what is downloaded from them. A peer that does not speak MSE costs `prefer` one extra connection attempt each time it is dialled.
+With `--encryption prefer`, the default, seedpipe opens each outbound connection with an MSE/PE exchange (768-bit Diffie-Hellman, then RC4 both ways) and redials in plaintext when the peer does not answer it; inbound it accepts both. `require` refuses plaintext peers both ways, which also means fewer peers. Magnet metadata fetches follow the same policy. Encryption hides the protocol from traffic shaping; it does not authenticate peers or hide what is downloaded from them. A peer that does not speak MSE costs `prefer` one extra connection attempt the first time; after that seedpipe remembers it and connects in plaintext straight away, until an attempt fails.
 
 The blocklist is read when a torrent first needs peers or a peer first connects, never at start, so it costs no memory until then (about 8 bytes per merged IPv4 range after that; a 250,000-line list takes about 2 MiB). It then applies to every peer address: discovered, remembered, configured with `--peer`, offered over PEX and connecting in. DAT ranges with an access level above 127 are allowed. Restart to read a changed list.
 
@@ -257,7 +257,7 @@ Once playback has started, closing the last active reader starts a three-second 
 
 By default, `serve` stores torrent metadata, resume positions, saved engine settings and known peers in `seedpipe.redb` in the per-user state directory (`~/.local/state/seedpipe` or `$XDG_STATE_HOME/seedpipe` on Linux, `~/Library/Application Support/seedpipe` on macOS, `%LOCALAPPDATA%\seedpipe` on Windows; `seedpipe config show` prints it as `state_dir`). Android requires an explicit `--state-dir`. Restored torrents are listed immediately and load their piece hashes on first use.
 
-Known peers let a restarted daemon skip most of the ramp-up. Peers that stay connected for at least 10 seconds are remembered per torrent (up to 50, most recent first) and saved every 60 seconds, on sleep and on stop. The next start dials them first, before trackers and the DHT answer. Peers that fail to connect or get banned are dropped, and removing the torrent clears its list.
+Known peers let a restarted daemon skip most of the ramp-up. Peers that stay connected for at least 10 seconds are remembered per torrent (up to 50, most recent first) and saved every 60 seconds, on sleep and on stop. The next start dials them first, before trackers and the DHT answer, the way each answered last time (with or without encryption, over TCP or uTP). Peers that fail to connect or get banned are dropped, and removing the torrent clears its list.
 
 #### Update check
 

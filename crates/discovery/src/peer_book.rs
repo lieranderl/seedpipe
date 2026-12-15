@@ -6,6 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use seedpipe_wire::Route;
+
 use crate::valid_peer;
 
 /// `Peer::hint` bits: confirmed by a connection (`SEED`, `FAST`), or only
@@ -96,6 +98,9 @@ struct Peer {
     demoted: bool,
     /// The most promising source that named it.
     origin: Origin,
+    /// How its last connection was made ([`PeerBook::set_route`]), as
+    /// [`Route::to_bits`]: one byte, in the struct's padding.
+    route: u8,
 }
 
 /// Bounded set of candidate peers with backoff. When full, a new address replaces the
@@ -244,6 +249,23 @@ impl PeerBook {
             peer.retry_at = Some(now + wait);
             peer.demoted = true;
             peer.hint = 0;
+        }
+    }
+
+    /// How the peer's last connection was made: the next dial skips what lost.
+    /// [`Route::default`] for an address not in the book.
+    pub fn route(&self, addr: SocketAddr) -> Route {
+        self.peers
+            .get(&normalize(addr))
+            .map_or(Route::default(), |peer| Route::from_bits(peer.route))
+    }
+
+    /// Remember how a dial to the peer connected, or forget it with
+    /// [`Route::default`] after a dial that failed (a changed peer is
+    /// learned again).
+    pub fn set_route(&mut self, addr: SocketAddr, route: Route) {
+        if let Some(peer) = self.peers.get_mut(&normalize(addr)) {
+            peer.route = route.to_bits();
         }
     }
 

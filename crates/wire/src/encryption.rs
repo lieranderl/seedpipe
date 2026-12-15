@@ -64,6 +64,43 @@ pub enum DialStep {
     Encrypted,
 }
 
+/// How an address answered before, so a redial skips the attempt that lost:
+/// one byte, kept per address by the caller ([`Dialer::open_peer_via`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Route(u8);
+
+impl Route {
+    const PLAINTEXT: u8 = 1;
+    const UTP: u8 = 2;
+
+    /// `plaintext`: the peer took only plaintext (it refused or ignored
+    /// MSE). `utp`: it connected over uTP (TCP lost the race).
+    pub const fn new(plaintext: bool, utp: bool) -> Self {
+        Self(if plaintext { Self::PLAINTEXT } else { 0 } | if utp { Self::UTP } else { 0 })
+    }
+
+    /// The peer took only plaintext: with [`Encryption::Prefer`], dial it
+    /// without the MSE attempt.
+    pub const fn plaintext(self) -> bool {
+        self.0 & Self::PLAINTEXT != 0
+    }
+
+    /// The peer answered over uTP: start uTP first, without TCP's head start.
+    pub const fn utp(self) -> bool {
+        self.0 & Self::UTP != 0
+    }
+
+    /// The byte to store.
+    pub const fn to_bits(self) -> u8 {
+        self.0
+    }
+
+    /// A stored byte; bits this build does not know are dropped.
+    pub const fn from_bits(bits: u8) -> Self {
+        Self(bits & (Self::PLAINTEXT | Self::UTP))
+    }
+}
+
 impl Dialer {
     /// Connect to `addr` and handshake as `local`, encrypted as
     /// [`Dialer::with_encryption`] says, waiting for the first connection as
@@ -79,19 +116,40 @@ impl Dialer {
         patience: Patience,
         step: &(dyn Fn(DialStep) + Sync),
     ) -> Result<PeerConnection<BoxConn>, DialError> {
+        let opened = self.open_peer_via(addr, local, patience, Route::default(), step);
+        Ok(opened.await?.0)
+    }
+
+    /// [`Dialer::open_peer`], skipping what `route` says lost last time: the
+    /// MSE attempt of a plaintext-only peer (unless encryption is required),
+    /// and TCP's head start for a peer that answered over uTP. Returns the
+    /// connection and the route it took, to pass to the next dial; after a
+    /// failure, dial with [`Route::default`] so a changed peer is relearned.
+    pub async fn open_peer_via(
+        &self,
+        addr: SocketAddr,
+        local: &Handshake,
+        patience: Patience,
+        route: Route,
+        step: &(dyn Fn(DialStep) + Sync),
+    ) -> Result<(PeerConnection<BoxConn>, Route), DialError> {
+        // Off never tries MSE, so it learns nothing about it: keep what was known.
         #[cfg(feature = "mse")]
-        if self.encryption != Encryption::Off {
-            let io = self.connect_with(addr, patience).await;
-            let io = io.map_err(DialError::Connect)?;
+        let skip_mse = self.encryption == Encryption::Prefer && route.plaintext();
+        #[cfg(feature = "mse")]
+        let (patience, utp_first) = if self.encryption != Encryption::Off && !skip_mse {
+            let raced = self.race(addr, patience, route.utp()).await;
+            let (io, kind) = raced.map_err(DialError::Connect)?;
             step(DialStep::Connected);
+            let utp = kind == crate::TransportKind::Utp;
             let payload = local.encode();
             let exchange = crate::mse::initiate(io, &local.info_hash, &payload);
             let error = match tokio::time::timeout(INITIATE_TIMEOUT, exchange).await {
                 Ok(Ok(stream)) => {
                     step(DialStep::Encrypted);
-                    return PeerConnection::open_sent(Box::new(stream) as BoxConn, local)
-                        .await
-                        .map_err(DialError::Handshake);
+                    let opened = PeerConnection::open_sent(Box::new(stream) as BoxConn, local);
+                    let opened = opened.await.map_err(DialError::Handshake)?;
+                    return Ok((opened, Route::new(false, utp)));
                 }
                 Ok(Err(error)) => error,
                 Err(_) => io::Error::new(io::ErrorKind::TimedOut, "MSE exchange timed out"),
@@ -100,22 +158,32 @@ impl Dialer {
                 return Err(DialError::Connect(error));
             }
             tracing::trace!(%addr, %error, "MSE refused; redialling in plaintext");
-        }
+            // The address has just answered, over this transport.
+            let patience = match patience {
+                Patience::Long => Patience::Long,
+                _ => Patience::Full,
+            };
+            (patience, utp)
+        } else {
+            (patience, route.utp())
+        };
+        #[cfg(not(feature = "mse"))]
+        let utp_first = route.utp();
         if self.encryption == Encryption::Require && !Encryption::SUPPORTED {
             return Err(DialError::Connect(unsupported()));
         }
-        #[cfg(feature = "mse")]
-        let patience = if self.encryption == Encryption::Off || patience == Patience::Long {
-            patience
-        } else {
-            Patience::Full
-        };
-        let io = self.connect_with(addr, patience).await;
-        let io = io.map_err(DialError::Connect)?;
+        // With Prefer this is the plaintext-only peer's way in.
+        let plaintext =
+            (Encryption::SUPPORTED && self.encryption == Encryption::Prefer) || route.plaintext();
+        let raced = self.race(addr, patience, utp_first).await;
+        let (io, kind) = raced.map_err(DialError::Connect)?;
         step(DialStep::Connected);
-        PeerConnection::open(io, local, Role::Outbound)
-            .await
-            .map_err(DialError::Handshake)
+        let opened = PeerConnection::open(io, local, Role::Outbound).await;
+        let opened = opened.map_err(DialError::Handshake)?;
+        Ok((
+            opened,
+            Route::new(plaintext, kind == crate::TransportKind::Utp),
+        ))
     }
 }
 

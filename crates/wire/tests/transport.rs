@@ -346,3 +346,80 @@ async fn a_long_dial_waits_as_long_as_tcp_on_both_transports() {
         "{long:?}"
     );
 }
+
+/// A peer that takes only plaintext: it hangs up on an MSE exchange and
+/// answers a plaintext handshake. Returns its address and the first bytes of
+/// every connection it took.
+#[cfg(feature = "mse")]
+async fn plaintext_only_peer(
+    remote: Handshake,
+) -> (SocketAddr, Arc<std::sync::Mutex<Vec<Vec<u8>>>>) {
+    let listener = tokio::net::TcpListener::bind(loopback()).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((mut io, _)) = listener.accept().await {
+            let mut first = vec![0; 20];
+            if io.read_exact(&mut first).await.is_err() {
+                continue;
+            }
+            log.lock().unwrap().push(first.clone());
+            if first != b"\x13BitTorrent protocol" {
+                continue;
+            }
+            let mut rest = [0; 48];
+            io.read_exact(&mut rest).await.unwrap();
+            io.write_all(&remote.encode()).await.unwrap();
+            tokio::spawn(async move {
+                let mut sink = [0; 64];
+                while io.read(&mut sink).await.is_ok_and(|n| n > 0) {}
+            });
+        }
+    });
+    (addr, seen)
+}
+
+/// With `Prefer`, a peer that took only plaintext is redialled in plaintext
+/// at once, without the MSE attempt it refused; `Require` still never dials
+/// it in plaintext.
+#[cfg(feature = "mse")]
+#[tokio::test]
+async fn a_plaintext_only_peer_is_redialled_without_the_mse_attempt() {
+    use seedpipe_wire::{Encryption, Patience, Route};
+    let info = Id20::new([6; 20]);
+    let local = Handshake::new(info, Id20::new([1; 20]), Capabilities::default());
+    let remote = Handshake::new(info, Id20::new([2; 20]), Capabilities::default());
+    let (addr, seen) = plaintext_only_peer(remote).await;
+    let plain = |seen: &[Vec<u8>]| {
+        seen.iter()
+            .map(|first| first == b"\x13BitTorrent protocol")
+            .collect::<Vec<_>>()
+    };
+    let dialer = Dialer::desktop(Arc::new(TcpTransport), None).with_encryption(Encryption::Prefer);
+
+    let opened = dialer.open_peer_via(addr, &local, Patience::Full, Route::default(), &|_| {});
+    let (peer, route) = opened.await.unwrap();
+    assert_eq!(peer.remote(), remote);
+    assert_eq!(route, Route::new(true, false));
+    assert_eq!(
+        plain(&seen.lock().unwrap()),
+        [false, true],
+        "MSE, then plaintext"
+    );
+
+    let opened = dialer.open_peer_via(addr, &local, Patience::Full, route, &|_| {});
+    let (_, again) = opened.await.unwrap();
+    assert_eq!(again, route);
+    assert_eq!(
+        plain(&seen.lock().unwrap()),
+        [false, true, true],
+        "straight to plaintext"
+    );
+
+    let required =
+        Dialer::desktop(Arc::new(TcpTransport), None).with_encryption(Encryption::Require);
+    let opened = required.open_peer_via(addr, &local, Patience::Full, route, &|_| {});
+    assert!(opened.await.is_err());
+    assert_eq!(plain(&seen.lock().unwrap()), [false, true, true, false]);
+}
