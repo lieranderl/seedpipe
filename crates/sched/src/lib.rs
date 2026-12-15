@@ -51,7 +51,7 @@ use std::sync::Arc;
 
 pub use api::{
     Command, DropReason, Event, MediaHints, PeerInfo, Poke, ReaderInfo, SchedConfig, SchedStats,
-    StreamError, Violation,
+    StallCause, StreamError, Violation,
 };
 pub use burst::{Burst, BurstConfig, BurstDemand, BurstState};
 use seedpipe_types::{

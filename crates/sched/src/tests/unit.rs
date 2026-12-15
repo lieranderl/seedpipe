@@ -2,10 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use seedpipe_types::{Admit, BitSet, BlockKey, Gen, PeerSlot, PieceIdx, ReaderId, ticks};
+use seedpipe_types::{Admit, BitSet, BlockKey, Gen, PeerSlot, PieceIdx, ReaderId, Tick, ticks};
 
 use super::{H, KIB, Link, MIB, Sim, T0, requests, requests_to};
-use crate::{Command, DropReason, Event, Poke, SchedConfig, StreamError};
+use crate::{Command, DropReason, Event, NEVER, Poke, SchedConfig, StallCause, StreamError};
 
 const BLOCK: u64 = 16 * KIB;
 
@@ -1564,7 +1564,8 @@ fn watchdog_ladder_steps() {
             reader: ReaderId(1),
             err: StreamError::StallTimeout {
                 holders: 1,
-                peers: 1
+                peers: 1,
+                cause: StallCause::NoProgress,
             }
         }));
     assert!(
@@ -1572,6 +1573,72 @@ fn watchdog_ladder_steps() {
         "the failed reader is gone"
     );
     assert_eq!(h.s.next_wakeup(), None, "idle afterwards");
+}
+
+/// Wait on piece 0 with one unchoked holder, feed it a block every `every` until
+/// `feed_until` (after the wait began), and return when the reader failed and why.
+fn watchdog_fail_with_blocks(every: Tick, feed_until: Tick) -> (Tick, StallCause) {
+    let cfg = SchedConfig {
+        stall_hard_limit: ticks::secs(300),
+        ..SchedConfig::default()
+    };
+    let mut h = H::new(MIB as u32, 64 * MIB, 64 * MIB, cfg);
+    h.join(0, None, true);
+    h.unchoke(0);
+    h.open(1, 0, None);
+    h.at(h.now + ticks::ms(10)).tick();
+    let t0 = h.now;
+    h.ev(Event::ReaderWaiting {
+        id: ReaderId(1),
+        piece: PieceIdx(0),
+    });
+    let mut feed = t0 + every;
+    let mut block = 0u16;
+    loop {
+        let w = h.s.next_wakeup().unwrap_or(NEVER).min(feed);
+        assert!(w <= t0 + ticks::secs(400), "never failed");
+        h.at(w);
+        let cmds = if w == feed && feed <= t0.saturating_add(feed_until) {
+            feed += every;
+            block += 1;
+            h.deliver(
+                0,
+                BlockKey {
+                    piece: PieceIdx(0),
+                    block: block - 1,
+                },
+            )
+        } else {
+            if w == feed {
+                feed = NEVER;
+            }
+            h.tick()
+        };
+        for c in cmds {
+            if let Command::Fail {
+                err: StreamError::StallTimeout { cause, .. },
+                ..
+            } = c
+            {
+                return (h.now - t0, cause);
+            }
+        }
+    }
+}
+
+#[test]
+fn watchdog_spares_a_piece_still_arriving_until_the_hard_limit() {
+    // One block of a 1 MiB piece every 20 s: never 30 s without progress, so only
+    // the hard limit ends the wait.
+    let (at, cause) = watchdog_fail_with_blocks(ticks::secs(20), NEVER);
+    assert_eq!((at, cause), (ticks::secs(300), StallCause::HardLimit));
+}
+
+#[test]
+fn watchdog_counts_the_stall_timeout_from_the_last_block() {
+    // Blocks for 40 s, then silence: fails 30 s after the last block.
+    let (at, cause) = watchdog_fail_with_blocks(ticks::secs(20), ticks::secs(40));
+    assert_eq!((at, cause), (ticks::secs(70), StallCause::NoProgress));
 }
 
 // ---- M3 real-swarm tuning ----

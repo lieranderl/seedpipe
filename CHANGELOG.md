@@ -29,6 +29,13 @@ date when cutting the release.
 
 ### Changed
 
+- **A slow stream no longer fails while its data still arrives.** The stall
+  timeout (`--stall-timeout`, 30 s) now counts from the last data received for
+  the part the player waits on, not from the start of the wait, so a large
+  piece arriving slowly is no longer cut off. A new `--stall-hard-limit`
+  (`SEEDPIPE_STALL_HARD_LIMIT`, `stall_hard_limit`; 300 s) still ends a wait
+  that crawls, and `/metrics` counts the failures by cause in
+  `seedpipe_stream_stall_failures_total`.
 - **Peer connections are encrypted where the peer supports it** (MSE/PE,
   `--encryption prefer`), in the release builds and the TV app. About 7% of the
   peers we reached in public swarms take only encrypted connections, and some

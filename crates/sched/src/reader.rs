@@ -130,6 +130,9 @@ pub(crate) struct Reader {
     pub pinned_bytes: u64,
     pub waiting: Option<(PieceIdx, Tick)>,
     pub ladder: u8,
+    /// Last block of the waited piece or of the critical range (at least the start
+    /// of the wait): the watchdog's `stall_timeout` counts from here.
+    pub progress: Tick,
     /// Peak-hold of the torrent download rate while the reader is download-bound
     /// (half-life about 10 s; 0 otherwise), refreshed with the eta snapshots. The
     /// slow rule's deadlines run at least this fast (`slow_dl_secs`), so a stall
@@ -193,6 +196,7 @@ impl Reader {
             pinned_bytes: 0,
             waiting: None,
             ladder: 0,
+            progress: 0,
             plan_rate: 0.0,
         }
     }
@@ -422,13 +426,32 @@ impl Reader {
         }
     }
 
+    /// When the watchdog's next step is due. The earlier steps count from the
+    /// start of the wait; the last one (fail) from the last progress, but no later
+    /// than `stall_hard_limit` after the start.
     pub fn next_ladder_due(&self, cfg: &SchedConfig) -> Tick {
-        match self.waiting {
-            Some((_, since)) if (self.ladder as usize) < cfg.stall_ladder.len() => {
-                since + cfg.stall_ladder[self.ladder as usize]
-            }
-            _ => NEVER,
+        let Some((_, since)) = self.waiting else {
+            return NEVER;
+        };
+        let step = self.ladder as usize;
+        let last = cfg.stall_ladder.len() - 1;
+        match step.cmp(&last) {
+            std::cmp::Ordering::Less => since + cfg.stall_ladder[step],
+            std::cmp::Ordering::Equal => self.stalled_at(cfg).min(self.hard_limit_at(cfg)),
+            std::cmp::Ordering::Greater => NEVER,
         }
+    }
+
+    /// `stall_timeout` after the last progress of the wait.
+    pub fn stalled_at(&self, cfg: &SchedConfig) -> Tick {
+        let since = self.waiting.map_or(NEVER, |(_, t)| t);
+        self.progress.max(since).saturating_add(cfg.stall_ladder[3])
+    }
+
+    /// `stall_hard_limit` (at least `stall_timeout`) after the start of the wait.
+    pub fn hard_limit_at(&self, cfg: &SchedConfig) -> Tick {
+        let since = self.waiting.map_or(NEVER, |(_, t)| t);
+        since.saturating_add(cfg.stall_hard_limit.max(cfg.stall_ladder[3]))
     }
 }
 
@@ -751,6 +774,7 @@ impl Scheduler {
             _ => {
                 r.waiting = Some((piece, now));
                 r.ladder = 0;
+                r.progress = now;
             }
         }
         if paused {

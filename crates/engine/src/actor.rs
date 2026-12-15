@@ -12,7 +12,9 @@ use std::{
     time::Duration,
 };
 
-use seedpipe_sched::{Command, DropReason, Event, MediaHints, Poke, SchedStats, Scheduler};
+use seedpipe_sched::{
+    Command, DropReason, Event, MediaHints, Poke, SchedStats, Scheduler, StreamError,
+};
 use seedpipe_store::TorrentStore;
 use seedpipe_types::{ByteRange, Clock, FileIdx, PeerSlot, PieceIdx, ReaderId, Tick, ticks};
 use seedpipe_wire::{BoxConn, PeerConnection};
@@ -1975,10 +1977,8 @@ impl Actor {
             Command::Fail { reader, err } => {
                 tracing::warn!(stream = reader.0, ?err, "stream failed: no data, giving up");
                 if let Some(st) = self.readers.get(&reader) {
-                    self.counters
-                        .engine
-                        .stream_failures
-                        .fetch_add(1, Ordering::Relaxed);
+                    let StreamError::StallTimeout { cause, .. } = err;
+                    self.counters.engine.stream_failures.inc(cause as usize);
                     st.fail(err);
                 }
             }

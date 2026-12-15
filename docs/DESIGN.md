@@ -31,7 +31,7 @@ This document is the design, and parts of it are not built yet. Each mechanism b
 | Cache burst: the cap grows while a reader is download-bound, within the platform's memory allowance | §6 | implemented | `sched/src/burst.rs` (the policy, shared with the simulator), `engine/src/burst.rs` (one controller per process over the slab pool, `Engine::set_burst_allowance`), `store/src/pool.rs` (cap and charge in one atomic, `lower_cap`), `bin/seedpipe/src/host.rs` (desktop allowance every 5 s), `android/tv` `CacheBurst` (TV allowance from `ActivityManager`). Tested in the simulator (`sim_hol_desktop_burst`, `sim_hol_tv_burst`, `sim_burst_shrink`) and by unit tests; measured on a real swarm on a Mac and with the command-line build on the RT-G2 ([benchmark](vs-torrserver.md)); not yet run in the TV app. |
 | Actor supervisor (restart after a panic; a fourth panic within a minute fails the torrent) | §2, §10 | implemented | `engine/src/supervisor.rs`, `seedpipe_actor_panics_total`, `engine/tests/supervisor.rs`. Nothing makes a restart fail CI. |
 | Runtime watchdog thread (heartbeat, `last_turn`) | §5 | planned | No such thread. |
-| Stream watchdog ladder (1, 3, 10 s, stall timeout) | §10 | implemented | `sched/src/ladder.rs` |
+| Stream watchdog ladder (1, 3, 10 s, stall timeout without progress, hard limit) | §10 | implemented | `sched/src/ladder.rs`; failures counted by cause in `seedpipe_stream_stall_failures_total` |
 | NetMonitor | §10 | implemented | `engine/src/network.rs`: route check every 5 s, peer-loss signal, DHT reboot; the interface address set every 30 s (`network-interface`). A route or address change re-announces every torrent to its trackers and the DHT at once. `Engine::notify_network_changed` does all of it for a host that knows first. |
 | Socket supervisor | §10 | partial | Supervises the TCP listener and uTP socket (`wire/src/supervisor.rs`). The DHT binds and recovers its own socket. |
 | Dual-stack peer listener | §10 | implemented | `wire/src/net.rs`: on `[::]`, TCP binds IPv4 and IPv6-only sockets on one port, and uTP one dual-stack socket (IPv4 only where that fails). |
@@ -546,7 +546,9 @@ Removing (terminal, from any state)
 | > 1 s | Urgent duplication widened to all holders, depth boost for holders |
 | > 3 s | `Discover(Poke)`: DHT get_peers now, ask the trackers again (not for a private torrent; at first 60 s after the first announce, then ever more rarely, §7), reset PeerBook backoff, send Interested to choked holders. The peer cap rises by max(target / 4, 4) for 30 s (at most one burst a minute); when the burst ends, the lowest-scoring peers above the target are dropped (`Replaced`) |
 | > 10 s | Warning log and `stall` metric |
-| > `stall_timeout` (30 s, configurable) | `Fail{StallTimeout{holders, peers}}`, then connection reset |
+| > `stall_timeout` (30 s, configurable) without progress, or > `stall_hard_limit` (300 s, configurable, never below `stall_timeout`) | `Fail{StallTimeout{holders, peers, cause}}`, then connection reset |
+
+Progress is a block accepted for the waited piece or for a piece in the reader's critical range: it restarts the `stall_timeout` clock (`Reader::progress`), so a large piece that still arrives below the stall rate (a 16 MiB piece under about 550 KiB/s with a 30 s timeout) is not failed; TorrServer never ends a stream itself. A connected holder alone is not progress. `stall_hard_limit` (`--stall-hard-limit`) still ends a wait on one piece that crawls. The 1, 3 and 10 s steps still count from the start of the wait. The cause is `no_holder` (no connected peer holds the piece), `no_progress` (one does, but sent nothing) or `hard_limit`, counted in `seedpipe_stream_stall_failures_total{cause}`. Cost: one tick per reader and a loop over the readers per accepted block.
 
 **Network resilience**
 
@@ -806,6 +808,7 @@ Failing random seeds are saved as regression cases.
 | `hash_fail_strikes_and_bans` | Ban after 2 sole-source failures. Mixed-source failures only record contributors |
 | `snub_and_timeout_rules` | Snub and disconnect timings as in §8 |
 | `watchdog_ladder_steps` | Actions at 1, 3, 10 and 30 s, with `Fail` at 30 s ± 0.25 s |
+| `watchdog_spares_a_piece_still_arriving_until_the_hard_limit`, `watchdog_counts_the_stall_timeout_from_the_last_block` | A block every 20 s keeps a wait alive until the 300 s hard limit (`hard_limit`); after the last block, `Fail` comes 30 s later (`no_progress`) |
 
 **`store`**
 
