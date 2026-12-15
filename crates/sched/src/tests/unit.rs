@@ -2375,6 +2375,85 @@ fn reader_hints_seed_an_unsampled_rate() {
     );
 }
 
+/// A prober's index range (an MP4 moov or MKV Cues far from the head) is
+/// requested in the first fill after the head, before the readahead, and gets the
+/// pin budget before the rest of the head: on a TV-sized cache with 2 MiB pieces
+/// the head's first piece and the index fit, the second head piece does not.
+#[test]
+fn a_probed_index_range_is_fetched_right_after_the_head() {
+    use crate::MediaHints;
+    use seedpipe_types::{ByteRange, FileIdx};
+    let open = |h: &mut H, index: &[ByteRange]| {
+        h.ev(Event::ReaderOpen {
+            id: ReaderId(1),
+            file: FileIdx(0),
+            pos: 0,
+            end: None,
+            hints: MediaHints {
+                bytes_per_sec: None,
+                index: index.iter().copied().collect(),
+            },
+        })
+    };
+    let all: Vec<u32> = (0..2048).collect();
+    let ix = ByteRange::new(400 * MIB, 400 * MIB + 512 * KIB);
+    let ix_pieces = 1600u32..1602;
+    // Two peers: the critical push fills the first one's room with the head.
+    let peers = |h: &mut H| {
+        for s in 0..2 {
+            h.join(s, Some(&all), true);
+            h.sample(s, 10e6, ticks::ms(20));
+            h.unchoke(s);
+        }
+    };
+    let mut h = H::files(256 * KIB as u32, &[512 * MIB], 64 * MIB, no_dup());
+    peers(&mut h);
+    let c = open(&mut h, &[ix]);
+    let r = &h.s.readers[0];
+    assert_eq!(r.index[1], ix_pieces, "{:?}", r.index);
+    assert_eq!(r.index_hinted, 0b10);
+    let urgent_and_readahead = (r.ranges[1].end - r.ranges[1].start) as usize
+        + (r.ranges[2].end - r.ranges[2].start) as usize;
+    let reqs = requests(&c);
+    assert!(
+        reqs.len() < urgent_and_readahead * 16,
+        "the urgent and readahead ranges alone would take every peer's room"
+    );
+    assert!(
+        reqs.iter().any(|(_, k, _)| ix_pieces.contains(&k.piece.0)),
+        "the index range in the first fill: {:?}",
+        reqs.iter().map(|(_, k, _)| k.piece.0).collect::<Vec<_>>()
+    );
+    // Without hints the first fill takes nothing near there (the generic tail
+    // comes after the readahead).
+    let mut h = H::files(256 * KIB as u32, &[512 * MIB], 64 * MIB, no_dup());
+    peers(&mut h);
+    let c = open(&mut h, &[]);
+    assert!(requests(&c).iter().all(|(_, k, _)| k.piece.0 < 1600));
+
+    // 32 MiB cache, 2 MiB pieces: 4.8 MiB of pins.
+    let mut h = H::files(2 * MIB as u32, &[512 * MIB], 32 * MIB, no_dup());
+    open(&mut h, &[ix]);
+    let r = &h.s.readers[0];
+    assert_eq!(r.index.as_slice(), [0..1, 200..201], "{:?}", r.index);
+    assert_eq!(r.index_hinted, 0b10);
+    // Without hints the head takes both pieces.
+    let mut h = H::files(2 * MIB as u32, &[512 * MIB], 32 * MIB, no_dup());
+    open(&mut h, &[]);
+    let r = &h.s.readers[0];
+    assert!(r.index.len() == 1 && r.index[0] == (0..2), "{:?}", r.index);
+    // A probe range at the head is counted once.
+    let mut h = H::files(256 * KIB as u32, &[512 * MIB], 64 * MIB, no_dup());
+    open(&mut h, &[ByteRange::new(0, 2 * MIB)]);
+    let r = &h.s.readers[0];
+    assert_eq!(
+        r.index.as_slice(),
+        [0..1, 1..8, 2044..2048],
+        "{:?}",
+        r.index
+    );
+}
+
 #[test]
 fn prebuffer_moves_are_seeks_and_hand_over_no_rate() {
     use crate::MediaHints;

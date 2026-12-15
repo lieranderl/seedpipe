@@ -1409,13 +1409,16 @@ impl Actor {
             Probe::Tail(at) => at,
         };
         let Some(range) = self.probe_range(file, from) else {
-            self.finish_probe(file, step, None, None);
+            self.finish_probe(file, step, None, None, None);
             return;
         };
         let Some(bytes) = self.read_verified(range.start, range.end) else {
             return;
         };
         let len = self.meta.file(file).map_or(0, |f| f.len);
+        // The seek index (MKV Cues, MP4 moov), as a torrent range.
+        let index = probe::index_range(&bytes, len.saturating_sub(from))
+            .map(|r| ByteRange::new(range.start + r.start, range.start + r.end));
         if let Some(d) = probe::duration(&bytes) {
             let secs = d.as_secs_f64();
             let rate = (len as f64 / secs) as u64;
@@ -1429,20 +1432,28 @@ impl Actor {
                     "media rate probed"
                 );
             }
-            self.finish_probe(file, step, rate, None);
+            self.finish_probe(file, step, rate, None, index);
             return;
         }
         let tail = match (step, probe::mp4_tail_offset(&bytes)) {
             (Probe::Head, Some(at)) if at < len => Some(at),
             _ => None,
         };
-        self.finish_probe(file, step, None, tail);
+        self.finish_probe(file, step, None, tail, index);
     }
 
-    /// End probe `step` of `file`: unpin what it read, record the media rate, and
-    /// go on to the MP4 tail at `tail` (pinned likewise) or be done. Readers of the
-    /// file get the new hints.
-    fn finish_probe(&mut self, file: FileIdx, step: Probe, rate: Option<u64>, tail: Option<u64>) {
+    /// End probe `step` of `file`: unpin what it read, record the media rate, pin
+    /// the seek `index` it found for as long as the file is read (the scheduler
+    /// fetches it right after the head), and go on to the MP4 tail at `tail`
+    /// (pinned until probed) or be done. Readers of the file get the new hints.
+    fn finish_probe(
+        &mut self,
+        file: FileIdx,
+        step: Probe,
+        rate: Option<u64>,
+        tail: Option<u64>,
+        index: Option<ByteRange>,
+    ) {
         let from = match step {
             Probe::Done => return,
             Probe::Head => 0,
@@ -1461,6 +1472,9 @@ impl Actor {
         }
         if let Some(pin) = next_pin {
             hints.index.push(pin);
+        }
+        if let Some(ix) = index.filter(|ix| !hints.index.contains(ix)) {
+            hints.index.push(ix);
         }
         if rate.is_some() {
             hints.bytes_per_sec = rate;

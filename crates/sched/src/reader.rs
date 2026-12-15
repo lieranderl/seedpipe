@@ -129,6 +129,8 @@ pub(crate) struct Reader {
     /// Index class: pinned head, prober ranges, generic tail (pieces) and cursors.
     pub index: SmallVec<[Range<u32>; 6]>,
     pub index_cursors: SmallVec<[u32; 6]>,
+    /// Bit `k` set: `index[k]` is a prober range (fetched before the readahead).
+    pub index_hinted: u8,
     /// Protected piece ranges (behind+window, pinned).
     pub prot: SmallVec<[Range<u32>; 8]>,
     /// Bytes pinned for this reader's file.
@@ -198,6 +200,7 @@ impl Reader {
             cursors: [0; 3],
             index: SmallVec::new(),
             index_cursors: SmallVec::new(),
+            index_hinted: 0,
             prot: SmallVec::new(),
             pinned_bytes: 0,
             waiting: None,
@@ -867,7 +870,7 @@ impl Scheduler {
         for i in 0..self.readers.len() {
             let r = &self.readers[i];
             let first_of_file = !self.readers[..i].iter().any(|o| o.file == r.file);
-            let pinned = pinned_ranges(r, cfg, pl, pin_cap);
+            let (pinned, hinted) = pinned_ranges(r, cfg, pl, pin_cap);
             let bytes: u64 = pinned.iter().map(|x| (x.end - x.start) * pl).sum();
             if first_of_file {
                 pinned_total += bytes;
@@ -884,6 +887,7 @@ impl Scheduler {
                 .iter()
                 .map(|x| x.start as u32..x.end as u32)
                 .collect();
+            r.index_hinted = hinted;
             r.pinned_bytes = bytes;
         }
         let avail = (cap * cfg.readahead_share - pinned_total as f64 - crit_total as f64).max(0.0);
@@ -1096,12 +1100,21 @@ impl Scheduler {
 }
 
 /// Head min(4 MiB, 2 pieces), prober ranges, tail max(1 MiB, 1 piece), as piece
-/// ranges, truncated so the total stays under the pinned share of the cap.
-fn pinned_ranges(r: &Reader, cfg: &SchedConfig, pl: u64, cap: u64) -> SmallVec<[Range<u64>; 6]> {
+/// ranges, truncated so the total stays under the pinned share of the cap. The
+/// prober ranges (a seek index the player reads right after the head) take the
+/// budget after the head's first piece and before the rest of it, and skip
+/// pieces already pinned. Also the mask of entries that are prober ranges.
+fn pinned_ranges(
+    r: &Reader,
+    cfg: &SchedConfig,
+    pl: u64,
+    cap: u64,
+) -> (SmallVec<[Range<u64>; 6]>, u8) {
     let mut out: SmallVec<[Range<u64>; 6]> = SmallVec::new();
+    let mut hinted = 0u8;
     let span = r.span;
     if span.is_empty() {
-        return out;
+        return (out, hinted);
     }
     let to_pieces = |a: u64, b: u64| -> Range<u64> {
         if b <= a {
@@ -1112,21 +1125,36 @@ fn pinned_ranges(r: &Reader, cfg: &SchedConfig, pl: u64, cap: u64) -> SmallVec<[
     };
     let head_len = cfg.head_pin_bytes.min(2 * pl);
     let tail_len = cfg.tail_pin_bytes.max(pl);
-    let mut cand: SmallVec<[Range<u64>; 8]> = SmallVec::new();
-    cand.push(to_pieces(span.start, (span.start + head_len).min(span.end)));
+    let head = to_pieces(span.start, (span.start + head_len).min(span.end));
+    let head_first = head.start..(head.start + 1).min(head.end);
+    // (pieces, a prober range, the tail)
+    let mut cand: SmallVec<[(Range<u64>, bool, bool); 8]> = SmallVec::new();
+    cand.push((head_first.clone(), false, false));
     for x in &r.hints.index {
         let x = x.intersect(&span);
         if !x.is_empty() {
-            cand.push(to_pieces(x.start, x.end));
+            cand.push((to_pieces(x.start, x.end), true, false));
         }
     }
-    cand.push(to_pieces(
-        span.end.saturating_sub(tail_len).max(span.start),
-        span.end,
-    ));
+    cand.push((head_first.end..head.end, false, false));
+    let tail = to_pieces(span.end.saturating_sub(tail_len).max(span.start), span.end);
+    cand.push((tail, false, true));
     let mut used = 0u64;
-    for c in cand {
-        if out.len() == out.inline_size() {
+    for (mut c, hint, is_tail) in cand {
+        if !is_tail {
+            // A probe range often starts in the head: count its pieces once.
+            for o in &out {
+                if o.contains(&c.start) {
+                    c.start = o.end.min(c.end);
+                }
+            }
+        }
+        if c.is_empty() {
+            continue;
+        }
+        // The rest of the head joins its first piece when nothing came between.
+        let join = !hint && out.len() == 1 && out[0].end == c.start && c.start == head_first.end;
+        if !join && out.len() == out.inline_size() {
             break;
         }
         let room = cap.saturating_sub(used) / pl;
@@ -1135,9 +1163,16 @@ fn pinned_ranges(r: &Reader, cfg: &SchedConfig, pl: u64, cap: u64) -> SmallVec<[
             break;
         }
         used += n * pl;
-        out.push(c.start..c.start + n);
+        if join {
+            out[0].end = c.start + n;
+        } else {
+            if hint {
+                hinted |= 1 << out.len();
+            }
+            out.push(c.start..c.start + n);
+        }
     }
-    out
+    (out, hinted)
 }
 
 /// Want ranges (rounded out to whole pieces: a piece is only useful once verified)
