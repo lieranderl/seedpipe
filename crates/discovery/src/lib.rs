@@ -9,7 +9,7 @@ mod peer_book;
 mod tls;
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::Entry},
     net::{IpAddr, SocketAddr},
     sync::{
         Arc, Mutex,
@@ -308,15 +308,31 @@ fn contained(
         .boxed()
 }
 
-/// Normalize, filter and deduplicate candidates; dropped duplicates drop their payload.
-fn dedup<T: Send + 'static>(
-    candidates: BoxStream<'static, (SocketAddr, T)>,
-) -> BoxStream<'static, (SocketAddr, T)> {
-    let mut seen = HashSet::new();
+/// Normalize, filter and deduplicate candidates. A repeat comes through only
+/// from a more promising source than before, so the peer book moves the
+/// address to it ([`PeerBook::add_from`]); at most once per dial class.
+fn dedup(
+    candidates: BoxStream<'static, (SocketAddr, Origin)>,
+) -> BoxStream<'static, (SocketAddr, Origin)> {
+    let mut seen = HashMap::new();
     candidates
-        .filter_map(move |(addr, payload)| {
+        .filter_map(move |(addr, origin)| {
             let addr = normalize(addr);
-            future::ready((valid_peer(addr) && seen.insert(addr)).then_some((addr, payload)))
+            let pass = valid_peer(addr)
+                && match seen.entry(addr) {
+                    Entry::Vacant(entry) => {
+                        entry.insert(origin);
+                        true
+                    }
+                    Entry::Occupied(mut entry) => {
+                        let better = origin.class() < entry.get().class();
+                        if better {
+                            entry.insert(origin);
+                        }
+                        better
+                    }
+                };
+            future::ready(pass.then_some((addr, origin)))
         })
         .take(MAX_DISCOVERY_PEERS)
         .boxed()

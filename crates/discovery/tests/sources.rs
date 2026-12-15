@@ -46,6 +46,64 @@ async fn merged_sources_deduplicate_and_filter_invalid_candidates() {
     assert_eq!(seen, [(peer(5555), Origin::Other), (public, Origin::Pex)]);
 }
 
+/// A tracker that names one address once told to.
+struct LateTracker(SocketAddr, Arc<tokio::sync::Notify>);
+
+impl PeerSource for LateTracker {
+    fn start(&self, _: Id20, _: SourceCtx) -> futures::stream::BoxStream<'static, SocketAddr> {
+        let (addr, go) = (self.0, self.1.clone());
+        futures::stream::once(async move {
+            go.notified().await;
+            addr
+        })
+        .boxed()
+    }
+
+    fn origin(&self) -> Origin {
+        Origin::Tracker
+    }
+}
+
+/// An address PEX named first comes again when a tracker names it, so the
+/// book moves it to the tracker's dial class; a later PEX repeat does not.
+#[tokio::test]
+async fn a_repeat_from_a_better_source_comes_through() {
+    let addr = SocketAddr::from(([198, 51, 100, 8], 6881));
+    let other = SocketAddr::from(([198, 51, 100, 9], 6881));
+    let pex = PexSource::new();
+    let go = Arc::new(tokio::sync::Notify::new());
+    let sources: Vec<Arc<dyn PeerSource>> = vec![
+        Arc::new(pex.clone()),
+        Arc::new(LateTracker(addr, go.clone())),
+    ];
+    let info = Id20::new([14; 20]);
+    let ctx = SourceCtx {
+        peer_id: Id20::new([3; 20]),
+        port: 6881,
+        stats: None,
+    };
+    let mut candidates = discover(info, ctx, &sources);
+    let mut book = PeerBook::new(8);
+    pex.submit(info, addr);
+    let (a, origin) = candidates.next().await.unwrap();
+    assert_eq!((a, origin), (addr, Origin::Pex));
+    book.add_from(a, origin);
+    go.notify_one();
+    pex.submit(info, other);
+    let mut got = Vec::new();
+    let wait = Duration::from_secs(1);
+    while let Ok(Some((a, origin))) = tokio::time::timeout(wait, candidates.next()).await {
+        got.push((a, origin));
+        book.add_from(a, origin);
+    }
+    assert_eq!(book.origin(addr), Origin::Tracker, "{got:?}");
+    // A worse source's repeat is still dropped.
+    let third = SocketAddr::from(([198, 51, 100, 10], 6881));
+    pex.submit(info, addr);
+    pex.submit(info, third);
+    assert_eq!(candidates.next().await, Some((third, Origin::Pex)));
+}
+
 /// CORE-24: loopback and link-local candidates are dialled only from configured
 /// sources (manual peers, a tracker on this host or link), never from PEX, the
 /// DHT or a remote tracker.

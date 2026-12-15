@@ -70,7 +70,7 @@ impl Origin {
     /// Dial class, most likely to answer first: a tracker, the LAN or a
     /// configured peer; PEX from a peer that connected to it; other PEX and
     /// the lookup's leftovers; DHT values, the stalest.
-    fn class(self) -> usize {
+    pub(crate) fn class(self) -> usize {
         match self {
             Origin::Other | Origin::Tracker | Origin::Lsd | Origin::Known => 0,
             Origin::PexReachable => 1,
