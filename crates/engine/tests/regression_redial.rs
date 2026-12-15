@@ -299,7 +299,9 @@ async fn a_lone_address_is_reached_past_a_lost_syn() {
     }
     let took = start.elapsed();
     eng.shutdown().await;
-    // A probe gives up at 1.5 s and redials a second later at the soonest.
+    // The long dial's second SYN, a second in, gets through. A 1.5 s probe
+    // sends one SYN only, and its address backs off a second after it gives
+    // up, so without the long dial nothing could connect before 2.5 s.
     assert!(
         took < Duration::from_millis(2200),
         "connected after {took:?}"
