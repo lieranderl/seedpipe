@@ -500,7 +500,16 @@ pub(crate) fn check_config(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn parse_config(path: &Path, bytes: &[u8]) -> Result<FileConfig, String> {
-    serde_json::from_slice(bytes).map_err(|e| format!("config {}: {e}", path.display()))
+    let file: FileConfig =
+        serde_json::from_slice(bytes).map_err(|e| format!("config {}: {e}", path.display()))?;
+    // The same minimum as `--stall-hard-limit`.
+    if file.stall_hard_limit.is_some_and(|secs| secs < 11) {
+        return Err(format!(
+            "config {}: stall_hard_limit must be at least 11 seconds",
+            path.display()
+        ));
+    }
+    Ok(file)
 }
 
 impl ServeOptions {
@@ -3180,6 +3189,12 @@ mod tests {
         assert!(Cli::try_parse_from(["t", "--stall-hard-limit", "10"]).is_err());
         let file: FileConfig = serde_json::from_str(r#"{"stall_hard_limit": 120}"#).unwrap();
         assert_eq!(file.stall_hard_limit, Some(120));
+        let path = Path::new("c.json");
+        assert!(check_config(path, br#"{"stall_hard_limit": 11}"#).is_ok());
+        assert!(
+            check_config(path, br#"{"stall_hard_limit": 10}"#).is_err(),
+            "the file key has the flag's minimum"
+        );
         assert_eq!(
             EngineConfig::default().sched.stall_hard_limit,
             seedpipe_types::ticks::secs(300),
