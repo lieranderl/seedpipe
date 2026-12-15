@@ -301,6 +301,18 @@ impl PeerBook {
         }
     }
 
+    /// Whether `addr` is in the book.
+    pub fn contains(&self, addr: SocketAddr) -> bool {
+        self.peers.contains_key(&normalize(addr))
+    }
+
+    /// How many times in a row `addr` failed (0 if not in the book).
+    pub fn failures(&self, addr: SocketAddr) -> u32 {
+        self.peers
+            .get(&normalize(addr))
+            .map_or(0, |peer| peer.failures)
+    }
+
     /// Whether `addr` is in the book and has neither answered nor failed yet.
     pub fn untried(&self, addr: SocketAddr) -> bool {
         self.peers

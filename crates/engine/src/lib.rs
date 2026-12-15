@@ -2277,6 +2277,32 @@ fn dial_patience(waiting: usize, room: usize, fresh: bool) -> Patience {
 /// The longest redial backoff of an address whose [`Patience::Long`] dial
 /// timed out: with so few addresses, a lost answer is worth asking again soon.
 const SCARCE_BACKOFF: Duration = Duration::from_secs(4);
+/// [`SCARCE_BACKOFF`] holds for an address's first this many failures in a
+/// row; after that it backs off in full, so a dead one stops being redialled
+/// every few seconds.
+const SCARCE_TRIES: u32 = 5;
+
+/// How many of the book's addresses could use a dial slot: all that are not
+/// live, being dialled or refused (`banned`), whether their backoff has ended
+/// or not. Counting only those due now would call a big swarm scarce whenever
+/// its backoffs end a few at a time.
+fn dial_waiting(
+    book: &PeerBook,
+    live: &HashMap<SocketAddr, std::time::Instant>,
+    dialing: &HashMap<SocketAddr, std::time::Instant>,
+    banned: usize,
+) -> usize {
+    let busy = live.keys().chain(dialing.keys());
+    let busy = busy.filter(|&&addr| book.contains(addr)).count();
+    book.len().saturating_sub(busy + banned)
+}
+
+/// The longest backoff of a dial that failed with `why` after `failures`
+/// failures in a row; `None` for the usual one (up to 60 s).
+fn failure_cap(patience: Patience, why: &str, failures: u32) -> Option<Duration> {
+    (patience == Patience::Long && why == "connect timeout" && failures < SCARCE_TRIES)
+        .then_some(SCARCE_BACKOFF)
+}
 
 /// Candidate peers remembered per torrent.
 const BOOK_CAPACITY: usize = 2000;
@@ -2624,10 +2650,9 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                         *fail_why.entry(why).or_default() += 1;
                         dial_fail += 1;
                         c.counters.dial(dial_result(why), origin);
-                        if patience == Patience::Long && why == "connect timeout" {
-                            book.record_failure_within(addr, now, SCARCE_BACKOFF);
-                        } else {
-                            book.record_failure(addr, now);
+                        match failure_cap(patience, why, book.failures(addr)) {
+                            Some(cap) => book.record_failure_within(addr, now, cap),
+                            None => book.record_failure(addr, now),
                         }
                         // Unreachable now: no longer ahead of fresh peers once its
                         // backoff ends (a known peer or one that answered the metadata
@@ -2726,10 +2751,7 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                 .filter(|&addr| bans.refuses(addr, true))
                 .collect()
         };
-        let waiting = candidates
-            .iter()
-            .filter(|&a| !banned.contains(a) && !live.contains_key(a) && !dialing.contains_key(a))
-            .count();
+        let waiting = dial_waiting(&book, &live, &dialing, banned.len());
         let slots = room;
         for addr in candidates {
             if room == 0 {
@@ -3053,6 +3075,44 @@ mod private_tests {
         // As many addresses as slots, or fewer: every dial waits long.
         assert_eq!(dial_patience(4, 4, true), Patience::Long);
         assert_eq!(dial_patience(1, 4, false), Patience::Long);
+    }
+
+    /// A book with many addresses backing off is no small swarm, though only
+    /// a few are due at a time: they are dialled with the usual patience.
+    #[test]
+    fn addresses_backing_off_still_count_as_waiting() {
+        let now = std::time::Instant::now();
+        let a = |i: u8| SocketAddr::from(([10, 0, 0, i], 6881));
+        let mut book = PeerBook::new(BOOK_CAPACITY);
+        for i in 1..=40 {
+            book.add(a(i));
+        }
+        for i in 1..=37 {
+            book.record_failure(a(i), now);
+        }
+        assert_eq!(book.candidates(now).len(), 3);
+        let live = HashMap::from([(a(38), now), (a(99), now)]);
+        let dialing = HashMap::from([(a(39), now)]);
+        assert_eq!(dial_waiting(&book, &live, &dialing, 1), 37);
+        assert_eq!(dial_patience(37, 32, true), Patience::Probe);
+    }
+
+    /// A timed-out long dial backs off at most 4 s only for its first few
+    /// failures; a dead address then backs off in full.
+    #[test]
+    fn the_scarce_backoff_ends_after_a_few_tries() {
+        let timeout = "connect timeout";
+        assert_eq!(
+            failure_cap(Patience::Long, timeout, 0),
+            Some(SCARCE_BACKOFF)
+        );
+        assert_eq!(
+            failure_cap(Patience::Long, timeout, SCARCE_TRIES - 1),
+            Some(SCARCE_BACKOFF)
+        );
+        assert_eq!(failure_cap(Patience::Long, timeout, SCARCE_TRIES), None);
+        assert_eq!(failure_cap(Patience::Full, timeout, 0), None);
+        assert_eq!(failure_cap(Patience::Long, "connect refused", 0), None);
     }
 
     #[test]

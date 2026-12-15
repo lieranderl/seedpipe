@@ -50,8 +50,9 @@ date when cutting the release.
   more addresses to try than it can dial at once, seedpipe now waits up to
   4 seconds for each to answer instead of giving up after 1.5, resends its uTP
   connection request every second, and tries an address that did not answer
-  again within 4 seconds instead of up to a minute. Big swarms keep the quick
-  first try.
+  again within 4 seconds instead of up to a minute, for its first five tries.
+  Big swarms keep the quick first try, also while most of their addresses
+  wait to be tried again.
 - **Addresses more likely to answer are tried first.** New addresses from
   trackers and the LAN go first, then ones another peer says it connected to,
   then other peers' tips, then the DHT, interleaved so DHT peers still get
