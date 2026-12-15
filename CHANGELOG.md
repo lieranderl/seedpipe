@@ -32,7 +32,9 @@ date when cutting the release.
   after 20 s, and both it and `POST /api/v1/torrents` take `wait_seconds`
   (0 to 120) to wait longer or shorter; they answer as soon as the metadata
   arrives, so clients that do not retry well get a stream on slow networks.
-  The Lampa plugin waits up to 90 s for a play to answer.
+  The Lampa plugin waits up to 90 s for a play to answer. Behind nginx,
+  raise `proxy_read_timeout` above its 60 s default, or nginx ends a slow
+  play with its own `504` page.
 
 ### Changed
 
