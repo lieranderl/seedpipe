@@ -58,9 +58,10 @@ date when cutting the release.
   then other peers' tips, then the DHT, interleaved so DHT peers still get
   their turn early.
 - **Peers are redialled the way they answered last time.** A peer that took
-  only an unencrypted connection is no longer asked for encryption first on
-  every redial, and one that answered only over uTP gets uTP at once instead
-  of after TCP's head start. Known peers keep this across restarts; a failed
+  only an unencrypted connection (it hung up on the encrypted one or answered
+  without it) is no longer asked for encryption first on every redial, and
+  one that answered only over uTP gets uTP at once instead of after TCP's
+  head start. Known peers keep this across restarts; a failed
   attempt forgets it, so a peer that changed is learned again.
 - **DLNA for smart TVs is in every release build.** `serve --dlna` (or
   `"dlna": true` in the config file) now works in the release archives,

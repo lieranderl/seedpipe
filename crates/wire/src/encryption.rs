@@ -73,8 +73,8 @@ impl Route {
     const PLAINTEXT: u8 = 1;
     const UTP: u8 = 2;
 
-    /// `plaintext`: the peer took only plaintext (it refused or ignored
-    /// MSE). `utp`: it connected over uTP (TCP lost the race).
+    /// `plaintext`: the peer took only plaintext (it refused MSE: hung up
+    /// on it or replied without it). `utp`: it connected over uTP (TCP lost the race).
     pub const fn new(plaintext: bool, utp: bool) -> Self {
         Self(if plaintext { Self::PLAINTEXT } else { 0 } | if utp { Self::UTP } else { 0 })
     }
@@ -137,22 +137,28 @@ impl Dialer {
         #[cfg(feature = "mse")]
         let skip_mse = self.encryption == Encryption::Prefer && route.plaintext();
         #[cfg(feature = "mse")]
-        let (patience, utp_first) = if self.encryption != Encryption::Off && !skip_mse {
+        let (patience, utp_first, refused) = if self.encryption != Encryption::Off && !skip_mse {
             let raced = self.race(addr, patience, route.utp()).await;
             let (io, kind) = raced.map_err(DialError::Connect)?;
             step(DialStep::Connected);
             let utp = kind == crate::TransportKind::Utp;
             let payload = local.encode();
             let exchange = crate::mse::initiate(io, &local.info_hash, &payload);
-            let error = match tokio::time::timeout(INITIATE_TIMEOUT, exchange).await {
+            let (error, refused) = match tokio::time::timeout(INITIATE_TIMEOUT, exchange).await {
                 Ok(Ok(stream)) => {
                     step(DialStep::Encrypted);
                     let opened = PeerConnection::open_sent(Box::new(stream) as BoxConn, local);
                     let opened = opened.await.map_err(DialError::Handshake)?;
                     return Ok((opened, Route::new(false, utp)));
                 }
-                Ok(Err(error)) => error,
-                Err(_) => io::Error::new(io::ErrorKind::TimedOut, "MSE exchange timed out"),
+                // It answered: hung up, or replied without MSE.
+                Ok(Err(error)) => (error, true),
+                // A slow or lossy link as likely as a peer that ignores MSE:
+                // nothing learned, the next dial tries MSE again.
+                Err(_) => {
+                    let error = io::Error::new(io::ErrorKind::TimedOut, "MSE exchange timed out");
+                    (error, false)
+                }
             };
             if self.encryption == Encryption::Require {
                 return Err(DialError::Connect(error));
@@ -163,18 +169,17 @@ impl Dialer {
                 Patience::Long => Patience::Long,
                 _ => Patience::Full,
             };
-            (patience, utp)
+            (patience, utp, refused)
         } else {
-            (patience, route.utp())
+            (patience, route.utp(), false)
         };
         #[cfg(not(feature = "mse"))]
-        let utp_first = route.utp();
+        let (utp_first, refused) = (route.utp(), false);
         if self.encryption == Encryption::Require && !Encryption::SUPPORTED {
             return Err(DialError::Connect(unsupported()));
         }
-        // With Prefer this is the plaintext-only peer's way in.
-        let plaintext =
-            (Encryption::SUPPORTED && self.encryption == Encryption::Prefer) || route.plaintext();
+        // Plaintext-only: it refused MSE now, or did before and was not asked.
+        let plaintext = refused || route.plaintext();
         let raced = self.race(addr, patience, utp_first).await;
         let (io, kind) = raced.map_err(DialError::Connect)?;
         step(DialStep::Connected);

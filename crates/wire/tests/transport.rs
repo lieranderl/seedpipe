@@ -354,6 +354,16 @@ async fn a_long_dial_waits_as_long_as_tcp_on_both_transports() {
 async fn plaintext_only_peer(
     remote: Handshake,
 ) -> (SocketAddr, Arc<std::sync::Mutex<Vec<Vec<u8>>>>) {
+    plaintext_peer(remote, false).await
+}
+
+/// [`plaintext_only_peer`], or with `hang` one that never answers an MSE
+/// exchange and keeps the connection open, as a slow or lossy link would.
+#[cfg(feature = "mse")]
+async fn plaintext_peer(
+    remote: Handshake,
+    hang: bool,
+) -> (SocketAddr, Arc<std::sync::Mutex<Vec<Vec<u8>>>>) {
     let listener = tokio::net::TcpListener::bind(loopback()).await.unwrap();
     let addr = listener.local_addr().unwrap();
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -366,6 +376,12 @@ async fn plaintext_only_peer(
             }
             log.lock().unwrap().push(first.clone());
             if first != b"\x13BitTorrent protocol" {
+                if hang {
+                    tokio::spawn(async move {
+                        let mut sink = [0; 64];
+                        while io.read(&mut sink).await.is_ok_and(|n| n > 0) {}
+                    });
+                }
                 continue;
             }
             let mut rest = [0; 48];
@@ -422,4 +438,22 @@ async fn a_plaintext_only_peer_is_redialled_without_the_mse_attempt() {
     let opened = required.open_peer_via(addr, &local, Patience::Full, route, &|_| {});
     assert!(opened.await.is_err());
     assert_eq!(plain(&seen.lock().unwrap()), [false, true, true, false]);
+}
+
+/// With `Prefer`, an MSE exchange that timed out teaches nothing: the
+/// plaintext redial connects, but the next dial tries MSE again.
+#[cfg(feature = "mse")]
+#[tokio::test]
+async fn a_timed_out_exchange_does_not_mark_the_peer_plaintext_only() {
+    use seedpipe_wire::{Encryption, Patience, Route};
+    let info = Id20::new([7; 20]);
+    let local = Handshake::new(info, Id20::new([1; 20]), Capabilities::default());
+    let remote = Handshake::new(info, Id20::new([2; 20]), Capabilities::default());
+    let (addr, seen) = plaintext_peer(remote, true).await;
+    let dialer = Dialer::desktop(Arc::new(TcpTransport), None).with_encryption(Encryption::Prefer);
+    let opened = dialer.open_peer_via(addr, &local, Patience::Full, Route::default(), &|_| {});
+    let (peer, route) = opened.await.unwrap();
+    assert_eq!(peer.remote(), remote);
+    assert_eq!(seen.lock().unwrap().len(), 2, "MSE, then plaintext");
+    assert_eq!(route, Route::default());
 }
