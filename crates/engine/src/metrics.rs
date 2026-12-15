@@ -166,6 +166,11 @@ pub const DIAL_RESULTS: [&str; 8] = [
     "other",
 ];
 
+/// How outbound dials by origin ended ([`DialResult::outcome`]): connected,
+/// timed out, refused, hung up by the peer (reset or a failed handshake), or
+/// anything else.
+pub const DIAL_OUTCOMES: [&str; 5] = ["ok", "timeout", "refused", "hung_up", "other"];
+
 /// How an outbound dial ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DialResult {
@@ -180,6 +185,19 @@ pub enum DialResult {
     /// Handed to the torrent, which closed it before the dial was reported done.
     ClosedEarly,
     Other,
+}
+
+impl DialResult {
+    /// Its index in [`DIAL_OUTCOMES`].
+    pub fn outcome(self) -> usize {
+        match self {
+            DialResult::Ok => 0,
+            DialResult::Timeout => 1,
+            DialResult::Refused => 2,
+            DialResult::Reset | DialResult::HandshakeFailed => 3,
+            DialResult::Unreachable | DialResult::ClosedEarly | DialResult::Other => 4,
+        }
+    }
 }
 
 /// Player first-byte buckets: 0.1, 0.25, 0.5, 1, 2, 5, 10, 30 s.
