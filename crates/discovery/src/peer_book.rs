@@ -14,6 +14,9 @@ const SEED: u8 = 1;
 const FAST: u8 = 2;
 const CLAIMED: u8 = 4;
 
+/// The longest redial backoff: 1 s doubling up to this.
+const MAX_BACKOFF: Duration = Duration::from_secs(60);
+
 #[derive(Default)]
 struct Peer {
     failures: u32,
@@ -89,10 +92,16 @@ impl PeerBook {
     /// The peer failed or closed: back off, and drop an unconfirmed seed
     /// claim (only a connection keeps a hint).
     pub fn record_failure(&mut self, addr: SocketAddr, now: Instant) {
+        self.record_failure_within(addr, now, MAX_BACKOFF);
+    }
+
+    /// [`record_failure`](Self::record_failure), backing off at most `cap`:
+    /// for a dial that timed out while nothing else waited for its slot.
+    pub fn record_failure_within(&mut self, addr: SocketAddr, now: Instant, cap: Duration) {
         let addr = normalize(addr);
         if let Some(peer) = self.peers.get_mut(&addr) {
-            let seconds = (1 << peer.failures.min(6)).min(60);
-            peer.retry_at = Some(now + Duration::from_secs(seconds));
+            let backoff = Duration::from_secs(1 << peer.failures.min(6));
+            peer.retry_at = Some(now + backoff.min(MAX_BACKOFF).min(cap));
             peer.failures = peer.failures.saturating_add(1);
             peer.hint &= !CLAIMED;
         }

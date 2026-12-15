@@ -1,6 +1,7 @@
 use std::{future::Future, io, net::SocketAddr, pin::Pin, sync::Arc, time::Duration};
 
 use dontfrag::UdpSocketExt;
+use futures::{StreamExt, stream::FuturesUnordered};
 use librqbit_dualstack_sockets::{BindDevice, PollSendToVectored, UdpSocket};
 use librqbit_utp::{SocketOpts, UtpSocket, UtpSocketUdp};
 use socket2::SockRef;
@@ -169,12 +170,13 @@ impl Dialer {
     /// [`Dialer::connect`], waiting as `patience` says.
     pub async fn connect_with(&self, addr: SocketAddr, patience: Patience) -> io::Result<BoxConn> {
         let (tcp_limit, utp_limit) = patience.limits();
-        let tcp = self.attempt(self.tcp.as_ref(), addr, tcp_limit);
+        let tcp = self.attempt(self.tcp.as_ref(), addr, tcp_limit, None);
         tokio::pin!(tcp);
         let Some(utp) = &self.utp else {
             return tcp.await;
         };
-        let utp = self.attempt(utp.as_ref(), addr, utp_limit);
+        let resend = (patience == Patience::Long).then_some(UTP_SYN_EVERY);
+        let utp = self.attempt(utp.as_ref(), addr, utp_limit, resend);
         tokio::pin!(utp);
 
         tokio::select! {
@@ -211,14 +213,35 @@ impl Dialer {
         transport.wrap_inbound(connection).await
     }
 
+    /// One connection attempt within `limit`. With `resend`, a fresh attempt
+    /// starts that often while the earlier ones still wait, and the first to
+    /// connect wins: a lost uTP SYN is never sent again otherwise.
     async fn attempt(
         &self,
         transport: &dyn Transport,
         addr: SocketAddr,
         limit: Duration,
+        resend: Option<Duration>,
     ) -> io::Result<BoxConn> {
         let _permit = self.pending.acquire().await.map_err(io::Error::other)?;
-        timeout(limit, transport.connect(addr))
+        let connect = async {
+            let Some(every) = resend else {
+                return transport.connect(addr).await;
+            };
+            let mut tries = FuturesUnordered::new();
+            let mut next = tokio::time::Instant::now();
+            loop {
+                tokio::select! {
+                    () = tokio::time::sleep_until(next) => {
+                        tries.push(transport.connect(addr));
+                        next += every;
+                    }
+                    // An error is an answer (a reset): no use asking again.
+                    Some(result) = tries.next() => return result,
+                }
+            }
+        };
+        timeout(limit, connect)
             .await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "peer connection timed out"))?
     }
@@ -230,6 +253,8 @@ const TCP_CONNECT: Duration = Duration::from_secs(4);
 /// live peer answers within a round trip or not at all: waiting longer only
 /// keeps a dial slot from the next address.
 const UTP_CONNECT: Duration = Duration::from_secs(2);
+/// How often a [`Patience::Long`] dial sends a fresh uTP SYN.
+const UTP_SYN_EVERY: Duration = Duration::from_secs(1);
 /// Both limits for a first try at an address nobody has reached yet. Most such
 /// addresses (stale DHT values) never answer; a peer that misses it is backed
 /// off for a second and then dialled with [`Patience::Full`].
@@ -244,6 +269,10 @@ pub enum Patience {
     Probe,
     /// An address that answered before, or a second try.
     Full,
+    /// Nothing else is waiting for the dial slot: wait as long as TCP's
+    /// limit on both transports, and send a fresh uTP SYN every second, so
+    /// a lossy link or a slow host does not lose a peer of a small swarm.
+    Long,
 }
 
 impl Patience {
@@ -252,6 +281,7 @@ impl Patience {
         match self {
             Self::Probe => (PROBE_CONNECT, PROBE_CONNECT),
             Self::Full => (TCP_CONNECT, UTP_CONNECT),
+            Self::Long => (TCP_CONNECT, TCP_CONNECT),
         }
     }
 }

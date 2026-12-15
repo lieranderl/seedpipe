@@ -112,6 +112,27 @@ fn peer_book_backs_off_and_prioritizes_last_good() {
     assert_eq!(book.candidates(now), [peer(2)]);
 }
 
+#[test]
+fn peer_book_caps_backoff_when_asked() {
+    let now = Instant::now();
+    let mut book = PeerBook::new(2);
+    assert!(book.add(peer(1)));
+    assert!(book.add(peer(2)));
+    for _ in 0..5 {
+        book.record_failure(peer(1), now);
+        book.record_failure_within(peer(2), now, Duration::from_secs(4));
+    }
+    // 16 s for the fifth failure; capped at 4 s.
+    let later = now + Duration::from_secs(4);
+    assert_eq!(book.candidates(later), [peer(2)]);
+    assert!(book.candidates(later - Duration::from_millis(1)).is_empty());
+    assert_eq!(book.candidates(now + Duration::from_secs(16)).len(), 2);
+    // Its failures still count: an uncapped failure next backs off in full.
+    book.record_failure(peer(2), later);
+    assert_eq!(book.candidates(later + Duration::from_secs(31)), [peer(1)]);
+    assert_eq!(book.candidates(later + Duration::from_secs(32)).len(), 2);
+}
+
 #[tokio::test]
 async fn tracker_candidates_drive_verified_magnet_retrieval() {
     use seedpipe_discovery::{TrackerSource, resolve_metadata};

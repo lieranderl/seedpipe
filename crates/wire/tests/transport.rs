@@ -289,3 +289,60 @@ async fn an_encrypted_dial_sends_its_handshake_inside_the_exchange() {
         [DialStep::Connected, DialStep::Encrypted]
     );
 }
+
+/// A UDP relay in front of `target` that drops the first `drop` packets from
+/// the dialler (its SYNs on a lossy link). Returns the relay's address.
+async fn lossy_relay(target: SocketAddr, mut drop: usize) -> SocketAddr {
+    let relay = tokio::net::UdpSocket::bind(loopback()).await.unwrap();
+    let addr = relay.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut dialler = None;
+        let mut buf = vec![0; 65536];
+        while let Ok((len, from)) = relay.recv_from(&mut buf).await {
+            if from == target {
+                if let Some(to) = dialler {
+                    let _ = relay.send_to(&buf[..len], to).await;
+                }
+            } else if drop > 0 {
+                drop -= 1;
+            } else {
+                dialler = Some(from);
+                let _ = relay.send_to(&buf[..len], target).await;
+            }
+        }
+    });
+    addr
+}
+
+#[tokio::test]
+async fn a_long_dial_resends_a_lost_utp_syn() {
+    use seedpipe_wire::Patience;
+    let server = Arc::new(UtpTransport::bind(loopback()).await.unwrap());
+    let source = Arc::new(UtpTransport::bind(loopback()).await.unwrap());
+    // Nothing listens on TCP there: the race is uTP's alone.
+    let dialer = Dialer::desktop(Arc::new(TcpTransport), Some(source));
+    let listener = server.clone();
+    tokio::spawn(async move { while listener.accept().await.is_ok() {} });
+
+    // One SYN, lost: a full dial gives up.
+    let relay = lossy_relay(server.local_addr(), 1).await;
+    let full = dialer.connect_with(relay, Patience::Full).await;
+    assert_eq!(full.err().unwrap().kind(), std::io::ErrorKind::TimedOut);
+
+    let relay = lossy_relay(server.local_addr(), 1).await;
+    let start = std::time::Instant::now();
+    dialer.connect_with(relay, Patience::Long).await.unwrap();
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_dial_waits_as_long_as_tcp_on_both_transports() {
+    use seedpipe_wire::Patience;
+    use std::time::Duration;
+    let dialer = Dialer::tv(Arc::new(Refusing), Some(Arc::new(Silent)));
+    let long = gives_up_after(&dialer, Patience::Long).await;
+    assert!(
+        (Duration::from_secs(4)..Duration::from_millis(4010)).contains(&long),
+        "{long:?}"
+    );
+}

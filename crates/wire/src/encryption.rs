@@ -70,8 +70,8 @@ impl Dialer {
     /// `patience` says. `step` hears how far the dial got.
     ///
     /// Our handshake travels inside the MSE exchange (see [`crate::mse`]). A
-    /// plaintext redial after a refused exchange waits in full: the address has
-    /// just answered.
+    /// plaintext redial after a refused exchange waits at least in full: the
+    /// address has just answered.
     pub async fn open_peer(
         &self,
         addr: SocketAddr,
@@ -105,7 +105,7 @@ impl Dialer {
             return Err(DialError::Connect(unsupported()));
         }
         #[cfg(feature = "mse")]
-        let patience = if self.encryption == Encryption::Off {
+        let patience = if self.encryption == Encryption::Off || patience == Patience::Long {
             patience
         } else {
             Patience::Full

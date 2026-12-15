@@ -2259,6 +2259,25 @@ fn dial_room(
     )
 }
 
+/// How long to wait for `addr` to answer a dial: `waiting` addresses could
+/// use one of the `room` dial slots now. While some are left over, a first try
+/// at an address nobody has reached (`fresh`) gives up soon: most are stale DHT
+/// values, and each holds a dial slot while it waits. With nothing left over a
+/// long dial costs nobody a slot.
+fn dial_patience(waiting: usize, room: usize, fresh: bool) -> Patience {
+    if waiting <= room {
+        Patience::Long
+    } else if fresh {
+        Patience::Probe
+    } else {
+        Patience::Full
+    }
+}
+
+/// The longest redial backoff of an address whose [`Patience::Long`] dial
+/// timed out: with so few addresses, a lost answer is worth asking again soon.
+const SCARCE_BACKOFF: Duration = Duration::from_secs(4);
+
 /// Candidate peers remembered per torrent.
 const BOOK_CAPACITY: usize = 2000;
 /// A peer dropped as slow is not dialled again for this long.
@@ -2363,7 +2382,8 @@ async fn save_known(
 }
 
 /// Keep the torrent near its peer target: dial discovered peers, and redial ones
-/// that failed or dropped, with the `PeerBook` backoff (1 s doubling to 60 s).
+/// that failed or dropped, with the `PeerBook` backoff (1 s doubling to 60 s, or
+/// to [`SCARCE_BACKOFF`] after a [`Patience::Long`] dial timed out).
 async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor::CloseNote)>) {
     let ctx = SourceCtx {
         peer_id: c.peer_id,
@@ -2447,8 +2467,13 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
         .dials
         .saturating_mul(2)
         .clamp(1, tokio::sync::Semaphore::MAX_PERMITS);
-    let (done_tx, mut done) =
-        mpsc::channel::<(SocketAddr, CancellationToken, Result<(), &'static str>)>(done_capacity);
+    type Done = (
+        SocketAddr,
+        CancellationToken,
+        Patience,
+        Result<(), &'static str>,
+    );
+    let (done_tx, mut done) = mpsc::channel::<Done>(done_capacity);
     // Dial failures by reason, for the debug line.
     let mut fail_why: std::collections::BTreeMap<&'static str, u64> = Default::default();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
@@ -2566,7 +2591,7 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                     }
                 }
             }
-            Some((addr, phase, res)) = done.recv() => {
+            Some((addr, phase, patience, res)) = done.recv() => {
                 if phase.is_cancelled() {
                     continue;
                 }
@@ -2590,7 +2615,11 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                         *fail_why.entry(why).or_default() += 1;
                         dial_fail += 1;
                         c.counters.dial(dial_result(why));
-                        book.record_failure(addr, now);
+                        if patience == Patience::Long && why == "connect timeout" {
+                            book.record_failure_within(addr, now, SCARCE_BACKOFF);
+                        } else {
+                            book.record_failure(addr, now);
+                        }
                         // Unreachable now: no longer ahead of fresh peers once its
                         // backoff ends (a known peer or one that answered the metadata
                         // lookup), and no longer a hint for the next start.
@@ -2688,6 +2717,11 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                 .filter(|&addr| bans.refuses(addr, true))
                 .collect()
         };
+        let waiting = candidates
+            .iter()
+            .filter(|&a| !banned.contains(a) && !live.contains_key(a) && !dialing.contains_key(a))
+            .count();
+        let slots = room;
         for addr in candidates {
             if room == 0 {
                 break;
@@ -2705,13 +2739,8 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
             c.counters
                 .dials_in_flight
                 .store(dialing.len(), Ordering::Relaxed);
-            // A first try at an address nobody has reached gives up soon: most
-            // are stale DHT values, and each holds a dial slot while it waits.
-            let patience = if book.untried(addr) && !known.contains(addr) {
-                Patience::Probe
-            } else {
-                Patience::Full
-            };
+            let fresh = book.untried(addr) && !known.contains(addr);
+            let patience = dial_patience(waiting, slots, fresh);
             let dialer = c.dialer.clone();
             let engine_totals = c.counters.engine.clone();
             let tx = c.tx.clone();
@@ -2740,7 +2769,7 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                     () = phase.cancelled() => return,
                     res = connect => res,
                 };
-                let _ = done_tx.send((addr, phase, res)).await;
+                let _ = done_tx.send((addr, phase, patience, res)).await;
             });
         }
         let started = dialing.values().copied();
@@ -2993,6 +3022,16 @@ fn settle_tracker_clients(
 #[allow(clippy::unwrap_used)]
 mod private_tests {
     use super::*;
+
+    #[test]
+    fn dials_wait_long_only_when_nothing_else_waits_for_the_slot() {
+        // A backlog: a fresh address is probed, a known one dialled in full.
+        assert_eq!(dial_patience(5, 4, true), Patience::Probe);
+        assert_eq!(dial_patience(5, 4, false), Patience::Full);
+        // As many addresses as slots, or fewer: every dial waits long.
+        assert_eq!(dial_patience(4, 4, true), Patience::Long);
+        assert_eq!(dial_patience(1, 4, false), Patience::Long);
+    }
 
     #[test]
     fn late_dials_leave_their_slots_only_while_peers_are_few() {

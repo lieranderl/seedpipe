@@ -42,6 +42,12 @@ date when cutting the release.
   peers, a connection attempt nobody has answered for half a second no longer
   keeps the next address waiting, up to twice the usual number of attempts at
   once. In our tests peers connected about twice as fast in the first second.
+- **Small swarms lose fewer peers on weak networks.** When a torrent has no
+  more addresses to try than it can dial at once, seedpipe now waits up to
+  4 seconds for each to answer instead of giving up after 1.5, resends its uTP
+  connection request every second, and tries an address that did not answer
+  again within 4 seconds instead of up to a minute. Big swarms keep the quick
+  first try.
 - **DLNA for smart TVs is in every release build.** `serve --dlna` (or
   `"dlna": true` in the config file) now works in the release archives,
   Homebrew, Scoop and the Docker image (there with host networking), not only
