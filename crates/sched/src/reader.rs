@@ -1163,6 +1163,11 @@ fn pinned_ranges(
             parts = next;
         }
         for c in parts {
+            // Nothing left of it (a head of one piece has no rest): not a sign
+            // that the budget ran out.
+            if c.is_empty() {
+                continue;
+            }
             // The rest of the head joins its first piece when nothing came between.
             let join =
                 !hint && out.len() == 1 && out[0].end == c.start && c.start == head_first.end;

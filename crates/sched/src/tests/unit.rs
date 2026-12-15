@@ -2535,6 +2535,24 @@ fn a_probed_index_range_at_the_end_is_pinned_once() {
     assert_eq!(r.pinned_bytes, 6 * 256 * KIB);
 }
 
+/// A head that fits in one piece leaves nothing for the rest of the head: that
+/// empty part is skipped, so the generic tail is still pinned.
+#[test]
+fn a_one_piece_head_still_pins_the_tail() {
+    use crate::MediaHints;
+    use seedpipe_types::FileIdx;
+    let mut h = H::files(4 * MIB as u32, &[512 * MIB], 64 * MIB, no_dup());
+    h.ev(Event::ReaderOpen {
+        id: ReaderId(1),
+        file: FileIdx(0),
+        pos: 0,
+        end: None,
+        hints: MediaHints::default(),
+    });
+    let r = &h.s.readers[0];
+    assert_eq!(r.index.as_slice(), [0..1, 127..128], "{:?}", r.index);
+}
+
 #[test]
 fn prebuffer_moves_are_seeks_and_hand_over_no_rate() {
     use crate::MediaHints;
