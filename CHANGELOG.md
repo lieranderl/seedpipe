@@ -30,11 +30,12 @@ date when cutting the release.
 ### Changed
 
 - **Faster start for MKV files and MP4 files with their index at the end.**
-  The index a player reads right after opening a file (an MKV's Cues, an
-  MP4's `moov` box) is now found in the file's first bytes, fetched right
-  after them, before the rest of the start, and kept while the file plays.
-  Players no longer wait on a cold seek there, which took about 1 s, up to
-  3.5 s on a TV box. It uses the memory already set aside for the start and
+  The index a player reads to seek in a file (an MKV's Cues, an MP4's `moov`
+  box) is now found in the file's first bytes, fetched right after them
+  alongside the start of the video, and kept while the file plays. Players
+  that read it right after opening, such as ExoPlayer, no longer wait on a
+  cold seek there, which took about 1 s, up to 3.5 s on a TV box; players
+  that read it at their first seek get their start as fast as before. It uses the memory already set aside for the start and
   end of a file.
 - **More buffer for a playing video when the swarm comes and goes.** The
   cache burst now also grows for a player reading at its own pace when the

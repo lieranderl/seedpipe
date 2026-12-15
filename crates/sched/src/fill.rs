@@ -394,11 +394,22 @@ impl Scheduler {
         let slow =
             matches!((p.eta_snap, self.best_eta), (Some(m), Some(b)) if m > b) || self.rel_slow(p);
         let mut room = depth - p.live;
-        // A prober's index range (MKV Cues, MP4 moov) is what a player reads right
-        // after the head, before it plays: fetch it after the critical push.
-        room = self.fill_class(s, &[HINTED], room, slow, now, budget, out);
+        // A prober's index range (MKV Cues, MP4 moov): ExoPlayer reads it right
+        // after the head, ffmpeg and mpv only at their first seek. After the
+        // critical push it shares the room with the urgent window, half each (an
+        // odd slot goes to each in turn, as a block often frees one slot), and
+        // takes whatever the urgent window leaves.
+        let turn = p.hint_turn;
+        if let Some(Some(p)) = self.peers.get_mut(s) {
+            p.hint_turn = !turn;
+        }
+        let half = (room + u32::from(turn)) / 2;
+        room = room - half + self.fill_class(s, &[HINTED], half, slow, now, budget, out);
         if room > 0 {
             room = self.fill_class(s, &[URG as u8], room, slow, now, budget, out);
+        }
+        if room > 0 {
+            room = self.fill_class(s, &[HINTED], room, slow, now, budget, out);
         }
         if room > 0 {
             room = self.fill_class(s, &[RA as u8], room, slow, now, budget, out);

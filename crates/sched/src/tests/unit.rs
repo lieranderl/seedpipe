@@ -2454,6 +2454,46 @@ fn a_probed_index_range_is_fetched_right_after_the_head() {
     );
 }
 
+/// The prober's index range shares a peer's room with the urgent window instead
+/// of taking all of it: ffmpeg and mpv read the MKV Cues only at their first
+/// seek, so the start they read next must not wait behind a large index.
+#[test]
+fn a_probed_index_range_leaves_the_urgent_window_room() {
+    use crate::MediaHints;
+    use seedpipe_types::{ByteRange, FileIdx};
+    let all: Vec<u32> = (0..2048).collect();
+    let mut h = H::files(256 * KIB as u32, &[512 * MIB], 64 * MIB, no_dup());
+    for s in 0..2 {
+        h.join(s, Some(&all), true);
+        h.sample(s, 10e6, ticks::ms(20));
+        h.unchoke(s);
+    }
+    // 4 MiB of Cues: more blocks than a peer's room.
+    let ix = 1600u32..1616;
+    let c = h.ev(Event::ReaderOpen {
+        id: ReaderId(1),
+        file: FileIdx(0),
+        pos: 0,
+        end: None,
+        hints: MediaHints {
+            bytes_per_sec: None,
+            index: [ByteRange::new(400 * MIB, 404 * MIB)].into_iter().collect(),
+        },
+    });
+    let urgent = h.s.readers[0].ranges[1].clone();
+    let reqs = requests(&c);
+    // The second peer: the critical push filled the first one's room.
+    let second: Vec<u32> = reqs
+        .iter()
+        .filter(|(s, _, crit)| *s == 1 && !crit)
+        .map(|(_, k, _)| k.piece.0)
+        .collect();
+    let n_ix = second.iter().filter(|p| ix.contains(p)).count();
+    let n_urg = second.iter().filter(|p| urgent.contains(p)).count();
+    assert!(n_ix > 0 && n_urg > 0, "urgent {urgent:?}: {second:?}");
+    assert!(n_ix.abs_diff(n_urg) <= 1, "half each: {n_ix} {n_urg}");
+}
+
 /// A probe range at the end of the file (MKV Cues last, MP4 moov after mdat)
 /// overlaps the generic tail: its pieces are pinned and charged once, so they do
 /// not take readahead budget twice.
