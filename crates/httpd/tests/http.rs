@@ -479,10 +479,10 @@ async fn post_json(addr: SocketAddr, path: &str, body: String) -> (u16, String, 
 }
 
 /// `wait_seconds` sets how long a play or an add waits for a magnet's metadata
-/// (0 to 120); unasked, a play waits 60 s and an add 20 s.
+/// (0 to 120); unasked, a play outwaits the engine's lookup and an add waits 20 s.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn metadata_waits_follow_wait_seconds() {
-    // The engine gives up after 22 s: past an add's 20 s, inside a play's 60 s.
+    // The engine gives up after 22 s: past an add's 20 s, inside a play's 27 s.
     let (engine, addr) = tracked_server(Duration::from_secs(22)).await;
     let silent = tracker(Vec::new()).await;
     let link = |byte| tracked_magnet(byte, silent);

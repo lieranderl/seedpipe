@@ -764,8 +764,8 @@ paths:
       summary: From a link to a playable URL in one call
       description: >-
         Registers the link unless it already is (waiting up to wait_seconds,
-        60 s by default, for a magnet's metadata; the wait ends as soon as it
-        arrives), picks the file (the
+        65 s by default, 5 s past the metadata timeout, for a magnet's
+        metadata; the wait ends as soon as it arrives), picks the file (the
         largest media file unless file is given), starts warming it from
         start_bytes (default: the file's resume offset when it has an
         in-progress mark, else 0) and returns signed URLs for the file and
@@ -1776,7 +1776,7 @@ components:
         start_bytes: {$ref: '#/components/schemas/Count', description: 'File-relative offset to warm from. Default: the resume offset of an in-progress mark, else 0.'}
         prebuffer_seconds: {type: number, minimum: 0, default: 10, description: Seconds of media to warm; 0 starts no session. Values above 600 are capped.}
         ttl_seconds: {type: integer, minimum: 1, maximum: 43200, default: 14400, description: Lifetime of the signed URLs.}
-        wait_seconds: {type: integer, minimum: 0, maximum: 120, default: 60, description: 'How long to wait for a new magnet''s metadata before answering 503; the wait ends as soon as it arrives.'}
+        wait_seconds: {type: integer, minimum: 0, maximum: 120, default: 65, description: 'How long to wait for a new magnet''s metadata before answering 503; the wait ends as soon as it arrives. The default is 5 s past the metadata timeout, so a play that waits it out gets 504 metadata-timeout.'}
     Play:
       type: object
       required: [info_hash, created, file_index, file_name, size_bytes, url, playlist, expires_in_seconds, start_bytes]
