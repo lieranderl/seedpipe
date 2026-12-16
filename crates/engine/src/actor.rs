@@ -54,6 +54,9 @@ const HEALTH_EVERY: Tick = ticks::secs(1);
 pub(crate) const PROBE_HEAD: u64 = 2 << 20;
 /// A prebuffer whose file a player opened elsewhere ends this much later.
 const PREBUFFER_HANDOFF: Tick = ticks::secs(5);
+/// How long an Auto prebuffer waits for its file's container probe before
+/// it holds `DEFAULT_PREBUFFER_SECS` without a media rate.
+const AUTO_PROBE_WAIT: Tick = ticks::secs(10);
 /// Peers kept connected while every player is paused: the best-scoring ones
 /// (holding a paused player's next piece, then by rate shown), so a resume
 /// starts at speed without holding every socket.
@@ -1299,7 +1302,11 @@ impl Actor {
             .and_then(|h| h.bytes_per_sec)
             .filter(|&n| n > 0);
         let rate = known.unwrap_or(crate::prebuffer::DEFAULT_NEEDED);
-        let probed = matches!(self.probes.get(&st.file), Some(Probe::Done));
+        // A probe that cannot finish (its head never scheduled: a piece larger
+        // than the pinned share of a small cache) must not hold Auto for good:
+        // after `AUTO_PROBE_WAIT` it counts as over, and Auto holds the default.
+        let probed = matches!(self.probes.get(&st.file), Some(Probe::Done))
+            || self.clock.now().saturating_sub(st.opened) >= AUTO_PROBE_WAIT;
         st.media_probed.store(probed, Ordering::Relaxed);
         let asked = f64::from_bits(st.prebuffer_secs.load(Ordering::Relaxed));
         let secs = if asked.is_nan() {
