@@ -1552,7 +1552,19 @@ async fn dials_are_counted_by_the_source_that_named_the_peer() {
     .await
     .expect("never completed");
     assert!(got == *fx.data, "bytes differ");
-    let by_origin: Vec<_> = t.counters().dial_origins().collect();
+    // The peer can deliver the whole file before the actor processes the
+    // dial completion. Wait for accounting, then check the actual origin.
+    let by_origin = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let origins: Vec<_> = t.counters().dial_origins().collect();
+            if !origins.is_empty() {
+                return origins;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("file completed but no dial was accounted for");
     assert_eq!(by_origin.len(), 1, "{by_origin:?}");
     assert_eq!(by_origin[0].0, "dht");
     assert!(by_origin[0].1[0] >= 1, "the dial connected: {by_origin:?}");
