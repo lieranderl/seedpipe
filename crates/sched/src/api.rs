@@ -115,6 +115,14 @@ pub enum Event {
         file: FileIdx,
         hints: MediaHints,
     },
+    /// How many bytes from its position prebuffer `id` is asked to hold: the
+    /// seconds the caller wants at the media rate. Its readahead takes up to
+    /// that much of its share, and the cache burst grows toward a cap that
+    /// holds it (`Reader::paced_need`). 0: no preference.
+    PrebufferTarget {
+        id: ReaderId,
+        bytes: u64,
+    },
     /// The player stopped pulling bytes (socket backpressure for a long time).
     ReaderPaused(ReaderId),
     ReaderClosed(ReaderId),
