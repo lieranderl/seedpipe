@@ -1289,16 +1289,30 @@ impl Actor {
     }
 
     /// Tell the scheduler how many bytes prebuffer `id` is asked to hold: its
-    /// seconds at the file's media rate (1 MB/s while unknown), at most the rest
-    /// of the file. Only when that changed.
+    /// seconds (Auto's, from the media and download rates) at the file's media
+    /// rate (1 MB/s while unknown), at most the rest of the file. Only when that
+    /// changed. Also records whether the file's container probe is over.
     fn sync_prebuffer_target(&mut self, id: ReaderId, st: &ReaderState) {
-        let secs = f64::from_bits(st.prebuffer_secs.load(Ordering::Relaxed));
-        let rate = self
+        let known = self
             .hints
             .get(&st.file)
             .and_then(|h| h.bytes_per_sec)
-            .filter(|&n| n > 0)
-            .unwrap_or(crate::prebuffer::DEFAULT_NEEDED);
+            .filter(|&n| n > 0);
+        let rate = known.unwrap_or(crate::prebuffer::DEFAULT_NEEDED);
+        let probed = matches!(self.probes.get(&st.file), Some(Probe::Done));
+        st.media_probed.store(probed, Ordering::Relaxed);
+        let asked = f64::from_bits(st.prebuffer_secs.load(Ordering::Relaxed));
+        let secs = if asked.is_nan() {
+            let download = if matches!(self.activity, Activity::Asleep) {
+                0
+            } else {
+                self.dl_smooth.get()
+            };
+            crate::prebuffer::buffer_secs(seedpipe_sched::BufferAsk::Auto, known, download, probed)
+                .unwrap_or(crate::prebuffer::DEFAULT_PREBUFFER_SECS)
+        } else {
+            asked
+        };
         let remaining = st.end.saturating_sub(st.pos.load(Ordering::Acquire));
         let bytes = if secs.is_finite() && secs > 0.0 {
             ((secs * rate as f64) as u64).min(remaining)
@@ -1323,9 +1337,6 @@ impl Actor {
             .filter(|(_, st)| st.prebuffer)
             .map(|(&id, st)| (id, st.clone()))
             .collect();
-        for (id, st) in prebuffers {
-            self.sync_prebuffer_target(id, &st);
-        }
         let mut files: smallvec::SmallVec<[FileIdx; 4]> = smallvec::SmallVec::new();
         for st in self.readers.values() {
             if !files.contains(&st.file) {
@@ -1334,6 +1345,11 @@ impl Actor {
         }
         for f in files {
             self.probe_file(f);
+        }
+        // After the probes: a probe done this sweep sizes Auto now, not a
+        // second later.
+        for (id, st) in prebuffers {
+            self.sync_prebuffer_target(id, &st);
         }
         let asleep = matches!(self.activity, Activity::Asleep);
         // Smoothed (τ = 5 s): one bad second must not flip a verdict.
@@ -1422,8 +1438,8 @@ impl Actor {
 
     /// A reader opened `file`: start probing its container unless that is under
     /// way or done. The head is pinned (fetched and protected) until the probe is
-    /// done, so a stream that starts mid-file still gets it; when it is already in
-    /// memory the next sweep probes it without a pin.
+    /// done, so a stream that starts mid-file still gets it (and keeps it, when it
+    /// is already in memory, until the next sweep reads it).
     fn start_probe(&mut self, file: FileIdx) {
         if self.probes.contains_key(&file) {
             return;
@@ -1433,9 +1449,9 @@ impl Actor {
             return;
         };
         self.probes.insert(file, Probe::Head);
-        if !self.verified(range) {
-            self.hints.entry(file).or_default().index.push(range);
-        }
+        // Pinned even when in memory: an unpinned head could be evicted before
+        // the next sweep reads it, and an Auto prebuffer waits on the probe.
+        self.hints.entry(file).or_default().index.push(range);
     }
 
     /// The torrent range a probe step at file offset `from` reads (None if empty).
@@ -1443,15 +1459,6 @@ impl Actor {
         let f = self.meta.file(file)?;
         let end = from.saturating_add(PROBE_HEAD).min(f.len);
         (end > from).then(|| ByteRange::new(f.offset + from, f.offset + end))
-    }
-
-    /// Every piece of `range` is verified in memory.
-    fn verified(&self, range: ByteRange) -> bool {
-        let shared = self.store.shared();
-        self.meta
-            .geometry
-            .pieces_for(range)
-            .all(|p| shared.has(PieceIdx(p)))
     }
 
     /// One step of probing `file`'s container for its duration, once its head (and
@@ -1519,9 +1526,7 @@ impl Actor {
             Probe::Tail(at) => at,
         };
         let done_pin = self.probe_range(file, from);
-        let next_pin = tail
-            .and_then(|at| self.probe_range(file, at))
-            .filter(|&r| !self.verified(r));
+        let next_pin = tail.and_then(|at| self.probe_range(file, at));
         self.probes
             .insert(file, tail.map_or(Probe::Done, Probe::Tail));
         let hints = self.hints.entry(file).or_default();
