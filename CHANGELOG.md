@@ -14,6 +14,10 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Added
+
+- **Web console**: **Settings > About** has a **Donate** row that links to the ways to support the project.
+
 ## [1.2.0] - 2026-12-16
 
 ### Added
