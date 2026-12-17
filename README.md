@@ -291,9 +291,9 @@ Bug reports, measurements from new devices and pull requests are welcome. Questi
 
 seedpipe is free and stays free: donations pay for development time and test devices, and buy no features or perks.
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Y7A52CL4UC)
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Y7A52CL4UC) [![Donate with ЮMoney](docs/images/donate/yoomoney.svg)](https://yoomoney.ru/quickpay/fundraise/button?billNumber=1M7MNPHO2G2.261217)
 
-From Russia, where Ko-fi does not take bank cards: [donate through ЮMoney](https://yoomoney.ru/quickpay/fundraise/button?billNumber=1M7MNPHO2G2.261217) with a Russian bank card or a ЮMoney wallet, in roubles.
+ЮMoney takes Russian bank cards and ЮMoney wallets, in roubles; Ko-fi does not take Russian cards.
 
 | Asset | Network | Address |
 |---|---|---|
