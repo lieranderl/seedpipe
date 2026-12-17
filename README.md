@@ -83,20 +83,19 @@ Measured on 17 December 2026 on a Mac and on one Android TV box, against TorrSer
 
 | Medians | seedpipe 1.2.1 | TorrServer |
 |---|---|---|
-| Seek, open range as players send, TV box | **1.29 s** | 1.40 s |
-| Seek, closed range, TV box | **1.47 s** | 1.50 s |
+| Seek, open range as players send, TV box | **1.32 s** | 1.45 s |
+| Seek, closed range, TV box | **1.50 s** | 1.62 s |
 | Seek, open range, Mac | 0.26 s | **0.16 s** |
-| Magnet to file list, TV box | **0.89 s** | 2.20 s |
-| First 16 MiB, TV box | 4.46 s | **3.32 s** |
+| Magnet to the first 16 MiB, TV box | 6.1 s | **5.4 s** |
 | First 16 MiB, Mac | **0.66 s** | 1.14 s |
-| Sustained download, TV box (2.4 GHz Wi-Fi) | **8.4 MiB/s** | 7.5 MiB/s |
+| Sustained download, TV box (2.4 GHz Wi-Fi) | **8.1 MiB/s** | 7.8 MiB/s |
 | Sustained download, Mac | 32.7 MiB/s | **44.9 MiB/s** |
-| CPU time per seek run, TV box | **14 s** | 59 s |
-| Memory between runs, TV box (PSS) | **12 MiB** | 187 MiB |
-| Memory while streaming, peak, TV box (PSS) | **82 MiB** | 203 MiB |
+| CPU time per seek run, TV box | **16 s** | 60 s |
+| Memory between runs, TV box (PSS) | **46 MiB** | 60 MiB |
+| Memory while streaming, peak, TV box (PSS) | **112 MiB** | 141 MiB |
 | Engine binary (armv7) | **7.7 MiB** | 61.4 MiB |
 
-On the TV box, seeks are as fast as TorrServer's with open and with closed ranges, and sustained speed is even too: none of those gaps is beyond noise. seedpipe has the file list sooner, but TorrServer delivers the first 16 MiB about a second sooner there. On the Mac it is the other way round at the start, TorrServer still seeks faster with open ranges, and its higher sustained median is not shown to be real. The swarm moves speeds from day to day more than the servers do. seedpipe uses a quarter to a third of TorrServer's CPU time, and gives its memory back after a stream, which TorrServer does not. While a stream reads on flat out, the cache burst lets the cache grow above `--cache` (up to 256 MiB on desktop and 128 MiB on the TV, only into free memory); it does not grow for seeking players. On the TV box seedpipe ran as the command-line server, without the TV app's UI. TorrServer also has far more features.
+On the TV box both ran as their Android apps. Seeks, sustained speed and the time from a magnet to the first 16 MiB are even there: none of those gaps is beyond noise (seedpipe has the file list 1.4 s sooner, then takes as much longer over the 16 MiB). On the Mac seedpipe starts sooner, TorrServer still seeks faster with open ranges, and its higher sustained median is not shown to be real. The swarm moves speeds from day to day more than the servers do. seedpipe uses a quarter to a third of TorrServer's CPU time and less memory; TorrServer's memory figures are its server process alone, and the TorrServe app beside it held another 91 MiB. While a stream reads on flat out, the cache burst lets the cache grow above `--cache` (up to 256 MiB on desktop and 128 MiB on the TV, only into free memory); it does not grow for seeking players. TorrServer also has far more features.
 
 ## Features
 

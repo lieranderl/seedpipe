@@ -2,7 +2,7 @@
 
 Where seedpipe stands against TorrServer, the server most Android TV users of torrent catalogs (Lampa, NUM, MSX) already run, and what to say about it. The latest runs, on 17 December 2026, measure the 1.2.1 release against TorrServer MatriX.152 on the RT-G2 Android TV box and on a Mac. The 12 December runs of a pre-1.0 build (`34e1450`, ten commits after 0.7.0), the 11 December runs against 0.7.0 and the 2 December runs with the TV app 0.1.0 are kept further down.
 
-**In short:** seeks are even with TorrServer's on the TV box, with open and with closed ranges (medians 1.29 against 1.40 s and 1.47 against 1.50 s, neither difference significant), and so is sustained speed. seedpipe finds the file list sooner (0.89 against 2.20 s), but on the box TorrServer delivers the first 16 MiB about a second sooner (3.32 against 4.46 s, p = 0.035), which the 11 December runs did not show. On the Mac TorrServer still seeks faster with open ranges (0.16 against 0.26 s) while seedpipe starts sooner (first 16 MiB in 0.66 against 1.14 s); closed-range seeks are even. On both machines seedpipe uses a quarter to a third of TorrServer's CPU time and far less memory: 12 MiB against 187 between runs and 82 against 203 MiB at the peak on the box. Every absolute time on the box was slower than on 12 December for both servers, so builds cannot be compared across the two days.
+**In short:** on the TV box, with both installed as their Android apps, seeks are even or slightly in seedpipe's favour (open ranges 1.32 against 1.45 s at the median, closed 1.50 against 1.62 s), sustained speed is even, and from the magnet to the first 16 MiB the two take the same time (6.1 against 5.4 s, p = 0.51): seedpipe has the file list 1.4 s sooner and then needs 1.3 s longer for the 16 MiB. On the Mac TorrServer still seeks faster with open ranges (0.16 against 0.26 s) while seedpipe starts sooner; closed-range seeks are even. On both machines seedpipe uses a quarter to a third of TorrServer's CPU time and less memory: on the box 46 MiB against 60 between runs and 112 against 141 MiB at the peak, not counting the TorrServe client app's own 91 MiB. Every absolute time on the box was slower than on 12 December for both servers, so builds cannot be compared across the two days.
 
 ## Latest: 17 December 2026, seedpipe 1.2.1
 
@@ -12,13 +12,13 @@ The machines, torrent, clients and method are those of 11 December ([below](#old
 
 | | Mac | RT-G2 TV box |
 |---|---|---|
-| seedpipe | The 1.2.1 release binary (`macos-universal`, `2c458d3`), `--cache 64MiB`, desktop defaults | The 1.2.1 release command-line binary (`android-armeabi-v7a`), `--profile tv --cache 64MiB` |
-| TorrServer | MatriX.152 darwin-arm64, 64 MiB RAM cache, no disk cache | The Termux install, MatriX.152, 64 MiB RAM cache, RAM only |
+| seedpipe | The 1.2.1 release binary (`macos-universal`, `2c458d3`), `--cache 64MiB`, desktop defaults | The 1.2.1 release TV app (`seedpipe-tv-1.2.1.apk`, installed fresh), memory cache set to 64 MiB, cache growth at its default (up to 128 MiB) |
+| TorrServer | MatriX.152 darwin-arm64, 64 MiB RAM cache, no disk cache | MatriX.152 installed by the TorrServe app (MatriX.145.Client, installed fresh), 64 MiB RAM cache, RAM only, retrackers off so both get the same magnet |
 | Torrent | The Ubuntu 26.04.1 ISO, the Ubuntu tracker only, plus DHT (not the 32 extra trackers of 11 and 12 December) | The same, as before |
 | Runs | After one discarded warm-up, 9 runs per server of each seek mode: 18 per server, 8 seeks each, with the sustained read in every run | After one discarded warm-up, 6 open-range and 3 closed-range runs per server with 16 seeks each, then 3 sustained runs per server with 8 closed seeks |
-| Window | 17 Dec, closed ranges 15:37 to 15:47 CET, open ranges 15:48 to 15:59 | 17 Dec 14:49 to 15:15 CET; 2.4 GHz Wi-Fi (2442 MHz, RSSI −37/−38 dBm, link 286 Mbps at each check) |
+| Window | 17 Dec, closed ranges 15:37 to 15:47 CET, open ranges 15:48 to 15:59 | 17 Dec 17:08 to 17:33 CET; 2.4 GHz Wi-Fi (2442 MHz, RSSI −38 dBm, link 206–286 Mbps at the five checks); the box awake at every 45 s check, its home screen in front |
 
-Both servers stayed up for the whole series and the torrent was removed between runs, so "between runs" memory is what a server holds after it has streamed, not after a fresh start. No run had errors; the TV played nothing during the TV runs, with the TV app 1.2.0 idle beside them. The p values are two-sided Mann-Whitney tests, exact permutation tests where there are three to six runs a side.
+Both servers stayed up for the whole series and the torrent was removed between runs, so "between runs" memory is what a server holds after it has streamed, not after a fresh start. No run had errors, and nothing played on the TV. The p values are two-sided Mann-Whitney tests, exact permutation tests where there are three to six runs a side.
 
 ### RT-G2 TV box
 
@@ -26,32 +26,35 @@ Seeks, seconds per 4 MiB seek (96 open-range and 48 closed-range seeks per serve
 
 | | seedpipe 1.2.1 | TorrServer |
 |---|---|---|
-| Open range, median / 90th percentile / worst | **1.29** / 2.04 / **3.33** | 1.40 / **1.96** / 4.72 |
-| Open range, each run's median | 1.10–2.01 | 1.29–1.60 |
-| Closed range, median / 90th percentile / worst | **1.47** / 2.09 / 2.51 | 1.50 / **1.70** / **2.46** |
-| Closed range, each run's median | 0.97–1.78 | 1.38–1.54 |
+| Open range, median / 90th percentile / worst | **1.32** / **1.71** / 3.64 | 1.45 / 1.87 / **2.71** |
+| Open range, each run's median | 1.14–1.57 | 1.31–1.70 |
+| Closed range, median / 90th percentile / worst | **1.50** / 2.42 / 3.78 | 1.62 / **2.13** / **2.52** |
+| Closed range, each run's median | 1.09–2.00 | 1.49–1.70 |
 
-- Open ranges: no difference (p = 0.12 over all seeks, 0.84 over each run's median). Closed ranges: none either (p = 0.72 and 0.8). TorrServer's runs are more alike; seedpipe has both the fastest and the slowest run of each mode.
+- Open ranges: seedpipe is a little faster over all seeks (p = 0.006), not shown over each run's median (p = 0.07). Closed ranges: no difference (p = 0.62 and 0.8). TorrServer keeps the shorter worst case in both modes.
 
 Start, sustained speed and resources (medians, min–max in brackets):
 
 | | seedpipe 1.2.1 | TorrServer |
 |---|---|---|
-| Magnet to file list (12 runs) | **0.89 s** (0.59–4.64) | 2.20 s (1.75–2.76) |
-| First 16 MiB (12 runs) | 4.46 s (2.57–5.36) | **3.32 s** (2.62–4.73) |
-| Sustained download (3 runs) | **8.4 MiB/s** (7.9–8.7) | 7.5 MiB/s (7.2–8.0) |
-| CPU time per sustained run (3 runs) | **35 s** (31–36) | 98 s (96–104) |
-| CPU time per seek-only run (9 runs) | **14 s** | 59 s |
-| Memory between runs (PSS, 12 runs) | **12 MiB** (11–14) | 187 MiB (168–211) |
-| Memory while streaming, peak, seek-only runs (PSS) | **82 MiB** | 203 MiB |
-| Memory while streaming, peak, sustained runs (PSS) | **85 MiB** (82–143) | 200 MiB (196–200) |
+| Magnet to file list (12 runs) | **0.65 s** (0.47–2.66) | 2.04 s (1.34–2.32) |
+| First 16 MiB, from the file list (12 runs) | 4.88 s (3.13–6.01) | **3.54 s** (2.83–6.83) |
+| Magnet to the first 16 MiB, the two together | 6.06 s (3.65–6.61) | 5.40 s (4.28–9.14) |
+| Sustained download (3 runs) | **8.1 MiB/s** (8.0–8.2) | 7.8 MiB/s (7.5–8.0) |
+| CPU time per sustained run (3 runs) | **34 s** (34–36) | 101 s (98–104) |
+| CPU time per seek-only run (9 runs) | **16 s** | 60 s |
+| Memory between runs (PSS, 12 runs) | **46 MiB** (45–49) | 60 MiB (51–65) |
+| Memory while streaming, peak, seek-only runs (PSS) | **112 MiB** | 141 MiB |
+| Memory while streaming, peak, sustained runs (PSS) | **126 MiB** (115–150) | 162 MiB (148–166) |
 
-- **Start.** seedpipe has the file list sooner (p = 6e-4), but the first 16 MiB take it longer (p = 0.035). On 11 December the two did not differ here (2.74 against 2.42 s, p = 0.17). The cause is not found yet; it is the one place where 1.2.1 is behind on the box.
-- Sustained speed: no difference that three runs a side can show (p = 0.2). Both were slower than on 12 December (11.4 and 10.3 MiB/s) on the same Wi-Fi link, so the swarm or the uplink was slower this afternoon.
+- **Start.** seedpipe has the file list sooner (p = 7e-4) and then takes longer over the first 16 MiB (p = 0.02), and the two cancel: from the magnet to 16 MiB delivered there is no difference (p = 0.51). The read starts the moment the file list is known, so seedpipe begins it about 1.4 s earlier in the swarm's life, with fewer peers connected. Neither row alone says who starts a film sooner.
+- Sustained speed: no difference that three runs a side can show (p = 0.1). Both were slower than on 12 December (11.4 and 10.3 MiB/s) on the same Wi-Fi link.
 - CPU: about a quarter of TorrServer's in the seek-only runs (p = 4e-4) and a third in the sustained ones.
-- Memory: TorrServer keeps its cache after a torrent is removed, so between runs it held 168–211 MiB; on 12 December its 128 MiB was read earlier in its life. seedpipe is back at 11–14 MiB after every run. One sustained run of seedpipe peaked at 143 MiB: the cache burst, which grows only while a stream reads flat out.
+- Memory: lower between runs (p = 4e-5) and at the peak (p = 4e-4). seedpipe's figure is its one app process, engine and UI together. TorrServer's is the server process alone: the TorrServe client app beside it held another 91 MiB PSS when read once after the series.
 
-Raw results: [`bench/history/20261217-rtg2-v1.2.1-seek-open.jsonl`](../bench/history/20261217-rtg2-v1.2.1-seek-open.jsonl), [`-seek-closed.jsonl`](../bench/history/20261217-rtg2-v1.2.1-seek-closed.jsonl) and [`-sustained.jsonl`](../bench/history/20261217-rtg2-v1.2.1-sustained.jsonl).
+Raw results: [`bench/history/20261217-rtg2-v1.2.1-app-seek-open.jsonl`](../bench/history/20261217-rtg2-v1.2.1-app-seek-open.jsonl), [`-app-seek-closed.jsonl`](../bench/history/20261217-rtg2-v1.2.1-app-seek-closed.jsonl) and [`-app-sustained.jsonl`](../bench/history/20261217-rtg2-v1.2.1-app-sustained.jsonl).
+
+**An earlier series the same day (14:49 to 15:15)** ran the 1.2.1 command-line build (`--profile tv --cache 64MiB`) against a TorrServer that had run under Termux for 13 days with retrackers on, while the box was asleep with its screen off. It gave the same picture: open-range seeks 1.29 against 1.40 s (p = 0.12), closed 1.47 against 1.50 s, file list 0.89 against 2.20 s, first 16 MiB 4.46 against 3.32 s, magnet to 16 MiB 5.3 against 5.5 s (p = 0.62), sustained 8.4 against 7.5 MiB/s. The memory figures differ: the command-line build rested at 12 MiB PSS and peaked at 82, and that long-running TorrServer held 168–211 MiB between runs. Rows: `bench/history/20261217-rtg2-v1.2.1-cli-*.jsonl`.
 
 ### Mac
 
@@ -80,7 +83,7 @@ Raw results: [`bench/history/20261217-macos-v1.2.1-vs-torrserver-open.jsonl`](..
 
 - **One swarm, one afternoon.** One public swarm, a few runs, and seeks within a run are not independent.
 - **No older build beside it.** These runs have no earlier seedpipe build taking turns with 1.2.1, so they say where 1.2.1 stands against TorrServer today, not what changed since 12 December: that afternoon's swarm gave both servers faster seeks and speeds on the box.
-- **Not the TV app.** The TV box runs used the command-line build with `--profile tv`, which has the TV app's scheduler settings but not its UI, nor the cache-burst allowance the app takes from Android.
+- **The first 16 MiB are more than a player needs to start**, and at this link's 8 MiB/s they cannot arrive in under 2 s; the row measures the first seconds of download, not time to the first frame.
 - **MiB downloaded per seek** was not recorded this time.
 
 ## Older: 12 December 2026, the open-range seek fix
@@ -352,6 +355,6 @@ TorrServer facts come from its MatriX.152 release, README and `server/settings/b
 
 The TV runs use [`bench/vs_torrserver.py`](../bench/vs_torrserver.py) on a computer next to the box, and the Mac runs [`bench/vs_torrserver_desktop.py`](../bench/vs_torrserver_desktop.py) with both servers on the same machine; `SEEK_MODE=open` makes either seek with open ranges. The TV script drives both servers' APIs (seedpipe through `adb forward` of its loopback API, with the TV app's token; TorrServer on port 8090), runs `curl -r` on the box over `adb shell` for every read, and samples `/proc` and `dumpsys meminfo`. For a fair comparison, keep both caches equal, run one server at a time, alternate the order, start every run cold (torrent removed from both), and read on the device itself.
 
-The 17 December TV runs used the TV script with `SP_CLI=sp-121`, which measures a command-line build started on the box instead of the TV app, and the Mac runs the desktop script as it is.
+The 17 December TV runs used the TV script as it is against the two apps (and, for the earlier command-line series, with `SP_CLI=sp-121`, which measures a command-line build started on the box instead of the TV app); the Mac runs used the desktop script as it is.
 
 The 11 and 12 December TV runs used working copies of the TV script that run several seedpipe builds side by side and 16 seeks per run, and the 12 December Mac runs a working copy of the desktop script that runs two seedpipe builds and records the MiB downloaded per seek; they are not in the repository. The open-range mode of `bench/vs_torrserver.py` needs curl 7.63 or newer on the box.
