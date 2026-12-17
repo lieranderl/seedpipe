@@ -16,7 +16,7 @@ date when cutting the release.
 
 ### Added
 
-- **Web console**: **Settings > About** has a **Donate** row that links to the ways to support the project.
+- **Web console and Android TV: Settings > About has a Donate row.** The console links to the ways to support the project; the TV shows a QR code that opens them on a phone.
 
 ## [1.2.0] - 2026-12-16
 
