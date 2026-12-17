@@ -16,7 +16,22 @@ date when cutting the release.
 
 ### Added
 
-- **Web console and Android TV: Settings > About has a Donate row.** The console links to the ways to support the project; the TV shows a QR code that opens them on a phone.
+- **Android TV: Settings > Phone and service > Keep running in the
+  background**, for TVs whose firmware closes Seedpipe while another app
+  (Lampa, a player) is on screen, such as TCL with its Safety Guard. It opens
+  the TV's accessibility settings, where turning Seedpipe on makes Android
+  keep it running and start it again. The service asks for no events and
+  cannot read the screen. Off by default.
+- **Web console and Android TV: Settings > About has a Donate row.** The
+  console links to the ways to support the project; the TV shows a QR code
+  that opens them on a phone.
+
+### Changed
+
+- **Android TV: Recent stops names the TV's own cleaner.** A stop by TCL's
+  Safety Guard (`tguard-kill`) now reads **Closed by the TV's cleaner (TCL)**
+  instead of **Killed by the system (often low memory)**, with a pointer to
+  Keep running in the background.
 
 ## [1.2.0] - 2026-12-16
 
