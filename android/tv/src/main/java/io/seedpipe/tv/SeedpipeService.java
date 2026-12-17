@@ -88,9 +88,23 @@ public final class SeedpipeService extends Service {
         return current != null;
     }
 
-    /** Whether the viewer selected Stop Seedpipe and has not opened the app since. */
-    static boolean stoppedByUser(Context context) {
-        return context.getSharedPreferences("engine", Context.MODE_PRIVATE).getBoolean(STOPPED_BY_USER, false);
+    /** The boot ({@link #bootCount}) in which the service last started. */
+    private static final String RAN_IN_BOOT = "ran_in_boot";
+
+    /** How many times the TV has booted: tells this boot from an earlier one. */
+    private static int bootCount(Context context) {
+        return android.provider.Settings.Global.getInt(context.getContentResolver(), android.provider.Settings.Global.BOOT_COUNT, 0);
+    }
+
+    /**
+     * Whether {@link KeepAliveService} may start the engine in a process Android brought back:
+     * not after Stop Seedpipe (that holds until the app is opened), and after a reboot only as
+     * Start with the TV says, so with that off it restores an engine that ran since the boot.
+     */
+    static boolean keepAliveMayStart(Context context) {
+        SharedPreferences engine = context.getSharedPreferences("engine", Context.MODE_PRIVATE);
+        if (engine.getBoolean(STOPPED_BY_USER, false)) return false;
+        return startsOnBoot(engine) || engine.getInt(RAN_IN_BOOT, -1) == bootCount(context);
     }
 
     static boolean startsOnBoot(SharedPreferences engine) {
@@ -268,6 +282,8 @@ public final class SeedpipeService extends Service {
         note(intent == null ? "service started again by Android after the process died"
                 : keepAlive ? "service started by the keep-alive service after the process died" : "service started");
         starting = true;
+        int boot = bootCount(this);
+        if (engine.getInt(RAN_IN_BOOT, -1) != boot) engine.edit().putInt(RAN_IN_BOOT, boot).apply();
         holdMulticast();
         startEngine();
         schedulePoll(StreamWatch.delayMs(idlePolls));

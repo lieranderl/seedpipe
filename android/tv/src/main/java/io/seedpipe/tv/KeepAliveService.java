@@ -24,9 +24,9 @@ public final class KeepAliveService extends AccessibilityService {
     }
 
     @Override protected void onServiceConnected() {
-        // Android bound it: at the viewer's switch (the engine already runs) or in a new process
-        // after the old one died. Not after Stop Seedpipe: that holds until the app is opened.
-        if (SeedpipeService.running() || SeedpipeService.stoppedByUser(this)) return;
+        // Android bound it: at the viewer's switch (the engine already runs), in a new process
+        // after the old one died, or at boot.
+        if (SeedpipeService.running() || !SeedpipeService.keepAliveMayStart(this)) return;
         try {
             startForegroundService(new Intent(this, SeedpipeService.class).setAction(SeedpipeService.KEEP_ALIVE));
         } catch (IllegalStateException | SecurityException refused) {
