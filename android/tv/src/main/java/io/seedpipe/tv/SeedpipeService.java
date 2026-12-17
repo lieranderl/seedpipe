@@ -25,6 +25,8 @@ public final class SeedpipeService extends Service {
     static final String STOP = "io.seedpipe.tv.STOP";
     /** Stops and starts the engine in the running service (or starts the service). */
     static final String RESTART = "io.seedpipe.tv.RESTART";
+    /** {@link KeepAliveService} starts the service in a process Android brought back. */
+    static final String KEEP_ALIVE = "io.seedpipe.tv.KEEP_ALIVE";
     private static final String CHANNEL = "seedpipe";
     private static final int NOTIFICATION = 1;
     /** New releases the engine's daily check finds ({@link #notifyUpdate}). */
@@ -78,6 +80,19 @@ public final class SeedpipeService extends Service {
     static final String START_ON_BOOT = "start_on_boot";
 
     /** Whether the service starts with the TV, from the "engine" preferences. */
+    /** Set by Stop Seedpipe until the service is next started by the app or at boot. */
+    private static final String STOPPED_BY_USER = "stopped_by_user";
+
+    /** Whether the service object exists in this process (the engine runs or is starting). */
+    static boolean running() {
+        return current != null;
+    }
+
+    /** Whether the viewer selected Stop Seedpipe and has not opened the app since. */
+    static boolean stoppedByUser(Context context) {
+        return context.getSharedPreferences("engine", Context.MODE_PRIVATE).getBoolean(STOPPED_BY_USER, false);
+    }
+
     static boolean startsOnBoot(SharedPreferences engine) {
         return engine.getBoolean(START_ON_BOOT, true);
     }
@@ -209,10 +224,14 @@ public final class SeedpipeService extends Service {
      * console and other devices until the user selects Stop Seedpipe.
      */
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        SharedPreferences engine = getSharedPreferences("engine", Context.MODE_PRIVATE);
         if (intent != null && STOP.equals(intent.getAction())) {
+            engine.edit().putBoolean(STOPPED_BY_USER, true).apply();
             stopSelf();
             return START_NOT_STICKY;
         }
+        boolean keepAlive = intent != null && KEEP_ALIVE.equals(intent.getAction());
+        if (!keepAlive && engine.contains(STOPPED_BY_USER)) engine.edit().remove(STOPPED_BY_USER).apply();
         boolean restart = intent != null && RESTART.equals(intent.getAction());
         if (starting && !restart) return START_STICKY;
         failure = null;
@@ -246,7 +265,8 @@ public final class SeedpipeService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        note(intent == null ? "service started again by Android after the process died" : "service started");
+        note(intent == null ? "service started again by Android after the process died"
+                : keepAlive ? "service started by the keep-alive service after the process died" : "service started");
         starting = true;
         holdMulticast();
         startEngine();
