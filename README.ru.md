@@ -277,6 +277,25 @@ curl -s -H "Authorization: Bearer $SEEDPIPE_TOKEN" \
 
 Мы рады сообщениям об ошибках, измерениям на новых устройствах и пул-реквестам. Вопросы, идеи и рассказы об устройствах, на которых у вас работает seedpipe, пишите в [Discussions](https://github.com/lieranderl/seedpipe/discussions). В [CONTRIBUTING.md](CONTRIBUTING.md) (на английском) описаны сборка, наборы тестов (модульные, детерминированная симуляция, loom, Miri и фаззинг) и основные правила. Об уязвимостях сообщайте приватно, как описано в [SECURITY.md](SECURITY.md) (на английском).
 
+## Поддержать проект
+
+seedpipe бесплатен и останется бесплатным: пожертвования идут на время разработки и тестовые устройства и не дают ни функций, ни привилегий.
+
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Y7A52CL4UC)
+
+| Актив | Сеть | Адрес |
+|---|---|---|
+| USDT, USDC | Solana | `CFb94YWnQLfRtDMFprseatHeCNHxKzPQcFzziQ9Yd6se` |
+| USDT, USDC | Ethereum | `0x53ff3d4ec99d3dd22a46a2a6797dac601a4b2396` |
+| USDT | TRON | `TL1VDkXFweLqYnERmuaAq8LMmrisUoevXD` |
+| BTC | Bitcoin | `bc1p22u2ntqevxjys6ppfu90qfgdc0d70sxhprc97syggrl3z2vq7mksaketht` |
+
+| USDT, USDC · Solana | USDT, USDC · Ethereum | USDT · TRON | BTC · Bitcoin |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/images/donate/usd-solana.png" width="170" alt="QR-код адреса в сети Solana"> | <img src="docs/images/donate/usd-ethereum.png" width="170" alt="QR-код адреса в сети Ethereum"> | <img src="docs/images/donate/usdt-tron.png" width="170" alt="QR-код адреса в сети TRON"> | <img src="docs/images/donate/btc.png" width="170" alt="QR-код адреса в сети Bitcoin"> |
+
+Отправляйте каждый актив только в той сети, которая указана для адреса: перевод в другой сети будет потерян. Ko-fi не принимает карты российских банков — из России подойдёт криптовалюта.
+
 ## Правовая информация
 
 seedpipe — клиент BitTorrent общего назначения и сервер HTTP-стриминга. В нём нет контента, индексов и поиска, своего трекера у проекта тоже нет (пиров seedpipe ищет и через встроенный список публичных трекеров); проект не размещает медиафайлы и не ссылается на них. Вы сами отвечаете за соблюдение авторского права и других законов там, где им пользуетесь: скачивайте и раздавайте только то, на что у вас есть право. Во время стриминга seedpipe отдаёт части другим пирам, как любой клиент BitTorrent, и ваш IP-адрес виден рою. Lampa, TorrServer, VLC и другие названия — товарные знаки их владельцев; seedpipe не связан с ними и не одобрен ими.

@@ -287,6 +287,25 @@ In Russian: [README](README.ru.md), [Install](docs/install.ru.md), [Features](do
 
 Bug reports, measurements from new devices and pull requests are welcome. Questions, ideas and reports of the devices you run seedpipe on go to [Discussions](https://github.com/lieranderl/seedpipe/discussions). [CONTRIBUTING.md](CONTRIBUTING.md) covers the build, the test suites (unit, deterministic simulation, loom, Miri and fuzzing) and the ground rules. Report security issues privately as described in [SECURITY.md](SECURITY.md).
 
+## Support the project
+
+seedpipe is free and stays free: donations pay for development time and test devices, and buy no features or perks.
+
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Y7A52CL4UC)
+
+| Asset | Network | Address |
+|---|---|---|
+| USDT, USDC | Solana | `CFb94YWnQLfRtDMFprseatHeCNHxKzPQcFzziQ9Yd6se` |
+| USDT, USDC | Ethereum | `0x53ff3d4ec99d3dd22a46a2a6797dac601a4b2396` |
+| USDT | TRON | `TL1VDkXFweLqYnERmuaAq8LMmrisUoevXD` |
+| BTC | Bitcoin | `bc1p22u2ntqevxjys6ppfu90qfgdc0d70sxhprc97syggrl3z2vq7mksaketht` |
+
+| USDT, USDC · Solana | USDT, USDC · Ethereum | USDT · TRON | BTC · Bitcoin |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/images/donate/usd-solana.png" width="170" alt="QR code of the address on Solana"> | <img src="docs/images/donate/usd-ethereum.png" width="170" alt="QR code of the address on Ethereum"> | <img src="docs/images/donate/usdt-tron.png" width="170" alt="QR code of the address on TRON"> | <img src="docs/images/donate/btc.png" width="170" alt="QR code of the address on Bitcoin"> |
+
+Send each asset only on the network listed for its address: a transfer on another network is lost.
+
 ## Legal
 
 seedpipe is a general-purpose BitTorrent client and HTTP streaming server. It ships with no content, indexes or search, runs no tracker (it asks a built-in list of public ones for peers), and the project does not host or link to any media. You are responsible for complying with copyright and other laws where you use it: only download and share content you have the right to. While streaming, seedpipe uploads pieces to other peers, as BitTorrent always does, which shows your IP address to the swarm. Lampa, TorrServer, VLC and other product names are trademarks of their owners; seedpipe is not affiliated with or endorsed by them.
