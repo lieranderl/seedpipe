@@ -293,6 +293,8 @@ seedpipe is free and stays free: donations pay for development time and test dev
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Y7A52CL4UC)
 
+From Russia, where Ko-fi does not take bank cards: [donate through ЮMoney](https://yoomoney.ru/quickpay/fundraise/button?billNumber=1M7MNPHO2G2.261217) with a Russian bank card or a ЮMoney wallet, in roubles.
+
 | Asset | Network | Address |
 |---|---|---|
 | USDT, USDC | Solana | `CFb94YWnQLfRtDMFprseatHeCNHxKzPQcFzziQ9Yd6se` |

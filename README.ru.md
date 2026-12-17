@@ -283,6 +283,8 @@ seedpipe бесплатен и останется бесплатным: поже
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Y7A52CL4UC)
 
+Из России, где Ko-fi не принимает банковские карты: [перевод через ЮMoney](https://yoomoney.ru/quickpay/fundraise/button?billNumber=1M7MNPHO2G2.261217) — картой российского банка или из кошелька ЮMoney, в рублях.
+
 | Актив | Сеть | Адрес |
 |---|---|---|
 | USDT, USDC | Solana | `CFb94YWnQLfRtDMFprseatHeCNHxKzPQcFzziQ9Yd6se` |
@@ -294,7 +296,7 @@ seedpipe бесплатен и останется бесплатным: поже
 |:---:|:---:|:---:|:---:|
 | <img src="docs/images/donate/usd-solana.png" width="170" alt="QR-код адреса в сети Solana"> | <img src="docs/images/donate/usd-ethereum.png" width="170" alt="QR-код адреса в сети Ethereum"> | <img src="docs/images/donate/usdt-tron.png" width="170" alt="QR-код адреса в сети TRON"> | <img src="docs/images/donate/btc.png" width="170" alt="QR-код адреса в сети Bitcoin"> |
 
-Отправляйте каждый актив только в той сети, которая указана для адреса: перевод в другой сети будет потерян. Ko-fi не принимает карты российских банков — из России подойдёт криптовалюта.
+Отправляйте каждый актив только в той сети, которая указана для адреса: перевод в другой сети будет потерян.
 
 ## Правовая информация
 
