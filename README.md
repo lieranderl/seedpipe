@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <strong>English</strong> | <a href="README.ru.md">Русский</a>
+  <strong>English</strong> | <a href="README.ru.md">Русский</a> | <a href="#support-the-project">♥ Support the project</a>
 </p>
 
 seedpipe turns a magnet link, `.torrent` file or info hash into an HTTP stream that VLC, mpv, IINA, MX Player, Vimu or a browser can play and seek while the pieces are still arriving. Media never touches the disk: it lives in a RAM cache with a hard cap, which grows only while a stream downloads flat out and the system has memory to spare, and memory goes back to the system seconds after a stream ends.
