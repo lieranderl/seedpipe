@@ -377,6 +377,38 @@ check('continue a manually selected release after confirming its cut', function 
     routes['POST /api/v1/torrents'] = add;
 });
 
+(function () {
+    var files = routes['GET /api/v1/torrents/aa/files'];
+    var add = routes['POST /api/v1/torrents'];
+    routes['POST /api/v1/torrents'] = { json: { info_hash: 'aa' } };
+    routes['GET /api/v1/torrents/aa/files'] = { json: [{ index: 0, path: ['Film.mkv'], bytes: 1 }] };
+    var ajax = $.ajax;
+    var sent = {};
+    $.ajax = function (options) {
+        if (options.data) sent[options.url.replace(store.seedpipe_url, '')] = JSON.parse(options.data);
+        ajax(options);
+    };
+    var watch = function () {
+        sent = {};
+        Lampa.Torrent.start({ InfoHash: 'aa' }, { id: 7, title: 'Film' });
+        rows[rows.length - 1].handlers['hover:enter']();
+        return [sent['/api/v1/torrents'].temporary, sent['/api/v1/play'].temporary];
+    };
+    assert.deepStrictEqual(watch(), [undefined, undefined]);
+    store.seedpipe_keep = false;
+    assert.deepStrictEqual(watch(), [true, true]);
+    sent = {};
+    Lampa.Torrent.start({ MagnetUri: 'magnet:?xt=urn:btih:aa&tr=udp://t' }, { id: 7, title: 'Film' });
+    rows[rows.length - 1].handlers['hover:enter']();
+    assert.strictEqual(sent['/api/v1/play'].link, 'magnet:?xt=urn:btih:aa&tr=udp://t');
+    delete store.seedpipe_keep;
+    $.ajax = ajax;
+    routes['GET /api/v1/torrents/aa/files'] = files;
+    routes['POST /api/v1/torrents'] = add;
+    checks++;
+    console.log('ok - with Keep torrents off, the add and the play are temporary');
+}());
+
 check('error from the server', function () {
     Lampa.Torrent.start({ MagnetUri: 'magnet:?xt=urn:btih:bb' }, { title: HOSTILE });
     var shown = markup[markup.length - 1];

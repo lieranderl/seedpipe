@@ -16,6 +16,14 @@ date when cutting the release.
 
 ### Added
 
+- **Keep torrents in Seedpipe** in the Lampa plugin's settings. Turned off, a
+  torrent picked in Lampa plays without being saved: you still choose the
+  file, but it stays off the Torrents page, is gone after a restart and is
+  removed 10 minutes after nothing streams or prepares it. Behind it, the API
+  takes `"temporary": true` in `POST /api/v1/torrents` and `POST /api/v1/play`,
+  and torrent summaries carry `temporary: true` for such torrents; an add
+  without the flag keeps the torrent from then on.
+
 - **Play all** for a torrent with more than one playable file, on the TV and
   in the web console. It starts where the main button would (the file stopped
   part-way, else the one after the last watched, else the first) and plays the
