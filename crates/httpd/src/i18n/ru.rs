@@ -557,8 +557,8 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Временный · удалится при простое",
     ),
     (
-        "Not saved in the library and saves no positions: removed 10 minutes after nothing plays from it. Keep saves it.",
-        "Не сохранён в библиотеке и не запоминает позиции: удалится через 10 минут после окончания просмотра. «Оставить» сохранит его.",
+        "Not saved in the library and saves no positions: removed 5 minutes after nothing plays from it. Keep saves it.",
+        "Не сохранён в библиотеке и не запоминает позиции: удалится через 5 минут после окончания просмотра. «Оставить» сохранит его.",
     ),
     ("Keep", "Оставить"),
     ("Kept in the library.", "Оставлен в библиотеке."),
