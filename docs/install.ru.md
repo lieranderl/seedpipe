@@ -97,13 +97,13 @@ docker run -d --name seedpipe --restart unless-stopped \
   ghcr.io/lieranderl/seedpipe:latest serve --no-upnp --web-ui
 ```
 
-Затем откройте `http://<host>:7373/ui` и войдите с этим токеном. Чтобы остаться на одном релизе, укажите вместо `latest` его тег (например, `:1.2.1`) и добавьте `--no-update-check`, если консоль не должна сообщать о выходе новой версии.
+Затем откройте `http://<host>:7373/ui` и войдите с этим токеном. Чтобы остаться на одном релизе, укажите вместо `latest` его тег (например, `:1.3.0`) и добавьте `--no-update-check`, если консоль не должна сообщать о выходе новой версии.
 
 Для Docker Compose скопируйте [`packaging/docker/compose.yaml`](../packaging/docker/compose.yaml) в отдельный каталог, запишите `SEEDPIPE_TOKEN=...` в файл `.env` рядом с ним и выполните `docker compose up -d`. Образу нужен токен, потому что запросы извне контейнера считаются управлением из сети. Порты, хранение состояния, обновление и `make image` описаны в разделе [Docker](guide.ru.md#docker).
 
 ## Android TV
 
-Скачайте `seedpipe-tv-X.Y.Z.apk` из последнего релиза и установите его вручную: скопируйте на телевизор и откройте файловым менеджером либо, включив отладку по сети, выполните на компьютере в той же сети `adb connect <tv-ip>` и `adb install -r seedpipe-tv-X.Y.Z.apk`. Следующие релизы ставятся из самого приложения (**Настройки > О приложении > Проверить обновления**). Подробности, настройки приложения и самостоятельная сборка APK описаны в руководстве [Android TV](android-tv.ru.md#установка).
+Скачайте `seedpipe-tv-X.Y.Z.apk` из последнего релиза и установите его вручную: скопируйте на телевизор и откройте файловым менеджером либо, включив отладку по сети, выполните на компьютере в той же сети `adb connect <tv-ip>` и `adb install -r seedpipe-tv-X.Y.Z.apk`. Следующие релизы ставятся из самого приложения (**Настройки > О приложении > Проверить обновления**). На Станцию Яндекса ставится `seedpipe-tv-X.Y.Z-yaos.apk` через Я.Диалоги, и обновления к ней ставятся так же ([Станции Яндекса](android-tv.ru.md#станции-яндекса)). Подробности, настройки приложения и самостоятельная сборка APK описаны в руководстве [Android TV](android-tv.ru.md#установка).
 
 ## Командная строка Android (Termux, adb)
 
@@ -120,7 +120,7 @@ docker run -d --name seedpipe --restart unless-stopped \
 | Windows | x86_64, ARM64 | `seedpipe-X.Y.Z-windows-x86_64.zip`, `-windows-arm64.zip`: `seedpipe.exe` со встроенной библиотекой времени выполнения C |
 | FreeBSD | x86_64 | `seedpipe-X.Y.Z-freebsd-x86_64.tar.gz` |
 | HLS на компьютере (необязательно) | macOS (универсальный); Linux x86_64, aarch64; Windows x86_64, ARM64 | `seedpipe-X.Y.Z-NAME-hls.tar.gz` (Windows: `.zip`): `seedpipe` и `seedpipe-hls-worker` для [воспроизведения MKV в браузере](#воспроизведение-в-браузере-на-компьютере-через-hls); нужен GStreamer |
-| Android TV | arm64-v8a, armeabi-v7a | `seedpipe-tv-X.Y.Z.apk`: приложение для ТВ со встроенным движком |
+| Android TV | arm64-v8a, armeabi-v7a | `seedpipe-tv-X.Y.Z.apk`: приложение для ТВ со встроенным движком; `seedpipe-tv-X.Y.Z-yaos.apk`: то же для Станций Яндекса |
 | Android (командная строка) | arm64-v8a, armeabi-v7a | `seedpipe-X.Y.Z-android-arm64-v8a.tar.gz`, `-android-armeabi-v7a.tar.gz`: отдельный исполняемый файл для Termux или adb |
 | Docker | amd64, arm64, arm/v7 | `ghcr.io/lieranderl/seedpipe:X.Y.Z` и `latest` для самого нового стабильного релиза |
 
@@ -129,7 +129,7 @@ docker run -d --name seedpipe --restart unless-stopped \
 ### Архивы для Linux, FreeBSD и macOS
 
 ```bash
-v=1.2.1   # укажите нужную версию со страницы релизов
+v=1.3.0   # укажите нужную версию со страницы релизов
 base=https://github.com/lieranderl/seedpipe/releases/download/v$v
 curl -LO "$base/seedpipe-$v-linux-x86_64.tar.gz" -LO "$base/SHA256SUMS"
 sha256sum -c SHA256SUMS --ignore-missing

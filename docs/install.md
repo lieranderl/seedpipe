@@ -135,13 +135,13 @@ docker run -d --name seedpipe --restart unless-stopped \
   ghcr.io/lieranderl/seedpipe:latest serve --no-upnp --web-ui
 ```
 
-Then open `http://<host>:7373/ui` and sign in with the token. To stay on one release, use its tag (such as `:1.2.1`) instead of `latest`, and add `--no-update-check` if the console should not say when a newer one is out.
+Then open `http://<host>:7373/ui` and sign in with the token. To stay on one release, use its tag (such as `:1.3.0`) instead of `latest`, and add `--no-update-check` if the console should not say when a newer one is out.
 
 For Docker Compose, copy [`packaging/docker/compose.yaml`](../packaging/docker/compose.yaml) into a directory, put `SEEDPIPE_TOKEN=...` in a `.env` file next to it and run `docker compose up -d`. The image needs a token, because requests from outside the container count as network control. [Docker](guide.md#docker) covers ports, state, upgrades and `make image`.
 
 ## Android TV
 
-Download `seedpipe-tv-X.Y.Z.apk` from the latest release and sideload it: copy it to the TV and open it with a file manager, or from a computer on the same network with network debugging on, run `adb connect <tv-ip>` and `adb install -r seedpipe-tv-X.Y.Z.apk`. Later releases install from the app itself (**Settings > About > Check for updates**). [Android TV](android-tv.md#install) has the details, the app's settings and how to build the APK yourself.
+Download `seedpipe-tv-X.Y.Z.apk` from the latest release and sideload it: copy it to the TV and open it with a file manager, or from a computer on the same network with network debugging on, run `adb connect <tv-ip>` and `adb install -r seedpipe-tv-X.Y.Z.apk`. Later releases install from the app itself (**Settings > About > Check for updates**). A Yandex station takes `seedpipe-tv-X.Y.Z-yaos.apk` instead, installed through Я.Диалоги, and its updates are installed the same way ([Yandex stations](android-tv.md#yandex-stations)). [Android TV](android-tv.md#install) has the details, the app's settings and how to build the APK yourself.
 
 ## Android command line (Termux, adb)
 
@@ -158,7 +158,7 @@ Prebuilt downloads start with version 0.1.0. Every release on the [Releases page
 | Windows | x86_64, ARM64 | `seedpipe-X.Y.Z-windows-x86_64.zip`, `-windows-arm64.zip`: `seedpipe.exe`, C runtime linked in |
 | FreeBSD | x86_64 | `seedpipe-X.Y.Z-freebsd-x86_64.tar.gz` |
 | Desktop HLS (optional) | macOS universal; Linux x86_64, aarch64; Windows x86_64, ARM64 | `seedpipe-X.Y.Z-NAME-hls.tar.gz` (Windows: `.zip`): `seedpipe` plus `seedpipe-hls-worker`, for [browser playback of MKV](#desktop-browser-playback-with-hls); needs GStreamer |
-| Android TV | arm64-v8a, armeabi-v7a | `seedpipe-tv-X.Y.Z.apk`: the TV app with the engine built in |
+| Android TV | arm64-v8a, armeabi-v7a | `seedpipe-tv-X.Y.Z.apk`: the TV app with the engine built in; `seedpipe-tv-X.Y.Z-yaos.apk`: the same for Yandex stations |
 | Android (command line) | arm64-v8a, armeabi-v7a | `seedpipe-X.Y.Z-android-arm64-v8a.tar.gz`, `-android-armeabi-v7a.tar.gz`: a standalone binary for Termux or adb |
 | Docker | amd64, arm64, arm/v7 | `ghcr.io/lieranderl/seedpipe:X.Y.Z`, and `latest` for the newest stable release |
 
@@ -167,7 +167,7 @@ Each archive holds one directory, `seedpipe-X.Y.Z-NAME/`, with the binary, READM
 ### Linux, FreeBSD and macOS archives
 
 ```bash
-v=1.2.1   # set this to the version you want from the Releases page
+v=1.3.0   # set this to the version you want from the Releases page
 base=https://github.com/lieranderl/seedpipe/releases/download/v$v
 curl -LO "$base/seedpipe-$v-linux-x86_64.tar.gz" -LO "$base/SHA256SUMS"
 sha256sum -c SHA256SUMS --ignore-missing
