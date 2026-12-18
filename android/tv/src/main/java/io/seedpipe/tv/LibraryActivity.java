@@ -148,6 +148,13 @@ public final class LibraryActivity extends Activity {
     private ScrollView detailScroll;
     /** The window's size in pixels when the layout was fitted to it. */
     private int[] fittedSize;
+    /** The window changed size while playback or a request was in flight: refit once it ends. */
+    private boolean refitPending;
+    /**
+     * The Detail page (its torrent's hash) or Settings (its unsaved edits, as JSON) open when the
+     * activity was rebuilt, to open again once the library loads.
+     */
+    private String restoreDetail, restoreSettings;
     private JSONArray torrents = new JSONArray();
     private final HashMap<String, JSONObject> byHash = new HashMap<>();
     /** The Home cards by info hash, to return focus to the same card. */
@@ -295,6 +302,8 @@ public final class LibraryActivity extends Activity {
             playAllSince = state.getLong("play_all_since");
             playedWithoutResult = state.getString("played_without_result");
             playedFileWithoutResult = state.getInt("played_file_without_result", -1);
+            restoreDetail = state.getString("detail");
+            restoreSettings = state.getString("settings_draft");
         } else {
             // A recreated activity gets its first intent again: act on it only once.
             pendingOpen = opened(getIntent());
@@ -430,7 +439,20 @@ public final class LibraryActivity extends Activity {
      */
     @Override public void onConfigurationChanged(Configuration next) {
         super.onConfigurationChanged(next);
-        if (!tv && !java.util.Arrays.equals(windowSize(this), fittedSize)) recreate();
+        if (tv || java.util.Arrays.equals(windowSize(this), fittedSize)) return;
+        refitPending = true;
+        refitWhenIdle();
+    }
+
+    /**
+     * Rebuilds the activity for a new window size ({@link #onConfigurationChanged}), but not while
+     * buffering, a waiting player start or a request is in flight: a recreation would drop them
+     * (the saved state holds none), so the screen keeps the old fit until they end.
+     */
+    private void refitWhenIdle() {
+        if (!refitPending || busy || buffering != null || pendingLaunch != null || isFinishing() || isDestroyed()) return;
+        refitPending = false;
+        recreate();
     }
 
     /**
@@ -592,6 +614,10 @@ public final class LibraryActivity extends Activity {
         state.putLong("play_all_since", playAllSince);
         state.putString("played_without_result", playedWithoutResult);
         state.putInt("played_file_without_result", playedFileWithoutResult);
+        if (detailHash != null && detail.getVisibility() == View.VISIBLE) state.putString("detail", detailHash);
+        if (settingsScreen != null && settings.getVisibility() == View.VISIBLE) {
+            state.putString("settings_draft", settingsScreen.draft.toString());
+        }
     }
 
     @Override protected void onStart() {
@@ -613,6 +639,7 @@ public final class LibraryActivity extends Activity {
         pendingLaunch = null;
         if (launch != null) launch.run();
         main.post(autoRefresh);
+        main.post(this::refitWhenIdle);
         main.post(detailStats);
         String played = playedWithoutResult;
         int playedFile = playedFileWithoutResult;
@@ -1059,6 +1086,7 @@ public final class LibraryActivity extends Activity {
             showStatus(torrents, String.valueOf(count));
         }
         renderHome(false);
+        reopenAfterRebuild();
         updateDetail();
         syncWatchNext();
     }
@@ -1424,6 +1452,22 @@ public final class LibraryActivity extends Activity {
     }
 
     /** Detail or Settings covers Home. */
+    /** Opens the Detail page or Settings that was open before the activity was rebuilt, once. */
+    private void reopenAfterRebuild() {
+        String hash = restoreDetail, draft = restoreSettings;
+        restoreDetail = restoreSettings = null;
+        if (onSubScreen()) return;
+        if (hash != null && byHash.containsKey(hash)) {
+            openDetail(hash);
+        } else if (draft != null) {
+            try {
+                openSettings(null, new JSONObject(draft));
+            } catch (org.json.JSONException damaged) {
+                openSettings();
+            }
+        }
+    }
+
     private boolean onSubScreen() {
         return detail.getVisibility() == View.VISIBLE || settings.getVisibility() == View.VISIBLE;
     }
@@ -3166,6 +3210,7 @@ public final class LibraryActivity extends Activity {
             main.removeCallbacks(poll);
             if (buffering == this) buffering = null;
             closeOverlay(view, previous);
+            main.post(LibraryActivity.this::refitWhenIdle);
         }
 
         /** Best-effort DELETE of the lease, off the main thread. */
@@ -4081,6 +4126,8 @@ public final class LibraryActivity extends Activity {
         // After this request's own result has run.
         if (pendingOpen != null) main.post(this::openPending);
         main.post(updates::requestEnded);
+        // After the result, which may start buffering or a player and so put the refit off again.
+        main.post(this::refitWhenIdle);
         return true;
     }
 
@@ -4093,6 +4140,7 @@ public final class LibraryActivity extends Activity {
         generation++;
         busy = false;
         syncBack();
+        main.post(this::refitWhenIdle);
         Future<?> job = running;
         Thread thread = runningThread;
         Result<String> failure = runningFailure;
