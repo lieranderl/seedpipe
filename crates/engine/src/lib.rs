@@ -333,7 +333,7 @@ impl Default for EngineConfig {
             keep_warm: Duration::from_secs(300),
             idle_unload: Some(Duration::from_secs(30 * 60)),
             prebuffer_lease: Duration::from_secs(60),
-            temporary_linger: Duration::from_secs(10 * 60),
+            temporary_linger: Duration::from_secs(5 * 60),
             upnp: true,
             natpmp: true,
             lsd: true,

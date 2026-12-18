@@ -83,9 +83,9 @@
         },
         seedpipe_keep: { en: 'Keep torrents in Seedpipe', ru: 'Сохранять раздачи в Seedpipe', uk: 'Зберігати роздачі в Seedpipe' },
         seedpipe_keep_descr: {
-            en: 'A torrent you play stays in Seedpipe with its poster and position. Off: it plays without being saved and is removed 10 minutes after you stop watching.',
-            ru: 'Раздача, которую вы смотрите, остаётся в Seedpipe с постером и позицией просмотра. Выкл.: раздача воспроизводится без сохранения и удаляется через 10 минут после окончания просмотра.',
-            uk: 'Роздача, яку ви дивитеся, лишається в Seedpipe з постером і позицією перегляду. Вимк.: роздача відтворюється без збереження й видаляється через 10 хвилин після завершення перегляду.'
+            en: 'A torrent you play stays in Seedpipe with its poster and position. Off: it plays without being saved and is removed 5 minutes after you stop watching.',
+            ru: 'Раздача, которую вы смотрите, остаётся в Seedpipe с постером и позицией просмотра. Выкл.: раздача воспроизводится без сохранения и удаляется через 5 минут после окончания просмотра.',
+            uk: 'Роздача, яку ви дивитеся, лишається в Seedpipe з постером і позицією перегляду. Вимк.: роздача відтворюється без збереження й видаляється через 5 хвилин після завершення перегляду.'
         },
         seedpipe_prebuffer: { en: 'Buffer before playing', ru: 'Буфер перед воспроизведением', uk: 'Буфер перед відтворенням' },
         seedpipe_resume_release: { en: 'Continue from another release', ru: 'Продолжить с позиции другой раздачи', uk: 'Продовжити з позиції іншої роздачі' },

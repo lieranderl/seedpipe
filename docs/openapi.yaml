@@ -1741,7 +1741,7 @@ components:
           properties:
             link: {type: string, description: 'BitTorrent v1 magnet, hexadecimal info hash, or http(s) URL of a .torrent file, which the server fetches (16 MiB, 20 s, 5 redirects; a redirect to a magnet is followed; only public addresses, on every hop, unless the daemon runs with serve --fetch-private).'}
             wait_seconds: {type: [integer, 'null'], minimum: 0, maximum: 120, default: 20, description: 'How long to wait for a new magnet''s metadata before answering 503; as the query parameter, which it may not repeat. null means the default.'}
-            temporary: {type: boolean, default: false, description: 'Play without keeping: the torrent is never stored (it is gone after a restart, and keeps no resume positions) and is removed once nothing has streamed or prebuffered it for 10 minutes (a failed one too). An add without the flag keeps a temporary torrent from then on; the flag leaves a kept torrent kept.'}
+            temporary: {type: boolean, default: false, description: 'Play without keeping: the torrent is never stored (it is gone after a restart, and keeps no resume positions) and is removed once nothing has streamed or prebuffered it for 5 minutes (a failed one too). An add without the flag keeps a temporary torrent from then on; the flag leaves a kept torrent kept.'}
     AddTorrentForm:
       description: A link or an uploaded .torrent file (exactly one), with optional display information.
       allOf:
