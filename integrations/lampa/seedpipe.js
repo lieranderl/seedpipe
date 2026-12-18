@@ -918,35 +918,55 @@
             Lampa.Loading.stop();
         });
         var body = { link: ctx.hash, file: item.file.index, prebuffer_seconds: prebufferSeconds(), ttl_seconds: LINK_TTL };
+        var source = String(ctx.link || '');
         if (ctx.temporary) {
             // Removed after a long stop at the file list: added again, still
-            // not kept, from the magnet with its trackers when there is one
-            // (a .torrent URL would be fetched again on every play).
+            // not kept, from the magnet with its trackers when there is one.
             body.temporary = true;
-            if (/^magnet:/i.test(String(ctx.link || ''))) body.link = ctx.link;
+            if (/^magnet:/i.test(source)) body.link = source;
         }
         if (resume && item.file.bytes > 0) {
             body.start_bytes = Math.min(item.file.bytes - 1, Math.floor(item.file.bytes * resume.time / resume.duration));
         }
-        api('POST', '/api/v1/play', body, function (play) {
-            if (attempt.aborted) {
-                if (play && play.prebuffer) cancelWarm(ctx, item);
-                return;
-            }
-            Lampa.Loading.stop();
-            if (ctx.cancelled) return release();
-            var start = function () {
-                release();
-                launch(ctx, item, play, resume);
-            };
-            if (play.prebuffer && !play.prebuffer.ready) buffer(ctx, item, play, start, release);
-            else start();
-        }, function (problem) {
+        var failed = function (problem) {
             if (attempt.aborted) return;
             Lampa.Loading.stop();
             release();
             notify(problem);
-        }, 90000);
+        };
+        var send = function () {
+            api('POST', '/api/v1/play', body, function (play) {
+                if (attempt.aborted) {
+                    if (play && play.prebuffer) cancelWarm(ctx, item);
+                    return;
+                }
+                Lampa.Loading.stop();
+                if (ctx.cancelled) return release();
+                var start = function () {
+                    release();
+                    launch(ctx, item, play, resume);
+                };
+                if (play.prebuffer && !play.prebuffer.ready) buffer(ctx, item, play, start, release);
+                else start();
+            }, failed, 90000);
+        };
+        // A .torrent URL is fetched again only when the temporary torrent
+        // was removed: its hash alone would lose the file's trackers.
+        if (ctx.temporary && /^https?:/i.test(source)) {
+            api('GET', '/api/v1/torrents/' + ctx.hash, undefined, function () {
+                if (!attempt.aborted) send();
+            }, function (problem) {
+                if (attempt.aborted) return;
+                if (problem.status !== 404) return send();
+                var add = addBody(source, ctx.movie);
+                add.temporary = true;
+                api('POST', '/api/v1/torrents', add, function () {
+                    if (!attempt.aborted) send();
+                }, failed, 60000);
+            });
+        } else {
+            send();
+        }
     }
 
     function buffer(ctx, item, play, done, release) {
