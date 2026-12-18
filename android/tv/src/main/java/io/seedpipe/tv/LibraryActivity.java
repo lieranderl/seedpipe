@@ -8,6 +8,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -96,7 +97,6 @@ public final class LibraryActivity extends Activity {
      * Where a Continue watching card's other choices are, the same words on screen and for a screen
      * reader, with Menu for those who cannot hold a key.
      */
-    private static final String MORE_HINT = I18n.t("Hold OK or press Menu for more");
     /** Times an unchanged Watch Next row is written again after a failed sync (one per refresh). */
     private static final int WATCH_NEXT_RETRIES = 10;
     /** Vimu's result code for playback that reached the end. */
@@ -140,6 +140,14 @@ public final class LibraryActivity extends Activity {
     private final Runnable hideMessage = () -> showMessage("");
     private PosterLoader posters;
     private float density;
+    /** On a TV the layout runs as built; a phone or tablet fits it ({@link #attachBaseContext}). */
+    private boolean tv;
+    /** The display's own density, and the one the layout runs at, on a phone or tablet. */
+    private int ownDpi, fittedDpi;
+    /** Detail's scrolling files and actions, kept across a redraw on a touch screen. */
+    private ScrollView detailScroll;
+    /** The window's size in pixels when the layout was fitted to it. */
+    private int[] fittedSize;
     private JSONArray torrents = new JSONArray();
     private final HashMap<String, JSONObject> byHash = new HashMap<>();
     /** The Home cards by info hash, to return focus to the same card. */
@@ -294,6 +302,10 @@ public final class LibraryActivity extends Activity {
         audioPlayable = audioPlayerInstalled();
         if (!audioPlayable && tab == MUSIC_TAB) tab = 0;
         buildView();
+        if (!tv) {
+            padForCutout();
+            fullScreen();
+        }
         updates = new UpdateFlow(this);
         if (state == null) askLocalNetwork();
         refresh();
@@ -362,7 +374,99 @@ public final class LibraryActivity extends Activity {
     /** A dialog or Android's permission prompt closed: an offer it held back may show now. */
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
+        // Before Android 11 a dialog or the keyboard brings the system bars back.
+        if (focused && !tv) fullScreen();
         if (focused && updates != null) updates.maybeOffer();
+    }
+
+    // ---------------------------------------------------------------- Phones and tablets
+
+    /**
+     * Fits the TV layout to a phone or tablet before any view exists: a display with less room
+     * than the TV's 960 x 540 dp gets the density at which it holds that ({@link Canvas}). A TV
+     * keeps its own configuration untouched.
+     */
+    @Override protected void attachBaseContext(Context base) {
+        super.attachBaseContext(base);
+        android.app.UiModeManager mode = base.getSystemService(android.app.UiModeManager.class);
+        // Some boxes report the normal UI mode but are TVs all the same: Leanback tells them apart.
+        tv = mode != null && mode.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION
+                || base.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+        if (tv) return;
+        ownDpi = base.getResources().getConfiguration().densityDpi;
+        fittedSize = windowSize(base);
+        fittedDpi = Canvas.fitDensityDpi(fittedSize[0], fittedSize[1], ownDpi);
+        if (fittedDpi == ownDpi) return;
+        // Only what differs: the rest of the configuration still follows the system's. The sizes
+        // in dp are fixed with it, so a window of another size rebuilds the activity.
+        Configuration fitted = new Configuration();
+        fitted.densityDpi = fittedDpi;
+        fitted.screenWidthDp = fittedSize[0] * 160 / fittedDpi;
+        fitted.screenHeightDp = fittedSize[1] * 160 / fittedDpi;
+        fitted.smallestScreenWidthDp = Math.min(fitted.screenWidthDp, fitted.screenHeightDp);
+        applyOverrideConfiguration(fitted);
+    }
+
+    /**
+     * This window's size in pixels, from the window manager: the resources' own figures follow
+     * the configuration {@link #attachBaseContext} fixed, so they would not show a rotation.
+     */
+    private static int[] windowSize(Context context) {
+        WindowManager windows = context.getSystemService(WindowManager.class);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            android.graphics.Rect bounds = windows.getCurrentWindowMetrics().getBounds();
+            return new int[]{bounds.width(), bounds.height()};
+        }
+        android.util.DisplayMetrics real = new android.util.DisplayMetrics();
+        windows.getDefaultDisplay().getRealMetrics(real);
+        return new int[]{real.widthPixels, real.heightPixels};
+    }
+
+    /**
+     * A phone stays in landscape (the manifest), but a tablet or a foldable may turn or unfold,
+     * and Android 16+ lets every large screen rotate: a window of another size is fitted anew by
+     * building the activity again (its state is saved like any recreation's). A phone turned
+     * the other way round keeps its size and is left as it is.
+     */
+    @Override public void onConfigurationChanged(Configuration next) {
+        super.onConfigurationChanged(next);
+        if (!tv && !java.util.Arrays.equals(windowSize(this), fittedSize)) recreate();
+    }
+
+    /**
+     * A phone shows the library full screen as a TV does, the system bars a swipe away: the
+     * layout keeps the TV's margins, which have no room for them. Only a camera cutout pads it.
+     */
+    private void fullScreen() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            getWindow().setDecorFitsSystemWindows(false);
+            android.view.WindowInsetsController bars = getWindow().getInsetsController();
+            if (bars == null) return;
+            bars.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            bars.hide(android.view.WindowInsets.Type.systemBars());
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+    }
+
+    /** How to reach a card's more actions: the remote's keys on a TV, a long press on a touch screen. */
+    private String moreHint() {
+        return I18n.t(tv ? "Hold OK or press Menu for more" : "Touch and hold for more");
+    }
+
+    /** Keeps the screens clear of a camera cutout, which a full-screen window reaches into. */
+    private void padForCutout() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return;
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            android.view.DisplayCutout cutout = insets.getDisplayCutout();
+            if (cutout == null) view.setPadding(0, 0, 0, 0);
+            else view.setPadding(cutout.getSafeInsetLeft(), cutout.getSafeInsetTop(),
+                    cutout.getSafeInsetRight(), cutout.getSafeInsetBottom());
+            return insets;
+        });
     }
 
     /** {@code intent} when it is one of OpenActivity's (add, search, resume), else null. */
@@ -1547,7 +1651,7 @@ public final class LibraryActivity extends Activity {
             view.setContentDescription((torrent == null ? next.optString("display_title") : title(torrent))
                     + (which == null ? "" : ", " + which)
                     + ", " + (video.resumable() ? I18n.f("resume at %s", video.resumeClock()) : progress == null ? I18n.t("started") : progress)
-                    + ". " + MORE_HINT + ".");
+                    + ". " + moreHint() + ".");
             if (view.isFocused()) showResumeHero(this);
         }
     }
@@ -1563,7 +1667,7 @@ public final class LibraryActivity extends Activity {
         // Select resumes at once, so say where the other choices are.
         var header = new SpannableStringBuilder(I18n.t("Continue watching"));
         int hint = header.length();
-        header.append("  ·  " + MORE_HINT);
+        header.append("  ·  " + moreHint());
         header.setSpan(new ForegroundColorSpan(MUTED), hint, header.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         header.setSpan(new RelativeSizeSpan(0.8f), hint, header.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         addScrollingRow(header, line);
@@ -1940,6 +2044,7 @@ public final class LibraryActivity extends Activity {
         page.addView(side, new LinearLayout.LayoutParams(dp(200), -1));
 
         ScrollView scroll = new ScrollView(this);
+        detailScroll = scroll;
         scroll.setFocusable(false);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setClipToPadding(false);
@@ -2041,7 +2146,13 @@ public final class LibraryActivity extends Activity {
         int row = detailRows.indexOf(focused);
         int action = focused != null && detailActions != null && focused.getParent() == detailActions
                 ? detailActions.indexOfChild(focused) : -1;
+        // A touch screen focuses nothing: keep the files where they were scrolled instead.
+        int scrolled = detailScroll == null || !detail.isInTouchMode() ? 0 : detailScroll.getScrollY();
         renderDetail(torrent, files);
+        if (scrolled > 0) {
+            ScrollView scroll = detailScroll;
+            scroll.post(() -> scroll.scrollTo(0, scrolled));
+        }
         View target = row >= 0 && row < detailRows.size() ? detailRows.get(row)
                 : action >= 0 && action < detailActions.getChildCount() ? detailActions.getChildAt(action) : null;
         if (target != null) target.requestFocus();
@@ -2121,7 +2232,7 @@ public final class LibraryActivity extends Activity {
         texts.addView(label("", 15, MUTED), margins(-2, -2, 0, dp(2), 0, 0));
         ((TextView) texts.getChildAt(texts.getChildCount() - 1)).setText(line);
         row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
-        row.setContentDescription(I18n.f("Play %s", video.name) + ", " + meta + ". " + I18n.t("Hold OK for file actions"));
+        row.setContentDescription(I18n.f("Play %s", video.name) + ", " + meta + ". " + I18n.t(tv ? "Hold OK for file actions" : "Touch and hold for file actions"));
         // Full-width rows sit flush with the scroller's edges: lift without zooming, so the
         // focus ring is never cut.
         row.setOnFocusChangeListener((view, focused) -> lift(view, focused));
@@ -4082,6 +4193,9 @@ public final class LibraryActivity extends Activity {
         GradientDrawable focused = round(focusedFill, radius);
         focused.setStroke(dp(3), Color.WHITE);
         background.addState(new int[]{android.R.attr.state_focused}, focused);
+        // A touch screen's tap focuses nothing: it shows as the focused fill, without the ring.
+        // After the focused state, so a remote's held OK keeps the ring.
+        background.addState(new int[]{android.R.attr.state_pressed}, round(focusedFill, radius));
         if (selectable) background.addState(new int[]{android.R.attr.state_selected}, round(0x24ffffff, radius));
         background.addState(new int[0], round(fill, radius));
         return background;
