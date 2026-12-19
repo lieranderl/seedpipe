@@ -78,7 +78,9 @@ assert.equal(startFile([file(0, 'a.nfo')]), undefined);
 const m3u = `#EXTM3U\n#EXTINF:-1,one\nhttp://h/stream/${HASH}/1?p=1\n#EXTINF:-1,two\n#EXTVLCOPT:x\nhttp://h/stream/${HASH}/11?p=1\n`;
 assert.equal(playlistFrom(m3u, HASH, 11), `#EXTM3U\n#EXTINF:-1,two\n#EXTVLCOPT:x\nhttp://h/stream/${HASH}/11?p=1\n`);
 assert.equal(playlistFrom(m3u, HASH, 1), m3u);
-assert.equal(playlistFrom(m3u, HASH, 2), m3u);
+assert.equal(playlistFrom(m3u, HASH, 2, 5000), m3u);
+assert.equal(playlistFrom(m3u, HASH, 1, 61_900), m3u.replace('one\n', 'one\n#EXTVLCOPT:start-time=61\n'));
+assert.equal(playlistFrom(m3u, HASH, 11, 999), playlistFrom(m3u, HASH, 11));
 
 // The manifest asks for little up front, and every file it or a page names exists.
 const manifest = JSON.parse(read('manifest.json'));

@@ -41,7 +41,7 @@ async function showLast() {
   $('last-text').className = last.ok ? '' : 'bad';
   $('allow').hidden = !last.retry;
   if (!last.retry) return;
-  $('allow').textContent = t('allowAndRetry', last.retry.sites.map((site) => new URL(site.replace('*', '')).hostname).join(', '));
+  $('allow').textContent = t('allowAndRetry', last.retry.sites.map((site) => new URL(site.slice(0, -1)).hostname).join(', '));
   // The worker goes again when the permission arrives: the prompt may close
   // this popup. Not awaited, or the click would no longer count for the prompt.
   $('allow').onclick = async () => {

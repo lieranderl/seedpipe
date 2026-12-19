@@ -115,13 +115,20 @@ export function startFile(files) {
   return (episodes.find((file) => !file.watched) ?? episodes[0])?.index;
 }
 
-/** An M3U playlist without the entries before file `index`; whole when that file is not in it. */
-export function playlistFrom(text, infoHash, index) {
+/**
+ * An M3U playlist without the entries before file `index`, which starts at
+ * `resumeMs`; whole when that file is not in it. The start is VLC's option:
+ * other players skip the line and start that file from the beginning.
+ */
+export function playlistFrom(text, infoHash, index, resumeMs = 0) {
   const lines = text.split(/\r?\n/);
   const isEntry = (line) => line && !line.startsWith('#');
   const at = lines.findIndex((line) => isEntry(line) && new RegExp(`/stream/${infoHash}/${index}(?:[?/.]|$)`).test(line));
-  const before = lines.slice(0, Math.max(at, 0)).findLastIndex(isEntry);
-  return before < 0 ? text : ['#EXTM3U', ...lines.slice(before + 1)].join('\n');
+  if (at < 0) return text;
+  const start = Math.floor(resumeMs / 1000);
+  const before = lines.slice(0, at).findLastIndex(isEntry);
+  const head = before < 0 ? lines.slice(0, at) : ['#EXTM3U', ...lines.slice(before + 1, at)];
+  return [...head, ...(start > 0 ? [`#EXTVLCOPT:start-time=${start}`] : []), ...lines.slice(at)].join('\n');
 }
 
 /**

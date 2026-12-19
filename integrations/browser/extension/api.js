@@ -103,12 +103,12 @@ export async function play(profile, infoHash) {
   return data;
 }
 
-/** The playlist from the played file on, as text: a player starts with its first entry. */
+/** The playlist from the played file and its resume position on, as text: a player starts with its first entry. */
 export async function playlist(profile, played) {
   const { pathname, search } = new URL(played.playlist, profile.server);
   const response = await fetch(profile.server + pathname + search, { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT_MS) }).catch(() => null);
   if (!response?.ok) throw new Failure(t('errorStatus', response?.status ?? '-'));
-  return playlistFrom(await response.text(), played.info_hash, played.file_index);
+  return playlistFrom(await response.text(), played.info_hash, played.file_index, played.resume_position_ms);
 }
 
 /** Wait until the prebuffer is ready; a slow swarm plays after 90 s as it is. */
