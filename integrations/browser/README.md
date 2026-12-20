@@ -1,9 +1,14 @@
 # Seedpipe for Chrome
 
+**Install and set up:** [English](../../docs/browser-extension.md) ·
+[Русский](../../docs/browser-extension.ru.md)
+
 A Chrome extension (Manifest V3) that sends magnet links and `.torrent` files
-to a seedpipe server, using only seedpipe's own `/api/v1`. Setup and behaviour
-are in [docs/browser-extension.md](../../docs/browser-extension.md); how to
-publish it is in [STORE.md](STORE.md).
+to a seedpipe server, using only seedpipe's own `/api/v1`.
+
+## Development
+
+How to publish it is in [STORE.md](STORE.md).
 
 Plain JavaScript modules: no packages, no bundler, nothing minified. To try a
 change, open `chrome://extensions`, turn on **Developer mode**, choose **Load
