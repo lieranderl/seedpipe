@@ -16,6 +16,15 @@ date when cutting the release.
 
 ### Added
 
+- [Lampa](docs/lampa.md) connects without typing the token. The first torrent
+  you select asks Seedpipe for access: choose **Allow** in the question that
+  opens over Lampa on the same Android TV, in the TV app, or in the web
+  console, where the same two-digit number shows. On the TV this also turns on
+  **Web apps** and, for Lampa on another device, **Control from network**,
+  without a restart. `seedpipe access` lists and allows requests from the
+  command line, and other apps can ask through `POST /api/v1/access/ask`.
+- The TV app's **Phone** screen shows the address of the Lampa plugin, for this
+  TV and for other devices.
 - Selecting a torrent in [Lampa](docs/lampa.md) on the same Android TV can
   now start Seedpipe if it has stopped. With **Web apps** enabled, the plugin
   waits for the engine and continues the selection in Lampa.
@@ -39,6 +48,10 @@ date when cutting the release.
 - A clip or a song was marked watched long before its end: anything under a
   minute at once, a 3-minute song at 2:00. Under 10 minutes, only the last
   tenth now counts as the end.
+- With **Keep running in the background** on, selecting an app on the Android TV
+  home screen opens the app again, not its menu (Open, Move, Remove from
+  favorites). The launcher took Seedpipe's accessibility service for a
+  switch-control one.
 - A peer that sent requests without end and hardly read the answers could use
   up memory, by about 11 MB a second. It is now disconnected once 2048 answers
   wait for it.
