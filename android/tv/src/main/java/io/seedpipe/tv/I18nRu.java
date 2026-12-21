@@ -349,6 +349,7 @@ final class I18nRu {
         "Allow", "Разрешить",
         "Don't allow", "Не разрешать",
         "Could not answer the request.", "Не удалось ответить на запрос.",
+        "Access allowed. Control from network is on now.", "Доступ разрешён. Управление из сети теперь включено.",
         "DLNA for smart TVs", "DLNA для смарт-телевизоров",
         "Smart TVs and players on this network can browse and play the library, without a sign-in.",
         "Смарт-телевизоры и плееры в этой сети смогут просматривать и воспроизводить библиотеку без входа.",

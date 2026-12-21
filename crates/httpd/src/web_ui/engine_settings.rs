@@ -12,13 +12,12 @@ use axum::{
     response::Response,
 };
 use seedpipe_engine::{
-    CACHE_MIB_RANGE, Engine, EngineConfig, EngineSettings, Locked, PEERS_RANGE, RATE_KIB_RANGE,
+    CACHE_MIB_RANGE, EngineConfig, EngineSettings, Locked, PEERS_RANGE, RATE_KIB_RANGE,
     STALL_TIMEOUT_RANGE,
 };
 use serde::Deserialize;
 
 use super::{Ui, actions, views};
-use crate::settings_api::SaveError;
 
 /// Raw form fields: blank numbers mean "default"; an unchecked box is absent.
 #[derive(Default, Deserialize)]
@@ -79,8 +78,9 @@ impl EngineInput {
         }
     }
 
-    /// The settings to save, without the fields launch options lock: they never
-    /// apply, so what they hold is not even read.
+    /// The settings to save. The numbers launch options lock are not even read:
+    /// they never apply. Saving drops the locked switches and checks the ranges
+    /// ([`SettingsService::update_blocking`](crate::SettingsService::update_blocking)).
     fn parse(&self, locked: Locked) -> Result<EngineSettings, String> {
         fn number<T: std::str::FromStr>(
             locked: bool,
@@ -96,7 +96,7 @@ impl EngineInput {
                     .map_err(|_| format!("{what} must be a whole number.")),
             }
         }
-        let mut settings = EngineSettings {
+        Ok(EngineSettings {
             cache_mib: number(locked.cache, &self.cache_mib, "Memory cache")?,
             cache_burst_mib: number(locked.cache_burst, &self.cache_burst_mib, "Cache burst")?,
             peers: number(locked.peers, &self.peers, "Peers per torrent")?,
@@ -121,10 +121,7 @@ impl EngineInput {
             upnp: Some(self.upnp.is_some()),
             natpmp: Some(self.natpmp.is_some()),
             update_check: Some(self.update_check.is_some()),
-        };
-        settings.drop_locked(locked);
-        settings.validate()?;
-        Ok(settings)
+        })
     }
 }
 
@@ -161,19 +158,7 @@ pub(super) async fn save(
     };
     let new = match settings.save(&ui.engine, new).await {
         Ok(new) => new,
-        Err(error) => {
-            let message = match error {
-                SaveError::NoStore => {
-                    "Persistence is off, so engine settings cannot be saved.".to_owned()
-                }
-                SaveError::Invalid(error) => error,
-                SaveError::Store(error) => {
-                    tracing::warn!(%error, "could not save engine settings");
-                    "Could not save the settings. Try again.".to_owned()
-                }
-            };
-            return patch(form(&ui, profile, &input, &saved, &message, true));
-        }
+        Err(error) => return patch(form(&ui, profile, &input, &saved, &error.message(), true)),
     };
     let input = EngineInput::from_saved(&new, settings.defaults(), settings.locked());
     let message = match (settings.can_restart(), query.restart) {
@@ -196,43 +181,6 @@ fn patch(html: String) -> Response {
     actions::patches(html, None)
 }
 
-/// What the engine runs with now, for the "Running" hints.
-struct Running {
-    cache_bytes: u64,
-    cache_burst_bytes: u64,
-    peers: usize,
-    bt_port: u16,
-    dht: bool,
-    public_trackers: bool,
-    upnp: bool,
-    natpmp: bool,
-    update_check: bool,
-    stall_secs: u64,
-    download_limit: u64,
-    upload_limit: u64,
-}
-
-impl Running {
-    fn of(engine: &Engine) -> Self {
-        let config = engine.config();
-        let (download_limit, upload_limit) = engine.rate_limits();
-        Self {
-            download_limit,
-            upload_limit,
-            cache_bytes: config.cache_bytes,
-            cache_burst_bytes: config.cache_burst_bytes,
-            peers: config.peer_target,
-            bt_port: engine.peer_port(),
-            dht: config.dht,
-            public_trackers: config.public_trackers,
-            upnp: config.upnp,
-            natpmp: config.natpmp,
-            update_check: config.update_check,
-            stall_secs: config.sched.stall_ladder[3] / 1_000_000,
-        }
-    }
-}
-
 fn form(
     ui: &Ui,
     profile: Option<&str>,
@@ -244,10 +192,12 @@ fn form(
     let settings = &ui.engine_settings;
     let defaults = settings.defaults();
     let locked = settings.locked();
-    let running = Running {
-        update_check: settings.update_check_running(&ui.engine),
-        ..Running::of(&ui.engine)
-    };
+    // What the engine runs with now, for the "Running" hints: every field is set.
+    let running = settings.running(&ui.engine);
+    let mib = |value: Option<u32>| u64::from(value.unwrap_or_default()) << 20;
+    let running_port = running.bt_port.unwrap_or_default();
+    // The most this host allows: a start clamps larger saved values to it.
+    let limits = settings.limits();
     // The peer port could not be bound at start: the engine runs outbound-only.
     let listen_error = ui.engine.listen_error();
     let failed_port = ui.engine.config().listen.map(|a| a.port());
@@ -370,14 +320,14 @@ fn form(
         format!("{} MiB (auto)", defaults.cache_bytes >> 20),
         (
             u64::from(*CACHE_MIB_RANGE.start()),
-            u64::from(*CACHE_MIB_RANGE.end()),
+            u64::from(limits.cache_mib.max(*CACHE_MIB_RANGE.start())),
         ),
         "MiB",
         format!(
             "How far ahead seedpipe can buffer. More smooths out slow peers but uses more RAM.{}",
             lock_note(locked.cache, "--cache")
         ),
-        views::bytes(running.cache_bytes),
+        views::bytes(mib(running.cache_mib)),
         locked.cache,
         false,
     ));
@@ -400,7 +350,7 @@ fn form(
             "While a stream downloads as fast as peers send, the cache may grow to this in total, then shrinks back about 10 seconds after. Only as far as free memory allows. 0 turns it off.{}",
             lock_note(locked.cache_burst, "--cache-burst")
         ),
-        burst(running.cache_burst_bytes, running.cache_bytes),
+        burst(mib(running.cache_burst_mib), mib(running.cache_mib)),
         locked.cache_burst,
         false,
     ));
@@ -411,14 +361,14 @@ fn form(
         defaults.peer_target.to_string(),
         (
             u64::from(*PEERS_RANGE.start()),
-            u64::from(*PEERS_RANGE.end()),
+            u64::from(limits.peers.max(*PEERS_RANGE.start())),
         ),
         "peers",
         format!(
             "Connected peers to aim for.{}",
             lock_note(locked.peers, "--peers")
         ),
-        running.peers.to_string(),
+        running.peers.unwrap_or_default().to_string(),
         locked.peers,
         false,
     ));
@@ -443,10 +393,10 @@ fn form(
             },
             lock_note(locked.bt_port, "--bt-port")
         ),
-        if running.bt_port == 0 {
+        if running_port == 0 {
             "not listening".to_owned()
         } else {
-            running.bt_port.to_string()
+            running_port.to_string()
         },
         locked.bt_port,
         false,
@@ -465,7 +415,7 @@ fn form(
             "A stream fails after waiting this long for data.{}",
             lock_note(locked.stall_timeout, "--stall-timeout")
         ),
-        format!("{} seconds", running.stall_secs),
+        format!("{} seconds", running.stall_timeout_secs.unwrap_or_default()),
         locked.stall_timeout,
         false,
     ));
@@ -482,7 +432,7 @@ fn form(
             "Download limit",
             &input.download_limit_kib,
             defaults.download_limit,
-            running.download_limit,
+            u64::from(running.download_limit_kib.unwrap_or_default()) << 10,
             locked.download_limit,
             "--download-limit",
             "Most seedpipe downloads per second, over all torrents. Blocks a stream needs right away are let through first.",
@@ -492,7 +442,7 @@ fn form(
             "Upload limit",
             &input.upload_limit_kib,
             defaults.upload_limit,
-            running.upload_limit,
+            u64::from(running.upload_limit_kib.unwrap_or_default()) << 10,
             locked.upload_limit,
             "--upload-limit",
             "Most seedpipe uploads per second, over all torrents.",
@@ -524,7 +474,11 @@ fn form(
         format!(
             "Find peers without trackers.{}{}",
             lock_note(locked.dht, "--no-dht"),
-            values(locked.dht, on_off(defaults.dht), on_off(running.dht)),
+            values(
+                locked.dht,
+                on_off(defaults.dht),
+                on_off(running.dht.unwrap_or_default())
+            ),
         ),
         locked.dht,
         false,
@@ -540,7 +494,7 @@ fn form(
             values(
                 locked.public_trackers,
                 on_off(defaults.public_trackers),
-                on_off(running.public_trackers)
+                on_off(running.public_trackers.unwrap_or_default())
             ),
         ),
         locked.public_trackers,
@@ -554,7 +508,11 @@ fn form(
         format!(
             "Ask the router to forward the BitTorrent port so more peers can connect to you.{}{}",
             lock_note(locked.upnp, "--no-upnp"),
-            values(locked.upnp, on_off(defaults.upnp), on_off(running.upnp)),
+            values(
+                locked.upnp,
+                on_off(defaults.upnp),
+                on_off(running.upnp.unwrap_or_default())
+            ),
         ),
         locked.upnp,
         false,
@@ -567,7 +525,7 @@ fn form(
         format!(
             "Ask the router to forward the BitTorrent port over NAT-PMP or PCP: one small message per hour.{}{}",
             lock_note(locked.natpmp, "--no-natpmp"),
-            values(locked.natpmp, on_off(defaults.natpmp), on_off(running.natpmp)),
+            values(locked.natpmp, on_off(defaults.natpmp), on_off(running.natpmp.unwrap_or_default())),
         ),
         locked.natpmp,
         false,
@@ -583,7 +541,7 @@ fn form(
             values(
                 locked.update_check,
                 on_off(defaults.update_check),
-                on_off(running.update_check)
+                on_off(running.update_check.unwrap_or_default())
             ),
         ),
         locked.update_check,
@@ -609,15 +567,15 @@ fn form(
         };
         let port = failed_port.unwrap_or_default();
         let error = views::escape(error);
-        if running.bt_port == 0 {
+        if running_port == 0 {
             format!(
                 r#"<div id="engine-not-listening" role="status" class="alert alert-warning alert-soft text-sm"><span>Not listening for peers: BitTorrent port {port} could not be bound ({error}), nor any other. Other peers cannot connect to seedpipe. It still connects out over TCP and asks trackers for peers (announcing port 0){dht}. {fix}</span></div>"#,
-                dht = if running.dht { " and the DHT" } else { "" },
+                dht = if running.dht == Some(true) { " and the DHT" } else { "" },
             )
         } else {
             format!(
                 r#"<div id="engine-port-fallback" role="status" class="alert alert-warning alert-soft text-sm"><span>BitTorrent port {port} could not be bound ({error}), so seedpipe listens on port {fallback} until it restarts. Peers can still connect in, but a router forward or firewall rule for port {port} does not reach it. {fix}</span></div>"#,
-                fallback = running.bt_port,
+                fallback = running_port,
             )
         }
     });
@@ -736,12 +694,10 @@ mod tests {
             input.parse(Locked::default())
         };
         assert!(bad(|i| i.cache_mib = "lots".into()).is_err());
-        assert!(bad(|i| i.cache_mib = "8".into()).is_err());
-        assert!(bad(|i| i.cache_burst_mib = "8".into()).is_err());
+        assert!(bad(|i| i.peers = "1.5".into()).is_err());
         assert!(bad(|i| i.bt_port = "70000".into()).is_err());
-        assert!(bad(|i| i.stall_timeout_secs = "5".into()).is_err());
-        assert!(bad(|i| i.peers = "0".into()).is_err());
-        assert!(bad(|i| i.download_limit_kib = "8".into()).is_err());
         assert!(bad(|i| i.upload_limit_kib = "-1".into()).is_err());
+        // Ranges are checked as every client's are, when saved.
+        assert!(bad(|i| i.cache_mib = "8".into()).is_ok());
     }
 }

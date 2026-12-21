@@ -349,6 +349,7 @@ final class I18nUk {
         "Allow", "Дозволити",
         "Don't allow", "Не дозволяти",
         "Could not answer the request.", "Не вдалося відповісти на запит.",
+        "Access allowed. Control from network is on now.", "Доступ надано. Керування з мережі тепер увімкнено.",
         "DLNA for smart TVs", "DLNA для Smart TV",
         "Smart TVs and players on this network can browse and play the library, without a sign-in.",
         "Smart TV та програвачі в цій мережі можуть переглядати бібліотеку й відтворювати її вміст без входу.",
