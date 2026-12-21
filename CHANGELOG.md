@@ -27,6 +27,10 @@ date when cutting the release.
   favorites). The launcher took Seedpipe's accessibility service for a
   switch-control one.
 
+- A peer that sent requests without end and hardly read the answers could use
+  up memory, by about 11 MB a second. It is now disconnected once 2048 answers
+  wait for it.
+
 ## [1.4.0] - 2026-12-20
 
 ### Added
