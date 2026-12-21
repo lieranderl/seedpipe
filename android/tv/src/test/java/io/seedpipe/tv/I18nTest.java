@@ -71,6 +71,33 @@ final class I18nTest {
         });
     }
 
+    static void testFrenchWordsAndForms() {
+        inLanguage(I18n.Language.forLocale(java.util.Locale.forLanguageTag("fr-CA")), () -> {
+            eq("fr, en;q=0.5", I18n.acceptLanguage());
+            eq("Paramètres", I18n.t("Settings"));
+            eq("0 torrent", I18n.plural(0, "%d torrent", "%d torrents"));
+            eq("1 torrent", I18n.plural(1, "%d torrent", "%d torrents"));
+            eq("2 torrents", I18n.plural(2, "%d torrent", "%d torrents"));
+            eq("21 pairs", I18n.plural(21, "%d peer", "%d peers"));
+        });
+    }
+
+    static void testSimplifiedChineseWordsAndForms() {
+        for (String tag : List.of("zh", "zh-CN", "zh-SG", "zh-Hans", "zh-Hans-CN")) {
+            eq(I18n.Language.ZH, I18n.Language.forLocale(java.util.Locale.forLanguageTag(tag)));
+        }
+        for (String tag : List.of("zh-Hant", "zh-Hant-CN", "zh-TW", "zh-HK", "zh-MO")) {
+            eq(I18n.Language.EN, I18n.Language.forLocale(java.util.Locale.forLanguageTag(tag)));
+        }
+        inLanguage(I18n.Language.ZH, () -> {
+            eq("zh-Hans, en;q=0.5", I18n.acceptLanguage());
+            eq("设置", I18n.t("Settings"));
+            for (int n : new int[] {0, 1, 2, 21}) {
+                eq(n + " 个种子", I18n.plural(n, "%d torrent", "%d torrents"));
+            }
+        });
+    }
+
     /** Android provides Cyrillic sizes ("146 кБ"), so no Latin "/s" or "s" may follow them. */
     static void testCyrillicUnits() {
         eq("146 kB/s", I18n.f("%s/s", "146 kB"));
@@ -105,7 +132,11 @@ final class I18nTest {
         for (I18n.Language language : I18n.Language.values()) {
             eq(language, I18n.Language.forLocale(java.util.Locale.forLanguageTag(language.code)));
             if (language == I18n.Language.EN) continue;
-            if (language != I18n.Language.RU) eq(reference, keys(language));
+            if (language == I18n.Language.ZH) {
+                eq(reference.keySet(), keys(language).keySet());
+            } else if (language != I18n.Language.RU) {
+                eq(reference, keys(language));
+            }
             inLanguage(language, () -> {
                 eq(language.code + ", en;q=0.5", I18n.acceptLanguage());
                 String[] words = language.words();
@@ -133,7 +164,8 @@ final class I18nTest {
             Object[] args = arguments(en);
             String[] forms = translated.split("\\|", -1);
             int count = switch (language) {
-                case EN -> 2;
+                case EN, FR -> 2;
+                case ZH -> 1;
                 case RU, UK, BE -> 3;
             };
             check(forms.length == 1 || forms.length == count, "wrong form count: " + en);

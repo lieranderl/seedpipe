@@ -9,7 +9,7 @@ final class I18n {
     private I18n() {}
 
     enum Language {
-        EN("en"), RU("ru"), UK("uk"), BE("be");
+        EN("en"), RU("ru"), UK("uk"), BE("be"), FR("fr"), ZH("zh-Hans");
 
         final String code;
         private Map<String, String> table;
@@ -19,6 +19,13 @@ final class I18n {
         }
 
         static Language forLocale(Locale locale) {
+            if ("zh".equals(locale.getLanguage())) {
+                if (!locale.getScript().isEmpty()) return "Hans".equals(locale.getScript()) ? ZH : EN;
+                return switch (locale.getCountry()) {
+                    case "", "CN", "SG" -> ZH;
+                    default -> EN;
+                };
+            }
             for (Language candidate : values()) {
                 if (candidate.code.equals(locale.getLanguage())) return candidate;
             }
@@ -31,6 +38,8 @@ final class I18n {
                 case RU -> I18nRu.WORDS;
                 case UK -> I18nUk.WORDS;
                 case BE -> I18nBe.WORDS;
+                case FR -> I18nFr.WORDS;
+                case ZH -> I18nZh.WORDS;
             };
         }
 
@@ -48,6 +57,8 @@ final class I18n {
             return switch (this) {
                 case EN -> n == 1 ? 0 : 1;
                 case RU, UK, BE -> slavicForm(n);
+                case FR -> n >= -1 && n <= 1 ? 0 : 1;
+                case ZH -> 0;
             };
         }
     }
