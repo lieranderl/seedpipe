@@ -20,6 +20,26 @@ date when cutting the release.
   now start Seedpipe if it has stopped. With **Web apps** enabled, the plugin
   waits for the engine and continues the selection in Lampa.
 
+### Changed
+
+- `seedpipe play`, **Play all** in the web console and the TV app's main
+  button now choose where a torrent starts by one rule: the file after the
+  last watched, else the first episode or the film. Files named as samples or
+  extras, specials and separate sound tracks are passed over.
+
+### Fixed
+
+- `seedpipe play` played an episode again after it was watched to the end in
+  the TV app, the web console or Lampa, or marked watched.
+- The TV app's **Play** started a sample or an extra that sorted before the
+  film, and `seedpipe play` and `seedpipe stream` one that sorted before the
+  first episode.
+- TV app: stopping in the last minute of an episode said "Saved your place"
+  though it counts as watched, offered no **Up next** and ended **Play all**.
+- A clip or a song was marked watched long before its end: anything under a
+  minute at once, a 3-minute song at 2:00. Under 10 minutes, only the last
+  tenth now counts as the end.
+
 ## [1.4.0] - 2026-12-20
 
 ### Added
