@@ -20,6 +20,13 @@ date when cutting the release.
   now start Seedpipe if it has stopped. With **Web apps** enabled, the plugin
   waits for the engine and continues the selection in Lampa.
 
+### Fixed
+
+- With **Keep running in the background** on, selecting an app on the Android TV
+  home screen opens the app again, not its menu (Open, Move, Remove from
+  favorites). The launcher took Seedpipe's accessibility service for a
+  switch-control one.
+
 ## [1.4.0] - 2026-12-20
 
 ### Added
