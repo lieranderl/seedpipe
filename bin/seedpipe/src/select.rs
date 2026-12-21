@@ -4,7 +4,7 @@
 use std::cmp::Ordering;
 
 use seedpipe_engine::Id20;
-use seedpipe_httpd::{Playable, first_file, next_up};
+use seedpipe_httpd::{Playable, first_file, fold, next_up, search_matches};
 
 use crate::daemon::{Failure, FileRow, Remote, TORRENTS};
 
@@ -58,7 +58,9 @@ pub(crate) enum Naming {
 
 /// Which of `list` `query` names: a unique info-hash prefix (at least
 /// [`MIN_PREFIX`] hex digits), else the one torrent whose name or title equals
-/// it (ignoring case), else, for [`Naming::Loose`], the one that contains it.
+/// it (ignoring case), else, for [`Naming::Loose`], the one it finds as the
+/// server's `?q=` does (every word, ignoring case, accents and separators:
+/// [`seedpipe_httpd::fold`]).
 /// With [`Naming::Exact`] the prefix and exact-name matches are taken
 /// together and must be one torrent.
 pub(crate) fn pick_torrent<'a>(
@@ -88,9 +90,13 @@ pub(crate) fn pick_torrent<'a>(
     let exact = list
         .iter()
         .filter(|c| c.names().any(|n| n.to_lowercase() == q));
+    let words = fold(&q);
     let part = || {
         list.iter()
-            .filter(|c| c.names().any(|n| n.to_lowercase().contains(&q)))
+            .filter(|c| {
+                !words.is_empty()
+                    && search_matches(&fold(&c.names().collect::<Vec<_>>().join(" ")), &words)
+            })
             .collect::<Vec<_>>()
     };
     if naming == Naming::Exact {
@@ -116,7 +122,7 @@ pub(crate) fn pick_torrent<'a>(
 }
 
 /// No torrent has `query` as a hash prefix or as its whole name; `near` are
-/// those whose name contains it.
+/// those it finds as a search.
 fn no_exact_match(query: &str, near: &[&Candidate]) -> String {
     let mut out = format!(
         "no registered torrent matches \"{query}\" as a whole name or title, or as the start of an info hash"
@@ -157,8 +163,8 @@ impl Remote {
         if let Some(hash) = crate::source::info_hash(query) {
             return Ok(hash);
         }
-        // The server's search is a case-insensitive substring of the same
-        // fields, so it returns every candidate this can pick.
+        // The server's search folds the same fields the same way (and finds
+        // info hashes too), so it returns every candidate this can pick.
         let request = self
             .request(reqwest::Method::GET, TORRENTS)?
             .query(&[("q", query.trim())]);
@@ -322,6 +328,19 @@ mod tests {
         );
         assert!(pick("nothing").is_err_and(|e| e.contains("seedpipe ls")));
         assert!(pick("  ").is_err());
+        assert!(pick(" - ").is_err_and(|e| e.contains("seedpipe ls")));
+        let films = [
+            candidate(&"1".repeat(40), "The.Matrix.1999.1080p", None),
+            candidate(&"2".repeat(40), "Amélie.2001", Some("Le Fabuleux Destin")),
+        ];
+        let pick = |q: &str| pick_torrent(q, &films, Naming::Loose).map(|c| c.name.clone());
+        assert_eq!(
+            pick("the matrix").as_deref(),
+            Ok("The.Matrix.1999.1080p"),
+            "words, as the server's search finds it"
+        );
+        assert_eq!(pick("1999 MATRIX").as_deref(), Ok("The.Matrix.1999.1080p"));
+        assert_eq!(pick("amelie destin").as_deref(), Ok("Amélie.2001"));
         let ambiguous = [
             candidate(&"ab".repeat(20), "x", None),
             candidate(&format!("abab{}", "1".repeat(36)), "y", None),

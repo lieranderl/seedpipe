@@ -63,6 +63,7 @@ use seedpipe_wire::Id20;
 pub use access::{
     ACCESS_REQUEST_TTL, AccessRequest, AccessRequests, with_access_requests, with_opening_surfaces,
 };
+pub use api::{fold, search_matches};
 pub use auth::{
     Authenticator, DEFAULT_PLAYBACK_TTL_SECS, MAX_PLAYBACK_TTL_SECS, NoAuth, PlaybackHosts,
     TokenAuth, random_secret,
