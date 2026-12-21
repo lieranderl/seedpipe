@@ -200,14 +200,19 @@ struct RateLimitArgs {
 }
 
 impl RateLimitArgs {
-    /// Set `cfg`'s limits, or say why they are out of range.
-    fn apply(self, cfg: &mut EngineConfig) -> Result<(), String> {
+    /// Why the limits are out of range, if they are.
+    fn check(self) -> Result<(), String> {
         seedpipe_engine::EngineSettings {
             download_limit_kib: self.download_limit,
             upload_limit_kib: self.upload_limit,
             ..Default::default()
         }
-        .validate()?;
+        .validate()
+    }
+
+    /// Set `cfg`'s limits, or say why they are out of range.
+    fn apply(self, cfg: &mut EngineConfig) -> Result<(), String> {
+        self.check()?;
         if let Some(kib) = self.download_limit {
             cfg.download_limit = u64::from(kib) << 10;
         }
@@ -649,7 +654,8 @@ enum Cmd {
             long = "peer-target",
             alias = "peers-target",
             value_name = "COUNT",
-            default_value_t = 80
+            default_value_t = 80,
+            value_parser = parse_peers
         )]
         peers_target: usize,
         /// Concurrent outbound peer connection attempts per torrent; up to twice as
@@ -740,6 +746,15 @@ fn parse_size(s: &str) -> Result<u64, String> {
     };
     n.checked_mul(mult)
         .ok_or_else(|| format!("size too large: {s}"))
+}
+
+/// A peer target: with none, nothing would ever download.
+fn parse_peers(s: &str) -> Result<usize, String> {
+    match s.trim().parse() {
+        Ok(0) => Err("at least 1 peer is needed".to_owned()),
+        Ok(peers) => Ok(peers),
+        Err(_) => Err(format!("not a number of peers: {s}")),
+    }
 }
 
 /// A cache burst size ([`parse_size`]), or `off` (0).
@@ -1600,14 +1615,18 @@ async fn choose_file(
     }
 }
 
-/// [`select::default_pick`] over `media`: the first episode or the main
+/// [`seedpipe_httpd::first_file`] over `media`: the first episode or the main
 /// feature. Index into `media`.
 fn default_pick(meta: &Meta, media: &[(FileIdx, String)]) -> usize {
-    let lens: Vec<u64> = media
+    let ordered: Vec<seedpipe_httpd::Playable<'_>> = media
         .iter()
-        .map(|(f, _)| meta.file(*f).map_or(0, |x| x.len))
+        .map(|(f, path)| seedpipe_httpd::Playable {
+            path,
+            len: meta.file(*f).map_or(0, |x| x.len),
+            watched: false,
+        })
         .collect();
-    select::default_pick(&lens)
+    seedpipe_httpd::first_file(&ordered).unwrap_or(0)
 }
 
 /// `--file`: an index, or a case-insensitive part of the name (media files first).
@@ -2152,6 +2171,13 @@ mod pick_tests {
         let movie = meta(&[("sample.mkv", 50), ("Movie.mkv", 5000)]);
         let media = seedpipe_httpd::media_files(&movie);
         assert_eq!(media[default_pick(&movie, &media)].1, "Movie.mkv");
+        let extras = meta(&[
+            ("Bonus trailer.mkv", 50),
+            ("S01E01.mkv", 1000),
+            ("S01E02.mkv", 900),
+        ]);
+        let media = seedpipe_httpd::media_files(&extras);
+        assert_eq!(media[default_pick(&extras, &media)].1, "S01E01.mkv");
     }
 }
 
