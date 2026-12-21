@@ -134,8 +134,12 @@ impl SettingsService {
 
     /// The configuration the next start would use with `saved`.
     pub fn next_config(&self, saved: &EngineSettings) -> EngineConfig {
+        self.capped(saved, self.locked)
+    }
+
+    fn capped(&self, saved: &EngineSettings, locked: Locked) -> EngineConfig {
         let mut next = self.defaults.clone();
-        saved.apply(&mut next, self.locked);
+        saved.apply(&mut next, locked);
         if let Some(cap) = self.peer_cap {
             next.peer_target = next.peer_target.min(cap);
         }
@@ -149,11 +153,15 @@ impl SettingsService {
     /// The most `cache_mib` and `peers` this host allows: what the next start
     /// would clamp the largest saved values to.
     pub fn limits(&self) -> Limits {
-        let most = self.next_config(&EngineSettings {
-            cache_mib: Some(*CACHE_MIB_RANGE.end()),
-            peers: Some(*PEERS_RANGE.end()),
-            ..EngineSettings::default()
-        });
+        // The host's own limits, whatever a launch option fixed.
+        let most = self.capped(
+            &EngineSettings {
+                cache_mib: Some(*CACHE_MIB_RANGE.end()),
+                peers: Some(*PEERS_RANGE.end()),
+                ..EngineSettings::default()
+            },
+            Locked::default(),
+        );
         Limits {
             cache_mib: u32::try_from(most.cache_bytes >> 20).unwrap_or(u32::MAX),
             peers: u16::try_from(most.peer_target).unwrap_or(u16::MAX),

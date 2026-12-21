@@ -402,6 +402,8 @@ final class I18nRu {
         "Turn off", "Выключить",
         "Restarting Seedpipe…", "Перезапускаем Seedpipe…",
         "Could not save the setting.", "Не удалось сохранить настройку.",
+        "Persistence is off, so engine settings cannot be saved.", "Сохранение выключено, поэтому настройки движка нельзя сохранить.",
+        "Could not save the settings. Try again.", "Не удалось сохранить настройки. Повторите.",
         "Seedpipe did not come back. Select Retry on Home.", "Seedpipe не запустился снова. Выберите «Повторить» на главной.",
         "Make a new sign-in code?", "Создать новый код входа?",
         "Phones and browsers signed in now are signed out and must sign in again with a code from the Phone button."

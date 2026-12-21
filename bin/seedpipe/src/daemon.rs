@@ -503,15 +503,11 @@ pub(crate) fn check_config(path: &Path, bytes: &[u8]) -> Result<(), String> {
 fn parse_config(path: &Path, bytes: &[u8]) -> Result<FileConfig, String> {
     let file: FileConfig =
         serde_json::from_slice(bytes).map_err(|e| format!("config {}: {e}", path.display()))?;
-    // The same minimum as `--stall-timeout` and `--stall-hard-limit`.
-    for (key, secs) in [
-        ("stall_timeout", file.stall_timeout),
-        ("stall_hard_limit", file.stall_hard_limit),
-    ] {
-        if let Some(secs) = secs {
-            crate::config::stall_secs(secs)
-                .map_err(|e| format!("config {}: {key} {e}", path.display()))?;
-        }
+    // The same minimum as `--stall-hard-limit`. The stall timeout is checked
+    // where it is in effect, as `--stall-timeout` may replace it.
+    if let Some(secs) = file.stall_hard_limit {
+        crate::config::stall_secs(secs)
+            .map_err(|e| format!("config {}: stall_hard_limit {e}", path.display()))?;
     }
     Ok(file)
 }
@@ -811,6 +807,7 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
         eprintln!("seedpipe: peer and tracker traffic only through {egress}");
     }
     let stall_timeout = options.stall_timeout.or(file.stall_timeout).unwrap_or(30);
+    crate::config::stall_secs(stall_timeout).map_err(|e| format!("stall_timeout {e}"))?;
     cfg.sched.stall_ladder[3] = seedpipe_types::ticks::secs(u64::from(stall_timeout));
     if let Some(secs) = options.stall_hard_limit.or(file.stall_hard_limit) {
         cfg.sched.stall_hard_limit = seedpipe_types::ticks::secs(u64::from(secs));

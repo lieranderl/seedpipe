@@ -54,8 +54,10 @@ date when cutting the release.
 - `GET /api/v1/settings` reports the device's limits for the cache and the peer
   target, and the web console uses them.
 - The web console says when allowing an app turned on **Control from network**.
-- Repeated asks for access from one app reuse its waiting request instead of
-  making a new one.
+- A device that asks for access again while its last request is unanswered
+  and under 10 seconds old is told to wait (429), so repeated asks no longer
+  stack new questions on the TV. Lampa waits and asks again by itself. Apps on
+  the same machine as Seedpipe do not hold each other back.
 - Saving settings that fail shows the same error text in the web console, the
   TV app, the API and the CLI.
 

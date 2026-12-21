@@ -401,6 +401,8 @@ final class I18nBe {
         "Turn off", "Выключыць",
         "Restarting Seedpipe…", "Перазапускаем Seedpipe…",
         "Could not save the setting.", "Не ўдалося захаваць наладу.",
+        "Persistence is off, so engine settings cannot be saved.", "Захаванне выключана, таму захаваць налады рухавіка немагчыма.",
+        "Could not save the settings. Try again.", "Не ўдалося захаваць налады. Паўтарыце спробу.",
         "Seedpipe did not come back. Select Retry on Home.", "Seedpipe не запусціўся. Выберыце «Паўтарыць» на галоўнай.",
         "Make a new sign-in code?", "Стварыць новы код уваходу?",
         "Phones and browsers signed in now are signed out and must sign in again with a code from the Phone button."

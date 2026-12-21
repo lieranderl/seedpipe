@@ -312,6 +312,7 @@ fn form(
             state = if checked { "On" } else { "Off" },
         )
     };
+    let shown = |value: &str| value.trim().parse::<u64>().unwrap_or(0);
     let mut fields = String::new();
     fields.push_str(&number(
         "cache_mib",
@@ -320,7 +321,8 @@ fn form(
         format!("{} MiB (auto)", defaults.cache_bytes >> 20),
         (
             u64::from(*CACHE_MIB_RANGE.start()),
-            u64::from(limits.cache_mib.max(*CACHE_MIB_RANGE.start())),
+            // Never below a value already saved, so the form still submits.
+            u64::from(limits.cache_mib.max(*CACHE_MIB_RANGE.start())).max(shown(&input.cache_mib)),
         ),
         "MiB",
         format!(
@@ -361,7 +363,8 @@ fn form(
         defaults.peer_target.to_string(),
         (
             u64::from(*PEERS_RANGE.start()),
-            u64::from(limits.peers.max(*PEERS_RANGE.start())),
+            // Never below a value already saved, so the form still submits.
+            u64::from(limits.peers.max(*PEERS_RANGE.start())).max(shown(&input.peers)),
         ),
         "peers",
         format!(

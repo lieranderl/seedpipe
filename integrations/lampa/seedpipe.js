@@ -538,6 +538,12 @@
         }, function (problem) {
             if (problem.status === 404) takesNoRequests = base;
             if (ctx.cancelled) return;
+            // This device's last question still waits, unanswered: ask afresh once it may.
+            if (problem.status === 429 && problem.code === 'access-request-waiting') {
+                return setTimeout(function () {
+                    if (!ctx.cancelled) connect(ctx, ready, refused);
+                }, Math.max(1, problem.retryAfter || 10) * 1000);
+            }
             if (problem.status !== 404) return refused(problem);
             ready();
         });

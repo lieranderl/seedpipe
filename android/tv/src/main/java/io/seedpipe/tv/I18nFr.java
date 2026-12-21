@@ -408,6 +408,8 @@ final class I18nFr {
         "Turn off", "Désactiver",
         "Restarting Seedpipe…", "Redémarrage de Seedpipe…",
         "Could not save the setting.", "Impossible d’enregistrer le paramètre.",
+        "Persistence is off, so engine settings cannot be saved.", "La persistance est désactivée. Impossible d’enregistrer les paramètres du moteur.",
+        "Could not save the settings. Try again.", "Impossible d’enregistrer les paramètres. Réessayez.",
         "Seedpipe did not come back. Select Retry on Home.", "Seedpipe n’a pas redémarré. Sélectionnez Réessayer sur l’écran d’accueil.",
         "Make a new sign-in code?", "Créer un nouveau code de connexion ?",
         "Phones and browsers signed in now are signed out and must sign in again with a code from the Phone button."

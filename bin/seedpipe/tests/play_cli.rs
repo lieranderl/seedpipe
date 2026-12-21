@@ -367,10 +367,7 @@ async fn clients_find_the_daemon_through_the_config_file() {
         (r#"{"cache":"1Foo"}"#, "foo"),
         (r#"{"cache_burst":"many"}"#, "many"),
         (r#"{"peers":0}"#, "peers"),
-        (
-            r#"{"stall_timeout":5}"#,
-            "stall_timeout must be at least 11 seconds",
-        ),
+        (r#"{"stall_timeout":5}"#, "at least 11 seconds"),
         (r#"{"upload_limit":3}"#, "Upload limit"),
     ] {
         std::fs::write(&path, file).unwrap();
@@ -378,7 +375,7 @@ async fn clients_find_the_daemon_through_the_config_file() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{file}: {stderr}");
         assert!(
-            stderr.contains("config") && stderr.contains(why),
+            stderr.contains("config file") && stderr.contains(why),
             "{file}: {stderr}"
         );
     }

@@ -394,6 +394,8 @@ final class I18nZh {
         "Turn off", "关闭",
         "Restarting Seedpipe…", "正在重启 Seedpipe…",
         "Could not save the setting.", "无法保存设置。",
+        "Persistence is off, so engine settings cannot be saved.", "未启用持久化，无法保存引擎设置。",
+        "Could not save the settings. Try again.", "无法保存设置。请重试。",
         "Seedpipe did not come back. Select Retry on Home.", "Seedpipe 未能重启。请在首页选择“重试”。",
         "Make a new sign-in code?", "生成新的登录码？",
         "Phones and browsers signed in now are signed out and must sign in again with a code from the Phone button."

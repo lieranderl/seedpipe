@@ -184,8 +184,10 @@ impl AccessRequests {
             return Err(DENIED);
         }
         if entries.iter().any(|entry| {
+            // Scoped as a refusal is: an app on this machine never waits for another one.
             entry.answer == Answer::Pending
                 && entry.client == asker.client
+                && (!asker.local || entry.origin == asker.origin)
                 && now < entry.asked + ASK_AGAIN_WAIT
         }) {
             return Err(ASKED);
@@ -638,6 +640,16 @@ mod tests {
         let last = asked(&access, asker(20, None), later);
         assert_eq!(access.answer(&again.secret, later), None, "replaced");
         assert_eq!(access.answer(&last.secret, later), Some(Answer::Pending));
+        // On this machine every app shares the address: only the same one waits.
+        asked(&access, asker(1, Some("http://a")), later);
+        let other = asked(&access, asker(1, Some("http://b")), later);
+        assert_eq!(
+            access
+                .ask(asker(1, Some("http://b")), "x", later)
+                .unwrap_err(),
+            ASKED
+        );
+        assert_eq!(access.answer(&other.secret, later), Some(Answer::Pending));
     }
 
     #[test]

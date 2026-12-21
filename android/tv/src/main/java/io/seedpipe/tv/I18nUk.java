@@ -401,6 +401,8 @@ final class I18nUk {
         "Turn off", "Вимкнути",
         "Restarting Seedpipe…", "Перезапускаємо Seedpipe…",
         "Could not save the setting.", "Не вдалося зберегти налаштування.",
+        "Persistence is off, so engine settings cannot be saved.", "Збереження даних вимкнено, тому налаштування рушія неможливо зберегти.",
+        "Could not save the settings. Try again.", "Не вдалося зберегти налаштування. Повторіть спробу.",
         "Seedpipe did not come back. Select Retry on Home.", "Seedpipe не запустився. Виберіть «Повторити» на головній.",
         "Make a new sign-in code?", "Створити новий код входу?",
         "Phones and browsers signed in now are signed out and must sign in again with a code from the Phone button."
