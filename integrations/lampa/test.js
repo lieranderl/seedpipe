@@ -783,7 +783,7 @@ console.log('ok - every Template.get value and Noty.show message (' + sites + ' 
         Lampa.Platform.is = platform;
         store.seedpipe_url = url;
     });
-    check('cold start without a token: the link that needs no Web apps', function () {
+    check('cold start without a token: the link that also asks', function () {
         reset('');
         store.seedpipe_url = 'http://127.0.0.1:7373';
         var opened = [], down = true;
