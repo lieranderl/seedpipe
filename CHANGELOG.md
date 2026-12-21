@@ -35,8 +35,8 @@ date when cutting the release.
 - The TV app's **Phone** screen shows the address of the Lampa plugin, for this
   TV and for other devices.
 - Selecting a torrent in [Lampa](docs/lampa.md) on the same Android TV can
-  now start Seedpipe if it has stopped. With **Web apps** enabled, the plugin
-  waits for the engine and continues the selection in Lampa.
+  now start Seedpipe if it has stopped, whether or not **Web apps** is on. The
+  plugin waits for the engine and continues the selection in Lampa.
 
 ### Changed
 
@@ -51,6 +51,13 @@ date when cutting the release.
   is refused at launch: with no peers nothing downloads. `seedpipe config show`
   and `seedpipe doctor` now report every size, port, peer target, timeout and
   rate limit `serve` would refuse, such as a cache of `1Foo`.
+- `GET /api/v1/settings` reports the device's limits for the cache and the peer
+  target, and the web console uses them.
+- The web console says when allowing an app turned on **Control from network**.
+- Repeated asks for access from one app reuse its waiting request instead of
+  making a new one.
+- Saving settings that fail shows the same error text in the web console, the
+  TV app, the API and the CLI.
 
 ### Fixed
 
@@ -84,6 +91,13 @@ date when cutting the release.
   "the matrix" finds `The.Matrix.1999`, by voice too. Accents no longer matter
   and the original title counts, as in the web console and the API.
 - TV app: the library puts "Show 2" before "Show 10".
+- The CLI matches torrent names as search does: `seedpipe play the matrix` finds
+  `The.Matrix.1999`.
+- Search folds accents and Cyrillic letters the same way in the web console,
+  the TV app, the API and the CLI, and sorting by name ignores accents and
+  separators.
+- `seedpipe config show` and `seedpipe doctor` report a value from the
+  environment that `serve` would refuse, not only one from the config file.
 - A Greek title in capitals is found when typed in lower case (`ΟΔΥΣΣΕΑΣ`,
   "οδυσσεας") in the web console and the API too.
 - With **Keep running in the background** on, selecting an app on the Android TV

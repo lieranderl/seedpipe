@@ -84,6 +84,8 @@ Open a torrent and hold **OK** on a file, or press the remote's **Menu** key whi
 
 The app's **Phone** button shows the console's network address, a one-time pairing code such as `XXXX-XXXX`, and a QR code with both. Scan the code with a phone on the same network to open the console already signed in, or open the address in any browser there and type the code under **Or a pairing code**. A code signs in one browser, within five minutes; **New code** makes another. Changes made in the browser appear on the TV within about 5 seconds.
 
+The **Phone** screen also shows the [Lampa plugin](lampa.md) addresses: **Lampa plugin on this TV**, and, while other devices can reach the TV, **Lampa plugin on another device**.
+
 On Android 17 and later, Android asks at launch to allow Seedpipe **Nearby devices** (local network access). Allow it: without it no phone or other device on the network reaches the console, the API, DLNA or LSD, and peers on the LAN are unreachable; playback on the TV and peers on the internet still work. If you declined, allow it in Android's **Settings > Apps > Seedpipe > Permissions**.
 
 The console uses plain HTTP, so use it only on a network you trust. To guard against DNS rebinding, it accepts only requests addressed to an IP literal, so over a VPN such as Tailscale use the shown address with the TV's VPN IP (`<tv-ip>`) rather than its DNS name. Rejected sign-ins are limited to about one per second.
