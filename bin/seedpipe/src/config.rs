@@ -505,7 +505,7 @@ fn serve_map(
                 _ => value,
             };
             (value, key.env.unwrap_or_default().to_owned())
-        } else if let Some(value) = file.get(key.name) {
+        } else if let Some(value) = file.get(key.name).filter(|value| !value.is_null()) {
             (shown(key.name, value), "config file".to_owned())
         } else {
             (key.default, "default".to_owned())

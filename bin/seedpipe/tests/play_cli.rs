@@ -379,6 +379,19 @@ async fn clients_find_the_daemon_through_the_config_file() {
             "{file}: {stderr}"
         );
     }
+    // Null is unset, as for serve.
+    std::fs::write(
+        &path,
+        r#"{"download_limit":null,"cache":null,"peers":null}"#,
+    )
+    .unwrap();
+    let out = seedpipe_at_home(home.path(), &["config", "show", "--json"]).await;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    for key in ["download_limit", "cache", "peers"] {
+        assert_eq!(report["serve"][key]["source"], "default", "{key}: {report}");
+    }
     // Only what is in effect counts: serve never uses a value the environment
     // replaces, and one there is checked too.
     let with_peers = async |peers: &str| {
