@@ -31,13 +31,55 @@ date when cutting the release.
   now start Seedpipe if it has stopped. With **Web apps** enabled, the plugin
   waits for the engine and continues the selection in Lampa.
 
+### Changed
+
+- `seedpipe play`, **Play all** in the web console and the TV app's main
+  button now choose where a torrent starts by one rule: the file after the
+  last watched, else the first episode or the film. Files named as samples or
+  extras, specials and separate sound tracks are passed over.
+- A peer target of 0 (`--peer-target 0`, or `"peers": 0` in the config file)
+  is refused at launch: with no peers nothing downloads. `seedpipe config show`
+  and `seedpipe doctor` now report every size, port, peer target, timeout and
+  rate limit `serve` would refuse, such as a cache of `1Foo`.
+
 ### Fixed
 
+- `seedpipe play` played an episode again after it was watched to the end in
+  the TV app, the web console or Lampa, or marked watched.
+- The TV app's **Play** started a sample or an extra that sorted before the
+  film, and `seedpipe play` and `seedpipe stream` one that sorted before the
+  first episode.
+- TV app: stopping in the last minute of an episode said "Saved your place"
+  though it counts as watched, offered no **Up next** and ended **Play all**.
+- A clip or a song was marked watched long before its end: anything under a
+  minute at once, a 3-minute song at 2:00. Under 10 minutes, only the last
+  tenth now counts as the end.
+- Engine settings are saved as a whole or not at all, one save at a time from
+  the web console, the API and the TV app, and what needs no restart always
+  applies, even when the client disconnects while saving.
+- TV app: **Save and restart** sends only what you changed, so it no longer
+  undoes a setting changed in the web console since the screen was opened.
+- TV app: **Save and restart** did nothing after the size of the cache burst
+  was changed in the web console, and a cache or peer target above what the
+  device allows always showed as waiting for a restart.
+- A setting fixed at launch no longer stops the others from being saved when
+  its own value is out of range, and the web console shows the launch value for
+  it, not an older saved one.
+- Settings asked for a restart that would change nothing: behind a SOCKS5
+  proxy with a fixed BitTorrent port, or after changing a cache burst that
+  stays off. `/api/v1/status` no longer reports LSD and port mapping as on
+  behind a proxy or a bound interface or address, nor the DHT behind a proxy,
+  where they are not used.
+- TV app: **Search** finds a torrent by its words, whatever stands between them:
+  "the matrix" finds `The.Matrix.1999`, by voice too. Accents no longer matter
+  and the original title counts, as in the web console and the API.
+- TV app: the library puts "Show 2" before "Show 10".
+- A Greek title in capitals is found when typed in lower case (`ΟΔΥΣΣΕΑΣ`,
+  "οδυσσεας") in the web console and the API too.
 - With **Keep running in the background** on, selecting an app on the Android TV
   home screen opens the app again, not its menu (Open, Move, Remove from
   favorites). The launcher took Seedpipe's accessibility service for a
   switch-control one.
-
 - A peer that sent requests without end and hardly read the answers could use
   up memory, by about 11 MB a second. It is now disconnected once 2048 answers
   wait for it.
