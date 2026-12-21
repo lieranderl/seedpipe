@@ -155,7 +155,7 @@ public final class LibraryActivity extends Activity {
      * The Detail page (its torrent's hash) or Settings (its unsaved edits, as JSON) open when the
      * activity was rebuilt, to open again once the library loads.
      */
-    private String restoreDetail, restoreSettings;
+    private String restoreDetail, restoreSettings, restoreSettingsFocus;
     private JSONArray torrents = new JSONArray();
     private final HashMap<String, JSONObject> byHash = new HashMap<>();
     /** The Home cards by info hash, to return focus to the same card. */
@@ -305,6 +305,7 @@ public final class LibraryActivity extends Activity {
             playedFileWithoutResult = state.getInt("played_file_without_result", -1);
             restoreDetail = state.getString("detail");
             restoreSettings = state.getString("settings_draft");
+            restoreSettingsFocus = state.getString("settings_focus");
         } else {
             // A recreated activity gets its first intent again: act on it only once.
             pendingOpen = opened(getIntent());
@@ -618,6 +619,7 @@ public final class LibraryActivity extends Activity {
         if (detailHash != null && detail.getVisibility() == View.VISIBLE) state.putString("detail", detailHash);
         if (settingsScreen != null && settings.getVisibility() == View.VISIBLE) {
             state.putString("settings_draft", settingsScreen.edits().toString());
+            state.putString("settings_focus", settingsScreen.focusedKey());
         }
     }
 
@@ -1530,14 +1532,14 @@ public final class LibraryActivity extends Activity {
     /** Detail or Settings covers Home. */
     /** Opens the Detail page or Settings that was open before the activity was rebuilt, once. */
     private void reopenAfterRebuild() {
-        String hash = restoreDetail, draft = restoreSettings;
-        restoreDetail = restoreSettings = null;
+        String hash = restoreDetail, draft = restoreSettings, focusKey = restoreSettingsFocus;
+        restoreDetail = restoreSettings = restoreSettingsFocus = null;
         if (onSubScreen()) return;
         if (hash != null && byHash.containsKey(hash)) {
             openDetail(hash);
         } else if (draft != null) {
             try {
-                openSettings(null, new JSONObject(draft));
+                openSettings(focusKey, new JSONObject(draft));
             } catch (org.json.JSONException damaged) {
                 openSettings();
             }
