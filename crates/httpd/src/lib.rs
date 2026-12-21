@@ -86,7 +86,9 @@ pub use self_signed::{
     SELF_SIGNED_CERT_FILE, SELF_SIGNED_KEY_FILE, SelfSigned, fingerprint_colons, fingerprint_hex,
     self_signed,
 };
-pub use settings_api::{Restart, SaveError, SettingsService, SettingsView, with_settings_api};
+pub use settings_api::{
+    Limits, Restart, SaveError, SettingsService, SettingsView, with_settings_api,
+};
 pub use start_file::{Playable, first_file, next_up};
 pub use subtitles::{
     Subtitle, decode as decode_subtitle, preferred as preferred_subtitle, srt_to_vtt,

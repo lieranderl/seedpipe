@@ -355,6 +355,7 @@ final class I18nFr {
         "Allow", "Autoriser",
         "Don't allow", "Refuser",
         "Could not answer the request.", "Impossible de répondre à la demande.",
+        "Access allowed. Control from network is on now.", "Accès autorisé. Le contrôle réseau est maintenant activé.",
         "DLNA for smart TVs", "DLNA pour téléviseurs connectés",
         "Smart TVs and players on this network can browse and play the library, without a sign-in.",
         "Les téléviseurs connectés et les lecteurs de ce réseau peuvent parcourir la bibliothèque et lire son contenu sans s’identifier.",

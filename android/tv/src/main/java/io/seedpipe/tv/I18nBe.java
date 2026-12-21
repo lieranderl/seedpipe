@@ -349,6 +349,7 @@ final class I18nBe {
         "Allow", "Дазволіць",
         "Don't allow", "Не дазваляць",
         "Could not answer the request.", "Не ўдалося адказаць на запыт.",
+        "Access allowed. Control from network is on now.", "Доступ дазволены. Кіраванне з сеткі цяпер уключана.",
         "DLNA for smart TVs", "DLNA для Smart TV",
         "Smart TVs and players on this network can browse and play the library, without a sign-in.",
         "Smart TV і прайгравальнікі ў гэтай сетцы могуць праглядаць бібліятэку і прайграваць яе змесціва без уваходу.",
