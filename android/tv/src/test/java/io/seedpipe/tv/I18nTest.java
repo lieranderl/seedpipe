@@ -16,13 +16,25 @@ final class I18nTest {
     private static final Pattern SPEC = Pattern.compile("%(\\d+\\$)?[-#+ 0,(]*\\d*(\\.\\d+)?([a-zA-Z%])");
 
     private static void inLanguage(I18n.Language language, Runnable body) {
-        I18n.Language previous = I18n.language;
-        I18n.language = language;
+        java.util.Locale previous = java.util.Locale.getDefault();
+        java.util.Locale.setDefault(java.util.Locale.forLanguageTag(language.code));
         try {
             body.run();
         } finally {
-            I18n.language = previous;
+            java.util.Locale.setDefault(previous);
         }
+    }
+
+    static void testWarmLanguageChange() {
+        inLanguage(I18n.Language.UK, () -> {
+            eq("Головна", I18n.all("Home")[0]);
+            eq("uk, en;q=0.5", I18n.acceptLanguage());
+            java.util.Locale.setDefault(java.util.Locale.CANADA_FRENCH);
+            eq("Accueil", I18n.all("Home")[0]);
+            eq("0 torrent", I18n.plural(0, "%d torrent", "%d torrents"));
+            eq("fr, en;q=0.5", I18n.acceptLanguage());
+        });
+        eq("Home", I18n.t("Home"));
     }
 
     static void testEnglishIsTheKey() {

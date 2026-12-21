@@ -31,7 +31,7 @@ import org.json.JSONObject;
  */
 final class SettingsScreen {
     /** Ends every Settings note for a value the engine runs only after a restart. */
-    private static final String RESTART_NOTE = " · " + I18n.t("restart to apply");
+    private final String restartNote = " · " + I18n.t("restart to apply");
     /**
      * Grow the cache while downloading: the engine's cache burst, its most total cache in MiB, 0
      * off. On by default; how far it may grow also depends on the TV's free memory
@@ -677,28 +677,28 @@ final class SettingsScreen {
             if (btPortError != null) {
                 int fallback = running.optInt(key);
                 String now = fallback != 0 ? I18n.f("Running on %d", fallback) : I18n.t("Not listening");
-                return port != 0 && port != btPortFailed ? now + RESTART_NOTE : now;
+                return port != 0 && port != btPortFailed ? now + restartNote : now;
             }
-            return port != 0 && port != running.optInt(key) ? I18n.f("Running on %d", running.optInt(key)) + RESTART_NOTE : null;
+            return port != 0 && port != running.optInt(key) ? I18n.f("Running on %d", running.optInt(key)) + restartNote : null;
         }
         if (key.equals("dht") || key.equals("public_trackers") || key.equals("upnp") || key.equals("natpmp")) {
             boolean now = running.optBoolean(key);
-            return next.optBoolean(key) != now ? I18n.t(now ? "Running on" : "Running off") + RESTART_NOTE : null;
+            return next.optBoolean(key) != now ? I18n.t(now ? "Running on" : "Running off") + restartNote : null;
         }
         if (key.equals(CACHE_BURST)) {
             boolean now = bursts(running.optInt(CACHE_BURST), running.optInt("cache_mib"));
-            return nextBursts() != now ? I18n.t(now ? "Running on" : "Running off") + RESTART_NOTE : null;
+            return nextBursts() != now ? I18n.t(now ? "Running on" : "Running off") + restartNote : null;
         }
         int now = running.optInt(key);
         if (next.optInt(key) == now) return null;
         String unit = key.equals("cache_mib") || key.equals(CACHE_BURST) ? " MiB" : key.equals("stall_timeout_secs") ? " " + I18n.t("s") : "";
-        return I18n.f("Running %s", now + unit) + RESTART_NOTE;
+        return I18n.f("Running %s", now + unit) + restartNote;
     }
 
     /** Whether the next start would run with something else than the engine does now. */
     private boolean pending(String key) {
         String text = pendingText(key);
-        return text != null && text.endsWith(RESTART_NOTE);
+        return text != null && text.endsWith(restartNote);
     }
 
     private void edit(String key) {

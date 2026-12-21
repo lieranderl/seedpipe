@@ -14,7 +14,7 @@ final class I18nFr {
         "Uncategorized", "Sans catégorie",
         "Movie", "Film",
         "Video", "Vidéo",
-        "Streaming", "Diffusion en cours",
+        "Streaming", "Diffusion",
         "Ready", "Prêt",
         "Slow", "Lent",
         "Asleep", "En veille",

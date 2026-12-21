@@ -18,6 +18,8 @@ final class I18n {
             this.code = code;
         }
 
+        private static final Language[] ALL = values();
+
         static Language forLocale(Locale locale) {
             if ("zh".equals(locale.getLanguage())) {
                 if (!locale.getScript().isEmpty()) return "Hans".equals(locale.getScript()) ? ZH : EN;
@@ -26,7 +28,7 @@ final class I18n {
                     default -> EN;
                 };
             }
-            for (Language candidate : values()) {
+            for (Language candidate : ALL) {
                 if (candidate.code.equals(locale.getLanguage())) return candidate;
             }
             return EN;
@@ -63,9 +65,13 @@ final class I18n {
         }
     }
 
-    static Language language = Language.forLocale(Locale.getDefault());
+    // Android updates the process default when the app language changes, even on a warm start.
+    static Language language() {
+        return Language.forLocale(Locale.getDefault());
+    }
 
     static String t(String en) {
+        Language language = language();
         return language == Language.EN ? en : language.translations().getOrDefault(en, en);
     }
 
@@ -83,6 +89,7 @@ final class I18n {
 
     /** Translations of the singular key hold the forms in locale order, separated by pipes. */
     static String plural(long n, String one, String other) {
+        Language language = language();
         if (language != Language.EN) {
             String translated = language.translations().get(one);
             if (translated != null) {
@@ -104,6 +111,7 @@ final class I18n {
 
     /** The Accept-Language header for the app's requests, so the server answers in the same language. */
     static String acceptLanguage() {
+        Language language = language();
         return language == Language.EN ? "en" : language.code + ", en;q=0.5";
     }
 }
