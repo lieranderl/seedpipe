@@ -10,7 +10,7 @@ You need a seedpipe server with a token, and about five minutes.
 
 ## 1. Start the server with a token
 
-Without a token, seedpipe takes no changes from a browser. Choose your own and keep it: you enter it again in step 3.
+Without a token, seedpipe takes no changes from a browser. Choose your own and keep it: you enter it again in step 3. The extension uses the token typed in its settings; apps such as [Lampa](lampa.md) can instead ask for access.
 
 - **This computer:**
 
