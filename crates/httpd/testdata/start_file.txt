@@ -451,3 +451,23 @@ case a name that only contains such a word
 100 *Alpha.mkv
 100 Resample.mkv
 next Resample.mkv
+
+case samples beside their episodes
+50 Show.S01E01-Sample.mkv
+5000 Show.S01E01.mkv
+50 Show.S01E02-Sample.mkv
+1000 Show.S01E02.mkv
+first Show.S01E01.mkv
+
+case samples beside their episodes, one watched
+50 Show.S01E01-Sample.mkv
+1000 *Show.S01E01.mkv
+50 Show.S01E02-Sample.mkv
+1000 Show.S01E02.mkv
+next Show.S01E02.mkv
+
+case a numbered episode with such a word in its title
+1000 *Show.S01E01.Pilot.mkv
+900 Show.S01E02.Bonus.Stage.mkv
+1000 Show.S01E03.End.mkv
+next Show.S01E02.Bonus.Stage.mkv

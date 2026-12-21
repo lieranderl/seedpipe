@@ -149,12 +149,13 @@ final class StartFile {
     /**
      * Whether a folder or file {@code i} is named as a sample or an extra. Words after a number that
      * tells it from its neighbours are a title: "07 - Bonus exercises" and "Lecture 2 - Sample
-     * Spaces" are part of a course.
+     * Spaces" are part of a course. The whole name of an episode counts ("S01E01-Sample"):
+     * {@link #isExtra} drops it only beside the larger real one.
      */
     private boolean namedExtra(int i) {
         String path = paths[i];
         int name = folder(path).length();
-        if (named(path.substring(name, series[i] >= 0 ? series[i] : path.length()))) return true;
+        if (named(path.substring(name, series[i] >= 0 && episodes[i] == null ? series[i] : path.length()))) return true;
         for (String part : path.substring(0, name).split("/")) {
             // "Section 2 Bonus", but not "The Film 1999 Extras".
             int end = part.length();

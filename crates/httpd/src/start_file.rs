@@ -99,8 +99,10 @@ fn main_files(ordered: &[Playable<'_>], series: &[Series]) -> Vec<usize> {
                 return false;
             }
             // A show's own name may have such a word ("Trailer Park Boys"):
-            // a numbered episode is a sample only beside the larger real one.
-            !named_extra(file.path, series[i].number)
+            // a numbered episode is a sample only beside the larger real one,
+            // and then by its whole name ("S01E01-Sample").
+            let title = series[i].number.filter(|_| number[i].is_none());
+            !named_extra(file.path, title)
                 || (number[i].is_some()
                     && !(0..ordered.len())
                         .any(|j| number[j] == number[i] && ordered[j].len > file.len))
@@ -112,7 +114,8 @@ fn main_files(ordered: &[Playable<'_>], series: &[Series]) -> Vec<usize> {
 /// Whether a folder or the file is named as a sample or an extra. Words after
 /// a number that tells it from its neighbours are a title: "07 - Bonus
 /// exercises" and "Lecture 2 - Sample Spaces" are part of a course. `number` is
-/// where that number starts in the file's name (see [`series`]).
+/// where that number starts in the file's name (see [`series`]); without one
+/// the whole name counts.
 fn named_extra(path: &str, number: Option<usize>) -> bool {
     const NAMES: [&str; 26] = [
         "sample",
