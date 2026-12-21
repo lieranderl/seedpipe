@@ -80,13 +80,15 @@ paths:
           description: >-
             Words to find in the display title, original title, torrent name or
             info hash. Case, accents and strokes of Latin letters (including
-            Vietnamese; `ß` is `ss`, `ł` is `l`) and separators are ignored
+            Vietnamese; `ß` is `ss`, `ł` is `l`), accents of Greek letters,
+            `ё` (as `е`), the final `ς` (as `σ`) and separators are ignored
             (dots, dashes, underscores and spaces all split words), and every
-            word must occur, so `test movie` finds `Test.Movie.2024`.
+            word must occur, so `test movie` finds `Test.Movie.2024`. Other
+            Cyrillic letters keep their marks (`й`, `ї`, `ў`).
         - name: sort
           in: query
           schema: {type: string, enum: [hash, name, added, size], default: hash}
-          description: 'Sort key, then info hash: name is the display title (title, else name) in natural order ignoring case; added is added_at; size is size_bytes.'
+          description: 'Sort key, then info hash: name is the display title (title, else name) in natural order, folded as for q; added is added_at; size is size_bytes.'
         - name: order
           in: query
           schema: {type: string, enum: [asc, desc], default: asc}
