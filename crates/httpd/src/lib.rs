@@ -85,7 +85,7 @@ pub use self_signed::{
     self_signed,
 };
 pub use settings_api::{
-    Limits, Restart, SaveError, SettingsService, SettingsView, with_settings_api,
+    Limits, Restart, SaveError, SettingsPatch, SettingsService, SettingsView, with_settings_api,
 };
 pub use start_file::{Playable, TorrentFile, first_file, next_up, start_file};
 pub use subtitles::{

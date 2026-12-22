@@ -799,7 +799,8 @@ final class SettingsScreen {
             } catch (IllegalStateException stopped) {
                 throw new IOException(I18n.t("Seedpipe is stopped. Go back to Home and select Retry."));
             } catch (IllegalArgumentException error) {
-                throw new IOException(error.getMessage());
+                // The engine's own words, as the web console shows them.
+                throw new IOException(I18n.t(error.getMessage()));
             }
             return key;
         }, ignored -> {
