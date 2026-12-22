@@ -16,6 +16,15 @@ date when cutting the release.
 
 ### Added
 
+- The Android TV app's Settings screen has **Download limit** and **Upload
+  limit**, as the web console and API do. A choice applies at once, with no
+  restart.
+
+- The Chrome extension connects without typing the token: press **Connect**
+  in its settings and select **Allow** where Seedpipe shows the same number
+  (the TV app, the web console or `seedpipe access NUMBER`). A server without
+  access requests still takes a typed token.
+
 - French and Simplified Chinese for the web console, player, API errors,
   Android TV, Chrome extension and Lampa plugin.
 
@@ -44,6 +53,11 @@ date when cutting the release.
   button now choose where a torrent starts by one rule: the file after the
   last watched, else the first episode or the film. Files named as samples or
   extras, specials and separate sound tracks are passed over.
+- `POST /api/v1/play` and `GET /stream?link=` without `file`, and the Chrome
+  extension's **Add and play**, now start where `seedpipe play`, the web
+  console and the TV app do: the file stopped part-way most recently, else the
+  one after the last watched, else the first episode or the film. They used to
+  pick the largest media file, and the extension had a rule of its own.
 - TV app: adding a torrent no longer asks for its category. Turn the question
   back on with **Settings > Library > Ask for a category**; without it, a
   torrent is added uncategorized and **Edit** sets the category later.
