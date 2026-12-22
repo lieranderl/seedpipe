@@ -14,6 +14,12 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Added
+
+- The web console's library has **Remove all** below the list: it removes
+  every torrent shown there at once, after asking. With a category or a
+  search it removes only the ones shown.
+
 ## [1.5.1] - 2026-12-22
 
 ### Added
