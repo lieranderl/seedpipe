@@ -894,6 +894,7 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("Version", "版本"),
     ("Commit", "提交"),
     ("Commit date", "提交日期"),
+    ("Logs", "日志"),
     ("Recent stops", "最近的停止记录"),
     ("Recent warnings", "最近的警告"),
     ("Previous run", "上次运行"),

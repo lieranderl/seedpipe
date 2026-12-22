@@ -14,6 +14,12 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Changed
+
+- Web console: **Settings > About** keeps **Recent stops**, **Recent
+  warnings** and **Previous run** in a **Logs** dropdown, closed until you
+  open it.
+
 ### Removed
 
 - The Android app's **Keep running in the background** setting and its

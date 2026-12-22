@@ -474,6 +474,29 @@ fn report_row(label: &str, text: &str) -> String {
     )
 }
 
+/// The collapsed Logs of the About section: the report rows that have text, or
+/// nothing when none has.
+fn logs(rows: &[(&str, String)]) -> String {
+    let rows: String = rows
+        .iter()
+        .map(|(label, text)| report_row(label, text))
+        .collect();
+    if rows.is_empty() {
+        return rows;
+    }
+    format!(
+        r#"
+<details class="group mt-4 rounded-box border border-base-300 px-4">
+  <summary class="flex cursor-pointer list-none items-center gap-2 py-3 text-sm font-medium [&::-webkit-details-marker]:hidden">
+    <svg class="shrink-0 transition-transform group-open:rotate-90" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+    Logs
+  </summary>
+  <dl class="grid gap-x-6 gap-y-3 pb-4 text-sm sm:grid-cols-[max-content_1fr]">{rows}
+  </dl>
+</details>"#
+    )
+}
+
 /// The About section: this build, whether a newer one is out (with `update`,
 /// the daemon's check; `changeable` when Network & cache can turn it on), the
 /// terms it ships under and where to donate.
@@ -499,10 +522,10 @@ fn about(update: Option<&crate::update::UpdateCheck>, changeable: bool) -> Strin
         r#"<dl class="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[max-content_1fr]">
   <dt class="text-base-content/75">Version</dt><dd>{version}</dd>{updates}
   <dt class="text-base-content/75">Commit</dt><dd>{commit}</dd>
-  <dt class="text-base-content/75">Commit date</dt><dd>{date}</dd>{stops}{log}{previous}
+  <dt class="text-base-content/75">Commit date</dt><dd>{date}</dd>
   <dt class="text-base-content/75">License</dt><dd>{license}</dd>
   <dt class="text-base-content/75">Privacy</dt><dd><span>The developers collect no personal data.</span> {privacy}</dd>{donate}
-</dl>"#,
+</dl>{logs}"#,
         version = value(Some(build::VERSION)),
         updates = update.map_or_else(String::new, |check| {
             format!(
@@ -517,9 +540,11 @@ fn about(update: Option<&crate::update::UpdateCheck>, changeable: bool) -> Strin
         }),
         commit = value(build::COMMIT),
         date = value(build::DATE),
-        stops = report_row("Recent stops", &crate::recent::host_stops()),
-        log = report_row("Recent warnings", &crate::recent::this_run(now)),
-        previous = report_row("Previous run", &crate::recent::previous_run(now)),
+        logs = logs(&[
+            ("Recent stops", crate::recent::host_stops()),
+            ("Recent warnings", crate::recent::this_run(now)),
+            ("Previous run", crate::recent::previous_run(now)),
+        ]),
         license = document("Apache-2.0", "LICENSE"),
         privacy = document("PRIVACY.md", "PRIVACY.md"),
         donate = REPOSITORY_URL.map_or_else(String::new, |url| {
@@ -759,6 +784,24 @@ mod tests {
             assert!(row.contains("21:14 · &lt;low memory&gt;\n  lmk"), "{row}");
             assert_eq!(crate::i18n::untranslated(&row, &[]), Vec::<String>::new());
         }
+    }
+
+    /// The logs share one dropdown, closed until opened, that reads in Russian
+    /// too; with nothing logged there is none.
+    #[test]
+    fn the_logs_are_in_a_closed_dropdown() {
+        assert_eq!(super::logs(&[("Recent stops", String::new())]), "");
+        let html = super::logs(&[
+            ("Recent stops", String::new()),
+            ("Recent warnings", "-36m NOTE engine starting".to_owned()),
+            ("Previous run", "stopped cleanly".to_owned()),
+        ]);
+        assert_eq!(html.matches("<details").count(), 1, "{html}");
+        assert!(!html.contains(" open"), "{html}");
+        assert!(!html.contains("Recent stops"), "{html}");
+        assert!(html.contains("-36m NOTE engine starting"), "{html}");
+        assert!(html.contains("stopped cleanly"), "{html}");
+        assert_eq!(crate::i18n::untranslated(&html, &[]), Vec::<String>::new());
     }
 
     /// The About section's Updates row says what the check last found.

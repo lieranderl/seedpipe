@@ -1007,6 +1007,7 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("Version", "Версія"),
     ("Commit", "Каміт"),
     ("Commit date", "Дата каміту"),
+    ("Logs", "Журналы"),
     ("Recent stops", "Апошнія спыненні"),
     ("Recent warnings", "Апошнія папярэджанні"),
     ("Previous run", "Папярэдні запуск"),
