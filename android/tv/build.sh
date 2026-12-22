@@ -254,5 +254,13 @@ elif [[ -z "$yaos" && -z "$can_install" ]]; then
   echo "$apk_name.apk does not ask for REQUEST_INSTALL_PACKAGES: it could not install updates" >&2
   exit 1
 fi
+# Google Play Protect refuses to install an app downloaded from the internet that declares any of
+# these, used or not ("App blocked to protect your device"):
+# https://developers.google.com/android/play-protect/warning-dev-guidance
+manifest_tree=$("$tools/aapt2" dump xmltree --file AndroidManifest.xml "$work/seedpipe-tv.apk")
+if blocked=$(grep -oE 'android\.permission\.(BIND_ACCESSIBILITY_SERVICE|BIND_NOTIFICATION_LISTENER_SERVICE|READ_SMS|RECEIVE_SMS)' <<< "$manifest_tree" | sort -u); then
+  echo "$apk_name.apk declares ${blocked//$'\n'/ }, for which Play Protect blocks the install" >&2
+  exit 1
+fi
 mv "$work/seedpipe-tv.apk" "$output/$apk_name.apk"
 printf '%s\n' "$output/$apk_name.apk"

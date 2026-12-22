@@ -420,20 +420,8 @@ final class I18nZh {
         "Killed by the system (often low memory)", "系统强制终止（通常因内存不足）",
         "Killed by signal %d", "被信号 %d 终止",
         "Closed by the TV's cleaner (TCL)", "被电视清理工具关闭（TCL）",
-        "This device closes Seedpipe in the background: try Settings > Phone and service > Keep running in the background.",
-        "这台设备会关闭后台的 Seedpipe。请尝试“设置 > 手机与服务 > 保持后台运行”。",
-        "Keep running in the background", "保持后台运行",
-        "For devices that close Seedpipe while another app is on screen.",
-        "适用于显示其他应用时会关闭 Seedpipe 的设备。",
-        "To turn it off, select Seedpipe in the device's accessibility settings and switch it off.",
-        "如需关闭，请在设备的无障碍设置中选择 Seedpipe 并停用该服务。",
-        "Some devices close apps that work in the background, and Seedpipe stops until you open it again."
-                + " Android keeps an app running while its accessibility service is on."
-                + " Select Seedpipe in the device's accessibility settings and switch it on."
-                + " Android warns that such a service can observe your actions: Seedpipe's asks for none of that and cannot read the screen.",
-        "有些设备会关闭后台应用，导致 Seedpipe 停止运行，直到你重新打开它。应用的无障碍服务开启时，Android 会让该应用保持运行。请在设备的无障碍设置中选择 Seedpipe 并开启服务。Android 会提醒你此类服务可以观察你的操作。"
-                + "Seedpipe 的服务不请求此类权限，也无法读取屏幕。",
-        "This device has no accessibility settings to open.", "这台设备没有可打开的无障碍设置。",
+        "This device closes apps in the background. Lampa on the same device starts Seedpipe again when you choose a torrent; otherwise, open Seedpipe.",
+        "这台设备会关闭后台应用。在同一设备上的 Lampa 中选择种子时，会重新启动 Seedpipe；其他情况下请手动打开 Seedpipe。",
         "Android ran low on memory", "Android 内存不足",
         "App crash", "应用崩溃",
         "Engine crash", "引擎崩溃",

@@ -193,11 +193,6 @@ final class SettingsScreen {
                     render(SeedpipeService.START_ON_BOOT);
                 });
         page.addView(boot, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
-        keptAlive = KeepAliveService.enabled(app);
-        View keepAlive = actionRow(KEEP_ALIVE, I18n.t("Keep running in the background"),
-                I18n.t("For devices that close Seedpipe while another app is on screen."),
-                I18n.t(keptAlive ? "On" : "Off"), this::confirmKeepAlive);
-        page.addView(keepAlive, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
         View code = actionRow("token", I18n.t("New sign-in code"),
                 I18n.t("Replaces the management token. Phones and browsers signed in now must sign in again."),
                 "", this::confirmNewSignInCode);
@@ -454,45 +449,20 @@ final class SettingsScreen {
         });
     }
 
-    /** Stop Seedpipe: the only way off on a TV, which has no notification shade. */
-    /** The focus key of the Keep running in the background row. */
-    static final String KEEP_ALIVE = "keep_alive";
-    /** What the row showed when last drawn. */
-    private boolean keptAlive;
     private boolean shownWebApps;
     private boolean shownLanControl;
 
     /**
-     * Back from the TV's settings, and with each library poll: show the switches as they are now.
+     * Back on screen, and with each library poll: show the switches as they are now.
      * Allowing an app ({@link AccessPrompt}) turns Web apps and Control from network on.
      */
     void resumed() {
-        if (keptAlive != KeepAliveService.enabled(app)) render(KEEP_ALIVE);
         var engine = app.getSharedPreferences("engine", Context.MODE_PRIVATE);
         if (shownWebApps != engine.getBoolean(SeedpipeService.WEB_APPS, false)) render(SeedpipeService.WEB_APPS);
         else if (shownLanControl != engine.getBoolean(SeedpipeService.LAN_CONTROL, false)) render(SeedpipeService.LAN_CONTROL);
     }
 
-    /** Only the viewer can switch an accessibility service, in the TV's own settings: say why and open them. */
-    private void confirmKeepAlive() {
-        new AlertDialog.Builder(app).setTitle(I18n.t("Keep running in the background"))
-                .setMessage(I18n.t(keptAlive
-                        ? "To turn it off, select Seedpipe in the device's accessibility settings and switch it off."
-                        : "Some devices close apps that work in the background, and Seedpipe stops until you open it again."
-                        + " Android keeps an app running while its accessibility service is on."
-                        + " Select Seedpipe in the device's accessibility settings and switch it on."
-                        + " Android warns that such a service can observe your actions: Seedpipe's asks for none of that and cannot read the screen."))
-                .setNegativeButton(I18n.t("Cancel"), null)
-                .setPositiveButton(I18n.t("Open settings"), (dialog, which) -> {
-                    try {
-                        app.startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                    } catch (RuntimeException missing) {
-                        app.showError(I18n.t("This device has no accessibility settings to open."));
-                    }
-                })
-                .show();
-    }
-
+    /** Stop Seedpipe: the only way off on a TV, which has no notification shade. */
     private void confirmStop() {
         new AlertDialog.Builder(app).setTitle(I18n.t("Stop Seedpipe?"))
                 .setMessage(I18n.t("Playback on this device and on other devices stops, and phones cannot reach the console"

@@ -639,7 +639,7 @@ public final class LibraryActivity extends Activity {
         super.onStart();
         // A stopped activity may miss the configuration callback until it becomes visible.
         if (screenLanguage != I18n.language()) refitPending = true;
-        // Back from the TV's accessibility settings: Keep running in the background as it is now.
+        // Allowing an app while away may have turned Web apps or Control from network on.
         if (settingsScreen != null) settingsScreen.resumed();
         stopped = false;
         // An audio player installed (or removed) while away shows (or hides) Music.

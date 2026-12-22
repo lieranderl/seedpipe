@@ -428,22 +428,8 @@ final class I18nUk {
         "Killed by the system (often low memory)", "Завершено системою (часто через брак пам’яті)",
         "Killed by signal %d", "Завершено сигналом %d",
         "Closed by the TV's cleaner (TCL)", "Закрито засобом очищення телевізора (TCL)",
-        "This device closes Seedpipe in the background: try Settings > Phone and service > Keep running in the background.",
-        "Цей пристрій закриває Seedpipe у фоні. Спробуйте «Налаштування» > «Телефон і служба» > «Працювати у фоні».",
-        "Keep running in the background", "Працювати у фоні",
-        "For devices that close Seedpipe while another app is on screen.",
-        "Для пристроїв, які закривають Seedpipe, коли на екрані інший застосунок.",
-        "To turn it off, select Seedpipe in the device's accessibility settings and switch it off.",
-        "Щоб вимкнути, виберіть Seedpipe у налаштуваннях спеціальних можливостей пристрою й вимкніть службу.",
-        "Some devices close apps that work in the background, and Seedpipe stops until you open it again."
-                + " Android keeps an app running while its accessibility service is on."
-                + " Select Seedpipe in the device's accessibility settings and switch it on."
-                + " Android warns that such a service can observe your actions: Seedpipe's asks for none of that and cannot read the screen.",
-        "Деякі пристрої закривають фонові застосунки, тож Seedpipe зупиняється, доки ви знову його не відкриєте. "
-                + "Android не закриває застосунок, поки ввімкнено його службу спеціальних можливостей. Виберіть Seedpipe у "
-                + "налаштуваннях спеціальних можливостей пристрою й увімкніть службу. Android попередить, що така служба може "
-                + "стежити за вашими діями. Служба Seedpipe не запитує таких дозволів і не може зчитувати вміст екрана.",
-        "This device has no accessibility settings to open.", "На цьому пристрої немає налаштувань спеціальних можливостей.",
+        "This device closes apps in the background. Lampa on the same device starts Seedpipe again when you choose a torrent; otherwise, open Seedpipe.",
+        "Цей пристрій закриває застосунки у фоні. Lampa на цьому ж пристрої знову запустить Seedpipe, коли ви виберете торент; в інших випадках відкрийте Seedpipe самі.",
         "Android ran low on memory", "Android забракло пам’яті",
         "App crash", "Збій застосунку",
         "Engine crash", "Збій рушія",

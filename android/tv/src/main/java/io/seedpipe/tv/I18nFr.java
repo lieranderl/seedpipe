@@ -436,23 +436,8 @@ final class I18nFr {
         "Killed by the system (often low memory)", "Arrêt forcé par le système (souvent par manque de mémoire)",
         "Killed by signal %d", "Arrêt forcé par le signal %d",
         "Closed by the TV's cleaner (TCL)", "Fermeture par le nettoyeur du téléviseur (TCL)",
-        "This device closes Seedpipe in the background: try Settings > Phone and service > Keep running in the background.",
-        "Cet appareil ferme Seedpipe en arrière-plan. Essayez Paramètres > Téléphone et service > Maintenir en arrière-plan.",
-        "Keep running in the background", "Maintenir en arrière-plan",
-        "For devices that close Seedpipe while another app is on screen.",
-        "Pour les appareils qui ferment Seedpipe lorsqu’une autre application est à l’écran.",
-        "To turn it off, select Seedpipe in the device's accessibility settings and switch it off.",
-        "Pour désactiver ce service, sélectionnez Seedpipe dans les paramètres d’accessibilité de l’appareil et désactivez-le.",
-        "Some devices close apps that work in the background, and Seedpipe stops until you open it again."
-                + " Android keeps an app running while its accessibility service is on."
-                + " Select Seedpipe in the device's accessibility settings and switch it on."
-                + " Android warns that such a service can observe your actions: Seedpipe's asks for none of that and cannot read the screen.",
-        "Certains appareils ferment les applications en arrière-plan. Seedpipe reste alors à l’arrêt jusqu’à sa réouverture."
-                + " Android maintient une application en activité tant que son service d’accessibilité est activé."
-                + " Dans les paramètres d’accessibilité de l’appareil, sélectionnez Seedpipe et activez-le."
-                + " Android prévient qu’un tel service peut observer vos actions."
-                + " Celui de Seedpipe ne demande aucun accès de ce type et ne peut pas lire l’écran.",
-        "This device has no accessibility settings to open.", "Aucun paramètre d’accessibilité disponible sur cet appareil.",
+        "This device closes apps in the background. Lampa on the same device starts Seedpipe again when you choose a torrent; otherwise, open Seedpipe.",
+        "Cet appareil ferme les applications en arrière-plan. Lampa, sur le même appareil, relance Seedpipe lorsque vous choisissez un torrent ; sinon, ouvrez Seedpipe.",
         "Android ran low on memory", "Mémoire insuffisante sous Android",
         "App crash", "Plantage de l’application",
         "Engine crash", "Plantage du moteur",

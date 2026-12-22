@@ -14,6 +14,20 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Removed
+
+- The Android app's **Keep running in the background** setting and its
+  accessibility service. It did not keep Seedpipe running on the TVs it was
+  meant for, and Lampa on the same device now starts Seedpipe when you choose
+  a torrent.
+
+### Fixed
+
+- Google Play Protect blocked installing the Android app from a file on some
+  phones ("App blocked to protect your device"). It does so in some countries
+  for any app that declares an accessibility service; the app no longer has
+  one.
+
 ## [1.5.1] - 2026-12-22
 
 ### Added
