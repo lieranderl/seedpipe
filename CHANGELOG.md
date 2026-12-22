@@ -28,6 +28,10 @@ date when cutting the release.
   plugin's saved copy, which works, so the plugin replaces that notice with
   "Seedpipe is not running. It starts when you choose a torrent." Other
   plugins that failed are still named.
+- The Android app lists every installed video player again when a default
+  browser is set. Before, Android left out players that open any web link,
+  such as Vimu, VLC and Just Player, and Seedpipe offered only the browser
+  or a file manager's player.
 
 ## [1.5.0] - 2026-12-22
 
