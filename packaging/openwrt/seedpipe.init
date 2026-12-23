@@ -1,0 +1,135 @@
+#!/bin/sh /etc/rc.common
+# The seedpipe daemon, set up in /etc/config/seedpipe.
+
+USE_PROCD=1
+START=95
+# Without a stop link procd kills the daemon at reboot before it can close
+# its library.
+STOP=10
+
+DEFAULT_STATE_DIR=/etc/seedpipe
+# Exists while the service waits for state_dir; the hotplug script reads it.
+WAITING=/var/run/seedpipe.waiting
+
+refuse() {
+	logger -s -t seedpipe -p daemon.err "not started: $1"
+	return 1
+}
+
+append_arg() {
+	procd_append_param command "$1"
+}
+
+# Hand option $2 of section $1 to the daemon as the variable $3, if it is set.
+env_option() {
+	local value
+	config_get value "$1" "$2"
+	[ -z "$value" ] || procd_append_param env "$3=$value"
+}
+
+owner_of() {
+	ls -ldn "$1" | awk '{ print $3 }'
+}
+
+# Make the directory $1 usable by the daemon's own user, or refuse it.
+prepare_state_dir() {
+	local dir="$1" real file
+
+	# Only the default is created: a missing directory elsewhere is usually a
+	# drive that is not mounted, and its place on the flash must stay empty.
+	if [ "$dir" = "$DEFAULT_STATE_DIR" ] && [ ! -e "$dir" ] && [ ! -L "$dir" ]; then
+		mkdir -p "$dir" && chmod 700 "$dir"
+	fi
+	# Set before the test that counts, so that a drive mounted in between is
+	# not missed.
+	[ -d "$dir" ] || touch "$WAITING"
+	if [ ! -d "$dir" ]; then
+		refuse "state_dir $dir does not exist; mount its drive or create it"
+		return 1
+	fi
+
+	real="$(readlink -f "$dir")"
+	# Once the directory is the daemon's, root changes no owner in it again:
+	# the daemon could have put a link to another file there.
+	[ "$(owner_of "$real")" != "$(id -u seedpipe)" ] || return 0
+
+	case "$real" in
+	/mnt/*/*) ;;
+	/mnt/*)
+		refuse "state_dir $dir is a whole drive; use a directory on it"
+		return 1
+		;;
+	/*/*) ;;
+	*)
+		refuse "state_dir $dir is a system directory"
+		return 1
+		;;
+	esac
+	if [ ! -f "$real/seedpipe.redb" ] && [ -n "$(ls -A "$real")" ]; then
+		refuse "state_dir $dir has other files in it; use an empty directory"
+		return 1
+	fi
+	for file in "$real"/seedpipe.redb* "$real"/events.log "$real"/self-signed-*.pem; do
+		[ -e "$file" ] || continue
+		chown -h seedpipe:seedpipe "$file" || {
+			refuse "cannot give $file to the user seedpipe"
+			return 1
+		}
+	done
+	# Last, so that an interrupted start does the files again.
+	chown seedpipe:seedpipe "$real" ||
+		refuse "cannot give state_dir $dir to the user seedpipe; use a drive with a Linux filesystem such as ext4"
+}
+
+start_instance() {
+	local cfg="$1" enabled web_ui lan_control token state_dir
+
+	config_get_bool enabled "$cfg" enabled 1
+	[ "$enabled" = 1 ] || return 0
+	config_get_bool web_ui "$cfg" web_ui 1
+	config_get_bool lan_control "$cfg" lan_control 1
+	config_get token "$cfg" token
+	config_get state_dir "$cfg" state_dir "$DEFAULT_STATE_DIR"
+
+	if [ -z "$token" ] && [ "$lan_control" = 1 ]; then
+		refuse "lan_control needs a token in /etc/config/seedpipe"
+		return 1
+	fi
+	prepare_state_dir "$state_dir" || return 1
+
+	procd_open_instance "$cfg"
+	procd_set_param command /usr/bin/seedpipe serve
+	[ "$web_ui" = 0 ] || append_arg --web-ui
+	[ "$lan_control" = 0 ] || append_arg --lan-control
+	config_list_foreach "$cfg" args append_arg
+	# In the environment, not on the command line, where `ps` shows it.
+	procd_set_param env SEEDPIPE_STATE_DIR="$state_dir"
+	env_option "$cfg" token SEEDPIPE_TOKEN
+	env_option "$cfg" listen SEEDPIPE_LISTEN
+	env_option "$cfg" profile SEEDPIPE_PROFILE
+	env_option "$cfg" cache SEEDPIPE_CACHE
+	env_option "$cfg" cache_burst SEEDPIPE_CACHE_BURST
+	env_option "$cfg" bt_port SEEDPIPE_BT_PORT
+	procd_set_param user seedpipe
+	procd_set_param group seedpipe
+	procd_set_param respawn
+	# serve takes up to 5 seconds to stop, procd's own limit.
+	procd_set_param term_timeout 10
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+start_service() {
+	rm -f "$WAITING"
+	config_load seedpipe
+	config_foreach start_instance seedpipe
+}
+
+stop_service() {
+	rm -f "$WAITING"
+}
+
+service_triggers() {
+	procd_add_reload_trigger seedpipe
+}

@@ -9,6 +9,7 @@
 | macOS или Linux с Homebrew | [Homebrew](#homebrew-macos-и-linux) |
 | Windows | [Scoop](#scoop-windows) или [архив для Windows](#архив-для-windows) |
 | Сервер или NAS | [Docker](#docker) или [архив релиза](#архивы-релизов) |
+| Роутер с OpenWrt | [OpenWrt](#openwrt) |
 | Телевизор или приставка с Android TV | [Android TV](#android-tv) |
 | Termux или adb на Android | [Командная строка Android](#командная-строка-android-termux-adb) |
 | Браузер на компьютере, в котором нужно воспроизводить MKV | [Воспроизведение в браузере на компьютере через HLS](#воспроизведение-в-браузере-на-компьютере-через-hls) |
@@ -140,6 +141,68 @@ seedpipe --version
 ```
 
 Задайте в `v` последнюю версию и замените `linux-x86_64` на имя своей платформы из таблицы. В macOS, где `sha256sum` может не быть, сравните вывод `shasum -a 256 FILE` со строкой этого файла в `SHA256SUMS`. `gh attestation verify FILE --repo lieranderl/seedpipe` (GitHub CLI 2.49 или новее) проверяет ещё и то, что файл собран процессом выпуска релизов этого репозитория; см. [Checking a download](release.md#checking-a-download) (на английском).
+
+### OpenWrt
+
+В релизах пакета для OpenWrt пока нет; файлы для его [сборки](../packaging/openwrt/README.md) (на английском) есть в репозитории. Статический исполняемый файл для Linux работает и сам по себе. Эти шаги проверены с версией 1.5.1 на OpenWrt 25.12 (aarch64) в виртуальной машине с 256 МБ памяти. На настоящем роутере один пользователь тестового пакета с ImmortalWrt 24.10 сообщил, что консоль и сопряжение с Lampa работают; если попробуете, [расскажите, что получилось](https://github.com/lieranderl/seedpipe/discussions).
+
+| `uname -m` на роутере | Архив |
+|---|---|
+| `aarch64` | `linux-aarch64` |
+| `armv7l` | `linux-armv7`; нужен процессор с аппаратным FPU (VFP), который есть не во всех роутерах |
+| `x86_64` | `linux-x86_64` |
+| `i686` | `linux-i686` |
+| `riscv64` | `linux-riscv64` |
+| `mips`, `mips64` | нет: сборки для MIPS не выпускаются |
+
+Исполняемый файл занимает около 13 МБ. При этой проверке процесс с параметрами ниже использовал 10 МБ памяти в покое и до 52 МБ во время потока.
+
+Распакуйте архив на компьютере и скопируйте исполняемый файл на роутер (подставьте его адрес и имя своего архива):
+
+```bash
+ssh root@192.168.1.1 'cat > /usr/bin/seedpipe && chmod +x /usr/bin/seedpipe' < seedpipe-X.Y.Z-linux-aarch64/seedpipe
+```
+
+Команде `seedpipe service install` нужен systemd, которого в OpenWrt нет. Вместо неё создайте на роутере файл `/etc/init.d/seedpipe` со своим длинным токеном:
+
+```sh
+#!/bin/sh /etc/rc.common
+USE_PROCD=1
+START=95
+STOP=10
+
+start_service() {
+    procd_open_instance
+    procd_set_param command /usr/bin/seedpipe serve --web-ui \
+        --profile tv --cache-burst off \
+        --listen 0.0.0.0:7373 --lan-control \
+        --state-dir /etc/seedpipe
+    procd_set_param env SEEDPIPE_TOKEN="ваш-токен"
+    procd_set_param respawn
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_close_instance
+}
+```
+
+`STOP=10` даёт seedpipe закрыть библиотеку перед перезагрузкой. Затем запустите службу, сразу и при каждой загрузке:
+
+```bash
+chmod 700 /etc/init.d/seedpipe
+/etc/init.d/seedpipe enable
+/etc/init.d/seedpipe start
+logread -e seedpipe
+```
+
+Консоль откроется по адресу `http://192.168.1.1:7373/ui`. Она работает по обычному HTTP, поэтому не открывайте порт 7373 в WAN; стандартный межсетевой экран OpenWrt держит его закрытым.
+
+При обновлении прошивки сохраняются только указанные файлы. Чтобы сохранить seedpipe, его токен и библиотеку:
+
+```bash
+printf '/etc/init.d/seedpipe\n/etc/rc.d/S95seedpipe\n/etc/rc.d/K10seedpipe\n/etc/seedpipe/\n/usr/bin/seedpipe\n' >> /etc/sysupgrade.conf
+```
+
+Библиотека записывается во флеш-память роутера. Если подключён USB-накопитель, укажите в `--state-dir` каталог на нём. При обновлении прошивки накопитель сохраняет его сам, поэтому не вписывайте этот путь в `sysupgrade.conf`: иначе библиотека скопируется во флеш-память. Чтобы обновить seedpipe, выполните `/etc/init.d/seedpipe stop`, скопируйте новый исполняемый файл, как описано выше, и запустите службу снова.
 
 ### Архив для Windows
 

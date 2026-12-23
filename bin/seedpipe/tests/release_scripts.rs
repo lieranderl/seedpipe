@@ -433,6 +433,125 @@ fn the_browser_extension_is_in_the_release_checksums() {
     assert!(needs.contains("browser-extension"), "{needs}");
 }
 
+/// Both OpenWrt packages build from an archive directory, and a release
+/// candidate's version sorts before its release in each package manager.
+#[test]
+fn openwrt_packages_build_from_a_release_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["LICENSE", "NOTICE", "THIRD-PARTY-LICENSES.txt"] {
+        std::fs::write(dir.path().join(name), name).unwrap();
+    }
+    // As much of an AArch64 executable as the script looks at.
+    let mut binary = vec![0u8; 64];
+    binary[..5].copy_from_slice(b"\x7fELF\x02");
+    binary[18] = 183;
+    std::fs::write(dir.path().join("seedpipe"), &binary).unwrap();
+    let build = |version: &str, arch: &str, revision: &str| {
+        Command::new("python3")
+            .arg(root().join(".github/scripts/build-openwrt.py"))
+            .arg(dir.path())
+            .args([version, arch])
+            .arg(dir.path().join("out"))
+            .args(["--revision", revision])
+            .env("SOURCE_DATE_EPOCH", "1797950000")
+            .output()
+            .unwrap()
+    };
+    // Reads the packages back as opkg and apk do: nested archives in the
+    // .ipk, two joined gzip members in the .apk.
+    let read = r#"
+import gzip, hashlib, io, sys, tarfile, zlib
+out, version = sys.argv[1:]
+stem = f"{out}/seedpipe-{version}-openwrt-aarch64_generic"
+outer = tarfile.open(stem + ".ipk")
+part = lambda name: tarfile.open(fileobj=io.BytesIO(outer.extractfile(name).read()))
+control, data = part("./control.tar.gz"), part("./data.tar.gz")
+print(control.extractfile("./control").read().decode())
+config = data.getmember("./etc/config/seedpipe")
+print("ipk config", oct(config.mode), config.uid)
+print("ipk control", sorted((m.name, oct(m.mode)) for m in control if m.isfile()))
+print("ipk conffiles", control.extractfile("./conffiles").read())
+raw = open(stem + ".apk", "rb").read()
+apk = tarfile.open(fileobj=io.BytesIO(gzip.decompress(raw)))
+info = apk.extractfile(".PKGINFO").read().decode()
+print(info)
+first = zlib.decompressobj(31)
+first.decompress(raw)
+assert f"datahash = {hashlib.sha256(first.unused_data).hexdigest()}\n" in info
+installed = [m for m in apk if m.isfile() and not m.name.startswith(".")]
+for m in installed:
+    assert m.pax_headers["APK-TOOLS.checksum.SHA1"] == hashlib.sha1(apk.extractfile(m).read()).hexdigest(), m.name
+print("apk control", sorted((m.name, oct(m.mode)) for m in apk if m.name.startswith(".")))
+for name in ["conffiles", "rusers"]:
+    print("apk", name, apk.extractfile(f"lib/apk/packages/seedpipe.{name}").read())
+for name in ["usr/bin/seedpipe", "etc/init.d/seedpipe"]:
+    assert data.getmember("./" + name).mode == apk.getmember(name).mode == 0o755, name
+config = apk.getmember("etc/config/seedpipe")
+print("apk config", oct(config.mode), config.uid, len(config.pax_headers["APK-TOOLS.checksum.SHA1"]))
+print("apk binary", len(apk.extractfile("usr/bin/seedpipe").read()))
+"#;
+    for (version, ipk, apk) in [
+        ("1.6.0", "Version: 1.6.0-r1\n", "pkgver = 1.6.0-r1\n"),
+        (
+            "1.6.0-rc.2",
+            "Version: 1.6.0~rc2-r1\n",
+            "pkgver = 1.6.0_rc2-r1\n",
+        ),
+    ] {
+        let built = build(version, "aarch64_generic", "1");
+        assert!(built.status.success(), "{built:?}");
+        let out = Command::new("python3")
+            .args(["-c", read])
+            .arg(dir.path().join("out"))
+            .arg(version)
+            .output()
+            .unwrap();
+        let text = stdout(&out);
+        assert!(out.status.success(), "{out:?}");
+        for expected in [
+            ipk,
+            apk,
+            "ipk config 0o600 0\n",
+            "apk config 0o600 0 40\n",
+            "apk binary 64\n",
+            "Require-User: seedpipe:seedpipe\n",
+            "ipk control [('./conffiles', '0o644'), ('./control', '0o644'), ('./postinst', '0o755'), ('./prerm', '0o755')]\n",
+            "ipk conffiles b'/etc/config/seedpipe\\n'\n",
+            "apk control [('.PKGINFO', '0o644'), ('.post-install', '0o755'), ('.post-upgrade', '0o755'), ('.pre-deinstall', '0o755'), ('.pre-upgrade', '0o755')]\n",
+            "apk conffiles b'/etc/config/seedpipe\\n'\n",
+            "apk rusers b'seedpipe:seedpipe\\n'\n",
+        ] {
+            assert!(text.contains(expected), "no {expected:?} in {text}");
+        }
+    }
+    let built = build("1.6.0", "aarch64_generic", "2");
+    assert!(
+        stdout(&built).contains("seedpipe-1.6.0-r2-openwrt-aarch64_generic.apk"),
+        "{built:?}"
+    );
+    // A bad version, another machine's architecture and one with no binary.
+    for (version, arch) in [
+        ("1.6", "aarch64_generic"),
+        ("1.6.0", "x86_64"),
+        ("1.6.0", "mips_24kc"),
+    ] {
+        assert!(!build(version, arch, "1").status.success(), "{arch}");
+    }
+    // A FreeBSD binary, and one that needs a loader, as Android's does.
+    let mut freebsd = binary.clone();
+    freebsd[7] = 9;
+    let mut dynamic = binary.clone();
+    (dynamic[32], dynamic[54], dynamic[56]) = (64, 56, 1);
+    dynamic.extend([3, 0, 0, 0]);
+    dynamic.resize(64 + 56, 0);
+    for wrong in [freebsd, dynamic] {
+        std::fs::write(dir.path().join("seedpipe"), wrong).unwrap();
+        let built = build("1.6.0", "aarch64_generic", "1");
+        let error = String::from_utf8_lossy(&built.stderr);
+        assert!(error.contains("not a static Linux binary"), "{built:?}");
+    }
+}
+
 #[test]
 fn package_manifests_render_from_the_release_sums() {
     let dir = tempfile::tempdir().unwrap();

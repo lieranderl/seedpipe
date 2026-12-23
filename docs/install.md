@@ -9,6 +9,7 @@ Every way to install seedpipe. The short version is in the [README](../README.md
 | macOS or Linux with Homebrew | [Homebrew](#homebrew-macos-and-linux) |
 | Windows | [Scoop](#scoop-windows), or the [Windows archive](#windows-archive) |
 | A server or NAS | [Docker](#docker), or a [release archive](#release-archives) |
+| An OpenWrt router | [OpenWrt](#openwrt) |
 | An Android TV or TV box | [Android TV](#android-tv) |
 | Termux or adb on Android | [Android command line](#android-command-line-termux-adb) |
 | A desktop browser that should play MKV | [Desktop browser playback with HLS](#desktop-browser-playback-with-hls) |
@@ -178,6 +179,68 @@ seedpipe --version
 ```
 
 Set `v` to the latest version and swap `linux-x86_64` for your platform's name from the table. On macOS, where `sha256sum` may be missing, compare `shasum -a 256 FILE` with the file's line in `SHA256SUMS`. `gh attestation verify FILE --repo lieranderl/seedpipe` (GitHub CLI 2.49 or later) also checks that a file was built by this repository's release workflow; see [Checking a download](release.md#checking-a-download).
+
+### OpenWrt
+
+Releases carry no OpenWrt package yet; the files to [build one](../packaging/openwrt/README.md) are in the repository. The static Linux binary also runs as it is. These steps were checked with 1.5.1 on OpenWrt 25.12 (aarch64) in a virtual machine with 256 MB of RAM. On a real router, one user of a test package on ImmortalWrt 24.10 has reported the console and Lampa pairing working; if you try one, please [tell us how it went](https://github.com/lieranderl/seedpipe/discussions).
+
+| `uname -m` on the router | Archive |
+|---|---|
+| `aarch64` | `linux-aarch64` |
+| `armv7l` | `linux-armv7`; needs a CPU with a hardware FPU (VFP), which some routers lack |
+| `x86_64` | `linux-x86_64` |
+| `i686` | `linux-i686` |
+| `riscv64` | `linux-riscv64` |
+| `mips`, `mips64` | none: there is no MIPS build |
+
+The binary takes about 13 MB of storage. In that check the process used 10 MB of RAM at rest and up to 52 MB while streaming, with the options below.
+
+Unpack the archive on your computer and copy the binary to the router (use its address and your archive's name):
+
+```bash
+ssh root@192.168.1.1 'cat > /usr/bin/seedpipe && chmod +x /usr/bin/seedpipe' < seedpipe-X.Y.Z-linux-aarch64/seedpipe
+```
+
+`seedpipe service install` needs systemd, which OpenWrt does not have. Create `/etc/init.d/seedpipe` on the router instead, with a long token of your own:
+
+```sh
+#!/bin/sh /etc/rc.common
+USE_PROCD=1
+START=95
+STOP=10
+
+start_service() {
+    procd_open_instance
+    procd_set_param command /usr/bin/seedpipe serve --web-ui \
+        --profile tv --cache-burst off \
+        --listen 0.0.0.0:7373 --lan-control \
+        --state-dir /etc/seedpipe
+    procd_set_param env SEEDPIPE_TOKEN="your-token"
+    procd_set_param respawn
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_close_instance
+}
+```
+
+`STOP=10` lets seedpipe close its library before a reboot. Then start it, now and at every boot:
+
+```bash
+chmod 700 /etc/init.d/seedpipe
+/etc/init.d/seedpipe enable
+/etc/init.d/seedpipe start
+logread -e seedpipe
+```
+
+The console is at `http://192.168.1.1:7373/ui`. It uses plain HTTP, so do not open port 7373 to the WAN; OpenWrt's default firewall keeps it closed.
+
+A firmware upgrade keeps only the files it is told to. To keep seedpipe, its token and its library:
+
+```bash
+printf '/etc/init.d/seedpipe\n/etc/rc.d/S95seedpipe\n/etc/rc.d/K10seedpipe\n/etc/seedpipe/\n/usr/bin/seedpipe\n' >> /etc/sysupgrade.conf
+```
+
+The library is written to the router's flash. With a USB drive mounted, point `--state-dir` at a directory on it; the drive keeps it through a firmware upgrade, so leave that path out of `sysupgrade.conf`, which would copy it onto the flash. To update seedpipe, run `/etc/init.d/seedpipe stop`, copy the new binary as above and start it again.
 
 ### Windows archive
 

@@ -96,7 +96,7 @@ For the upload check, set `SEEDPIPE_INTEROP_LISTEN` to the host address and port
 | `fuzz` | cargo-fuzz targets (`frame`, `metadata`, `metainfo`, `container`, `range`), with corpora and seeds |
 | `bench` | Benchmark and diagnosis scripts (A/B runs, seeks after idle, persistence footprint) and their recorded results in `bench/history` |
 | `monitoring` | `collect.py`, a Prometheus configuration and a Grafana dashboard for `/metrics` (see its README) |
-| `packaging` | The Homebrew formula and Scoop manifest templates, and the Docker Compose file |
+| `packaging` | The Homebrew formula and Scoop manifest templates, the Docker Compose file, and the OpenWrt package files |
 | `integrations/lampa` | The Lampa plugin |
 | `integrations/browser` | The Chrome extension |
 | `android/tv` | The Android TV app (Java) around the engine |

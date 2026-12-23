@@ -1,0 +1,15 @@
+# Runs after block-mount's own script has mounted or unmounted the drive.
+case "$ACTION" in
+add)
+	[ -e /var/run/seedpipe.waiting ] && /etc/init.d/seedpipe start
+	;;
+remove)
+	# The library's drive has gone from under the service: start again, which
+	# ends the daemon and waits for the drive. procd lists no instance of a
+	# service that was stopped by hand; that one stays stopped.
+	state_dir="$(uci -q get seedpipe.@seedpipe[0].state_dir)"
+	[ -n "$state_dir" ] && [ ! -d "$state_dir" ] &&
+		ubus call service list '{"name":"seedpipe"}' | grep -q '"instances"' &&
+		/etc/init.d/seedpipe start
+	;;
+esac
