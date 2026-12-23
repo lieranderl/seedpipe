@@ -25,6 +25,10 @@ date when cutting the release.
 
 ### Changed
 
+- The web console keeps a browser signed in for 90 days after its last use
+  instead of an hour, so a phone is paired once and then just opens the
+  address. A new token, or **New sign-in code** in the Android app, still
+  signs every browser out.
 - Web console: **Settings > About** keeps **Recent stops**, **Recent
   warnings** and **Previous run** in a **Logs** dropdown, closed until you
   open it.
