@@ -14,6 +14,8 @@ date when cutting the release.
 
 ## [Unreleased]
 
+## [1.5.2-rc.1] - 2026-12-23
+
 ### Added
 
 - OpenWrt packages for routers with an ARM64 or x86-64 CPU, and one command
