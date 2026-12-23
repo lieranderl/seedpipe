@@ -415,7 +415,7 @@ fn hls_desktop_archives_are_built_and_included_in_release_checksums() {
         3
     );
     assert!(release.contains(
-        "needs: [meta, linux, macos, windows, android, tv, hls-linux, browser-extension]"
+        "needs: [meta, linux, macos, windows, android, tv, hls-linux, openwrt, browser-extension]"
     ));
     assert!(release.contains("name: macos-universal-hls"));
     assert!(release.contains(r#""dist/$name-hls.tar.gz""#));
@@ -550,6 +550,59 @@ print("apk binary", len(apk.extractfile("usr/bin/seedpipe").read()))
         let error = String::from_utf8_lossy(&built.stderr);
         assert!(error.contains("not a static Linux binary"), "{built:?}");
     }
+}
+
+/// The names are those packaging/openwrt/install.sh asks a release for.
+#[test]
+fn openwrt_release_builds_every_package() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, machine) in [("linux-aarch64", 183), ("linux-x86_64", 62)] {
+        let stem = format!("seedpipe-1.6.0-rc.1-{name}");
+        let archive = dir.path().join(&stem);
+        std::fs::create_dir(&archive).unwrap();
+        for file in ["LICENSE", "NOTICE", "THIRD-PARTY-LICENSES.txt"] {
+            std::fs::write(archive.join(file), file).unwrap();
+        }
+        let mut binary = vec![0u8; 64];
+        binary[..5].copy_from_slice(b"\x7fELF\x02");
+        binary[18] = machine;
+        std::fs::write(archive.join("seedpipe"), binary).unwrap();
+        let tar = Command::new("tar")
+            .current_dir(dir.path())
+            .args(["-czf", &format!("{stem}.tar.gz"), &stem])
+            .status()
+            .unwrap();
+        assert!(tar.success());
+    }
+    let out = dir.path().join("out");
+    let built = script(
+        "openwrt-release.sh",
+        &[
+            "1.6.0-rc.1",
+            dir.path().to_str().unwrap(),
+            out.to_str().unwrap(),
+        ],
+        &[],
+    );
+    assert!(built.status.success(), "{built:?}");
+    let mut names: Vec<_> = std::fs::read_dir(&out)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    let mut expected = Vec::new();
+    for arch in [
+        "aarch64_cortex-a53",
+        "aarch64_cortex-a72",
+        "aarch64_cortex-a76",
+        "aarch64_generic",
+        "x86_64",
+    ] {
+        for kind in ["apk", "ipk"] {
+            expected.push(format!("seedpipe-1.6.0-rc.1-openwrt-{arch}.{kind}"));
+        }
+    }
+    assert_eq!(names, expected);
 }
 
 #[test]

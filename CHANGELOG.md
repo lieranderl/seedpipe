@@ -16,6 +16,9 @@ date when cutting the release.
 
 ### Added
 
+- OpenWrt packages for routers with an ARM64 or x86-64 CPU, and one command
+  that installs or updates seedpipe on the router. See
+  [OpenWrt](docs/install.md#openwrt).
 - The Android app's Home has **Remove all** below the last row: it removes
   every torrent shown there at once, after asking. On a category tab or with a
   search it removes only the ones shown.

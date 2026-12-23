@@ -123,6 +123,7 @@ docker run -d --name seedpipe --restart unless-stopped \
 | HLS на компьютере (необязательно) | macOS (универсальный); Linux x86_64, aarch64; Windows x86_64, ARM64 | `seedpipe-X.Y.Z-NAME-hls.tar.gz` (Windows: `.zip`): `seedpipe` и `seedpipe-hls-worker` для [воспроизведения MKV в браузере](#воспроизведение-в-браузере-на-компьютере-через-hls); нужен GStreamer |
 | Android TV | arm64-v8a, armeabi-v7a | `seedpipe-tv-X.Y.Z.apk`: приложение для ТВ со встроенным движком, для обоих ABI; `seedpipe-tv-X.Y.Z-armeabi-v7a.apk`, `-arm64-v8a.apk`: меньше размером, для одного ABI; `seedpipe-tv-X.Y.Z-yaos.apk`: то же для Станций Яндекса |
 | Android (командная строка) | arm64-v8a, armeabi-v7a | `seedpipe-X.Y.Z-android-arm64-v8a.tar.gz`, `-android-armeabi-v7a.tar.gz`: отдельный исполняемый файл для Termux или adb |
+| OpenWrt | ARM64, x86_64 | `seedpipe-X.Y.Z-openwrt-ARCH.ipk` (24.10 и более старые) и `.apk` (25.12, не приложение для Android): [пакеты для роутеров](#openwrt); после 1.5.1 |
 | Расширение для браузера | Chrome 140 или новее | `seedpipe-browser-X.Y.Z.zip`: [расширение для Chrome](browser-extension.ru.md), распаковать и загрузить; начиная с 1.4.0 |
 | Docker | amd64, arm64, arm/v7 | `ghcr.io/lieranderl/seedpipe:X.Y.Z` и `latest` для самого нового стабильного релиза |
 
@@ -144,7 +145,19 @@ seedpipe --version
 
 ### OpenWrt
 
-В релизах пакета для OpenWrt пока нет; файлы для его [сборки](../packaging/openwrt/README.md) (на английском) есть в репозитории. Статический исполняемый файл для Linux работает и сам по себе. Эти шаги проверены с версией 1.5.1 на OpenWrt 25.12 (aarch64) в виртуальной машине с 256 МБ памяти. На настоящем роутере один пользователь тестового пакета с ImmortalWrt 24.10 сообщил, что консоль и сопряжение с Lampa работают; если попробуете, [расскажите, что получилось](https://github.com/lieranderl/seedpipe/discussions).
+В релизах после 1.5.1 есть пакеты для роутеров с процессором ARM64 (`aarch64`) или x86-64. На роутере с OpenWrt 24.10 или новее, от имени root:
+
+```bash
+wget -O- https://raw.githubusercontent.com/lieranderl/seedpipe/main/packaging/openwrt/install.sh | sh
+```
+
+Команда установит seedpipe как службу и выведет адрес консоли и токен. Чтобы обновить seedpipe, выполните её ещё раз. При обновлении прошивки настройки и библиотека сохраняются, а сам пакет — нет: после него снова выполните эту команду. Настройки, библиотека на USB-накопителе и установка без скрипта описаны в [руководстве по пакету](../packaging/openwrt/README.md) (на английском).
+
+Пакеты проверены на OpenWrt 24.10 и 25.12 в виртуальных машинах. На настоящем роутере один пользователь тестового пакета с ImmortalWrt 24.10 сообщил, что консоль и сопряжение с Lampa работают; если попробуете, [расскажите, что получилось](https://github.com/lieranderl/seedpipe/discussions).
+
+#### OpenWrt без пакета
+
+Для другого процессора возьмите статический исполняемый файл для Linux. Эти шаги проверены с версией 1.5.1 на OpenWrt 25.12 (aarch64) в виртуальной машине с 256 МБ памяти.
 
 | `uname -m` на роутере | Архив |
 |---|---|
