@@ -193,7 +193,7 @@ seedpipe serve --web-ui --listen 0.0.0.0:7373 --lan-control
 | Последние события, для поиска неполадок | `events.log` в каталоге состояния |
 | Параметры запуска | `serve` их не сохраняет: они берутся из командной строки, окружения или вашего `config.json` |
 
-Каталог состояния — `~/.local/state/seedpipe` на Linux, `~/Library/Application Support/seedpipe` на macOS и `%LOCALAPPDATA%\seedpipe` на Windows. `--state-dir` меняет его, а с `--no-state` всё хранится в оперативной памяти до остановки службы. Используемые пути печатает `seedpipe config show`.
+Каталог состояния — `~/.local/state/seedpipe` на Linux, `~/Library/Application Support/seedpipe` на macOS и `%LOCALAPPDATA%\seedpipe` на Windows. `--state-dir` меняет его. С `--no-state` библиотека, настройки и события хранятся только в оперативной памяти и пропадают при остановке службы; временные сегменты `--web-hls` по-прежнему пишутся на диск. Используемые пути печатает `seedpipe config show`.
 
 ## Подключение Lampa
 

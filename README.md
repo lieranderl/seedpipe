@@ -212,8 +212,10 @@ it is small:
 
 The state directory is `~/.local/state/seedpipe` on Linux,
 `~/Library/Application Support/seedpipe` on macOS and `%LOCALAPPDATA%\seedpipe`
-on Windows. `--state-dir` moves it, and `--no-state` keeps everything in RAM
-until the daemon stops. `seedpipe config show` prints the paths in use.
+on Windows. `--state-dir` moves it. With `--no-state` the library, settings and
+events are kept in RAM only and are gone when the daemon stops; `--web-hls`
+still writes its temporary segments. `seedpipe config show` prints the paths in
+use.
 
 ## Connect Lampa
 
