@@ -152,6 +152,20 @@ reach management. Set one (`SEEDPIPE_TOKEN` in the environment, or `--token`)
 before you open the daemon to the network; the console and the API then ask
 for it.
 
+The token and `--lan-control` are separate because they answer different
+questions: who may manage seedpipe, and from where over plain HTTP.
+
+| You set | Managing over HTTP, the console included | Streams |
+|---|---|---|
+| Neither | This computer only, no sign-in | This computer only |
+| A token | This computer only, with the token (other devices can use HTTPS) | Other devices play signed links, such as the ones the console copies |
+| A token and `--lan-control` | Any device on your network, with the token | Any device, with a signed link or the token |
+| `--lan-control` alone | `serve` refuses to start: anyone on the network could manage it | |
+
+Other devices also need an address they can reach: `--listen 0.0.0.0:7373`, or
+`--https-listen` for HTTPS. Plain HTTP sends the token unencrypted, so use
+`--lan-control` only on a network you trust.
+
 **Common `serve` options**
 
 | Option | Default | What it does |
@@ -182,6 +196,24 @@ guide gives each one's flag, variable and config key. The client commands
 (`ls`, `add`, `play`, `status` and the rest) reach a daemon on another device
 with `--server URL --token TOKEN`, plus `--allow-http` to send the token over
 plain HTTP.
+
+### What is stored where
+
+The video itself lives in RAM. What seedpipe has to remember goes to disk, and
+it is small:
+
+| Data | Where |
+|---|---|
+| Video and other torrent data | RAM only, up to `--cache` (more during a cache burst or with very large pieces). Only `--web-hls` writes to disk: temporary segments of the MKV being converted, removed when its session ends |
+| Library: the torrents' metadata, resume points and watched marks, known peers | `seedpipe.redb` in the state directory |
+| Settings saved in the web console | `seedpipe.redb` too; an option given at launch or in the config file wins over them |
+| Recent events, for troubleshooting | `events.log` in the state directory |
+| Launch options | Not saved by `serve`: they come from the command line, the environment or your `config.json` |
+
+The state directory is `~/.local/state/seedpipe` on Linux,
+`~/Library/Application Support/seedpipe` on macOS and `%LOCALAPPDATA%\seedpipe`
+on Windows. `--state-dir` moves it, and `--no-state` keeps everything in RAM
+until the daemon stops. `seedpipe config show` prints the paths in use.
 
 ## Connect Lampa
 
