@@ -161,6 +161,7 @@ Prebuilt downloads start with version 0.1.0. Every release on the [Releases page
 | Desktop HLS (optional) | macOS universal; Linux x86_64, aarch64; Windows x86_64, ARM64 | `seedpipe-X.Y.Z-NAME-hls.tar.gz` (Windows: `.zip`): `seedpipe` plus `seedpipe-hls-worker`, for [browser playback of MKV](#desktop-browser-playback-with-hls); needs GStreamer |
 | Android TV | arm64-v8a, armeabi-v7a | `seedpipe-tv-X.Y.Z.apk`: the TV app with the engine built in, for both; `seedpipe-tv-X.Y.Z-armeabi-v7a.apk`, `-arm64-v8a.apk`: smaller, for one ABI; `seedpipe-tv-X.Y.Z-yaos.apk`: the same for Yandex stations |
 | Android (command line) | arm64-v8a, armeabi-v7a | `seedpipe-X.Y.Z-android-arm64-v8a.tar.gz`, `-android-armeabi-v7a.tar.gz`: a standalone binary for Termux or adb |
+| OpenWrt | ARM64, x86_64 | `seedpipe-X.Y.Z-openwrt-ARCH.ipk` (24.10 and older) and `.apk` (25.12, not an Android app): [router packages](#openwrt); after 1.5.1 |
 | Browser extension | Chrome 140 or newer | `seedpipe-browser-X.Y.Z.zip`: the [Chrome extension](browser-extension.md), to unpack and load; from 1.4.0 |
 | Docker | amd64, arm64, arm/v7 | `ghcr.io/lieranderl/seedpipe:X.Y.Z`, and `latest` for the newest stable release |
 
@@ -182,7 +183,19 @@ Set `v` to the latest version and swap `linux-x86_64` for your platform's name f
 
 ### OpenWrt
 
-Releases carry no OpenWrt package yet; the files to [build one](../packaging/openwrt/README.md) are in the repository. The static Linux binary also runs as it is. These steps were checked with 1.5.1 on OpenWrt 25.12 (aarch64) in a virtual machine with 256 MB of RAM. On a real router, one user of a test package on ImmortalWrt 24.10 has reported the console and Lampa pairing working; if you try one, please [tell us how it went](https://github.com/lieranderl/seedpipe/discussions).
+Releases after 1.5.1 carry packages for routers with an ARM64 (`aarch64`) or x86-64 CPU. On the router, as root, with OpenWrt 24.10 or newer:
+
+```bash
+wget -O- https://raw.githubusercontent.com/lieranderl/seedpipe/main/packaging/openwrt/install.sh | sh
+```
+
+It installs seedpipe as a service and prints the console's address and token. Run it again to update. A firmware upgrade keeps the settings and the library, but not the package: run it once more afterwards. The [package guide](../packaging/openwrt/README.md) covers the settings, a library on a USB drive and installing without the script.
+
+The packages were checked on OpenWrt 24.10 and 25.12 in virtual machines. On a real router, one user of a test package on ImmortalWrt 24.10 has reported the console and Lampa pairing working; if you try one, please [tell us how it went](https://github.com/lieranderl/seedpipe/discussions).
+
+#### OpenWrt without a package
+
+On another CPU, use the static Linux binary. These steps were checked with 1.5.1 on OpenWrt 25.12 (aarch64) in a virtual machine with 256 MB of RAM.
 
 | `uname -m` on the router | Archive |
 |---|---|

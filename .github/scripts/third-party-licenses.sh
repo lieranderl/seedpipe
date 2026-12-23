@@ -2,7 +2,7 @@
 # Write THIRD-PARTY-LICENSES.txt: the license texts and copyright lines of
 # every Rust crate linked into a release artefact (cargo-about, with
 # about.toml and about.hbs), then the licenses of the web console's bundled
-# assets and the TV app's icons. Every archive, the OCI image, the Homebrew
+# assets, the TV app's icons and the C library in the static Linux binaries. Every archive, the OCI image, the Homebrew
 # formula and the TV APK ship it next to LICENSE and NOTICE.
 #
 #   third-party-licenses.sh [OUT]    default OUT: THIRD-PARTY-LICENSES.txt
@@ -59,6 +59,8 @@ The TV app's settings icon is Material Symbols "settings"
 licensed under the Apache License, Version 2.0; the full text is in the
 LICENSE file that comes with seedpipe.
 EOF
+  section "musl libc (linked into the static Linux binaries), MIT License"
+  cat "$root/packaging/licenses/musl-COPYRIGHT.txt"
 } >> "$tmp"
 
 # mktemp makes it owner-only; the image's non-root user and anyone installing must read it.

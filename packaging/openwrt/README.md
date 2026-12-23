@@ -2,7 +2,7 @@
 
 `.github/scripts/build-openwrt.py` wraps the static Linux binary of a release
 archive as an `.ipk` (OpenWrt 24.10 and older) and an `.apk` (25.12 and newer;
-not an Android app). Releases do not carry these packages yet.
+not an Android app). Releases after 1.5.1 carry both.
 
 ## Build
 
@@ -18,15 +18,37 @@ The router prints its architecture with `cat /etc/apk/arch` (25.12) or
 no MIPS binary to package. Add `--revision 2` and so on when the package
 changes but seedpipe's version does not: `opkg` skips a version it already has.
 
+`.github/scripts/openwrt-release.sh` builds a release's whole set.
+
 ## Install
 
-Copy the package to `/tmp` on the router, with `scp -O` as OpenWrt has no SFTP
-server. It is not signed, so `apk` needs `--allow-untrusted`:
+On the router, as root:
 
 ```bash
-apk add --allow-untrusted /tmp/seedpipe-1.5.1-openwrt-aarch64_generic.apk   # 25.12
-opkg install /tmp/seedpipe-1.5.1-openwrt-aarch64_generic.ipk                # 24.10
-uci get seedpipe.main.token                                                 # the console's token
+wget -O- https://raw.githubusercontent.com/lieranderl/seedpipe/main/packaging/openwrt/install.sh | sh
+```
+
+[install.sh](install.sh) picks the latest release's package for the router,
+checks its SHA-256, installs it and prints the console's address and token. Run
+it again to update. For a certain version, a release candidate included, end
+the command with `sh -s -- X.Y.Z` instead of `sh`.
+
+The script needs OpenWrt 24.10 or newer. On 23.05 run
+`opkg update && opkg install wget-ssl` first: the built-in `wget` there cannot
+download from GitHub.
+
+### By hand
+
+Download the package from the
+[release](https://github.com/lieranderl/seedpipe/releases) on a computer. Copy
+it to `/tmp` on the router, with `scp -O` as OpenWrt has no SFTP
+server. ARCH is what the router prints as in [Build](#build). The package is
+not signed, so `apk` needs `--allow-untrusted`:
+
+```bash
+apk add --allow-untrusted /tmp/seedpipe-X.Y.Z-openwrt-ARCH.apk   # 25.12
+opkg install /tmp/seedpipe-X.Y.Z-openwrt-ARCH.ipk                # 24.10
+uci get seedpipe.main.token                                      # the console's token
 ```
 
 The daemon starts at once and at every boot, as its own user, with the console
@@ -35,7 +57,7 @@ WAN. Installing a newer package updates it.
 
 ### Moving from the manual setup
 
-If you set seedpipe up [by hand](../../docs/install.md#openwrt) before, note
+If you set seedpipe up [by hand](../../docs/install.md#openwrt-without-a-package) before, note
 the token, `--state-dir` and any other options in `/etc/init.d/seedpipe`, then
 remove that setup:
 
