@@ -609,10 +609,7 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Загружен и подключён к рою.",
     ),
     ("Not started", "Не запущен"),
-    (
-        "Temporary · removed when idle",
-        "Временный · удалится при простое",
-    ),
+    ("Temporary", "Временный"),
     (
         "Not saved in the library and saves no positions: removed 5 minutes after nothing plays from it. Keep saves it.",
         "Не сохранён в библиотеке и не запоминает позиции: удалится через 5 минут после окончания просмотра. «Оставить» сохранит его.",

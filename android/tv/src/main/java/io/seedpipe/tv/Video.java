@@ -63,6 +63,15 @@ final class Video {
      */
     boolean ended() { return finished || (watched && resumeAt == 0); }
 
+    /**
+     * Whether a player's reported stop counts as the end, by the server's rule: for a temporary
+     * torrent, whose stops the server does not save.
+     */
+    static boolean nearEnd(long positionMs, long durationMs) {
+        if (positionMs <= 0 || durationMs <= 0) return false;
+        return positionMs >= durationMs - durationMs / 20 || durationMs - positionMs < Math.min(durationMs / 10, 60_000);
+    }
+
     boolean isVideo() { return mime != null && mime.startsWith("video/"); }
 
     /** Where Resume starts: an estimate a little earlier, as the byte offset runs ahead of the picture. */

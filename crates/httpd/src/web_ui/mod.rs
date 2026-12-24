@@ -2826,8 +2826,7 @@ mod tests {
                 )
             }
         };
-        let marker = views::TEMPORARY.replace('·', "&middot;");
-        let marked = |page: &str| page.contains(views::TEMPORARY) || page.contains(&marker);
+        let marked = |page: &str| page.contains("</svg>Temporary</span>");
 
         // The library: both cards marked, and they carry what shows Keep in their menu.
         let (status, _, library) = call(Method::GET, "/ui".into(), false).await;

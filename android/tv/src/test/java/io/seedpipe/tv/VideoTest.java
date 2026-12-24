@@ -31,6 +31,14 @@ final class VideoTest {
         eq(0, video(5_000, true, 1_000_000, 5_000_000, false, true, false).startMs());
     }
 
+    /** A temporary torrent's stop is judged here, by the server's rule. */
+    static void testAStopNearTheEndCountsAsTheEnd() {
+        check(Video.nearEnd(950_000, 1_000_000), "95%");
+        check(!Video.nearEnd(900_000, 1_000_000), "part-way");
+        check(Video.nearEnd(541_000, 600_000), "the last minute");
+        check(!Video.nearEnd(0, 1_000_000) && !Video.nearEnd(500, 0), "nothing reported");
+    }
+
     static void testWithoutAnOffsetTheTimeIsScaled() {
         eq(500_000_000, video(500_000, false, 1_000_000, -1, false, true, false).resumeBytes());
         eq(0, video(500_000, false, -1, -1, false, true, false).resumeBytes());
