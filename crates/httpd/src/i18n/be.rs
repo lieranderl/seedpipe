@@ -167,8 +167,8 @@ pub(super) const API: &[(&str, &str)] = &[
         "sort — hash, name, added або size, order — asc або desc, limit — ад 1 да 500. Вазьміце cursor з X-Next-Cursor з такімі ж значэннямі sort і order",
     ),
     (
-        "send a JSON object with only cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib and update_check",
-        "дашліце аб’ект JSON толькі з палямі cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib і update_check",
+        "send a JSON object with only cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib, no_upload and update_check",
+        "дашліце аб’ект JSON толькі з палямі cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib, no_upload і update_check",
     ),
     (
         "Persistence is off, so engine settings cannot be saved.",
@@ -1293,6 +1293,11 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Most seedpipe uploads per second, over all torrents.",
         "Колькі даных seedpipe можа раздаць за секунду па ўсіх торэнтах разам.",
     ),
+    ("Disable uploading", "Адключыць раздачу"),
+    (
+        "Send nothing to other peers. Torrents with few seeders may start slower and buffer more, and your ratio on private trackers drops.",
+        "Нічога не раздаваць іншым пірам. Торэнты з малой колькасцю сідаў могуць запускацца павольней і часцей буферызавацца, а рэйтынг на прыватных трэкерах знізіцца.",
+    ),
     ("DHT peer discovery", "Пошук піраў праз DHT"),
     ("Find peers without trackers.", "Шукаць піраў без трэкераў."),
     ("Public trackers", "Публічныя трэкеры"),
@@ -1361,6 +1366,7 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Saved. A restart is already under way; restart again in a few seconds to apply this change.",
         "Захавана. Перазапуск ужо ідзе. Каб ужыць гэту змену, перазапусціце яшчэ раз праз некалькі секунд.",
     ),
+    ("Saved and applied.", "Захавана і ўжо дзейнічае."),
     (
         "Saved. Restart the engine to apply.",
         "Захавана. Перазапусціце рухавік, каб ужыць змены.",

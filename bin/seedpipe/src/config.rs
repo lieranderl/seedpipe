@@ -335,6 +335,7 @@ fn serve_keys(profile: Profile) -> Vec<Key> {
             "0 (none)",
         ),
         key("upload_limit", Some("SEEDPIPE_UPLOAD_LIMIT"), "0 (none)"),
+        key("no_upload", None, "false"),
     ]);
     if cfg!(feature = "blocklist") {
         keys.push(key("blocklist", Some("SEEDPIPE_BLOCKLIST"), "none"));
@@ -472,6 +473,7 @@ pub(crate) fn invalid(serve: &serde_json::Map<String, Value>) -> Vec<String> {
         crate::RateLimitArgs {
             download_limit: kib.filter(|_| !upload),
             upload_limit: kib.filter(|_| upload),
+            ..Default::default()
         }
         .check()
     };
@@ -637,7 +639,7 @@ fn text(report: &Value) -> String {
         }
     }
     out.push_str(
-        "\nSettings saved from the web console fill in cache, cache_burst, peers, bt_port,\ndht, public_trackers, upnp, natpmp, stall_timeout, download_limit, upload_limit\nand update_check where no option, environment variable or config key sets them; `seedpipe config\nshow --remote` shows a running daemon's.\n",
+        "\nSettings saved from the web console fill in cache, cache_burst, peers, bt_port,\ndht, public_trackers, upnp, natpmp, stall_timeout, download_limit, upload_limit,\nno_upload and update_check where no option, environment variable or config key sets\nthem; `seedpipe config show --remote` shows a running daemon's.\n",
     );
     out
 }
@@ -683,6 +685,7 @@ fn remote_text(view: &Value, server: &reqwest::Url) -> String {
         "stall_timeout_secs",
         "download_limit_kib",
         "upload_limit_kib",
+        "no_upload",
         "update_check",
     ] {
         let lock = if locked.contains(&key) {
@@ -935,7 +938,7 @@ mod tests {
     #[test]
     fn show_reports_each_value_with_its_source() {
         let file: serde_json::Map<String, Value> =
-            serde_json::from_str(r#"{"cache":"128MiB","token":"hunter2","allow_hosts":["a.example","b.example"],"profile":"tv","no_natpmp":true,"download_limit":512,"proxy":"socks5://me:pw@10.0.0.1:1080"}"#)
+            serde_json::from_str(r#"{"cache":"128MiB","token":"hunter2","allow_hosts":["a.example","b.example"],"profile":"tv","no_natpmp":true,"download_limit":512,"no_upload":true,"proxy":"socks5://me:pw@10.0.0.1:1080"}"#)
                 .unwrap_or_else(|e| panic!("{e}"));
         let settings =
             client_settings(None, None, false, None, None).unwrap_or_else(|e| panic!("{e}"));
@@ -968,6 +971,10 @@ mod tests {
         assert_eq!(
             serve["upload_limit"],
             json!({"value": "64", "source": "SEEDPIPE_UPLOAD_LIMIT"})
+        );
+        assert_eq!(
+            serve["no_upload"],
+            json!({"value": "true", "source": "config file"})
         );
         assert_eq!(
             serve["proxy"]["value"], "socks5://(credentials)@10.0.0.1:1080",

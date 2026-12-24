@@ -2224,6 +2224,7 @@ components:
         stall_timeout_secs: {type: [integer, 'null'], minimum: 11, maximum: 600, description: A stream fails after waiting this long with no data for the part it waits on.}
         download_limit_kib: {type: [integer, 'null'], minimum: 0, maximum: 4194304, description: 'Engine-wide download limit in KiB/s: 0 for none, else at least 16. Applies at once.'}
         upload_limit_kib: {type: [integer, 'null'], minimum: 0, maximum: 4194304, description: 'Engine-wide upload limit in KiB/s: 0 for none, else at least 16. Applies at once.'}
+        no_upload: {type: [boolean, 'null'], description: 'Upload nothing to other peers: no pieces and no torrent metadata. Torrents with few seeders may start slower and buffer more. Off by default. Applies at once.'}
         update_check: {type: [boolean, 'null'], description: 'Ask GitHub once a day whether a newer stable release is out (see DaemonStatus.update). On by default. Applies at once.'}
     NetworkAccess:
       type: object
@@ -2256,7 +2257,7 @@ components:
         error: {type: [string, 'null'], description: Why saved settings could not be applied at start, or that the certificate has expired.}
     EngineSettingsInUse:
       type: object
-      required: [cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib, update_check]
+      required: [cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib, no_upload, update_check]
       description: >-
         The fields of EngineSettings, every one present. Launch options take wider ranges
         than saved settings, such as a cache under 16 MiB or a stall timeout over 600
@@ -2274,6 +2275,7 @@ components:
         stall_timeout_secs: {type: integer, minimum: 11}
         download_limit_kib: {type: integer, minimum: 0}
         upload_limit_kib: {type: integer, minimum: 0}
+        no_upload: {type: boolean}
         update_check: {type: boolean}
     EngineSettingsView:
       type: object
@@ -2285,7 +2287,7 @@ components:
         locked:
           type: array
           description: Fields fixed by launch options; saved values for them are ignored.
-          items: {type: string, enum: [cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib, update_check]}
+          items: {type: string, enum: [cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib, no_upload, update_check]}
         persisted: {type: boolean, description: Whether settings can be saved (persistence is on).}
         restart_supported: {type: boolean, description: Whether POST /api/v1/restart works on this host.}
         restart_required: {type: boolean, description: Whether the next start would run with different settings. A bt_port this start failed to bind does not count; see bt_port_error.}

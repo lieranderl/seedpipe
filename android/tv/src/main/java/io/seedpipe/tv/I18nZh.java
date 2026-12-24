@@ -585,9 +585,9 @@ final class I18nZh {
         "%s 上的 Seedpipe 无法授予访问权限。请将其更新到 1.5.0 或更高版本，并使用令牌启动。",
         "Access was refused at %s.", "%s 拒绝了访问请求。",
         "Nobody allowed this device at %s. Try again.", "%s 上没有人允许这台设备。请重试。",
-        "These are the settings of Seedpipe at %s, for everyone who uses it. The download and upload limits apply at once, the"
+        "These are the settings of Seedpipe at %s, for everyone who uses it. The download and upload settings apply at once, the"
                 + " others when it restarts. That stops playback for a few seconds.",
-        "这些是 %s 上 Seedpipe 的设置，对所有使用者生效。下载和上传限速立即生效，其他设置在其重启后生效。重启会中断播放几秒。",
+        "这些是 %s 上 Seedpipe 的设置，对所有使用者生效。下载和上传设置立即生效，其他设置在其重启后生效。重启会中断播放几秒。",
         "This server runs without a state folder, so it cannot save settings.", "此服务器运行时没有数据文件夹，无法保存设置。",
         "Fixed by the options that server was started with. Change it there.", "由该服务器的启动选项固定。请在那里更改。",
         "Ask the router to forward the BitTorrent port so more peers can reach that server.", "请求路由器转发 BitTorrent 端口，让更多节点可以连接到该服务器。",
@@ -620,6 +620,9 @@ final class I18nZh {
         "Most seedpipe downloads per second, over all torrents. Blocks a stream needs right away are let through first.",
                 "seedpipe 所有种子的每秒下载总量上限。串流急需的数据块会优先放行。",
         "Most seedpipe uploads per second, over all torrents.", "seedpipe 所有种子的每秒上传总量上限。",
+        "Disable uploading", "禁用上传",
+        "Send nothing to other peers. Torrents with few seeders may start slower and buffer more, and your ratio on private trackers drops.",
+        "不向其他节点上传任何数据。做种者较少的种子可能启动更慢、缓冲更频繁，您在私有 Tracker 上的分享率也会下降。",
         "Check automatically", "自动检查",
         "Once a day, ask GitHub for a newer Seedpipe and offer it here and in the phone console. On by default.",
         "每天在 GitHub 上检查一次 Seedpipe 新版本，并在此处和手机控制台提示更新。默认开启。",

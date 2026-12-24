@@ -219,6 +219,9 @@ pub struct EngineConfig {
     pub download_limit: u64,
     /// Engine-wide upload limit in bytes per second (0: none).
     pub upload_limit: u64,
+    /// Upload nothing: no peer gets an upload slot, a piece or the metadata.
+    /// Changed while running with [`Engine::set_no_upload`].
+    pub no_upload: bool,
     /// An IP blocklist file (P2P, DAT or CIDR lines), read when a torrent first
     /// needs peers or a peer first connects. No peer connection uses a listed
     /// address. Needs the `blocklist` feature; without it this is ignored.
@@ -392,6 +395,7 @@ impl Default for EngineConfig {
             store_error: None,
             download_limit: 0,
             upload_limit: 0,
+            no_upload: false,
             blocklist: None,
             encryption: if Encryption::SUPPORTED {
                 Encryption::Prefer
@@ -745,7 +749,7 @@ impl Engine {
         let (network_changes, _) = watch::channel(());
         let (reannounce, _) = watch::channel(());
         let cache_bytes = cfg.cache_bytes;
-        let (download_limit, upload_limit) = (cfg.download_limit, cfg.upload_limit);
+        let limits = rate::RateLimits::new(cfg.download_limit, cfg.upload_limit, cfg.no_upload);
         let burst = burst::Controller::new(cache_bytes, cfg.cache_burst_bytes, cfg.burst_allowance);
         let bursts = burst.configured();
         #[cfg(any(test, feature = "test-hooks"))]
@@ -783,7 +787,7 @@ impl Engine {
             adding: std::sync::Mutex::default(),
             failed_adds: std::sync::Mutex::default(),
             uploads: outbox::UploadBudget::new(cache_bytes),
-            limits: Arc::new(rate::RateLimits::new(download_limit, upload_limit)),
+            limits: Arc::new(limits),
             blocklist,
         });
         if persistent {
@@ -877,6 +881,17 @@ impl Engine {
         let limits = &self.inner.limits;
         limits.download.set(download);
         limits.upload.set(upload);
+    }
+
+    /// Whether uploading to peers is off.
+    pub fn no_upload(&self) -> bool {
+        self.inner.limits.no_upload()
+    }
+
+    /// Turn uploading to peers off or on at once: off, every peer is choked and
+    /// what is queued for it is dropped.
+    pub fn set_no_upload(&self, off: bool) {
+        self.inner.limits.set_no_upload(off);
     }
 
     /// Engine-wide totals, monotonic for the life of the engine.

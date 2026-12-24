@@ -167,8 +167,8 @@ pub(super) const API: &[(&str, &str)] = &[
         "для sort вкажіть hash, name, added або size, для order — asc або desc, для limit — від 1 до 500. Візьміть cursor із X-Next-Cursor для тих самих значень sort і order",
     ),
     (
-        "send a JSON object with only cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib and update_check",
-        "надішліть об’єкт JSON лише з полями cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib і update_check",
+        "send a JSON object with only cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib, no_upload and update_check",
+        "надішліть об’єкт JSON лише з полями cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib, no_upload і update_check",
     ),
     (
         "Persistence is off, so engine settings cannot be saved.",
@@ -1311,6 +1311,11 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Most seedpipe uploads per second, over all torrents.",
         "Максимальна сумарна швидкість віддачі для всіх торентів у seedpipe.",
     ),
+    ("Disable uploading", "Вимкнути віддачу"),
+    (
+        "Send nothing to other peers. Torrents with few seeders may start slower and buffer more, and your ratio on private trackers drops.",
+        "Нічого не віддавати іншим пірам. Торенти з малою кількістю сідів можуть запускатися повільніше й частіше буферизуватися, а рейтинг на приватних трекерах знизиться.",
+    ),
     ("DHT peer discovery", "Пошук пірів через DHT"),
     ("Find peers without trackers.", "Шукати пірів без трекерів."),
     ("Public trackers", "Публічні трекери"),
@@ -1379,6 +1384,7 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Saved. A restart is already under way; restart again in a few seconds to apply this change.",
         "Збережено. Перезапуск уже триває. Щоб застосувати цю зміну, повторіть перезапуск за кілька секунд.",
     ),
+    ("Saved and applied.", "Збережено і вже діє."),
     (
         "Saved. Restart the engine to apply.",
         "Збережено. Щоб застосувати зміни, перезапустіть рушій.",

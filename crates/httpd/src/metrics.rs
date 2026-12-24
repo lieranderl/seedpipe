@@ -603,6 +603,11 @@ fn render(engine: &Engine, profile: Option<&'static str>, out: &mut Writer) {
         "Setting: engine-wide upload limit (0: none).",
         upload,
     );
+    out.gauge(
+        "seedpipe_config_upload_enabled",
+        "Setting: 1 when seedpipe uploads to other peers.",
+        u8::from(!engine.no_upload()),
+    );
     render_http(out);
 }
 

@@ -1728,6 +1728,54 @@ async fn a_settings_patch_keeps_the_fields_it_does_not_name() {
     engine.shutdown().await;
 }
 
+/// `no_upload` is off by default and applies to the running engine at once; a
+/// launch option that sets it fixes it.
+#[tokio::test]
+async fn no_upload_applies_at_once_unless_fixed_at_launch() {
+    let cfg = EngineConfig {
+        dht: false,
+        upnp: false,
+        ..EngineConfig::default()
+    };
+    let json = [("Content-Type", "application/json")];
+    let engine = Engine::start(cfg.clone()).await;
+    let store = std::sync::Arc::new(seedpipe_engine::MemStore::default());
+    let addr = serve_settings(&engine, store, cfg.clone(), Default::default()).await;
+    for (body, off) in [
+        (&br#"{"no_upload":true}"#[..], true),
+        (br#"{"peers":40}"#, true),
+        (br#"{"no_upload":null}"#, false),
+    ] {
+        let r = request_with_body(addr, "PATCH", "/api/v1/settings", &json, body).await;
+        assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+        let view: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+        assert_eq!(view["running"]["no_upload"], off, "{view}");
+        assert_eq!(view["defaults"]["no_upload"], false, "{view}");
+        assert_eq!(engine.no_upload(), off);
+    }
+    engine.shutdown().await;
+
+    let launched = EngineConfig {
+        no_upload: true,
+        ..cfg
+    };
+    let engine = Engine::start(launched.clone()).await;
+    let store = std::sync::Arc::new(seedpipe_engine::MemStore::default());
+    let locked = seedpipe_engine::Locked {
+        no_upload: true,
+        ..Default::default()
+    };
+    let addr = serve_settings(&engine, store, launched, locked).await;
+    let body = br#"{"no_upload":false}"#;
+    let r = request_with_body(addr, "PATCH", "/api/v1/settings", &json, body).await;
+    let view: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    assert!(view["saved"]["no_upload"].is_null(), "{view}");
+    assert_eq!(view["running"]["no_upload"], true, "{view}");
+    assert_eq!(view["locked"], serde_json::json!(["no_upload"]), "{view}");
+    assert!(engine.no_upload());
+    engine.shutdown().await;
+}
+
 /// A cache burst at or under the cache is off, whatever its size: moving
 /// between two such sizes changes nothing, so no restart is asked for.
 #[tokio::test]
@@ -1749,6 +1797,7 @@ async fn settings_need_a_restart_only_for_what_the_engine_would_do_differently()
         (r#"{"cache_burst_mib":128}"#, true),
         (r#"{"cache_mib":32,"cache_burst_mib":64}"#, true),
         (r#"{"upload_limit_kib":64}"#, false),
+        (r#"{"no_upload":true}"#, false),
         (r#"{}"#, false),
     ] {
         let r = request_with_body(addr, "PUT", "/api/v1/settings", &json, body.as_bytes()).await;

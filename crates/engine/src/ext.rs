@@ -152,9 +152,14 @@ impl Swarm {
                     ByteBuf(&info[start..end]),
                 ))
             }
-            _ => UtMetadata::Reject(piece),
+            _ => return Self::refuse_metadata(piece),
         };
         Message::Extended(ExtendedMessage::UtMetadata(reply))
+    }
+
+    /// The answer to any request for metadata while uploading is off.
+    pub fn refuse_metadata(piece: u32) -> Message<'static> {
+        Message::Extended(ExtendedMessage::UtMetadata(UtMetadata::Reject(piece)))
     }
 }
 
