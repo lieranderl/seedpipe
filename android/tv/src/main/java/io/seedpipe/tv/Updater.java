@@ -11,6 +11,7 @@ import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
 import android.os.Build;
 import android.os.Process;
+import android.util.Log;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -49,6 +50,15 @@ final class Updater {
     /** The engine-found version this app last looked up on GitHub, and when: a failed look-up waits a day. */
     static final String TRIED = "tried_version";
     static final String TRIED_AT = "tried_at";
+    /**
+     * Settings > About > Check automatically while another server is in use ({@link RemoteServer}):
+     * this device's engine, which checks and keeps the setting otherwise, is off then. On by default.
+     */
+    static final String DAILY = "check_daily";
+    /** {@link #DAILY} was changed and this device's engine does not have it yet. */
+    private static final String DAILY_CHANGED = "check_daily_changed";
+    /** When the app itself last looked for a release, for {@link #DAILY}. */
+    static final String CHECKED_AT = "checked_at";
     /** Android 13+ was asked once to let Seedpipe post notifications ({@link UpdateFlow}). */
     static final String ASKED_NOTIFICATIONS = "asked_notifications";
     /** Set before an install while the engine runs: {@link BootReceiver} starts it again after. */
@@ -124,6 +134,37 @@ final class Updater {
             return versionCode(info);
         } catch (PackageManager.NameNotFoundException impossible) {
             return Long.MAX_VALUE;
+        }
+    }
+
+    /** Before another server is used: takes {@link #DAILY} over from this device's engine. On a worker. */
+    static void copyDaily(Context context) {
+        if (prefs(context).getBoolean(DAILY_CHANGED, false)) return;
+        try {
+            String json = SeedpipeService.settingsNative();
+            if (json == null) return;
+            JSONObject running = new JSONObject(json).getJSONObject("running");
+            prefs(context).edit().putBoolean(DAILY, running.optBoolean("update_check", true)).apply();
+        } catch (JSONException | RuntimeException | LinkageError error) {
+            Log.w("Seedpipe", "Update check setting not read", error);
+        }
+    }
+
+    /** Changes {@link #DAILY}; this device's engine takes it now if it runs, else at its next start. */
+    static void setDaily(Context context, boolean on) {
+        prefs(context).edit().putBoolean(DAILY, on).putBoolean(DAILY_CHANGED, true).apply();
+        passDaily(context);
+    }
+
+    /** Hands a changed {@link #DAILY} to this device's engine, if it runs. */
+    static void passDaily(Context context) {
+        SharedPreferences prefs = prefs(context);
+        if (!prefs.getBoolean(DAILY_CHANGED, false)) return;
+        try {
+            SeedpipeService.saveSettingsNative("{\"update_check\":" + prefs.getBoolean(DAILY, true) + "}");
+            prefs.edit().remove(DAILY_CHANGED).apply();
+        } catch (RuntimeException | LinkageError stopped) {
+            Log.d("Seedpipe", "Update check setting kept for the engine's next start", stopped);
         }
     }
 
