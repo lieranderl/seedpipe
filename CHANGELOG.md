@@ -14,19 +14,19 @@ date when cutting the release.
 
 ## [Unreleased]
 
-### Added
-
-- One command that installs or updates seedpipe under Entware, on Keenetic,
-  Netcraze and other routers with an ARM64 or x86-64 CPU. See
-  [Entware](docs/install.md#entware-keenetic-netcraze).
-
-## [1.5.2-rc.1] - 2026-12-23
+## [1.5.2] - 2026-12-24
 
 ### Added
 
 - OpenWrt packages for routers with an ARM64 or x86-64 CPU, and one command
   that installs or updates seedpipe on the router. See
   [OpenWrt](docs/install.md#openwrt).
+- One command that installs or updates seedpipe under Entware, on Keenetic,
+  Netcraze and other routers with an ARM64 or x86-64 CPU. See
+  [Entware](docs/install.md#entware-keenetic-netcraze).
+- The browser extension is in the
+  [Chrome Web Store](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk),
+  and Chrome keeps it up to date from there.
 - The Android app's Home has **Remove all** below the last row: it removes
   every torrent shown there at once, after asking. On a category tab or with a
   search it removes only the ones shown.
