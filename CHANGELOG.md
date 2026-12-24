@@ -96,6 +96,11 @@ date when cutting the release.
   the screen. When room is short, **Phone** becomes an icon, and in a narrower
   window the category tabs scroll.
 
+- The Android app no longer asks a second time about a link another app sent
+  it earlier. This happened after an update on Android 17, which starts an
+  updated app again with an old link, and when a closed Seedpipe was opened
+  from the recent apps, which also opened a Watch Next video or a search again.
+
 - After saving only settings that apply at once, such as the rate limits, the
   web console says **Saved and applied.** instead of asking for a restart.
 
