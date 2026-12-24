@@ -2677,12 +2677,12 @@ impl Remote {
         Ok(url)
     }
 
-    /// Count `hash` as in use every 15 s, for as long as this is polled: a
+    /// Count `hash` as in use every minute, for as long as this is polled: a
     /// player paused for long loses its connection, and the daemon would remove
-    /// a temporary torrent 45 s later. Best effort.
+    /// a temporary torrent 5 minutes later. Best effort.
     pub(crate) async fn hold(&self, hash: Id20) -> std::convert::Infallible {
         let path = format!("{TORRENTS}/{}/playback", hash.as_string());
-        let mut every = tokio::time::interval(Duration::from_secs(15));
+        let mut every = tokio::time::interval(Duration::from_secs(60));
         loop {
             every.tick().await;
             if let Ok(request) = self.request(reqwest::Method::POST, &path) {

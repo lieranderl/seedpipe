@@ -614,8 +614,8 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("Not started", "Не запушчаны"),
     ("Temporary", "Часовы"),
     (
-        "Not saved in the library and saves no positions: removed 45 seconds after nothing plays from it. Keep saves it.",
-        "Не захоўваецца ў бібліятэцы і не запамінае пазіцый прагляду. Выдаліцца праз 45 секунд пасля спынення прайгравання. Націсніце «Пакінуць», каб захаваць торэнт.",
+        "Not saved in the library and saves no positions: removed 5 minutes after nothing plays from it. Keep saves it.",
+        "Не захоўваецца ў бібліятэцы і не запамінае пазіцый прагляду. Выдаліцца праз 5 хвілін пасля спынення прайгравання. Націсніце «Пакінуць», каб захаваць торэнт.",
     ),
     ("Keep", "Пакінуць"),
     ("Kept in the library.", "Торэнт пакінуты ў бібліятэцы."),

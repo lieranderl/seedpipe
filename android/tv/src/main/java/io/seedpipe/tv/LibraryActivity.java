@@ -252,13 +252,13 @@ public final class LibraryActivity extends Activity {
     private int playedFileWithoutResult = -1;
     /** The torrent a dialog is open for, "Up next" or "Play with", else null. */
     private String asked;
-    /** How often {@link #holdTemporary} says a temporary torrent is in use: well within its 45 s. */
-    private static final long HOLD_MS = 15_000;
+    /** How often {@link #holdTemporary} says a temporary torrent is in use: the server removes one 5 minutes after. */
+    private static final long HOLD_MS = 60_000;
     /**
      * It gives up after this many turns asleep in a row: 4 hours, the life of a playback link,
      * for a player that says when it closes, and 10 minutes otherwise (VLC, an open dialog).
      */
-    private static final int HOLD_PLAYER_MAX = 4 * 60 * 4, HOLD_ASLEEP_MAX = 40;
+    private static final int HOLD_PLAYER_MAX = 4 * 60, HOLD_ASLEEP_MAX = 10;
     private int heldAsleep;
     /** A torrent playing all its files (Play all): as one plays to the end, the next starts. */
     private String playAll;

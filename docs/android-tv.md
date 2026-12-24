@@ -52,7 +52,7 @@ A torrent's detail screen has **Edit** for its category and display title; Back 
 
 **Remove all**, below the last row on Home, removes every torrent shown there at once, after asking: the whole library, or on a category tab or with a search only the ones shown. The number on the button says how many. To remove a single torrent, use **Remove** on its detail screen.
 
-A torrent played from another app, or added from [Lampa](lampa.md) with **Keep torrents in Seedpipe** off, is temporary: its card and its detail screen have an amber **Temporary** badge with a clock, and Home's line above the rows says **Temporary · removed when idle**. It is not saved in the library, saves no positions, and is removed 45 seconds after nothing plays from it (not while its player is open, or an **Up next** prompt for it). **Keep** on its detail screen saves it as an ordinary torrent and the marker goes, as **Keep** does in the web console.
+A torrent played from another app, or added from [Lampa](lampa.md) with **Keep torrents in Seedpipe** off, is temporary: its card and its detail screen have an amber **Temporary** badge with a clock, and Home's line above the rows says **Temporary · removed when idle**. It is not saved in the library, saves no positions, and is removed 5 minutes after nothing plays from it. A long pause in the player keeps it (after VLC, which does not report back, up to about 15 minutes). **Keep** on its detail screen saves it as an ordinary torrent and the marker goes, as **Keep** does in the web console.
 
 ### Playing
 

@@ -617,8 +617,8 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("Not started", "Не запущено"),
     ("Temporary", "Тимчасовий"),
     (
-        "Not saved in the library and saves no positions: removed 45 seconds after nothing plays from it. Keep saves it.",
-        "Торент не зберігається в бібліотеці й не запам’ятовує позицій відтворення. Через 45 секунд без відтворення його буде видалено. Щоб зберегти торент, натисніть «Залишити».",
+        "Not saved in the library and saves no positions: removed 5 minutes after nothing plays from it. Keep saves it.",
+        "Торент не зберігається в бібліотеці й не запам’ятовує позицій відтворення. Через 5 хвилин без відтворення його буде видалено. Щоб зберегти торент, натисніть «Залишити».",
     ),
     ("Keep", "Залишити"),
     ("Kept in the library.", "Торент залишено в бібліотеці."),

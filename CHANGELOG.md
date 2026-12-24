@@ -33,15 +33,9 @@ date when cutting the release.
   clock.
 
 - **Play** on a torrent another app hands the Android app (and **Play at
-  once**) no longer keeps it: it is temporary, so it leaves the library soon
+  once**) no longer keeps it: it is temporary, so it goes 5 minutes
   after you stop and its place is not remembered. **Add**, or **Keep** on its
   page, saves it. A torrent already in the library stays there.
-
-- Temporary torrents are removed 45 seconds after nothing plays from them, not 5 minutes.
-  While Lampa's file list or its player is open, or a player the Android app or
-  `seedpipe play --exec` started, they stay. Elsewhere a player that drops its
-  connection while paused for longer than that loses the torrent; one that
-  holds it can pause for about 6 minutes, not 10.
 
 ## [1.5.2] - 2026-12-24
 

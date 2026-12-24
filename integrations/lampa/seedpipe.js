@@ -28,10 +28,6 @@
     var RESOLVE_LIMIT_MS = 180000;
     /** Resume positions are sent at most this often while a file plays. */
     var RESUME_EVERY_MS = 15000;
-    /** How often holdTemporary says a temporary torrent is in use: Seedpipe removes one 45 s after its last use. */
-    var HOLD_EVERY_MS = 15000;
-    /** It gives up after this many turns in a row with the torrent asleep: 10 minutes. */
-    var HOLD_ASLEEP_MAX = 40;
 
     /**
      * Where this script was served from: the default server address. Lampa
@@ -99,12 +95,12 @@
         },
         seedpipe_keep: { en: 'Keep torrents in Seedpipe', ru: 'Сохранять раздачи в Seedpipe', uk: 'Зберігати роздачі в Seedpipe', be: 'Захоўваць раздачы ў Seedpipe', fr: 'Conserver les torrents dans Seedpipe', zh: '在 Seedpipe 中保留种子' },
         seedpipe_keep_descr: {
-            en: 'A torrent you play stays in Seedpipe with its poster and position. Off: it plays without being saved and is removed 45 seconds after you stop watching.',
-            ru: 'Раздача, которую вы смотрите, остаётся в Seedpipe с постером и позицией просмотра. Выкл.: раздача воспроизводится без сохранения и удаляется через 45 секунд после окончания просмотра.',
-            uk: 'Роздача, яку ви дивитеся, лишається в Seedpipe з постером і позицією перегляду. Вимк.: роздача відтворюється без збереження й видаляється через 45 секунд після завершення перегляду.',
-            be: 'Раздача застаецца ў Seedpipe з постарам і пазіцыяй прагляду. Калі выключыць, раздача прайграецца без захавання і выдаляецца праз 45 секунд пасля спынення прагляду.',
-            fr: 'Seedpipe conserve le torrent avec son affiche et votre progression. Si vous désactivez cette option, le torrent est supprimé 45 secondes après la fin du visionnage.',
-            zh: 'Seedpipe 会保留种子、海报和观看进度。关闭后，种子不会保存，并将在停止观看 45 秒后移除。'
+            en: 'A torrent you play stays in Seedpipe with its poster and position. Off: it plays without being saved and is removed 5 minutes after you stop watching.',
+            ru: 'Раздача, которую вы смотрите, остаётся в Seedpipe с постером и позицией просмотра. Выкл.: раздача воспроизводится без сохранения и удаляется через 5 минут после окончания просмотра.',
+            uk: 'Роздача, яку ви дивитеся, лишається в Seedpipe з постером і позицією перегляду. Вимк.: роздача відтворюється без збереження й видаляється через 5 хвилин після завершення перегляду.',
+            be: 'Раздача застаецца ў Seedpipe з постарам і пазіцыяй прагляду. Калі выключыць, раздача прайграецца без захавання і выдаляецца праз 5 хвілін пасля спынення прагляду.',
+            fr: 'Seedpipe conserve le torrent avec son affiche et votre progression. Si vous désactivez cette option, le torrent est supprimé cinq minutes après la fin du visionnage.',
+            zh: 'Seedpipe 会保留种子、海报和观看进度。关闭后，种子不会保存，并将在停止观看 5 分钟后移除。'
         },
         seedpipe_prebuffer: { en: 'Buffer before playing', ru: 'Буфер перед воспроизведением', uk: 'Буфер перед відтворенням', be: 'Буфер перад прайграваннем', fr: 'Mise en mémoire tampon avant lecture', zh: '播放前缓冲' },
         seedpipe_resume_release: { en: 'Continue from another release', ru: 'Продолжить с позиции другой раздачи', uk: 'Продовжити з позиції іншої роздачі', be: 'Працягнуць з пазіцыі ў іншай раздачы', fr: 'Reprendre à la position d’une autre version', zh: '从其他版本的进度继续播放' },
@@ -940,40 +936,11 @@
             withAccess(ctx, function () {
                 register(ctx, link, function (hash) {
                     ctx.hash = hash;
-                    holdTemporary(ctx);
                     showFiles(ctx);
                 });
             });
         });
         return ctx;
-    }
-
-    /**
-     * Keep a torrent played without saving while its file list or player is
-     * open: choosing takes a while, and a paused player can drop its connection.
-     */
-    function holdTemporary(ctx) {
-        if (!ctx.temporary) return;
-        var turn = ctx.hold = {};
-        var asleep = 0;
-        var active = function () { return !ctx.cancelled && session === ctx && ctx.hold === turn; };
-        var later = function () {
-            if (active()) setTimeout(hold, HOLD_EVERY_MS);
-        };
-        var hold = function () {
-            if (!active()) return;
-            var path = '/api/v1/torrents/' + ctx.hash;
-            api('GET', path, undefined, function (torrent) {
-                // Kept meanwhile, it needs no holding.
-                if (!active() || !torrent || !torrent.temporary) return;
-                asleep = torrent.asleep ? asleep + 1 : 0;
-                if (asleep < HOLD_ASLEEP_MAX) api('POST', path + '/playback', {}, later, later);
-            }, function (problem) {
-                // Gone: starting a file adds it again, and holds it again.
-                if (problem.status !== 404 && ++asleep < HOLD_ASLEEP_MAX) later();
-            });
-        };
-        later();
     }
 
     /** Open a torrent seedpipe already has, by info hash. */
@@ -1438,7 +1405,6 @@
         // A card rebuilt from what seedpipe kept is too thin for Lampa's history.
         if (ctx.movie.id && !ctx.movie.seedpipe_partial) Lampa.Favorite.add('history', ctx.movie, 100);
         claimTorrentServer(origin);
-        holdTemporary(ctx);
         Lampa.Player.play(data);
         Lampa.Player.callback(function () {
             Lampa.Controller.toggle('modal');

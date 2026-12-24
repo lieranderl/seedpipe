@@ -2151,7 +2151,7 @@ fn temporary_badge() -> String {
     )
 }
 /// What the marker means, and what Keep does about it.
-const TEMPORARY_NOTE: &str = "Not saved in the library and saves no positions: removed 45 seconds after nothing plays from it. Keep saves it.";
+const TEMPORARY_NOTE: &str = "Not saved in the library and saves no positions: removed 5 minutes after nothing plays from it. Keep saves it.";
 
 /// What a card says the torrent is doing, in the viewer's terms, the dot's
 /// colour, and a tooltip that explains it.
