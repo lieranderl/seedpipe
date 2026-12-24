@@ -328,6 +328,7 @@ public final class LibraryActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        RemoteServer.load(this);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) backDispatch = new BackDispatch(this, this::back);
         density = getResources().getDisplayMetrics().density;
         posters = new PosterLoader(main, getCacheDir());
@@ -372,7 +373,7 @@ public final class LibraryActivity extends Activity {
      * viewer declines it for good (Android stops showing the prompt after two refusals): then it
      * is no longer asked and the message about it is shown that once, not at every launch.
      */
-    private void askLocalNetwork() {
+    void askLocalNetwork() {
         if (Build.VERSION.SDK_INT < 37) return;
         var prefs = getSharedPreferences(LIBRARY_PREFS, MODE_PRIVATE);
         if (checkSelfPermission(android.Manifest.permission.ACCESS_LOCAL_NETWORK)
@@ -763,7 +764,7 @@ public final class LibraryActivity extends Activity {
 
     /** Re-read a torrent's files (resume marks) if its Detail is still showing. */
     private void refreshDetailFiles(String hash) {
-        SeedpipeApi client = SeedpipeService.api;
+        SeedpipeApi client = RemoteServer.client();
         if (client == null || stopped || !hash.equals(detailHash) || detail.getVisibility() != View.VISIBLE) return;
         try {
             poller.execute(() -> {
@@ -1027,6 +1028,10 @@ public final class LibraryActivity extends Activity {
     // ---------------------------------------------------------------- Library data
 
     private void refresh() {
+        if (RemoteServer.inUse()) {
+            refreshRemote();
+            return;
+        }
         if (SeedpipeService.api == null) {
             try {
                 startForegroundService(new Intent(this, SeedpipeService.class));
@@ -1077,6 +1082,37 @@ public final class LibraryActivity extends Activity {
             throw new IOException(I18n.t("Seedpipe is still starting. Select Retry to try again."));
         }, pair -> showLibrary(pair[0], newerResume(ticket, pair[1])), this::showFailure);
     }
+
+    /** {@link #refresh} from another server: this device's engine stays off, whatever that one answers. */
+    private void refreshRemote() {
+        int ticket = ++resumeTicket;
+        pollsFailed = 0;
+        request(I18n.t("Loading torrent library…"), () -> {
+            SeedpipeApi client = api();
+            long deadline = SystemClock.uptimeMillis() + START_WAIT_MS;
+            while (true) {
+                try {
+                    JSONArray list = client.torrents();
+                    JSONArray resume = null;
+                    try {
+                        resume = client.continueWatching();
+                    } catch (Exception missing) {
+                        // As in refresh(): the next poll brings it.
+                        Log.w(TAG, "Continue watching failed", missing);
+                    }
+                    return new JSONArray[]{list, resume};
+                } catch (ConnectException unreachable) {
+                    // Wi-Fi may take a few seconds to come back after standby.
+                    if (SystemClock.uptimeMillis() > deadline) throw unreachable;
+                }
+                Thread.sleep(500);
+            }
+        }, pair -> showLibrary(pair[0], newerResume(ticket, pair[1])), this::showFailure);
+    }
+
+    /** Library polls in a row another server did not answer; at {@link #POLLS_GONE} Home says so. */
+    private int pollsFailed;
+    private static final int POLLS_GONE = 3;
 
     /** {@code list} when fetch {@code ticket} is newer than the Continue watching list shown, else null. */
     private JSONArray newerResume(int ticket, JSONArray list) {
@@ -1159,7 +1195,7 @@ public final class LibraryActivity extends Activity {
         SeedpipeService.keepOpened(this);
         if (!busy && settingsScreen != null && settings.getVisibility() == View.VISIBLE) settingsScreen.resumed();
         if (busy || listing || buffering != null) return;
-        SeedpipeApi client = SeedpipeService.api;
+        SeedpipeApi client = RemoteServer.client();
         if (client == null) {
             if (loaded) showFailure(I18n.t("Seedpipe is stopped."));
             return;
@@ -1174,6 +1210,7 @@ public final class LibraryActivity extends Activity {
                 JSONArray result = null;
                 JSONArray resume = null;
                 boolean dead = false;
+                String problem = null;
                 try {
                     result = client.torrentsPoll();
                     if (ticket > 0) {
@@ -1189,18 +1226,22 @@ public final class LibraryActivity extends Activity {
                     // Keep the last listing; the next tick tries again, unless the
                     // engine gave up restarting: then only Retry (a service
                     // restart) brings it back, so show it.
-                    dead = "failed".equals(SeedpipeService.restartState().optString("state"));
+                    if (RemoteServer.inUse()) problem = failureText(error);
+                    else dead = "failed".equals(SeedpipeService.restartState().optString("state"));
                 }
                 JSONArray list = result;
                 JSONArray more = resume;
                 boolean gone = dead;
+                String unanswered = problem;
                 main.post(() -> {
                     listing = false;
                     if (isDestroyed()) return;
                     // A request (add, remove, edit, restart) that ran meanwhile has
                     // newer data: an older listing must not overwrite it.
                     if (generation != libraryGeneration) return;
-                    if (gone && !busy) showFailure(I18n.t("The engine stopped after a failed restart. Select Retry to start it again."));
+                    pollsFailed = unanswered == null ? 0 : pollsFailed + 1;
+                    if (loaded && !busy && pollsFailed >= POLLS_GONE) showFailure(unanswered);
+                    else if (gone && !busy) showFailure(I18n.t("The engine stopped after a failed restart. Select Retry to start it again."));
                     else if (list != null && !busy) {
                         boolean back = !loaded;
                         showLibrary(list, newerResume(ticket, more));
@@ -1259,8 +1300,14 @@ public final class LibraryActivity extends Activity {
         pendingPlays = false;
         signature = "";
         statusDot.setColor(WARNING);
-        showStatus(I18n.t("Not running"));
         clearRows();
+        if (RemoteServer.inUse()) {
+            showStatus(I18n.t("Not connected"));
+            notice(I18n.f("No library from %s", RemoteServer.name()), text, I18n.t("Retry"), this::refresh, I18n.t("Change server"), () -> RemoteServer.choose(this));
+            keepFocus(focused);
+            return;
+        }
+        showStatus(I18n.t("Not running"));
         notice(I18n.t("Seedpipe isn't running"), text, I18n.t("Retry"), this::refresh, null, null);
         keepFocus(focused);
     }
@@ -1867,7 +1914,7 @@ public final class LibraryActivity extends Activity {
      * poller, dropped if a request or a newer listing came meanwhile.
      */
     private void refreshContinue() {
-        SeedpipeApi client = SeedpipeService.api;
+        SeedpipeApi client = RemoteServer.client();
         if (client == null || stopped || !loaded) return;
         int ticket = ++resumeTicket;
         try {
@@ -2324,7 +2371,7 @@ public final class LibraryActivity extends Activity {
 
     private void holdOnce() {
         String hash = heldHash();
-        SeedpipeApi client = SeedpipeService.api;
+        SeedpipeApi client = RemoteServer.client();
         if (hash == null || isDestroyed()) return;
         try {
             poller.execute(() -> {
@@ -2379,7 +2426,7 @@ public final class LibraryActivity extends Activity {
      * played to the end, offer the next episode.
      */
     private void offerNextIfFinished(String hash, int index) {
-        SeedpipeApi client = SeedpipeService.api;
+        SeedpipeApi client = RemoteServer.client();
         if (client == null || stopped || index < 0) return;
         try {
             poller.execute(() -> {
@@ -3248,7 +3295,7 @@ public final class LibraryActivity extends Activity {
     private void cancelLease(String hash, int index) {
         try {
             poller.execute(() -> {
-                SeedpipeApi client = SeedpipeService.api;
+                SeedpipeApi client = RemoteServer.client();
                 if (client == null) return;
                 try {
                     client.cancelPrebuffer(hash, index);
@@ -3528,7 +3575,7 @@ public final class LibraryActivity extends Activity {
 
         private void poll() {
             if (done || inFlight || stopped || serviceGone) return;
-            SeedpipeApi client = SeedpipeService.api;
+            SeedpipeApi client = RemoteServer.client();
             if (client == null) {
                 stoppedService();
                 return;
@@ -3559,7 +3606,7 @@ public final class LibraryActivity extends Activity {
                         inFlight = false;
                         if (done || isDestroyed()) return;
                         if (live != null) stats.update(live, index);
-                        if (SeedpipeService.api == null) stoppedService();
+                        if (RemoteServer.client() == null) stoppedService();
                         else if (answer != null) update(answer);
                         else failed(problem);
                         schedule();
@@ -3654,7 +3701,7 @@ public final class LibraryActivity extends Activity {
 
         /** Best-effort DELETE of the lease, off the main thread. */
         void cancelOnServer() {
-            SeedpipeApi client = SeedpipeService.api;
+            SeedpipeApi client = RemoteServer.client();
             if (client == null) return;
             try {
                 client.cancelPrebuffer(hash, index);
@@ -3832,7 +3879,7 @@ public final class LibraryActivity extends Activity {
             main.postDelayed(detailStats, DETAIL_STATS_MS);
             return;
         }
-        SeedpipeApi client = SeedpipeService.api;
+        SeedpipeApi client = RemoteServer.client();
         if (client == null) return;
         detailPolling = true;
         try {
@@ -4136,7 +4183,7 @@ public final class LibraryActivity extends Activity {
     void showWebConsole() {
         // What an app allowed elsewhere turned on, before the addresses are read.
         SeedpipeService.keepOpened(this);
-        SeedpipeApi client = SeedpipeService.api;
+        SeedpipeApi client = RemoteServer.client();
         if (client == null) {
             showError(I18n.t("Seedpipe is stopped. Select Retry first."));
             return;
@@ -4204,6 +4251,8 @@ public final class LibraryActivity extends Activity {
      * for other apps with that or Web apps on.
      */
     private static void showLanApi(QrPanel screen, SeedpipeApi client) {
+        // Another server's console shows these to who may see them; its token stays off this screen.
+        if (RemoteServer.inUse()) return;
         String lan = client.lanOrigin();
         screen.value(I18n.t("Lampa plugin on this device"), client.localOrigin() + PLUGIN, 1);
         if (client.lanControl()) {
@@ -4250,6 +4299,8 @@ public final class LibraryActivity extends Activity {
     private static Bitmap qrBitmap(String text) {
         String encoded;
         try {
+            // This device's engine may never have started ({@link RemoteServer}).
+            System.loadLibrary("seedpipe");
             encoded = SeedpipeService.qrNative(text);
         } catch (RuntimeException | LinkageError error) {
             Log.w(TAG, "QR code failed", error);
@@ -4296,6 +4347,7 @@ public final class LibraryActivity extends Activity {
     /** As above, keeping the unsaved {@code edits} ({@link SettingsScreen#edits}; null: none). */
     void openSettings(String focusKey, JSONObject edits) {
         request(I18n.t("Loading settings…"), () -> {
+            if (RemoteServer.inUse()) return RemoteServer.settings();
             if (SeedpipeService.api == null) throw new IOException(I18n.t("Seedpipe is still starting. Try again in a moment."));
             String json = SeedpipeService.settingsNative();
             if (json == null) throw new IOException(I18n.t("Seedpipe is stopped. Go back to Home and select Retry."));
@@ -4517,7 +4569,7 @@ public final class LibraryActivity extends Activity {
             else returnToSender(id);
             return;
         }
-        SeedpipeApi client = SeedpipeService.api;
+        SeedpipeApi client = RemoteServer.client();
         if (client == null) return;
         try {
             worker.execute(() -> {
@@ -4596,7 +4648,7 @@ public final class LibraryActivity extends Activity {
     // ---------------------------------------------------------------- Requests
 
     static SeedpipeApi api() throws IOException {
-        SeedpipeApi client = SeedpipeService.api;
+        SeedpipeApi client = RemoteServer.client();
         if (client == null) throw new IOException(I18n.t("Seedpipe is stopped. Go back to Home and select Retry."));
         return client;
     }
@@ -4664,7 +4716,7 @@ public final class LibraryActivity extends Activity {
      * request otherwise holds the screen for up to its read timeout), and report "Cancelled."
      * the way that request reports failures. A call the server already got may still apply.
      */
-    private void cancelRequest() {
+    void cancelRequest() {
         generation++;
         busy = false;
         // A link still waiting asks when its turn comes: Back must not lead to playback later.

@@ -101,7 +101,7 @@ public final class SeedpipeService extends Service {
      */
     static boolean keepAliveMayStart(Context context) {
         SharedPreferences engine = context.getSharedPreferences("engine", Context.MODE_PRIVATE);
-        if (engine.getBoolean(STOPPED_BY_USER, false)) return false;
+        if (engine.getBoolean(STOPPED_BY_USER, false) || RemoteServer.chosen(context)) return false;
         return startsOnBoot(engine) || engine.getInt(RAN_IN_BOOT, -1) == bootCount(context);
     }
 
@@ -471,6 +471,8 @@ public final class SeedpipeService extends Service {
                     Log.w("Seedpipe", "Recent stops not passed to the engine", error);
                     // Only the web console's About row; Settings on the TV reads them itself.
                 }
+                // Set while another server was in use.
+                Updater.passDaily(this);
                 // A fresh start allows no burst until the next memory check sends it again.
                 sentAllowance = 0;
                 try {

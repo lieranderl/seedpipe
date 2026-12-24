@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.io.InterruptedIOException;
 import java.util.Collections;
 import java.util.concurrent.ConcurrentHashMap;
+import javax.net.ssl.SSLException;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -24,6 +25,7 @@ final class SeedpipeApi {
     /** Continue watching: files that stopped part-way, newest first. */
     private static final String CONTINUE_WATCHING = "/api/v1/resume?limit=20";
     private static final String STATUS = "/api/v1/status";
+    private static final String SETTINGS = "/api/v1/settings";
     /** Apps asking for the token ({@link AccessPrompt}). */
     private static final String ACCESS_REQUESTS = "/api/v1/access/requests";
     private static final String PAIRING = "/api/v1/pairing";
@@ -43,8 +45,20 @@ final class SeedpipeApi {
     private final boolean webConsole;
     private final boolean lanControl;
     private final boolean webApps;
+    /** Another server ({@link RemoteServer}), not this device's engine. */
+    private final boolean remote;
+
+    /** Another server; an empty {@code token} only asks for access. */
+    SeedpipeApi(String origin, String token) {
+        this(origin, token, true, true, true, true);
+    }
 
     SeedpipeApi(String origin, String token, boolean webConsole, boolean lanControl, boolean webApps) {
+        this(origin, token, webConsole, lanControl, webApps, false);
+    }
+
+    private SeedpipeApi(String origin, String token, boolean webConsole, boolean lanControl, boolean webApps, boolean remote) {
+        this.remote = remote;
         this.origin = origin;
         this.token = token;
         this.webConsole = webConsole;
@@ -68,6 +82,7 @@ final class SeedpipeApi {
 
     /** This server's address for other devices on the network, or null offline. */
     String lanOrigin() {
+        if (remote) return origin;
         String address = lanAddress();
         return address == null ? null : "http://" + address + ":" + Uri.parse(origin).getPort();
     }
@@ -96,6 +111,48 @@ final class SeedpipeApi {
         return new JSONObject(request("POST", PAIRING, new byte[0], "application/json", DEFAULT_TIMEOUT));
     }
 
+    /** Asks this server for its token as {@code name}: {@code secret}, {@code code} and {@code expires_in_secs}. */
+    JSONObject askAccess(String name) throws Exception {
+        return post("/api/v1/access/ask", new JSONObject().put("name", name));
+    }
+
+    /** The answer to {@link #askAccess}: {@code status} pending, denied or allowed, then with {@code token}. */
+    JSONObject claimAccess(String secret) throws Exception {
+        return post("/api/v1/access/claim", new JSONObject().put("secret", secret));
+    }
+
+    private JSONObject post(String path, JSONObject body) throws Exception {
+        return new JSONObject(request("POST", path, body.toString().getBytes(StandardCharsets.UTF_8), "application/json", POLL_TIMEOUT));
+    }
+
+    /** The server answered with an error {@code status}. */
+    static final class Refused extends IOException {
+        final int status;
+
+        Refused(int status, String message) {
+            super(message);
+            this.status = status;
+        }
+    }
+
+    /**
+     * This server's engine settings: the shape of {@link SeedpipeService#settingsNative}, plus
+     * {@code locked} (fixed by its start options), {@code persisted} and {@code restart_required}.
+     */
+    JSONObject settings() throws Exception {
+        return new JSONObject(request("GET", SETTINGS, null, null, POLL_TIMEOUT));
+    }
+
+    /** Saves the settings {@code edits} names (null: the default); the others keep their value. */
+    void saveSettings(JSONObject edits) throws Exception {
+        request("PATCH", SETTINGS, edits.toString().getBytes(StandardCharsets.UTF_8), "application/json", DEFAULT_TIMEOUT);
+    }
+
+    /** Asks this server to restart its engine with the saved settings; it returns at once. */
+    void restartEngine() throws Exception {
+        request("POST", "/api/v1/restart", new byte[0], "application/json", DEFAULT_TIMEOUT);
+    }
+
     /** The apps waiting to be allowed, oldest first ({@code GET /api/v1/access/requests}). */
     JSONArray accessRequests() throws Exception {
         return new JSONArray(request("GET", ACCESS_REQUESTS, null, null, POLL_TIMEOUT));
@@ -113,7 +170,8 @@ final class SeedpipeApi {
         return new SeedpipeApi(origin, token, webConsole, lanControl, webApps);
     }
 
-    private static String lanAddress() {
+    /** This device's own address on the network, or null offline. */
+    static String lanAddress() {
         String fallback = null;
         try {
             for (NetworkInterface face : Collections.list(NetworkInterface.getNetworkInterfaces())) {
@@ -474,7 +532,7 @@ final class SeedpipeApi {
         connection.setConnectTimeout(3000);
         connection.setReadTimeout(readTimeout);
         connection.setInstanceFollowRedirects(false);
-        connection.setRequestProperty("Authorization", "Bearer " + token);
+        if (!token.isEmpty()) connection.setRequestProperty("Authorization", "Bearer " + token);
         // Error details (problem+json) come back in the app's language.
         connection.setRequestProperty("Accept-Language", I18n.acceptLanguage());
         try {
@@ -483,6 +541,9 @@ final class SeedpipeApi {
                 connection.setDoOutput(true);
                 connection.setRequestProperty("Content-Type", mediaType);
                 connection.setFixedLengthStreamingMode(body.length);
+            }
+            if (remote) reach(connection);
+            if (body != null) {
                 try (var output = connection.getOutputStream()) {
                     output.write(body);
                 }
@@ -500,12 +561,27 @@ final class SeedpipeApi {
                 } catch (org.json.JSONException ignored) {
                     // The server can return an empty response.
                 }
-                throw new IOException(message);
+                throw new Refused(status, message);
             }
             return response;
         } finally {
             OPEN.remove(thread, connection);
             connection.disconnect();
+        }
+    }
+
+    /** Connects, naming the server when it cannot be reached rather than the socket's error. */
+    private void reach(HttpURLConnection connection) throws IOException {
+        try {
+            connection.connect();
+        } catch (SSLException error) {
+            Log.w(TAG, "No secure connection to the server", error);
+            throw new IOException(I18n.f("No secure connection to %s. It needs HTTPS there, with a certificate this device trusts.",
+                    ServerAddress.shown(origin)), error);
+        } catch (IOException error) {
+            Log.w(TAG, "Server not reached", error);
+            throw (IOException) new java.net.ConnectException(I18n.f("Cannot reach Seedpipe at %s."
+                    + " Check that it is on and on this network.", ServerAddress.shown(origin))).initCause(error);
         }
     }
 

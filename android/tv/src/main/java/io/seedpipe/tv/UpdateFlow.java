@@ -57,6 +57,8 @@ final class UpdateFlow {
      * check found a release newer than this install and not offered yet, a check of GitHub for
      * its APK (the engine reads the version alone), then the offer. Cheap otherwise, so the
      * library's poll calls it too: the service learns of a release after the activity started.
+     * While another server is in use, the engine that checks is off: then the app itself looks
+     * once a day.
      */
     void maybeOffer() {
         // Not over a dialog or the permission prompt, which take the window's focus.
@@ -66,23 +68,37 @@ final class UpdateFlow {
             checkAsked();
             return;
         }
+        SharedPreferences prefs = Updater.prefs(app);
+        if (RemoteServer.inUse()) {
+            long now = System.currentTimeMillis();
+            if (!prefs.getBoolean(Updater.DAILY, true) || !Updates.due(prefs.getLong(Updater.CHECKED_AT, 0), now)) return;
+            // A failed look-up runs again in an hour; one that answers records the whole day.
+            prefs.edit().putLong(Updater.CHECKED_AT, Updates.failedTry(now)).apply();
+            lookUp(prefs);
+            return;
+        }
         String version = SeedpipeService.updateVersion;
         long code = Updates.versionCode(version);
         if (code <= installed()) return;
         // The prompt takes the focus; the offer follows at a later call.
         if (askToNotify()) return;
-        SharedPreferences prefs = Updater.prefs(app);
         if (code == prefs.getLong(Updater.OFFERED, 0)) return;
         // Recorded before the look-up, so one that fails (offline, or GitHub not yet listing the
         // APK) waits a day, as the engine's own check does, rather than running at every start.
         long now = System.currentTimeMillis();
         if (version.equals(prefs.getString(Updater.TRIED, null)) && !Updates.due(prefs.getLong(Updater.TRIED_AT, 0), now)) return;
         prefs.edit().putString(Updater.TRIED, version).putLong(Updater.TRIED_AT, now).apply();
+        lookUp(prefs);
+    }
+
+    /** Asks GitHub for the newest release in the background and offers it when it is new here. */
+    private void lookUp(SharedPreferences prefs) {
         checking = true;
         Thread thread = new Thread(() -> {
             Updater.Release release = null;
             try {
                 release = Updater.check(app);
+                prefs.edit().putLong(Updater.CHECKED_AT, System.currentTimeMillis()).apply();
             } catch (Exception error) {
                 Log.i(LibraryActivity.TAG, "Update check failed", error);
             }
@@ -98,7 +114,7 @@ final class UpdateFlow {
                 if (found.versionCode == prefs.getLong(Updater.OFFERED, 0)) return;
                 if (!app.idle() || !app.hasWindowFocus()) {
                     // Something started or opened meanwhile: ask again once nothing runs.
-                    prefs.edit().remove(Updater.TRIED).apply();
+                    prefs.edit().remove(Updater.TRIED).remove(Updater.CHECKED_AT).apply();
                     return;
                 }
                 prefs.edit().putLong(Updater.OFFERED, found.versionCode).apply();

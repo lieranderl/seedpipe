@@ -148,6 +148,11 @@ final class Updates {
         return lastTry <= 0 || now < lastTry || now - lastTry >= RETRY_INTERVAL_MS;
     }
 
+    /** What to record as the last look-up at {@code now} when it failed: {@link #due} again in an hour, as the engine's check. */
+    static long failedTry(long now) {
+        return now - RETRY_INTERVAL_MS + 60 * 60 * 1000L;
+    }
+
     /** "12.3 MiB of 40.1 MiB" or "12.3 MiB" when the total is unknown. */
     static String progress(long done, long total) {
         String got = mib(done);

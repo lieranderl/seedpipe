@@ -21,6 +21,15 @@ date when cutting the release.
   **Play at once**. It is off by default, and links a browser marks as
   opened from a web page still ask.
 
+- The Android app can use another Seedpipe on the network, such as one on a
+  router, instead of its own engine: **Settings > Server > Another
+  Seedpipe…**. Enter its address and select **Allow** in that server's console;
+  the app then shows and plays its library, and **Streaming engine** changes
+  its settings. Servers stay in the list, next to **This device**. The other
+  server needs Seedpipe 1.5.0 or newer, a token and network control
+  (`--lan-control`), as the router packages have. See
+  [Another Seedpipe on the network](docs/android-tv.md#another-seedpipe-on-the-network).
+
 ### Changed
 
 - After a video another app opened in the Android app, closing the player goes

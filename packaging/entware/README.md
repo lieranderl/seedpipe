@@ -53,6 +53,13 @@ shell (Ctrl-C stops it):
 /opt/bin/seedpipe serve --config /opt/etc/seedpipe/config.json
 ```
 
+To allow an app that asks for access, such as the Android TV app or Lampa, from
+the router instead of the console, use the two-digit number it shows:
+
+```bash
+seedpipe access NUMBER --config /opt/etc/seedpipe/config.json
+```
+
 ## Moving from a setup by hand
 
 The installer stops when it finds a seedpipe it did not install. To move that

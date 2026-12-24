@@ -190,7 +190,7 @@ Releases from 1.5.2 on carry packages for routers with an ARM64 (`aarch64`) or x
 wget -O- https://raw.githubusercontent.com/lieranderl/seedpipe/main/packaging/openwrt/install.sh | sh
 ```
 
-It installs seedpipe as a service and prints the console's address and token. Run it again to update. A firmware upgrade keeps the settings and the library, but not the package: run it once more afterwards. The [package guide](../packaging/openwrt/README.md) covers the settings, a library on a USB drive and installing without the script.
+It installs seedpipe as a service and prints the console's address and token. Run it again to update. A firmware upgrade keeps the settings and the library, but not the package: run it once more afterwards. The [package guide](../packaging/openwrt/README.md) covers the settings, a library on a USB drive and installing without the script. The Android TV app can [show and play the router's library](android-tv.md#another-seedpipe-on-the-network).
 
 The packages were checked on OpenWrt 24.10 and 25.12 in virtual machines. On a real router, one user of a test package on ImmortalWrt 24.10 has reported the console and Lampa pairing working; if you try one, please [tell us how it went](https://github.com/lieranderl/seedpipe/discussions).
 

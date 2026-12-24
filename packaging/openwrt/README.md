@@ -94,6 +94,13 @@ seedpipe's own console.
 
 If the service does not start, `logread -e seedpipe` says why.
 
+To allow an app that asks for access, such as the Android TV app or Lampa, from
+the router instead of the console, use the two-digit number it shows:
+
+```bash
+SEEDPIPE_TOKEN="$(uci get seedpipe.main.token)" seedpipe access NUMBER
+```
+
 ### The library on a USB drive
 
 Create an empty directory on the mounted drive and name it. The drive needs a

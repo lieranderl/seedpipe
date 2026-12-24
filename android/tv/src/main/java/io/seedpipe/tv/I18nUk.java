@@ -352,10 +352,10 @@ final class I18nUk {
         "Дозволені застосунки, як-от Lampa, можуть користуватися Seedpipe. Вмикається автоматично, коли ви надаєте дозвіл.",
         "Allow “%s” to use Seedpipe?", "Дозволити «%s» користуватися Seedpipe?",
         "this device", "цей пристрій",
-        "Number: %s", "Номер: %s",
+        "Number: %s", "Число: %s",
         "From: %s", "Звідки: %s",
         "Allow it only if you asked for it and the app shows the same number. It can then manage torrents and settings.",
-        "Дозвольте доступ, лише якщо ви самі його запитали й у застосунку показано той самий номер. Він зможе керувати торентами й налаштуваннями.",
+        "Дозвольте доступ, лише якщо ви самі його запитали й у застосунку показано те саме число. Він зможе керувати торентами й налаштуваннями.",
         "This also turns on Control from network: any device on this network that has the token can then manage Seedpipe."
                 + " The token travels unencrypted, so allow it only on a network you trust.",
         "Також увімкнеться «Керування з мережі». Будь-який пристрій у цій мережі, що має токен, зможе керувати "
@@ -573,6 +573,76 @@ final class I18nUk {
         "These settings kept the engine from starting (%s). It runs with the defaults; change the settings and try again.",
         "Із цими налаштуваннями рушій не запустився (%s). Він працює з типовими значеннями. Змініть налаштування та спробуйте знову.",
         "Settings saved. The engine restarted with them.", "Налаштування збережено й застосовано після перезапуску рушія.",
+        // Another server
+        "Server", "Сервер",
+        "The Seedpipe whose library this app shows and plays.", "Чию бібліотеку показує й відтворює застосунок.",
+        "This device", "Цей пристрій",
+        "Another Seedpipe…", "Інший Seedpipe…",
+        "Change server", "Змінити сервер",
+        "Not connected", "Немає з’єднання",
+        "No library from %s", "Немає бібліотеки з %s",
+        "Cannot reach Seedpipe at %s. Check that it is on and on this network.",
+        "Не вдається зв’язатися із Seedpipe за адресою %s. Перевірте, чи його ввімкнено й чи він у цій мережі.",
+        "No secure connection to %s. It needs HTTPS there, with a certificate this device trusts.",
+        "Немає захищеного з’єднання з %s. Там потрібен HTTPS із сертифікатом, якому довіряє цей пристрій.",
+        "Remove…", "Видалити…",
+        "Remove which server?", "Який сервер видалити?",
+        "%s removed. To use it again, enter its address and allow this device there.",
+        "Сервер %s видалено. Щоб знову ним користуватися, введіть його адресу й надайте там доступ цьому пристрою.",
+        "Use another Seedpipe", "Користуватися іншим Seedpipe",
+        "Its address on your network, such as your router's. It must run Seedpipe 1.5.0 or newer with network control on."
+                + " While it is used, Seedpipe on this device stops. Its library stays here and comes back when you choose This device."
+                + " The connection is not encrypted, unless the address starts with https://.",
+        "Його адреса у вашій мережі, наприклад адреса маршрутизатора. Там потрібен Seedpipe 1.5.0 або новіший з увімкненим"
+                + " керуванням з мережі. Поки він використовується, Seedpipe на цьому пристрої зупинено. Його бібліотека залишається тут"
+                + " і повернеться, коли ви виберете «Цей пристрій». З’єднання не шифрується, якщо адреса не починається з https://.",
+        "Connect", "Підключитися",
+        "Enter an address such as 192.168.1.1:7373", "Введіть адресу, наприклад 192.168.1.1:7373",
+        "That is this device, which is used already", "Це адреса цього пристрою, він уже використовується",
+        "Connecting to %s…", "Підключаємося до %s…",
+        "Seedpipe on %s", "Seedpipe на %s",
+        "Allow number %s", "Дозвольте доступ: число %s",
+        "On a phone or computer, open %1$s and sign in. It asks about “%2$s”: check that the number is %3$s and select Allow.",
+        "На телефоні чи комп’ютері відкрийте %1$s і увійдіть. Там з’явиться запит від «%2$s»: перевірте, що число — %3$s, і"
+                + " виберіть «Дозволити».",
+        "Seedpipe at %s cannot give access. Update it to 1.5.0 or newer, and start it with a token.",
+        "Seedpipe за адресою %s не може надати доступ. Оновіть його до 1.5.0 або новішої версії та запустіть із токеном.",
+        "Access was refused at %s.", "На %s відмовили в доступі.",
+        "Nobody allowed this device at %s. Try again.", "На %s ніхто не надав доступу цьому пристрою. Повторіть спробу.",
+        "These are the settings of Seedpipe at %s, for everyone who uses it. The download and upload limits apply at once, the"
+                + " others when it restarts. That stops playback for a few seconds.",
+        "Це налаштування Seedpipe за адресою %s, спільні для всіх, хто ним користується. Обмеження швидкості завантаження й"
+                + " віддачі діють одразу, решта налаштувань — після перезапуску Seedpipe. Відтворення при цьому зупиниться на кілька"
+                + " секунд.",
+        "This server runs without a state folder, so it cannot save settings.",
+        "Цей сервер працює без папки для даних, тому не може зберігати налаштування.",
+        "Fixed by the options that server was started with. Change it there.", "Задано параметрами запуску того сервера. Змініть там.",
+        "Ask the router to forward the BitTorrent port so more peers can reach that server.",
+        "Просити маршрутизатор переадресувати порт BitTorrent, щоб більше пірів могли підключитися до того сервера.",
+        "The server could not use its BitTorrent port (%1$s), so it listens on port %2$d until it restarts.",
+        "Сервер не зміг зайняти свій порт BitTorrent (%1$s), тому до перезапуску слухає порт %2$d.",
+        "The server could not use its BitTorrent port (%s), nor any other, so peers cannot connect to it.",
+        "Сервер не зміг зайняти ані свій порт BitTorrent (%s), ані інший, тому піри не можуть до нього підключитися.",
+        "Change the other Seedpipe?", "Змінити налаштування іншого Seedpipe?",
+        "Seedpipe at %s restarts with these settings, for everyone who uses it.",
+        "Seedpipe за адресою %s перезапуститься із цими налаштуваннями для всіх, хто ним користується.",
+        "Nothing is playing from it now.", "Зараз із нього нічого не відтворюється.",
+        "%d video is playing from it now, and stops for a few seconds.",
+        "Зараз із нього відтворюється %d відео, воно зупиниться на кілька секунд.|Зараз із нього відтворюються %d відео, вони"
+                + " зупиняться на кілька секунд.|Зараз із нього відтворюється %d відео, вони зупиняться на кілька секунд.",
+        "Restarting Seedpipe at %s…", "Перезапускаємо Seedpipe за адресою %s…",
+        "The settings are saved, but Seedpipe at %s did not come back. Check it there.",
+        "Налаштування збережено, але Seedpipe за адресою %s не запустився знову. Перевірте його там.",
+        "Seedpipe at %s restarted, but does not use all of these settings. See Settings.",
+        "Seedpipe за адресою %s перезапущено, але він використовує не всі ці налаштування. Див. «Налаштування».",
+        "Settings saved. Seedpipe at %s restarted with them.", "Налаштування збережено. Seedpipe за адресою %s перезапущено з ними.",
+        "Once a day, while this app is open, ask GitHub for a newer Seedpipe for this device and offer it here. On by default.",
+        "Раз на день, поки застосунок відкрито, перевіряти на GitHub, чи є новіша версія Seedpipe для цього пристрою, і"
+                + " пропонувати її тут. Типово ввімкнено.",
+        "While Seedpipe at %s is in use, the library and where you stopped are kept there, and its access token here. The"
+                + " connection is not encrypted, unless the address starts with https://.",
+        "Поки використовується Seedpipe за адресою %s, бібліотека й місця зупинки зберігаються там, а токен доступу до нього —"
+                + " тут. З’єднання не шифрується, якщо адреса не починається з https://.",
         // Updates
         "Check for updates", "Перевірити наявність оновлень",
         "Looks for a newer Seedpipe on GitHub and installs it once you confirm.",
