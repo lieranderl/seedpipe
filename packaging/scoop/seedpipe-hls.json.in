@@ -18,7 +18,8 @@
     "notes": [
         "seedpipe now includes HLS, and seedpipe-hls will be removed in a later release.",
         "To switch: scoop install extras/gstreamer seedpipe/seedpipe, then scoop uninstall seedpipe-hls,",
-        "and run seedpipe where you ran seedpipe-hls."
+        "and run seedpipe where you ran seedpipe-hls.",
+        "If HLS does not start, install the Microsoft Visual C++ runtime: https://aka.ms/vc14/vc_redist.x64.exe (ARM64: https://aka.ms/vc14/vc_redist.arm64.exe)"
     ],
     "depends": "extras/gstreamer",
     "bin": [

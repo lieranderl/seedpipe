@@ -53,11 +53,13 @@ class Seedpipe < Formula
   end
 
   def caveats
-    <<~EOS
+    text = <<~EOS
       To play MKV files in a desktop browser, install GStreamer and turn on HLS:
         brew install gstreamer
         seedpipe serve --web-ui --web-hls
     EOS
+    text += "This needs a system with glibc 2.39 or later.\n" if OS.linux?
+    text
   end
 
   # `brew services start seedpipe`: the daemon under launchd or systemd, with
