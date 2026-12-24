@@ -18,7 +18,9 @@ with the base, good, bad and libav plugins.
 - **macOS:** Use the official universal GStreamer framework installer.
 - **Windows:** Use the official MSVC installer for your CPU. Add the
   GStreamer installation's `bin` directory to PATH so Seedpipe can load
-  the worker's DLLs.
+  the worker's DLLs. The Microsoft Visual C++ runtime
+  ([x64](https://aka.ms/vc14/vc_redist.x64.exe),
+  [ARM64](https://aka.ms/vc14/vc_redist.arm64.exe)) must be installed too.
 - **Linux:** Install your distribution's `gstreamer1.0-plugins-base`,
   `gstreamer1.0-plugins-good`, `gstreamer1.0-plugins-bad` and
   `gstreamer1.0-libav` packages (Debian and Ubuntu names). The prebuilt

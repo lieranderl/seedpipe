@@ -697,6 +697,7 @@ fn package_manifests_render_from_the_release_sums() {
     // The worker comes along, off PATH; GStreamer is only suggested.
     assert!(formula.contains("libexec.install worker"), "{formula}");
     assert!(formula.contains("brew install gstreamer"), "{formula}");
+    assert!(formula.contains("glibc 2.39"), "{formula}");
     assert!(!formula.contains("depends_on \"gstreamer\""), "{formula}");
     let suggested = scoop["suggest"].as_object().unwrap();
     assert!(suggested.values().any(|app| app == "extras/gstreamer"));

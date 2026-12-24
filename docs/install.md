@@ -66,6 +66,11 @@ large and nothing else in seedpipe uses it.
    scoop install extras/gstreamer
    ```
 
+   GStreamer also needs the Microsoft Visual C++ runtime, which Scoop does not
+   install with it. Most PCs have it; if yours does not, install it for
+   [x64](https://aka.ms/vc14/vc_redist.x64.exe) or
+   [ARM64](https://aka.ms/vc14/vc_redist.arm64.exe).
+
    With a [release archive](#release-archives), install GStreamer with the
    base, good, bad and libav plugins as the
    [HLS worker guide](../packaging/hls/README.md) describes for each platform,

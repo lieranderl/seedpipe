@@ -584,11 +584,19 @@ fn check_failure(worker: &FsPath, status: std::process::ExitStatus, stderr: &str
     } else {
         format!("the GStreamer check failed ({status})")
     };
-    format!(
-        "{reason}. {}, then start seedpipe again",
-        install_hint(worker)
-    )
+    let hint = install_hint(worker);
+    // Neither Scoop's GStreamer nor an unprivileged install brings the runtime.
+    let runtime = if dll { VC_RUNTIME } else { "" };
+    format!("{reason}. {hint}, then start seedpipe again{runtime}")
 }
+
+const VC_RUNTIME: &str = if cfg!(target_arch = "aarch64") {
+    ". If GStreamer is installed already, install the Microsoft Visual C++ runtime: \
+     https://aka.ms/vc14/vc_redist.arm64.exe"
+} else {
+    ". If GStreamer is installed already, install the Microsoft Visual C++ runtime: \
+     https://aka.ms/vc14/vc_redist.x64.exe"
+};
 
 /// How to install GStreamer where the worker at `worker` looks for it.
 fn install_hint(worker: &FsPath) -> &'static str {
@@ -902,6 +910,20 @@ mod tests {
         let message = check_failure(brewed, status, old);
         assert!(message.contains("glibc 2.39"), "{message}");
         assert!(!message.contains("brew"), "{message}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_missing_dll_names_gstreamer_and_the_c_runtime() {
+        use std::os::windows::process::ExitStatusExt;
+        let worker =
+            FsPath::new(r"C:\Users\me\scoop\apps\seedpipe\current\seedpipe-hls-worker.exe");
+        let status = std::process::ExitStatus::from_raw(0xC000_0135);
+        let message = check_failure(worker, status, "");
+        assert!(message.contains("extras/gstreamer"), "{message}");
+        assert!(message.contains("https://aka.ms/vc14/"), "{message}");
+        let other = check_failure(worker, std::process::ExitStatus::from_raw(1), "");
+        assert!(!other.contains("aka.ms"), "{other}");
     }
 
     #[test]

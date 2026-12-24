@@ -7,7 +7,7 @@
 В архиве рядом лежат `seedpipe` и `seedpipe-hls-worker`. Держите оба исполняемых файла в одном каталоге и установите [среду выполнения GStreamer](https://gstreamer.freedesktop.org/download/) с плагинами base, good, bad и libav.
 
 - **macOS:** используйте официальный универсальный установщик фреймворка GStreamer.
-- **Windows:** используйте официальный установщик MSVC для своего процессора. Добавьте каталог `bin` установленного GStreamer в PATH, чтобы seedpipe мог загрузить библиотеки DLL обработчика.
+- **Windows:** используйте официальный установщик MSVC для своего процессора. Добавьте каталог `bin` установленного GStreamer в PATH, чтобы seedpipe мог загрузить библиотеки DLL обработчика. Нужна и среда выполнения Microsoft Visual C++ ([x64](https://aka.ms/vc14/vc_redist.x64.exe), [ARM64](https://aka.ms/vc14/vc_redist.arm64.exe)).
 - **Linux:** установите пакеты своего дистрибутива: `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good`, `gstreamer1.0-plugins-bad` и `gstreamer1.0-libav` (названия для Debian и Ubuntu). Готовые сборки обработчика рассчитаны на glibc 2.39 или новее. В более старых дистрибутивах с GStreamer 1.22 или новее обработчик можно собрать локально.
 
 Проверьте среду выполнения командой `seedpipe-hls-worker --check` и запустите `seedpipe serve --web-ui --web-hls`. Добавляйте к именам расширение исполняемых файлов, принятое на вашей платформе, а если каталога из архива нет в PATH, указывайте относительный путь. seedpipe ищет обработчик рядом со своим исполняемым файлом, затем в PATH. Чтобы явно указать исполняемый файл, используйте `--web-hls=/path/to/seedpipe-hls-worker`.
