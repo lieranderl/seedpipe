@@ -107,8 +107,9 @@ main() {
 	export PATH
 	unset LD_LIBRARY_PATH LD_PRELOAD
 
-	[ -f /opt/etc/init.d/rc.func ] && [ -x /opt/bin/opkg ] ||
+	if [ ! -f /opt/etc/init.d/rc.func ] || [ ! -x /opt/bin/opkg ]; then
 		fail "Entware is not installed in /opt; see $guide"
+	fi
 	[ "$(id -u)" = 0 ] || fail "run this as root"
 	machine="$(uname -m)"
 	case "$machine" in
