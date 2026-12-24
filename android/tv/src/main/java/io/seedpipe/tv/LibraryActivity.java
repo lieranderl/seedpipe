@@ -592,6 +592,8 @@ public final class LibraryActivity extends Activity {
             confirmAdd(intent, plays);
             return;
         }
+        // It may have waited for a link's player to start: that no longer goes back to its sender.
+        endLink();
         confirmedAdd = null;
         boolean watch = watchConfirmed;
         watchConfirmed = false;
