@@ -2143,8 +2143,7 @@ fn card_key(entry: &Entry, details: &TorrentDetails, file: Option<&SingleFile>, 
     hasher.finish()
 }
 
-/// The marker of a temporary torrent (added from Lampa with "Keep torrents in
-/// Seedpipe" off): a badge with a clock, as in the TV app, on its card and page.
+/// The marker of a temporary torrent (played without being kept): a badge with a clock, as in the TV app, on its card and page.
 fn temporary_badge() -> String {
     format!(
         r#"<span class="badge badge-sm badge-warning" title="{TEMPORARY_NOTE}">{}Temporary</span>"#,

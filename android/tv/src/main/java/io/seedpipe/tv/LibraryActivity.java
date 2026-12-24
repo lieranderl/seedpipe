@@ -283,8 +283,12 @@ public final class LibraryActivity extends Activity {
     private final ArrayList<View> detailRows = new ArrayList<>();
     /** A player start that waits for the activity to come back (buffering is off). */
     private Runnable pendingLaunch;
+    /** The torrent {@link #pendingLaunch} plays. */
+    private String pendingHash;
     /** The files Detail shows, to redraw it after an edit, and its Edit button to focus then. */
     private JSONArray detailFiles;
+    /** Whether the page open now was drawn as a temporary torrent's. */
+    private boolean detailTemporary;
     private Button detailEdit;
     /** Whether an installed app plays audio streams: audio files are listed and Music shown only then. */
     private boolean audioPlayable;
@@ -644,7 +648,7 @@ public final class LibraryActivity extends Activity {
         String what = name != null ? I18n.f("“%s”", name) : I18n.t(magnet ? "a magnet link" : "a .torrent file");
         AlertDialog ask = new AlertDialog.Builder(this).setTitle(I18n.t("Add torrent?"))
                 .setMessage(I18n.f("Another app asked Seedpipe to add %s."
-                        + " It starts downloading and is shared from this device. Add saves it in the library; Play only plays it.", what))
+                        + " Add and Play both start downloading it and sharing it from this device. Add saves it in the library; Play only plays it.", what))
                 .setNegativeButton(I18n.t("Cancel"), null)
                 .setNeutralButton(I18n.t("Add"), (ignored, which) -> confirmed(intent, false))
                 .setPositiveButton(I18n.t("Play"), (ignored, which) -> confirmed(intent, true))
@@ -1581,7 +1585,10 @@ public final class LibraryActivity extends Activity {
         chip.setCompoundDrawablesRelative(clock, null, null, null);
         chip.setCompoundDrawablePadding(dp(4));
         chip.setMaxLines(1);
-        chip.setAutoSizeTextTypeUniformWithConfiguration(smallest, size, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        // Android refuses a range of one size.
+        if (smallest < size) {
+            chip.setAutoSizeTextTypeUniformWithConfiguration(smallest, size, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        }
         return chip;
     }
 
@@ -2307,6 +2314,7 @@ public final class LibraryActivity extends Activity {
     private String heldHash() {
         if (playing != null) return playing.substring(0, playing.indexOf(':'));
         if (buffering != null) return buffering.hash;
+        if (pendingLaunch != null) return pendingHash;
         return playedWithoutResult != null ? playedWithoutResult : asked;
     }
 
@@ -2437,6 +2445,7 @@ public final class LibraryActivity extends Activity {
         body.addView(heading, margins(-1, -2, 0, dp(6), 0, 0));
         String magnet = str(torrent, "magnet_uri");
         boolean temporary = temporary(torrent);
+        detailTemporary = temporary;
         if (temporary) {
             // As the console says it: not in the library until kept.
             body.addView(temporaryChip(16, 16), margins(-2, -2, 0, dp(8), 0, 0));
@@ -2575,6 +2584,11 @@ public final class LibraryActivity extends Activity {
     private void updateDetail() {
         JSONObject torrent = detailHash == null ? null : byHash.get(detailHash);
         if (torrent == null || detailState == null) return;
+        // Kept meanwhile from a phone or another app: the badge and Keep go.
+        if (detailTemporary != temporary(torrent) && detailFiles != null && !busy && detail.getVisibility() == View.VISIBLE) {
+            rerenderDetail(torrent, detailFiles);
+            return;
+        }
         showSeedersAndState(torrent);
         // The stats poll stops on a stored torrent; another app or device may have loaded it since.
         if (state(torrent) != STORED && detailStatsBox.getVisibility() != View.VISIBLE) main.post(detailStats);
@@ -3061,8 +3075,13 @@ public final class LibraryActivity extends Activity {
             if (buffer == BufferChoice.OFF) {
                 // No buffering: start the player now, or once the activity is back.
                 Runnable launch = () -> launchPlayer(prepared.uri, prepared.subs, mime, title, hash, index, startMs);
-                if (stopped) pendingLaunch = launch;
-                else launch.run();
+                if (stopped) {
+                    pendingLaunch = launch;
+                    pendingHash = hash;
+                    holdWhilePlaying();
+                } else {
+                    launch.run();
+                }
                 return;
             }
             // From the background, show the overlay instead: it launches once the activity is back.
@@ -4848,7 +4867,7 @@ public final class LibraryActivity extends Activity {
     /** The marker of a temporary torrent, the same words as the web console's. */
     static final String TEMPORARY = "Temporary · removed when idle";
     /** What the marker means, shown on the torrent's page beside Keep. */
-    static final String TEMPORARY_NOTE = "Not saved in the library: removed 45 seconds after nothing plays from it. Keep saves it.";
+    static final String TEMPORARY_NOTE = "Not saved in the library, and your place in it is not remembered: removed soon after you stop. Keep saves it.";
 
     /** Added without keeping (Lampa with "Keep torrents in Seedpipe" off): removed when idle. */
     static boolean temporary(JSONObject torrent) {
