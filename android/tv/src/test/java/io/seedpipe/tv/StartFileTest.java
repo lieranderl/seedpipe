@@ -58,4 +58,23 @@ final class StartFileTest {
         eq(1, StartFile.nextUp(List.of(finished, fresh)));
         eq(-1, StartFile.nextUp(List.of(fresh, finished)));
     }
+
+    /** A link's list: every episode, not the sample or the sound track; none for a film alone. */
+    static void testAListLeavesOutSamplesAndTracks() {
+        Video one = file(0, "Show/Show.S01E01.mkv", 900);
+        Video two = file(1, "Show/Show.S01E02.mkv", 900);
+        Video sample = file(2, "Show/Sample/sample.mkv", 20);
+        Video track = file(3, "Show/Sound/Show.S01E01.mka", 90);
+        eq(List.of(one, two), StartFile.list(List.of(one, two, sample, track), one));
+        eq(List.of(one, two), StartFile.list(List.of(one, two, sample, track), two));
+        eq(null, StartFile.list(List.of(one, two, sample), sample));
+        eq(null, StartFile.list(List.of(one, sample), one));
+        eq(null, StartFile.list(List.of(one), one));
+    }
+
+    private static Video file(int index, String path, long megabytes) {
+        String type = MediaTypes.byExtension(MediaTypes.extension(path), true);
+        return new Video(index, path.substring(path.lastIndexOf('/') + 1), path, type, megabytes * 1_000_000,
+                -1, false, -1, -1, 0, false, false, false, null);
+    }
 }

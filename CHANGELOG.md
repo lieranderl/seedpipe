@@ -27,6 +27,11 @@ date when cutting the release.
   back to that app instead of the library. **Up next** still comes first, and
   after VLC, which does not report back, the library shows as before.
 
+- **Play** on a torrent with several videos from another app (and **Play at
+  once**) hands Vimu and MX Player all of them as a list, as **Play all** does,
+  without samples and extras. Other players still get the first file, and
+  **Up next** after it.
+
 - Torrents played without being kept (from Lampa with **Keep torrents in
   Seedpipe** off, `--temporary` or the API) stand out: their cards and pages in
   the Android app and the web console have an amber **Temporary** badge with a

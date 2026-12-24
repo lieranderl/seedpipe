@@ -2269,8 +2269,8 @@ public final class LibraryActivity extends Activity {
                 .setMessage(name + "\n" + after.name)
                 .setPositiveButton(I18n.f("Play %s", episode(after, videos)), (dialog, which) -> {
                     boolean link = fromLink && id == playId;
-                    play(hash, after, name, after.resumable());
-                    fromLink = link;
+                    if (link) playLink(hash, after, name, after.resumable(), videos);
+                    else play(hash, after, name, after.resumable());
                 })
                 .setNegativeButton(I18n.t("Not now"), (dialog, which) -> returnToSender(id))
                 .setOnCancelListener(dialog -> returnToSender(id))
@@ -2929,7 +2929,7 @@ public final class LibraryActivity extends Activity {
         final PlayerSubs subs;
         final SeedpipeApi.Prebuffer status;
         final String error;
-        /** Play all's list, or null. */
+        /** Play all's or a link's list, or null. */
         final PlayList list;
 
         Prepared(Uri uri, PlayerSubs subs, SeedpipeApi.Prebuffer status, String error) {
@@ -2945,7 +2945,7 @@ public final class LibraryActivity extends Activity {
         }
     }
 
-    /** Play all's files for a player that takes a list: links, titles and file indexes in order, and where it starts. */
+    /** Play all's or a link's files for a player that takes a list: links, titles and file indexes in order, and where it starts. */
     private static final class PlayList {
         final String hash;
         final ArrayList<Uri> uris = new ArrayList<>();
@@ -3031,6 +3031,16 @@ public final class LibraryActivity extends Activity {
     }
 
     /**
+     * What another app sent: {@code video}, with the torrent's other files ({@code videos}) for a
+     * player that takes a list. Others play the one file, and {@link #offerNext} asks for the next.
+     */
+    private void playLink(String hash, Video video, String title, boolean resume, List<Video> videos) {
+        playAll = null;
+        playAt(hash, video, title, resume ? video.startMs() : 0, resume ? video.resumeBytes() : 0, StartFile.list(videos, video));
+        fromLink = true;
+    }
+
+    /**
      * Play all: {@code video}, then each file after it in episode order. Vimu and MX Player get
      * the whole list ({@code videos}) and play it themselves, as Lampa hands it to them; players
      * without a list API (VLC, Just Player, others) get one file per launch, and the next starts
@@ -3048,9 +3058,9 @@ public final class LibraryActivity extends Activity {
         playAt(hash, video, title, startMs, startBytes, null);
     }
 
-    /** {@code all}: Play all's files in order, {@code video} among them, for a player that takes a list; or null. */
+    /** {@code all}: Play all's or a link's files in order, {@code video} among them, for a player that takes a list; or null. */
     private void playAt(String hash, Video video, String title, long startMs, long startBytes, List<Video> all) {
-        // A link's own playback sets it again after this ({@link #added}, {@link #offerNext}).
+        // A link's own playback sets it again after this ({@link #playLink}).
         endLink();
         int index = video.index;
         String mime = video.mime;
@@ -4463,8 +4473,7 @@ public final class LibraryActivity extends Activity {
             if (torrent == null || videos.isEmpty()) openDetail(hash);
             else {
                 Start start = Start.of(videos);
-                play(hash, start.video, title(torrent), start.resume);
-                fromLink = true;
+                playLink(hash, start.video, title(torrent), start.resume, videos);
             }
             return;
         }

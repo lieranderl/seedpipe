@@ -66,6 +66,17 @@ final class StartFile {
     }
 
     /**
+     * What a player gets as a list when {@code start} plays: the files of {@code ordered} without
+     * samples, extras and separate sound tracks. Null when that is no list, or {@code start} is
+     * not in it.
+     */
+    static List<Video> list(List<Video> ordered, Video start) {
+        var list = new ArrayList<Video>();
+        for (int i : new StartFile(ordered).main) list.add(ordered.get(i));
+        return list.size() > 1 && list.contains(start) ? list : null;
+    }
+
+    /**
      * In {@code ordered}, the position of the file to start with: the first numbered episode
      * (S01E01); else the film, a video over twice the size of every other, unless it is one of a
      * series or beside one; else the first file. Samples and extras are passed over. -1 only
