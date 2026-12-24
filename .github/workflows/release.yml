@@ -156,9 +156,46 @@ jobs:
           path: THIRD-PARTY-LICENSES.txt
           if-no-files-found: error
 
+  # The HLS worker for the two Linux archives that carry it. It links the
+  # distribution's GStreamer, so each is built on its own architecture. The
+  # macOS and Windows jobs build theirs themselves.
+  hls-worker-linux:
+    name: HLS worker (${{ matrix.name }})
+    needs: meta
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            name: linux-x86_64
+          - os: ubuntu-24.04-arm
+            name: linux-aarch64
+    env:
+      NAME: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.meta.outputs.revision }}
+          persist-credentials: false
+      - uses: ./.github/actions/build-hls-worker # zizmor: ignore[self-repository]
+      - name: Name it after its platform
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp target/hls-release/seedpipe-hls-worker "dist/seedpipe-hls-worker-$NAME"
+      # Not named linux-*: prepare-oci downloads those.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hls-worker-${{ matrix.name }}
+          path: dist/seedpipe-hls-worker-${{ matrix.name }}
+          if-no-files-found: error
+
   linux:
     name: unix (${{ matrix.name }})
-    needs: [meta, licenses]
+    needs: [meta, licenses, hls-worker-linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -167,8 +204,10 @@ jobs:
         include:
           - target: x86_64-unknown-linux-musl
             name: linux-x86_64
+            hls: true
           - target: aarch64-unknown-linux-musl
             name: linux-aarch64
+            hls: true
           - target: armv7-unknown-linux-musleabihf
             name: linux-armv7
           - target: i686-unknown-linux-musl
@@ -183,6 +222,7 @@ jobs:
       VERSION: ${{ needs.meta.outputs.version }}
       TARGET: ${{ matrix.target }}
       NAME: ${{ matrix.name }}
+      HLS: ${{ matrix.hls || false }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -204,6 +244,11 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: third-party-licenses
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.hls
+        with:
+          name: hls-worker-${{ matrix.name }}
+          path: worker
       - name: Package
         shell: bash
         run: |
@@ -212,54 +257,16 @@ jobs:
           mkdir -p "dist/$dir"
           cp "target/$TARGET/release/seedpipe" README.md "dist/$dir/"
           cp LICENSE NOTICE THIRD-PARTY-LICENSES.txt "dist/$dir/"
+          if [[ "$HLS" == true ]]; then
+            # Artifacts do not keep the executable bit.
+            install -m 755 "worker/seedpipe-hls-worker-$NAME" "dist/$dir/seedpipe-hls-worker"
+            cp packaging/hls/README.md "dist/$dir/HLS.md"
+          fi
           tar -C dist -czf "dist/$dir.tar.gz" "$dir"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.name }}
           path: dist/seedpipe-${{ needs.meta.outputs.version }}-${{ matrix.name }}.tar.gz
-          if-no-files-found: error
-
-  hls-linux:
-    name: HLS desktop package (Linux ${{ matrix.name }})
-    needs: [meta, linux]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            name: linux-x86_64
-          - os: ubuntu-24.04-arm
-            name: linux-aarch64
-    env:
-      VERSION: ${{ needs.meta.outputs.version }}
-      NAME: ${{ matrix.name }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.meta.outputs.revision }}
-          persist-credentials: false
-      - uses: ./.github/actions/build-hls-worker # zizmor: ignore[self-repository]
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ matrix.name }}
-          path: base
-      - name: Package the native worker with the release daemon
-        shell: bash
-        run: |
-          set -euo pipefail
-          name="seedpipe-$VERSION-$NAME"
-          mkdir -p dist
-          tar -xf "base/$name.tar.gz" -C dist
-          mv "dist/$name" "dist/$name-hls"
-          cp target/hls-release/seedpipe-hls-worker "dist/$name-hls/"
-          cp packaging/hls/README.md "dist/$name-hls/HLS.md"
-          tar -C dist -czf "dist/$name-hls.tar.gz" "$name-hls"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ matrix.name }}-hls
-          path: dist/seedpipe-${{ needs.meta.outputs.version }}-${{ matrix.name }}-hls.tar.gz
           if-no-files-found: error
 
   macos:
@@ -378,21 +385,13 @@ jobs:
           mkdir -p "dist/$dir"
           cp dist/seedpipe README.md "dist/$dir/"
           cp LICENSE NOTICE THIRD-PARTY-LICENSES.txt "dist/$dir/"
+          cp target/hls-release/seedpipe-hls-worker "dist/$dir/"
+          cp packaging/hls/README.md "dist/$dir/HLS.md"
           tar -C dist -czf "dist/$dir.tar.gz" "$dir"
-          cp -R "dist/$dir" "dist/$dir-hls"
-          cp target/hls-release/seedpipe-hls-worker "dist/$dir-hls/"
-          cp packaging/hls/README.md "dist/$dir-hls/HLS.md"
-          tar -C dist -czf "dist/$dir-hls.tar.gz" "$dir-hls"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-universal
           path: dist/seedpipe-${{ needs.meta.outputs.version }}-macos-universal.tar.gz
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: macos-universal-hls
-          path: dist/seedpipe-${{ needs.meta.outputs.version }}-macos-universal-hls.tar.gz
           if-no-files-found: error
 
   windows:
@@ -491,22 +490,13 @@ jobs:
           $dir = "dist\seedpipe-$env:VERSION-$env:NAME"
           New-Item -ItemType Directory -Force $dir | Out-Null
           Copy-Item "target\$env:TARGET\release\seedpipe.exe", 'README.md', 'LICENSE', 'NOTICE', 'THIRD-PARTY-LICENSES.txt' $dir
+          Copy-Item target/hls-release/seedpipe-hls-worker.exe $dir
+          Copy-Item packaging/hls/README.md "$dir/HLS.md"
           Compress-Archive -Path $dir -DestinationPath "$dir.zip"
-          $hlsDir = "$dir-hls"
-          Copy-Item $dir $hlsDir -Recurse
-          Copy-Item target/hls-release/seedpipe-hls-worker.exe $hlsDir
-          Copy-Item packaging/hls/README.md "$hlsDir/HLS.md"
-          Compress-Archive -Path $hlsDir -DestinationPath "$hlsDir.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.name }}
           path: dist/seedpipe-${{ needs.meta.outputs.version }}-${{ matrix.name }}.zip
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ matrix.name }}-hls
-          path: dist/seedpipe-${{ needs.meta.outputs.version }}-${{ matrix.name }}-hls.zip
           if-no-files-found: error
 
   android:
@@ -844,7 +834,8 @@ jobs:
             if command -v cygpath >/dev/null; then cygpath -w "$1"; else printf '%s' "$1"; fi
           }
           unpack "dist/seedpipe-$VERSION-$NAME.$ARCHIVE" dist
-          for file in README.md LICENSE NOTICE THIRD-PARTY-LICENSES.txt; do
+          for file in README.md LICENSE NOTICE THIRD-PARTY-LICENSES.txt HLS.md \
+            "seedpipe-hls-worker${EXE#seedpipe}"; do
             if [[ ! -s "dist/seedpipe-$VERSION-$NAME/$file" ]]; then
               echo "::error::the archive has no $file"
               exit 1
@@ -897,7 +888,7 @@ jobs:
 
   sums:
     name: checksums and package manifests
-    needs: [meta, linux, macos, windows, android, tv, hls-linux, openwrt, browser-extension]
+    needs: [meta, linux, macos, windows, android, tv, openwrt, browser-extension]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # The OIDC token and attestation write are for the provenance step only.
@@ -920,6 +911,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Already in the Linux archives.
+          rm -f dist/seedpipe-hls-worker-*
           (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
           bash .github/scripts/render-packaging.sh "$VERSION" dist/SHA256SUMS \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" packages
@@ -983,7 +976,8 @@ jobs:
             echo "::error::Release tag moved during the build"
             exit 1
           fi
-          rm -f dist/seedpipe.rb dist/seedpipe.json
+          # Job inputs and package manifests, not downloads.
+          rm -f dist/seedpipe-hls-worker-* dist/seedpipe{,-hls}.{rb,json}
           (cd dist && sha256sum -c SHA256SUMS)
           # A published release is never changed: its archives are what the
           # Homebrew formula, the Scoop manifest and users' checksums name, and

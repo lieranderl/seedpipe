@@ -277,8 +277,8 @@ pub(crate) struct ServeOptions {
     #[cfg(feature = "web-ui")]
     #[arg(long, conflicts_with = "web_ui", help_heading = "Web console")]
     no_web_ui: bool,
-    /// Enable desktop HLS (MKV in browsers) for the console and the API. Find
-    /// the worker beside seedpipe, then on PATH.
+    /// Enable desktop HLS (MKV in browsers) for the console and the API; needs
+    /// GStreamer. Find the worker beside seedpipe, then on PATH.
     #[cfg(all(feature = "web-ui", not(target_os = "android")))]
     #[arg(long, value_name = "WORKER", require_equals = true, num_args = 0..=1,
           default_missing_value = "seedpipe-hls-worker", env = "SEEDPIPE_HLS_WORKER",
@@ -1187,10 +1187,14 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
             None => router,
         };
         // Desktop HLS, for the API and the console alike; a missing worker or
-        // GStreamer plugin stops the start, as before.
+        // GStreamer plugin stops the start and says how to install it.
         #[cfg(all(feature = "web-ui", not(target_os = "android")))]
         let hls = match &options.web_hls {
             Some(worker) => {
+                // Without GStreamer the worker's DLLs are missing, and the
+                // check should say so.
+                #[cfg(windows)]
+                seedpipe::host::fail_on_missing_dlls();
                 let check = seedpipe_httpd::Hls::start(engine.clone(), worker.clone());
                 match check_hls(check, shutdown.as_mut()).await {
                     Some(hls) => Some(hls.map_err(|err| format!("web HLS: {err}"))?),

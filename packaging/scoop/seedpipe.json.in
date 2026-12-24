@@ -15,6 +15,9 @@
             "extract_dir": "seedpipe-@VERSION@-windows-arm64"
         }
     },
+    "suggest": {
+        "MKV playback in the browser (serve --web-hls)": "extras/gstreamer"
+    },
     "bin": "seedpipe.exe",
     "checkver": {
         "github": "@HOMEPAGE@"

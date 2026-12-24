@@ -41,8 +41,10 @@ runs:
         read -r -a flags <<< "$("$sdk/bin/pkg-config" --cflags --libs gstreamer-1.0)"
         mkdir -p target/hls-release
         worker=target/hls-release/seedpipe-hls-worker
+        # The Homebrew formula rewrites the rpaths: leave room for any prefix.
         clang -arch arm64 -arch x86_64 -std=c11 -O2 -Wall -Wextra -Werror \
-          packaging/hls/worker.c "${flags[@]}" "-Wl,-rpath,$sdk/lib" -o "$worker"
+          packaging/hls/worker.c "${flags[@]}" "-Wl,-rpath,$sdk/lib" \
+          -Wl,-headerpad_max_install_names -o "$worker"
         for arch in arm64 x86_64; do lipo "$worker" -verify_arch "$arch"; done
         "$worker" --check
         python3 packaging/hls/test/worker.py "$worker"

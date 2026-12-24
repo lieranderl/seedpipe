@@ -56,6 +56,21 @@ pub fn raise_fd_limit() -> Option<u64> {
     None
 }
 
+/// Make programs seedpipe starts from now on fail at once when a DLL is missing.
+/// By default Windows shows a dialog and they hang until someone closes it.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn fail_on_missing_dlls() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        GetErrorMode, SEM_FAILCRITICALERRORS, SetErrorMode,
+    };
+    // SAFETY: both only read or set this process's error mode, which its
+    // children inherit; they take and return plain integers.
+    unsafe {
+        SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS);
+    }
+}
+
 /// The soft limit to ask for, given the current soft and hard limits (`None`
 /// means unlimited), or `None` to keep the current one.
 #[cfg(any(unix, test))]

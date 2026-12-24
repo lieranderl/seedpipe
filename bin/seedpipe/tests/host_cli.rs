@@ -439,12 +439,19 @@ fn a_slow_hls_worker_check_is_announced_and_can_be_stopped() {
     let _ = std::fs::remove_file(temp_path("slow-hls-worker"));
 }
 
-/// A worker that fails its check still stops the start, with its reason.
+/// A worker that fails its check still stops the start, with the reason and
+/// the way out in seedpipe's words, not the loader's.
 #[cfg(all(unix, feature = "web-ui"))]
 #[test]
 fn a_failing_hls_worker_check_stops_the_start() {
-    let (mut child, lines) = serve_with_worker("broken-hls-worker", "exit 1");
-    assert!(wait_for(&lines, "plugins are unavailable").is_some());
+    let (mut child, lines) = serve_with_worker(
+        "broken-hls-worker",
+        "echo 'missing GStreamer element: hlssink2' >&2; exit 1",
+    );
+    let error = wait_for(&lines, "seedpipe: web HLS: GStreamer lacks a plugin")
+        .expect("the reason is printed");
+    assert!(error.contains("(hlssink2)"), "{error}");
+    assert!(error.contains("nstall"), "{error}");
     assert!(!child.wait().unwrap().success());
     let _ = std::fs::remove_file(temp_path("broken-hls-worker"));
 }

@@ -160,7 +160,7 @@ next file (**Next:**), and the player's next button or Shift+N goes on at
 once. A watched file plays from the start, one stopped part-way from
 there.
 
-Install the [GStreamer companion](../packaging/hls/README.md) and start
+[Install GStreamer](install.md#desktop-browser-playback-with-hls) and start
 `seedpipe serve --web-ui --web-hls` to watch supported MKVs. The desktop
 daemon passes H.264 and HEVC video through and converts supported audio
 when necessary. Use the Audio menu to switch tracks, which restarts the

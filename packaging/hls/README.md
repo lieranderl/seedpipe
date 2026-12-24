@@ -2,16 +2,18 @@
 
 **English** · [Русский](https://github.com/lieranderl/seedpipe/blob/main/packaging/hls/README.ru.md)
 
-The `seedpipe-hls` packages for Homebrew (macOS, Linux) and Scoop (Windows)
-install the daemon as `seedpipe-hls`, this worker and GStreamer, so the steps
-below are only for the release archives and local builds. See
+Seedpipe's Homebrew and Scoop packages, and its release archives for macOS,
+Windows, and Linux on x86_64 and aarch64, include this worker. It needs
+GStreamer, which you install yourself. With a package that is
+`brew install gstreamer`, or `scoop bucket add extras` and
+`scoop install extras/gstreamer`, and the steps below are only for the
+release archives and local builds. See
 [Desktop browser playback with HLS](https://github.com/lieranderl/seedpipe/blob/main/docs/install.md#desktop-browser-playback-with-hls).
 
-Download the `-hls` archive for your platform from the same Seedpipe
-release. It contains `seedpipe` and `seedpipe-hls-worker` side by side.
-Install the [GStreamer runtime](https://gstreamer.freedesktop.org/download/)
-with the base, good, bad and libav plugins. Keep both Seedpipe executables
-in the same directory.
+The archive holds `seedpipe` and `seedpipe-hls-worker` side by side. Keep
+both executables in the same directory, and install the
+[GStreamer runtime](https://gstreamer.freedesktop.org/download/)
+with the base, good, bad and libav plugins.
 
 - **macOS:** Use the official universal GStreamer framework installer.
 - **Windows:** Use the official MSVC installer for your CPU. Add the

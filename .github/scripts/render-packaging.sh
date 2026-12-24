@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Render the package-manager templates in packaging/ for one release: the
-# Homebrew formulae and Scoop manifests for Seedpipe and Seedpipe HLS.
+# Homebrew formulae and Scoop manifests for seedpipe and for seedpipe-hls, the
+# former HLS package: the same archives, with GStreamer.
 #
 #   render-packaging.sh VERSION SHA256SUMS REPO_URL OUT_DIR
 #
@@ -40,10 +41,7 @@ subst=(
 )
 for pair in MACOS_UNIVERSAL:macos-universal.tar.gz LINUX_X86_64:linux-x86_64.tar.gz \
   LINUX_AARCH64:linux-aarch64.tar.gz WINDOWS_X86_64:windows-x86_64.zip \
-  WINDOWS_ARM64:windows-arm64.zip \
-  HLS_MACOS_UNIVERSAL:macos-universal-hls.tar.gz HLS_LINUX_X86_64:linux-x86_64-hls.tar.gz \
-  HLS_LINUX_AARCH64:linux-aarch64-hls.tar.gz HLS_WINDOWS_X86_64:windows-x86_64-hls.zip \
-  HLS_WINDOWS_ARM64:windows-arm64-hls.zip; do
+  WINDOWS_ARM64:windows-arm64.zip; do
   hash=$(sum "seedpipe-$version-${pair#*:}")
   subst+=(-e "s|@SHA256_${pair%%:*}@|$hash|g")
 done

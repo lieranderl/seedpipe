@@ -13,6 +13,8 @@ class Seedpipe < Formula
   end
 
   on_linux do
+    depends_on "patchelf" => :build
+
     on_intel do
       url "@BASE_URL@/seedpipe-@VERSION@-linux-x86_64.tar.gz"
       sha256 "@SHA256_LINUX_X86_64@"
@@ -23,9 +25,39 @@ class Seedpipe < Formula
     end
   end
 
+  # GStreamer is only for `serve --web-hls` and brings about 110 formulae, so
+  # it is the user's to install (see caveats). opt_lib is a fixed path: the
+  # worker finds GStreamer there whenever it is installed.
   def install
+    worker = "seedpipe-hls-worker"
+    gst_lib = Formula["gstreamer"].opt_lib
+    glib_lib = Formula["glib"].opt_lib
+    if OS.mac?
+      # The release worker targets the upstream framework. Resolve its direct
+      # dependencies from Homebrew and re-sign the modified executable.
+      framework = "/Library/Frameworks/GStreamer.framework/Versions/1.0/lib"
+      system "install_name_tool",
+             "-rpath", "#{framework}/pkgconfig/../../lib", gst_lib,
+             "-rpath", framework, glib_lib,
+             "-add_rpath", Formula["gettext"].opt_lib, worker
+      system "codesign", "--force", "--sign", "-", worker
+    else
+      system "patchelf", "--set-rpath", [gst_lib, glib_lib].join(":"), worker
+    end
+
     bin.install "seedpipe"
-    doc.install "README.md", "LICENSE", "NOTICE", "THIRD-PARTY-LICENSES.txt"
+    # The daemon looks in libexec too. In bin it would clash with the worker
+    # that seedpipe-hls 1.5.2 and older link there.
+    libexec.install worker
+    doc.install "README.md", "HLS.md", "LICENSE", "NOTICE", "THIRD-PARTY-LICENSES.txt"
+  end
+
+  def caveats
+    <<~EOS
+      To play MKV files in a desktop browser, install GStreamer and turn on HLS:
+        brew install gstreamer
+        seedpipe serve --web-ui --web-hls
+    EOS
   end
 
   # `brew services start seedpipe`: the daemon under launchd or systemd, with
@@ -41,5 +73,6 @@ class Seedpipe < Formula
   test do
     assert_match version.to_s, shell_output("#{bin}/seedpipe --version")
     assert_match "BitTorrent", shell_output("#{bin}/seedpipe --help")
+    assert_predicate libexec/"seedpipe-hls-worker", :executable?
   end
 end

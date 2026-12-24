@@ -51,13 +51,15 @@ Where the version is shown:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format. The release
 notes are the section of the version being released.
 
-## Desktop HLS package
+## Desktop HLS worker
 
-The release builds an optional `-hls` archive for macOS universal, Windows
-x86-64 and ARM64, and Linux x86-64 and ARM64. Each contains the standard
-release daemon and its matching GStreamer worker. The workflow checks the
-worker before packaging, signs it where configured, and includes the archive
-in the release's `SHA256SUMS`. Users install GStreamer separately. See the
+The archives for macOS universal, Windows x86-64 and ARM64, and Linux x86-64
+and ARM64 include `seedpipe-hls-worker`, the GStreamer companion behind
+`serve --web-hls`. It adds under 20 KB to a download. The workflow checks the
+worker against GStreamer before packaging and signs it where configured. The
+Linux workers are built by a job of their own, on each architecture, and link
+glibc; the daemon beside them stays static. Users install GStreamer
+separately. See the
 [HLS worker guide](../packaging/hls/README.md) for runtime requirements.
 
 ## Cutting a release
@@ -128,10 +130,10 @@ the APK up when it offers the release, always finds it.
 
 | File | Contents |
 |---|---|
-| `seedpipe-X.Y.Z-linux-x86_64.tar.gz`, `-linux-aarch64`, `-linux-armv7`, `-linux-i686`, `-linux-riscv64` | Static musl `seedpipe`, README, LICENSE, NOTICE and THIRD-PARTY-LICENSES.txt |
+| `seedpipe-X.Y.Z-linux-x86_64.tar.gz`, `-linux-aarch64`, `-linux-armv7`, `-linux-i686`, `-linux-riscv64` | Static musl `seedpipe`, README, LICENSE, NOTICE and THIRD-PARTY-LICENSES.txt; x86_64 and aarch64 also `seedpipe-hls-worker` and HLS.md |
 | `seedpipe-X.Y.Z-freebsd-x86_64.tar.gz` | `seedpipe` for FreeBSD, README, LICENSE, NOTICE and THIRD-PARTY-LICENSES.txt |
-| `seedpipe-X.Y.Z-macos-universal.tar.gz` | arm64 + x86_64 `seedpipe`, README, LICENSE, NOTICE and THIRD-PARTY-LICENSES.txt |
-| `seedpipe-X.Y.Z-windows-x86_64.zip`, `-windows-arm64.zip` | `seedpipe.exe`, README, LICENSE, NOTICE and THIRD-PARTY-LICENSES.txt |
+| `seedpipe-X.Y.Z-macos-universal.tar.gz` | arm64 + x86_64 `seedpipe` and `seedpipe-hls-worker`, README, HLS.md, LICENSE, NOTICE and THIRD-PARTY-LICENSES.txt |
+| `seedpipe-X.Y.Z-windows-x86_64.zip`, `-windows-arm64.zip` | `seedpipe.exe`, `seedpipe-hls-worker.exe`, README, HLS.md, LICENSE, NOTICE and THIRD-PARTY-LICENSES.txt |
 | `seedpipe-X.Y.Z-android-arm64-v8a.tar.gz`, `-android-armeabi-v7a` | The command-line binary for Android (see [Android TV](android-tv.md#standalone-binary)), README, LICENSE, NOTICE and THIRD-PARTY-LICENSES.txt |
 | `seedpipe-tv-X.Y.Z.apk` | The TV app, release-signed. Named `seedpipe-tv-X.Y.Z-debug-signed.apk` when the keystore secret is missing, which warns in a release candidate or an unpublished build; a published stable release fails instead, and also fails without `TV_RELEASE_CERT_SHA256` |
 | `seedpipe-tv-X.Y.Z-yaos.apk` | The same app for Yandex stations, without `REQUEST_INSTALL_PACKAGES` (`android/tv/build.sh --yaos`): its updater names this file instead of installing it. Signed and checked like the other APK, with the same key, so the two install over each other; `-yaos-debug-signed.apk` likewise |
@@ -385,11 +387,20 @@ REPO_URL OUT_DIR` fills in the version, URLs and hashes, and fails if an
 archive is missing from the sums. The `sums` job renders them on every run
 (the `packages` artifact), and the `packages` job pushes them to the
 configured tap and bucket for stable releases. The standard Homebrew formula
-provides `brew services start seedpipe` for launchd or systemd. The optional
-HLS packages use the matching `-hls` archives and install GStreamer as a
-dependency. The Homebrew formula points the worker at Homebrew's GStreamer
-libraries. The Scoop manifest uses `extras/gstreamer`. Both expose
-`seedpipe-hls` and `seedpipe-hls-worker`.
+provides `brew services start seedpipe` for launchd or systemd. It points the
+HLS worker at the paths Homebrew's GStreamer has once installed, and keeps it
+in `libexec`, because `seedpipe-hls` 1.5.2 and older link a worker into `bin`.
+GStreamer is no dependency: the formula's caveats and the Scoop manifest's
+`suggest` name it.
+
+`seedpipe-hls` was the package with HLS up to 1.5.2. It stays for a release or
+two, so that installs and services of it keep working. It installs the normal
+archive as `seedpipe-hls` and `seedpipe-hls-worker`, with GStreamer as a
+dependency. It must not depend on `seedpipe`: Homebrew trusts a tap's formulae
+one by one, so `brew upgrade` would fail where only `seedpipe-hls` was ever
+installed. To remove it, delete both templates and their lines in
+`render-packaging.sh`, the `packages` job, `service.rs` and the tests, then the
+published files from the tap and bucket.
 
 ## Google Play checklist
 
