@@ -37,54 +37,58 @@ scoop update seedpipe             # позже, чтобы обновить
 
 ## Воспроизведение в браузере на компьютере через HLS
 
-MP4 и WebM веб-консоль воспроизводит напрямую. Чтобы воспроизводить в браузере на компьютере ещё и поддерживаемые файлы MKV, установите пакет HLS вместо обычного. В нём та же служба, которая устанавливается под именем `seedpipe-hls`, и обработчик `seedpipe-hls-worker`, который перепаковывает MKV для браузера. Вместе с пакетом устанавливается GStreamer, нужный обработчику. Обычный пакет `seedpipe` дополнительно ставить не нужно.
+MP4 и WebM веб-консоль воспроизводит напрямую. Поддерживаемые файлы MKV она тоже воспроизводит в браузере на компьютере, если установлен GStreamer и включён ключ `--web-hls`. Всё остальное уже есть в seedpipe: в его пакеты и архивы для macOS, Windows и Linux на x86_64 и aarch64 входит обработчик `seedpipe-hls-worker`, который перепаковывает MKV для браузера. GStreamer ставится отдельно, потому что он большой, а больше ни для чего в seedpipe не нужен.
 
-`seedpipe-hls` использует ту же конфигурацию, тот же каталог состояния и тот же порт (7373), что и `seedpipe`, поэтому открывает вашу существующую библиотеку. Одновременно запускайте только одну службу: если обычная работает в фоне как системная служба, сначала остановите её (`brew services stop seedpipe`). Через `brew services` пакет HLS запустить нельзя. Чтобы служба из него работала в фоне, установите её как службу своего пользователя (агент launchd в macOS, пользовательский юнит systemd в Linux) с нужными ключами:
-
-```bash
-seedpipe-hls service install -- --web-ui --web-hls
-```
-
-1. Установите пакет.
+1. Установите [seedpipe](#установка), затем GStreamer.
 
    macOS или Linux, через Homebrew:
 
    ```bash
-   brew install lieranderl/seedpipe/seedpipe-hls
+   brew install gstreamer
    ```
 
-   Windows, через Scoop (GStreamer берётся из репозитория Extras; после установки откройте новое окно терминала):
+   Windows, через Scoop (после установки откройте новое окно терминала):
 
    ```powershell
-   scoop bucket add seedpipe https://github.com/lieranderl/scoop-seedpipe
    scoop bucket add extras
-   scoop install seedpipe/seedpipe-hls
+   scoop install extras/gstreamer
    ```
 
-2. Проверьте, что обработчик находит GStreamer и его плагины. Если всё на месте, команда ничего не выводит и завершается с кодом 0. При первом запуске после установки или обновления GStreamer просматривает все плагины: это может занять минуту и больше, и могут появиться предупреждения о плагинах, которые Seedpipe не использует:
+   Если вы используете [архив релиза](#архивы-релизов), установите GStreamer с плагинами base, good, bad и libav: [руководство по обработчику HLS](../packaging/hls/README.ru.md) описывает, как это сделать на каждой платформе. Держите `seedpipe` и `seedpipe-hls-worker` в одном каталоге: служба ищет обработчик рядом с собой, а затем в `PATH`.
+
+2. Запустите службу с веб-консолью и HLS:
 
    ```bash
-   seedpipe-hls-worker --check
+   seedpipe serve --web-ui --web-hls
    ```
 
-3. Запустите службу с веб-консолью и HLS:
+   Сначала она проверяет GStreamer. Если чего-то не хватает, она останавливается и сообщает, что установить. При первом запуске после установки или обновления GStreamer просматривает все плагины: это может занять минуту и больше.
 
-   ```bash
-   seedpipe-hls serve --web-ui --web-hls
-   ```
+3. Откройте [http://127.0.0.1:7373/ui](http://127.0.0.1:7373/ui) (входить с токеном нужно, только если вы его задали), откройте торрент, выберите файл MKV и нажмите **Смотреть в браузере**.
 
-4. Откройте [http://127.0.0.1:7373/ui](http://127.0.0.1:7373/ui) (входить с токеном нужно, только если вы его задали), откройте торрент, выберите файл MKV и нажмите **Смотреть в браузере**.
+Чтобы служба работала в фоне, установите её как службу своего пользователя (агент launchd в macOS, пользовательский юнит systemd в Linux) с нужными ключами. `brew services` запускает службу без ключей, поэтому сначала остановите её (`brew services stop seedpipe`):
 
-Готовой сборке обработчика для Linux нужна glibc 2.39 или новее.
+```bash
+seedpipe service install -- --web-ui --web-hls
+```
 
-**Установка вручную.** Скачайте архив `-hls` для своей платформы из [последнего релиза](https://github.com/lieranderl/seedpipe/releases/latest). Держите `seedpipe` и `seedpipe-hls-worker` в одном каталоге: служба ищет обработчик рядом с собой, а затем в `PATH`. Установите GStreamer с плагинами base, good, bad и libav: [руководство по обработчику HLS](../packaging/hls/README.ru.md) описывает, как это сделать на каждой платформе. Затем выполните шаги 2–4 из распакованного каталога, используя `./seedpipe-hls-worker` и `./seedpipe` (в Windows — `.\seedpipe-hls-worker.exe` и `.\seedpipe.exe`).
+Готовой сборке обработчика для Linux нужна glibc 2.39 или новее. Всё остальное в seedpipe работает и без неё.
+
+**Если у вас установлен `seedpipe-hls`.** До версии 1.5.2 включительно для HLS был отдельный пакет. `seedpipe-hls` пока работает: в нём те же файлы вместе с GStreamer, но в одном из следующих релизов его не станет. Библиотека и настройки сохранятся. Чтобы перейти на обычный пакет в Homebrew:
+
+```bash
+brew install gstreamer lieranderl/seedpipe/seedpipe
+brew uninstall seedpipe-hls
+```
+
+Если он работает как служба, перед удалением выполните команду `seedpipe service install`, приведённую выше, и добавьте в неё все остальные ключи, с которыми вы устанавливали `seedpipe-hls`: она заменяет старую службу вместе с её ключами. В Scoop выполните `scoop install extras/gstreamer seedpipe/seedpipe`, затем `scoop uninstall seedpipe-hls`.
 
 Видео H.264 и HEVC остаётся в исходном качестве; для HEVC ещё нужна поддержка декодера в браузере и системе (в Safari на Mac она есть). Звук AAC передаётся без изменений, а AC-3, E-AC-3 и поддерживаемые варианты DTS преобразуются в стерео AAC. Встроенные субтитры SRT и ASS/SSA показываются как обычный текст. Подробности — в [руководстве по обработчику HLS](../packaging/hls/README.ru.md).
 
 **Веб-приложения.** То же преобразование доступно через API, поэтому веб-приложение может воспроизводить MKV с вашей службы так же, как ссылки `/stream`: оно читает список звуковых дорожек файла, запускает сеанс, опрашивает его и передаёт подписанный URL манифеста в hls.js (токена в URL медиаданных нет). Когда преобразование включено, `GET /api/v1/status` сообщает `"hls": true`; ключ `--web-ui` для этого не обязателен. Для веб-приложения с другого источника (origin), например `https://app.example`, службу нужно запустить с указанием этого источника:
 
 ```bash
-seedpipe-hls serve --web-hls --cors-origin https://app.example
+seedpipe serve --web-hls --cors-origin https://app.example
 ```
 
 См. [HLS на компьютере](http-api.ru.md#hls-на-компьютере) в справочнике по HTTP API.
@@ -121,14 +125,13 @@ docker run -d --name seedpipe --restart unless-stopped \
 | macOS | Apple silicon и Intel | `seedpipe-X.Y.Z-macos-universal.tar.gz`: универсальный исполняемый файл |
 | Windows | x86_64, ARM64 | `seedpipe-X.Y.Z-windows-x86_64.zip`, `-windows-arm64.zip`: `seedpipe.exe` со встроенной библиотекой времени выполнения C |
 | FreeBSD | x86_64 | `seedpipe-X.Y.Z-freebsd-x86_64.tar.gz` |
-| HLS на компьютере (необязательно) | macOS (универсальный); Linux x86_64, aarch64; Windows x86_64, ARM64 | `seedpipe-X.Y.Z-NAME-hls.tar.gz` (Windows: `.zip`): `seedpipe` и `seedpipe-hls-worker` для [воспроизведения MKV в браузере](#воспроизведение-в-браузере-на-компьютере-через-hls); нужен GStreamer |
 | Android TV | arm64-v8a, armeabi-v7a | `seedpipe-tv-X.Y.Z.apk`: приложение для ТВ со встроенным движком, для обоих ABI; `seedpipe-tv-X.Y.Z-armeabi-v7a.apk`, `-arm64-v8a.apk`: меньше размером, для одного ABI; `seedpipe-tv-X.Y.Z-yaos.apk`: то же для Станций Яндекса |
 | Android (командная строка) | arm64-v8a, armeabi-v7a | `seedpipe-X.Y.Z-android-arm64-v8a.tar.gz`, `-android-armeabi-v7a.tar.gz`: отдельный исполняемый файл для Termux или adb |
 | OpenWrt | ARM64, x86_64 | `seedpipe-X.Y.Z-openwrt-ARCH.ipk` (24.10 и более старые) и `.apk` (25.12, не приложение для Android): [пакеты для роутеров](#openwrt); начиная с 1.5.2 |
 | Расширение для браузера | Chrome 140 или новее | `seedpipe-browser-X.Y.Z.zip`: [расширение для Chrome](browser-extension.ru.md), распаковать и загрузить; проще установить из [Интернет-магазина Chrome](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk); начиная с 1.4.0 |
 | Docker | amd64, arm64, arm/v7 | `ghcr.io/lieranderl/seedpipe:X.Y.Z` и `latest` для самого нового стабильного релиза |
 
-В каждом архиве один каталог, `seedpipe-X.Y.Z-NAME/`, с исполняемым файлом, README, LICENSE, NOTICE и THIRD-PARTY-LICENSES.txt; в архиве `-hls` есть ещё `seedpipe-hls-worker` и HLS.md. [Процесс выпуска релизов](release.md) собирает каждый файл, проверяет его размер, считает контрольную сумму и подписывает его там, где настроены ключи; все файлы описаны в разделе [Artefacts](release.md#artefacts) (на английском).
+В каждом архиве один каталог, `seedpipe-X.Y.Z-NAME/`, с исполняемым файлом, README, LICENSE, NOTICE и THIRD-PARTY-LICENSES.txt. В архивах для macOS, Windows и Linux на x86_64 и aarch64 есть ещё `seedpipe-hls-worker` и HLS.md для [воспроизведения MKV в браузере](#воспроизведение-в-браузере-на-компьютере-через-hls) с GStreamer. [Процесс выпуска релизов](release.md) собирает каждый файл, проверяет его размер, считает контрольную сумму и подписывает его там, где настроены ключи; все файлы описаны в разделе [Artefacts](release.md#artefacts) (на английском).
 
 ### Архивы для Linux, FreeBSD и macOS
 
@@ -140,6 +143,12 @@ sha256sum -c SHA256SUMS --ignore-missing
 tar -xzf "seedpipe-$v-linux-x86_64.tar.gz"
 sudo install "seedpipe-$v-linux-x86_64/seedpipe" /usr/local/bin/
 seedpipe --version
+```
+
+Чтобы [воспроизводить MKV в браузере](#воспроизведение-в-браузере-на-компьютере-через-hls), установите рядом обработчик из того же каталога (macOS, а также Linux на x86_64 и aarch64):
+
+```bash
+sudo install "seedpipe-$v-linux-x86_64/seedpipe-hls-worker" /usr/local/bin/
 ```
 
 Задайте в `v` последнюю версию и замените `linux-x86_64` на имя своей платформы из таблицы. В macOS, где `sha256sum` может не быть, сравните вывод `shasum -a 256 FILE` со строкой этого файла в `SHA256SUMS`. `gh attestation verify FILE --repo lieranderl/seedpipe` (GitHub CLI 2.49 или новее) проверяет ещё и то, что файл собран процессом выпуска релизов этого репозитория; см. [Checking a download](release.md#checking-a-download) (на английском).
@@ -232,7 +241,7 @@ opkg update && opkg install curl ca-bundle && curl -fsSL https://raw.githubuserc
 
 ### Архив для Windows
 
-Распакуйте zip-архив для Windows и поместите `seedpipe.exe` в каталог из `PATH`; `Get-FileHash seedpipe-X.Y.Z-windows-x86_64.zip` выводит SHA-256, который нужно сравнить с `SHA256SUMS`.
+Распакуйте zip-архив для Windows и поместите `seedpipe.exe` в каталог из `PATH`, а если хотите [воспроизводить MKV в браузере](#воспроизведение-в-браузере-на-компьютере-через-hls), положите туда же `seedpipe-hls-worker.exe`; `Get-FileHash seedpipe-X.Y.Z-windows-x86_64.zip` выводит SHA-256, который нужно сравнить с `SHA256SUMS`.
 
 ## Сборка из исходников
 
@@ -268,7 +277,7 @@ seedpipe написан на чистом Rust, не считая двух кр�
 
 Кое-что зависит не от сборки, а от платформы:
 
-- **HLS на компьютере** (`--web-hls`) недоступен на Android. Готовый обработчик (worker) есть только в пакетах `-hls` (macOS, Linux x86_64 и aarch64, Windows); на других платформах [соберите его сами](../packaging/hls/README.ru.md).
+- **HLS на компьютере** (`--web-hls`) недоступен на Android. Для него нужен GStreamer, а готовый обработчик (worker) есть только для macOS, Linux на x86_64 и aarch64 и Windows; на других платформах [соберите его сами](../packaging/hls/README.ru.md).
 - **`seedpipe service`** поддерживает Linux (systemd) и macOS (launchd).
 - **Запрет перехода компьютера в сон** во время стриминга работает в macOS и Windows.
 

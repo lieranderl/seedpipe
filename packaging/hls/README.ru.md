@@ -2,9 +2,9 @@
 
 [English](README.md) · **Русский**
 
-Пакеты `seedpipe-hls` для Homebrew (macOS, Linux) и Scoop (Windows) устанавливают службу под именем `seedpipe-hls`, этот обработчик и GStreamer, поэтому шаги ниже нужны только для архивов релизов и локальной сборки. См. [Воспроизведение в браузере на компьютере через HLS](https://github.com/lieranderl/seedpipe/blob/main/docs/install.ru.md#воспроизведение-в-браузере-на-компьютере-через-hls).
+Этот обработчик входит в пакеты seedpipe для Homebrew и Scoop и в архивы релизов для macOS, Windows и Linux на x86_64 и aarch64. Ему нужен GStreamer, который вы устанавливаете сами. Если seedpipe установлен из пакета, достаточно выполнить `brew install gstreamer` либо `scoop bucket add extras` и `scoop install extras/gstreamer`, а шаги ниже нужны только для архивов релизов и локальной сборки. См. [Воспроизведение в браузере на компьютере через HLS](https://github.com/lieranderl/seedpipe/blob/main/docs/install.ru.md#воспроизведение-в-браузере-на-компьютере-через-hls).
 
-Скачайте архив `-hls` для своей платформы из того же релиза seedpipe. В нём рядом лежат `seedpipe` и `seedpipe-hls-worker`. Установите [среду выполнения GStreamer](https://gstreamer.freedesktop.org/download/) с плагинами base, good, bad и libav. Держите оба исполняемых файла seedpipe в одном каталоге.
+В архиве рядом лежат `seedpipe` и `seedpipe-hls-worker`. Держите оба исполняемых файла в одном каталоге и установите [среду выполнения GStreamer](https://gstreamer.freedesktop.org/download/) с плагинами base, good, bad и libav.
 
 - **macOS:** используйте официальный универсальный установщик фреймворка GStreamer.
 - **Windows:** используйте официальный установщик MSVC для своего процессора. Добавьте каталог `bin` установленного GStreamer в PATH, чтобы seedpipe мог загрузить библиотеки DLL обработчика.

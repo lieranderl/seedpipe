@@ -101,7 +101,7 @@ The same speed for a fraction of the CPU and memory: seeks, sustained speed and 
 - **Streaming for any player.** HTTP byte ranges, M3U playlists and sidecar subtitles (SRT, WebVTT, ASS/SSA), with seeking while pieces arrive.
 - **Stream health.** Before and during playback, seedpipe compares the bitrate the file needs with the rate the swarm delivers, and reports each stream as `ok`, `marginal` or `too slow`.
 - **A library that remembers.** Resume points, watched marks, Continue watching and next episode, shared across the CLI, the web console, the TV app and Lampa.
-- **A web console.** Add, sort and search torrents, watch live statistics, change settings and play in the browser: MP4 and WebM directly, MKV with the optional [HLS package](docs/install.md#desktop-browser-playback-with-hls).
+- **A web console.** Add, sort and search torrents, watch live statistics, change settings and play in the browser: MP4 and WebM directly, MKV [with GStreamer installed](docs/install.md#desktop-browser-playback-with-hls).
 - **An Android TV app** with the engine built in: one APK, no separate server, updates from inside the app. It can also use [another Seedpipe on the network](docs/android-tv.md#another-seedpipe-on-the-network), such as one on a router.
 - **Integrations.** A [Lampa plugin](docs/lampa.md) served by seedpipe itself, a [Chrome extension](docs/browser-extension.md) from the [Chrome Web Store](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk), an opt-in [DLNA server](docs/guide.md#dlna-for-smart-tvs) for smart TVs, Kodi and VLC, and a REST API with an OpenAPI description.
 - **Safe to leave running.** Management is loopback-only by default; token auth, signed expiring links for players, one-time pairing codes and QR sign-in for phones, DNS-rebinding and cross-site guards, optional HTTPS.
@@ -131,7 +131,7 @@ seedpipe is young: the first release was in December 2026, and it has one develo
 | Chrome extension | [Chrome Web Store](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk); see [Browser extension](docs/browser-extension.md) |
 | Linux (x86_64, aarch64, armv7, i686, riscv64), FreeBSD, Windows ARM64, Android command line | [Release archives](docs/install.md#release-archives): static binaries with checksums and build attestations |
 
-To play MKV files in a desktop browser, install `seedpipe-hls` instead of `seedpipe` (same commands, other package name); see [Desktop browser playback with HLS](docs/install.md#desktop-browser-playback-with-hls). To run seedpipe in the background, `seedpipe service install -- --web-ui` sets up a systemd user unit or a launchd agent.
+To play MKV files in a desktop browser, also install GStreamer (`brew install gstreamer`, or `scoop bucket add extras` and `scoop install extras/gstreamer`) and add `--web-hls`; see [Desktop browser playback with HLS](docs/install.md#desktop-browser-playback-with-hls). To run seedpipe in the background, `seedpipe service install -- --web-ui` sets up a systemd user unit or a launchd agent.
 
 [Install](docs/install.md) covers all of these in full, with building from source and the optional build features (SOCKS5 proxy, an IP blocklist, mDNS).
 
@@ -163,7 +163,7 @@ Settings, a library on a USB drive and removal: [OpenWrt](docs/install.md#openwr
 | REST API at `/api/v1`, reference at `/api/docs` | Always on | Nothing to enable; see [HTTP API](#http-api) |
 | Playback links (`/stream`, `/playlist`) and `/metrics` | Always on | |
 | Web console at `/ui` | Off | `--web-ui`, then open [http://127.0.0.1:7373/ui](http://127.0.0.1:7373/ui) |
-| MKV playback in the console and for web apps | Off | `--web-hls`, with the [HLS package](docs/install.md#desktop-browser-playback-with-hls) |
+| MKV playback in the console and for web apps | Off | `--web-hls`, with [GStreamer](docs/install.md#desktop-browser-playback-with-hls) installed |
 | Management from other devices | Off (this computer only) | A token plus `--lan-control` and `--listen 0.0.0.0:7373`, or HTTPS |
 | Library, resume marks and settings | Saved between runs | `--state-dir` moves them, `--no-state` turns saving off |
 
@@ -191,7 +191,7 @@ Other devices also need an address they can reach: `--listen 0.0.0.0:7373`, or
 | Option | Default | What it does |
 |---|---|---|
 | `--web-ui` | off | The web console at `/ui` |
-| `--web-hls` | off | MKV playback in the console and over the API (`seedpipe-hls` package) |
+| `--web-hls` | off | MKV playback in the console and over the API (needs GStreamer) |
 | `--listen IP:PORT` | `127.0.0.1:7373` | The HTTP address; `0.0.0.0:7373` makes it reachable from the LAN |
 | `--token TOKEN`, `SEEDPIPE_TOKEN` | none | The shared secret for the API, the console and the client commands |
 | `--lan-control` | off | Accept management from the LAN over plain HTTP (needs a token) |

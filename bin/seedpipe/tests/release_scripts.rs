@@ -309,7 +309,7 @@ fn release_workflow_ships_the_license_and_requires_the_size_gate() {
     );
     assert!(release.contains("bash .github/scripts/third-party-licenses.sh"));
     assert_eq!(
-        release.matches("needs: [meta, licenses]").count(),
+        release.matches("needs: [meta, licenses").count(),
         5,
         "linux, macos, windows, android and tv need the licenses job"
     );
@@ -330,7 +330,7 @@ fn release_workflow_ships_the_license_and_requires_the_size_gate() {
         std::fs::read_to_string(root().join("packaging/homebrew/seedpipe.rb.in")).unwrap();
     assert!(
         formula.contains(
-            r#"doc.install "README.md", "LICENSE", "NOTICE", "THIRD-PARTY-LICENSES.txt""#
+            r#"doc.install "README.md", "HLS.md", "LICENSE", "NOTICE", "THIRD-PARTY-LICENSES.txt""#
         ),
         "{formula}"
     );
@@ -402,25 +402,46 @@ fn oci_context_carries_the_third_party_notices() {
     );
 }
 
+/// The normal desktop archives carry the HLS worker, the gate insists on it,
+/// and the Linux jobs' bare workers stay out of the release.
 #[test]
-fn hls_desktop_archives_are_built_and_included_in_release_checksums() {
+fn desktop_archives_carry_the_hls_worker() {
     let release = std::fs::read_to_string(root().join(".github/workflows/release.yml")).unwrap();
     let worker =
         std::fs::read_to_string(root().join(".github/actions/build-hls-worker/action.yml"))
             .unwrap();
-    assert_eq!(
-        release
-            .matches("uses: ./.github/actions/build-hls-worker")
-            .count(),
-        3
-    );
-    assert!(release.contains(
-        "needs: [meta, linux, macos, windows, android, tv, hls-linux, openwrt, browser-extension]"
-    ));
-    assert!(release.contains("name: macos-universal-hls"));
-    assert!(release.contains(r#""dist/$name-hls.tar.gz""#));
-    assert!(release.contains(r#""$hlsDir.zip""#));
     assert_eq!(worker.matches("--check").count(), 3);
+    let job = |name: &str| {
+        let (_, rest) = release.split_once(&format!("\n  {name}:\n")).unwrap();
+        // Up to the next key at the jobs' level.
+        let end = rest
+            .match_indices("\n  ")
+            .find(|(at, _)| !rest[at + 3..].starts_with([' ', '#']))
+            .map_or(rest.len(), |(at, _)| at);
+        &rest[..end]
+    };
+    for builder in ["hls-worker-linux", "macos", "windows"] {
+        assert!(
+            job(builder).contains("uses: ./.github/actions/build-hls-worker"),
+            "{builder}"
+        );
+    }
+    let linux = job("linux");
+    assert!(linux.contains("needs: [meta, licenses, hls-worker-linux]"));
+    assert_eq!(linux.matches("hls: true").count(), 2);
+    assert!(linux.contains(r#""dist/$dir/seedpipe-hls-worker""#));
+    assert!(job("macos").contains(r#"cp target/hls-release/seedpipe-hls-worker "dist/$dir/""#));
+    assert!(job("windows").contains("Copy-Item target/hls-release/seedpipe-hls-worker.exe $dir"));
+    assert!(job("gate").contains(r#""seedpipe-hls-worker${EXE#seedpipe}""#));
+    for publisher in ["sums", "release"] {
+        assert!(
+            job(publisher).contains("rm -f dist/seedpipe-hls-worker-*"),
+            "{publisher}"
+        );
+    }
+    for old in ["-hls.tar.gz", "-hls.zip"] {
+        assert!(!release.contains(old), "{old}");
+    }
 }
 
 /// The browser extension is packed by a release and reaches SHA256SUMS.
@@ -616,11 +637,6 @@ fn package_manifests_render_from_the_release_sums() {
         "linux-aarch64.tar.gz",
         "windows-x86_64.zip",
         "windows-arm64.zip",
-        "macos-universal-hls.tar.gz",
-        "linux-x86_64-hls.tar.gz",
-        "linux-aarch64-hls.tar.gz",
-        "windows-x86_64-hls.zip",
-        "windows-arm64-hls.zip",
     ]
     .iter()
     .enumerate()
@@ -678,59 +694,49 @@ fn package_manifests_render_from_the_release_sums() {
         );
     }
     assert!(!formula.contains('@'), "{formula}");
+    // The worker comes along, off PATH; GStreamer is only suggested.
+    assert!(formula.contains("libexec.install worker"), "{formula}");
+    assert!(formula.contains("brew install gstreamer"), "{formula}");
+    assert!(!formula.contains("depends_on \"gstreamer\""), "{formula}");
+    let suggested = scoop["suggest"].as_object().unwrap();
+    assert!(suggested.values().any(|app| app == "extras/gstreamer"));
+    assert!(scoop.get("depends").is_none(), "{scoop}");
 
+    // seedpipe-hls, the former HLS package: seedpipe and GStreamer, from the
+    // same archives.
     let hls_formula = std::fs::read_to_string(out.join("seedpipe-hls.rb")).unwrap();
     assert!(hls_formula.contains("class SeedpipeHls < Formula"));
-    for (platform, checksum) in [
-        ("macos-universal", 6),
-        ("linux-x86_64", 7),
-        ("linux-aarch64", 8),
-    ] {
-        assert!(hls_formula.contains(&format!("seedpipe-1.2.3-{platform}-hls.tar.gz")));
-        assert!(hls_formula.contains(&hash(checksum)));
-    }
+    assert!(
+        hls_formula.contains("depends_on \"gstreamer\""),
+        "{hls_formula}"
+    );
+    // Homebrew trusts a tap's formulae one by one: with this, an upgrade fails
+    // where only seedpipe-hls was ever installed.
+    assert!(
+        !hls_formula.contains("depends_on \"seedpipe\""),
+        "{hls_formula}"
+    );
+    let downloads = |formula: &str| -> Vec<String> {
+        formula
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("url ") || line.starts_with("sha256 "))
+            .map(str::to_string)
+            .collect()
+    };
+    assert_eq!(downloads(&hls_formula), downloads(&formula));
+    assert_eq!(downloads(&formula).len(), 6);
     let hls_scoop: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(out.join("seedpipe-hls.json")).unwrap())
             .unwrap();
     assert_eq!(hls_scoop["depends"], "extras/gstreamer");
-    for (arch, platform, checksum) in [("64bit", "x86_64", 9), ("arm64", "arm64", 10)] {
-        let bundle = format!("windows-{platform}-hls");
-        let archive = &hls_scoop["architecture"][arch];
-        assert_eq!(
-            archive["url"],
-            format!(
-                "https://github.com/example/seedpipe/releases/download/v1.2.3/seedpipe-1.2.3-{bundle}.zip"
-            )
-        );
-        assert_eq!(archive["hash"], hash(checksum));
-        assert_eq!(archive["extract_dir"], format!("seedpipe-1.2.3-{bundle}"));
-        let autoupdate = &hls_scoop["autoupdate"]["architecture"][arch];
-        assert_eq!(
-            autoupdate["extract_dir"],
-            format!("seedpipe-$version-{bundle}")
-        );
-        assert_eq!(
-            autoupdate["url"],
-            format!(
-                "https://github.com/example/seedpipe/releases/download/v$version/seedpipe-$version-{bundle}.zip"
-            )
-        );
+    for key in ["version", "architecture", "autoupdate"] {
+        assert_eq!(hls_scoop[key], scoop[key], "{key}");
     }
-
-    // A missing HLS archive blocks packaging before any manifests are written.
-    std::fs::write(
-        &sums_file,
-        sums.lines().take(9).collect::<Vec<_>>().join("\n"),
-    )
-    .unwrap();
-    std::fs::remove_dir_all(&out).unwrap();
-    let missing_hls = render();
-    assert!(!missing_hls.status.success());
-    assert!(
-        String::from_utf8_lossy(&missing_hls.stderr)
-            .contains("seedpipe-1.2.3-windows-arm64-hls.zip")
+    assert_eq!(
+        hls_scoop["bin"],
+        serde_json::json!([["seedpipe.exe", "seedpipe-hls"], "seedpipe-hls-worker.exe"])
     );
-    assert!(!out.exists());
 
     // A release missing an archive the templates name renders nothing.
     std::fs::write(

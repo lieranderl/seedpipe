@@ -44,69 +44,75 @@ Windows, use a service wrapper such as NSSM; see
 
 ## Desktop browser playback with HLS
 
-The web console plays MP4 and WebM directly. To also play supported MKV files
-in a desktop browser, install the HLS package instead of the plain one. It
-holds the same daemon, installed as `seedpipe-hls`, plus the
-`seedpipe-hls-worker` that remuxes MKV for the browser, and it installs
-GStreamer for the worker. You do not need the plain `seedpipe` package as well.
+The web console plays MP4 and WebM directly. It also plays supported MKV files
+in a desktop browser once GStreamer is installed and `--web-hls` is on.
+Seedpipe itself comes with the rest: its packages and archives for macOS,
+Windows, and Linux on x86_64 and aarch64 hold `seedpipe-hls-worker`, which
+remuxes MKV for the browser. GStreamer stays a separate install because it is
+large and nothing else in seedpipe uses it.
 
-`seedpipe-hls` uses the same configuration, state directory and port (7373) as
-`seedpipe`, so it opens your existing library. Run one daemon at a time: if
-the plain one runs as a service, stop it first (`brew services stop seedpipe`).
-The HLS package has no `brew services` entry. To run it in the background,
-install it as a service of your user (a launchd agent on macOS, a systemd
-user unit on Linux) with the options it needs:
-
-```bash
-seedpipe-hls service install -- --web-ui --web-hls
-```
-
-1. Install it.
+1. Install [seedpipe](#install), then GStreamer.
 
    macOS or Linux, with Homebrew:
 
    ```bash
-   brew install lieranderl/seedpipe/seedpipe-hls
+   brew install gstreamer
    ```
 
-   Windows, with Scoop (the Extras bucket provides GStreamer; open a new
-   terminal after the install):
+   Windows, with Scoop (open a new terminal after the install):
 
    ```powershell
-   scoop bucket add seedpipe https://github.com/lieranderl/scoop-seedpipe
    scoop bucket add extras
-   scoop install seedpipe/seedpipe-hls
+   scoop install extras/gstreamer
    ```
 
-2. Check that the worker finds GStreamer and its plugins. It prints nothing
-   and exits 0 when everything is there. The first run after installing or
-   upgrading GStreamer scans every plugin: it can take a minute or more and
-   print warnings about plugins Seedpipe does not use:
+   With a [release archive](#release-archives), install GStreamer with the
+   base, good, bad and libav plugins as the
+   [HLS worker guide](../packaging/hls/README.md) describes for each platform,
+   and keep `seedpipe` and `seedpipe-hls-worker` in the same directory: the
+   daemon looks for the worker beside itself, then on `PATH`.
+
+2. Start the daemon with the web console and HLS:
 
    ```bash
-   seedpipe-hls-worker --check
+   seedpipe serve --web-ui --web-hls
    ```
 
-3. Start the daemon with the web console and HLS:
+   It checks GStreamer first, and if something is missing it stops and says
+   what to install. The first start after installing or upgrading GStreamer
+   scans every plugin, which can take a minute or more.
 
-   ```bash
-   seedpipe-hls serve --web-ui --web-hls
-   ```
-
-4. Open [http://127.0.0.1:7373/ui](http://127.0.0.1:7373/ui) (sign in with
+3. Open [http://127.0.0.1:7373/ui](http://127.0.0.1:7373/ui) (sign in with
    the token only if you configured one), open a torrent, pick an MKV file
    and choose **Watch in browser**.
 
-The prebuilt Linux worker requires glibc 2.39 or later.
+To run it in the background, install it as a service of your user (a launchd
+agent on macOS, a systemd user unit on Linux) with the options it needs.
+`brew services` starts the daemon without options, so stop that one first
+(`brew services stop seedpipe`):
 
-**Manual install.** Download the `-hls` archive for your platform from the
-[latest release](https://github.com/lieranderl/seedpipe/releases/latest).
-Keep `seedpipe` and `seedpipe-hls-worker` in the same directory: the daemon
-looks for the worker beside itself, then on `PATH`. Install GStreamer with the
-base, good, bad and libav plugins, as the
-[HLS worker guide](../packaging/hls/README.md) describes for each platform. Then
-run steps 2 to 4 from the extracted directory with `./seedpipe-hls-worker` and
-`./seedpipe` (`.\seedpipe-hls-worker.exe` and `.\seedpipe.exe` on Windows).
+```bash
+seedpipe service install -- --web-ui --web-hls
+```
+
+The prebuilt Linux worker requires glibc 2.39 or later. Everything else in
+seedpipe runs without it.
+
+**Coming from `seedpipe-hls`.** Up to 1.5.2, HLS was a package of its own.
+`seedpipe-hls` still works for now, with the same files and GStreamer, but a
+later release will remove it. Your library and settings stay as they are. To
+switch with Homebrew:
+
+```bash
+brew install gstreamer lieranderl/seedpipe/seedpipe
+brew uninstall seedpipe-hls
+```
+
+If it runs as a service, run the `seedpipe service install` command above
+before you uninstall it, with every other option you gave `seedpipe-hls`: it
+replaces the old service together with its options. With Scoop, run
+`scoop install extras/gstreamer seedpipe/seedpipe`, then
+`scoop uninstall seedpipe-hls`.
 
 H.264 and HEVC video stay at source quality; HEVC also needs browser and
 system decoder support (Safari on a Mac has it). AAC audio passes through, and
@@ -122,7 +128,7 @@ on, and `--web-ui` is optional for it. A web app on another origin (such as
 `https://app.example`) needs the daemon started with that origin listed:
 
 ```bash
-seedpipe-hls serve --web-hls --cors-origin https://app.example
+seedpipe serve --web-hls --cors-origin https://app.example
 ```
 
 See [Desktop HLS](http-api.md#desktop-hls) in the HTTP API reference.
@@ -159,14 +165,13 @@ Prebuilt downloads start with version 0.1.0. Every release on the [Releases page
 | macOS | Apple silicon and Intel | `seedpipe-X.Y.Z-macos-universal.tar.gz`: a universal binary |
 | Windows | x86_64, ARM64 | `seedpipe-X.Y.Z-windows-x86_64.zip`, `-windows-arm64.zip`: `seedpipe.exe`, C runtime linked in |
 | FreeBSD | x86_64 | `seedpipe-X.Y.Z-freebsd-x86_64.tar.gz` |
-| Desktop HLS (optional) | macOS universal; Linux x86_64, aarch64; Windows x86_64, ARM64 | `seedpipe-X.Y.Z-NAME-hls.tar.gz` (Windows: `.zip`): `seedpipe` plus `seedpipe-hls-worker`, for [browser playback of MKV](#desktop-browser-playback-with-hls); needs GStreamer |
 | Android TV | arm64-v8a, armeabi-v7a | `seedpipe-tv-X.Y.Z.apk`: the TV app with the engine built in, for both; `seedpipe-tv-X.Y.Z-armeabi-v7a.apk`, `-arm64-v8a.apk`: smaller, for one ABI; `seedpipe-tv-X.Y.Z-yaos.apk`: the same for Yandex stations |
 | Android (command line) | arm64-v8a, armeabi-v7a | `seedpipe-X.Y.Z-android-arm64-v8a.tar.gz`, `-android-armeabi-v7a.tar.gz`: a standalone binary for Termux or adb |
 | OpenWrt | ARM64, x86_64 | `seedpipe-X.Y.Z-openwrt-ARCH.ipk` (24.10 and older) and `.apk` (25.12, not an Android app): [router packages](#openwrt); from 1.5.2 on |
 | Browser extension | Chrome 140 or newer | `seedpipe-browser-X.Y.Z.zip`: the [Chrome extension](browser-extension.md), to unpack and load; easier from the [Chrome Web Store](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk); from 1.4.0 |
 | Docker | amd64, arm64, arm/v7 | `ghcr.io/lieranderl/seedpipe:X.Y.Z`, and `latest` for the newest stable release |
 
-Each archive holds one directory, `seedpipe-X.Y.Z-NAME/`, with the binary, README, LICENSE, NOTICE and THIRD-PARTY-LICENSES.txt; an `-hls` archive also holds `seedpipe-hls-worker` and HLS.md. The [release workflow](release.md) builds, size-gates and checksums every artefact, and signs them where keys are configured; [Artefacts](release.md#artefacts) describes every file.
+Each archive holds one directory, `seedpipe-X.Y.Z-NAME/`, with the binary, README, LICENSE, NOTICE and THIRD-PARTY-LICENSES.txt. The macOS, Windows, and Linux x86_64 and aarch64 archives also hold `seedpipe-hls-worker` and HLS.md, for [browser playback of MKV](#desktop-browser-playback-with-hls) with GStreamer. The [release workflow](release.md) builds, size-gates and checksums every artefact, and signs them where keys are configured; [Artefacts](release.md#artefacts) describes every file.
 
 ### Linux, FreeBSD and macOS archives
 
@@ -178,6 +183,12 @@ sha256sum -c SHA256SUMS --ignore-missing
 tar -xzf "seedpipe-$v-linux-x86_64.tar.gz"
 sudo install "seedpipe-$v-linux-x86_64/seedpipe" /usr/local/bin/
 seedpipe --version
+```
+
+To [play MKV in a browser](#desktop-browser-playback-with-hls), install the worker next to it from the same directory (macOS, and Linux on x86_64 and aarch64):
+
+```bash
+sudo install "seedpipe-$v-linux-x86_64/seedpipe-hls-worker" /usr/local/bin/
 ```
 
 Set `v` to the latest version and swap `linux-x86_64` for your platform's name from the table. On macOS, where `sha256sum` may be missing, compare `shasum -a 256 FILE` with the file's line in `SHA256SUMS`. `gh attestation verify FILE --repo lieranderl/seedpipe` (GitHub CLI 2.49 or later) also checks that a file was built by this repository's release workflow; see [Checking a download](release.md#checking-a-download).
@@ -270,7 +281,9 @@ The installer was checked with Keenetic's Entware set in an ARM64 virtual machin
 
 ### Windows archive
 
-Unpack the Windows zip and put `seedpipe.exe` on your `PATH`;
+Unpack the Windows zip and put `seedpipe.exe` on your `PATH`, with
+`seedpipe-hls-worker.exe` in the same directory if you want to
+[play MKV in a browser](#desktop-browser-playback-with-hls);
 `Get-FileHash seedpipe-X.Y.Z-windows-x86_64.zip` prints the SHA-256 to
 compare with `SHA256SUMS`.
 
@@ -308,7 +321,7 @@ Every release build has the default features: the archives for all platforms, Ho
 
 A few things depend on the platform rather than on the build:
 
-- **Desktop HLS** (`--web-hls`) is not on Android. The prebuilt worker comes in the `-hls` packages only (macOS, Linux x86_64 and aarch64, Windows); elsewhere, [build it yourself](../packaging/hls/README.md).
+- **Desktop HLS** (`--web-hls`) is not on Android. It needs GStreamer, and the prebuilt worker comes only for macOS, Linux x86_64 and aarch64, and Windows; elsewhere, [build it yourself](../packaging/hls/README.md).
 - **`seedpipe service`** supports Linux (systemd) and macOS (launchd).
 - **Keeping the computer awake** while streaming works on macOS and Windows.
 

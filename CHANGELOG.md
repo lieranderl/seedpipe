@@ -32,6 +32,17 @@ date when cutting the release.
 
 ### Changed
 
+- One package for everything on the desktop: `seedpipe` from Homebrew and
+  Scoop, and the archives for macOS, Windows, and Linux on x86_64 and aarch64,
+  now include the worker that plays MKV files in a browser. Install GStreamer
+  (`brew install gstreamer`, or `scoop bucket add extras` and
+  `scoop install extras/gstreamer`) and start
+  `seedpipe serve --web-ui --web-hls`. See
+  [Desktop browser playback with HLS](docs/install.md#desktop-browser-playback-with-hls).
+
+- `serve --web-hls` says what is wrong and how to fix it when GStreamer or one
+  of its plugins is missing, instead of showing the system loader's error.
+
 - After a video another app opened in the Android app, closing the player goes
   back to that app instead of the library. **Up next** still comes first, and
   after VLC, which does not report back, the library shows as before.
@@ -50,6 +61,16 @@ date when cutting the release.
   once**) no longer keeps it: it is temporary, so it goes 5 minutes
   after you stop and its place is not remembered. **Add**, or **Keep** on its
   page, saves it. A torrent already in the library stays there.
+
+### Deprecated
+
+- The `seedpipe-hls` packages. They still work and now install `seedpipe`'s own
+  files with GStreamer, but a later release will remove them. See
+  [how to switch](docs/install.md#desktop-browser-playback-with-hls).
+
+### Removed
+
+- The `-hls` archives: the normal ones hold the same files.
 
 ## [1.5.2] - 2026-12-24
 

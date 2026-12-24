@@ -1,5 +1,9 @@
+# The former HLS package. seedpipe carries the HLS worker itself now, so this
+# is the same archive under the old names, with GStreamer. It does not depend on
+# seedpipe: Homebrew trusts a tap's formulae one by one, and an upgrade would
+# fail for everyone who only ever installed this one.
 class SeedpipeHls < Formula
-  desc "Stream media from BitTorrent torrents with desktop HLS playback"
+  desc "Former HLS package: seedpipe together with GStreamer"
   homepage "@HOMEPAGE@"
   version "@VERSION@"
   license "Apache-2.0"
@@ -8,8 +12,8 @@ class SeedpipeHls < Formula
   depends_on "gstreamer"
 
   on_macos do
-    url "@BASE_URL@/seedpipe-@VERSION@-macos-universal-hls.tar.gz"
-    sha256 "@SHA256_HLS_MACOS_UNIVERSAL@"
+    url "@BASE_URL@/seedpipe-@VERSION@-macos-universal.tar.gz"
+    sha256 "@SHA256_MACOS_UNIVERSAL@"
 
     depends_on "gettext"
   end
@@ -18,12 +22,12 @@ class SeedpipeHls < Formula
     depends_on "patchelf" => :build
 
     on_intel do
-      url "@BASE_URL@/seedpipe-@VERSION@-linux-x86_64-hls.tar.gz"
-      sha256 "@SHA256_HLS_LINUX_X86_64@"
+      url "@BASE_URL@/seedpipe-@VERSION@-linux-x86_64.tar.gz"
+      sha256 "@SHA256_LINUX_X86_64@"
     end
     on_arm do
-      url "@BASE_URL@/seedpipe-@VERSION@-linux-aarch64-hls.tar.gz"
-      sha256 "@SHA256_HLS_LINUX_AARCH64@"
+      url "@BASE_URL@/seedpipe-@VERSION@-linux-aarch64.tar.gz"
+      sha256 "@SHA256_LINUX_AARCH64@"
     end
   end
 
@@ -47,6 +51,18 @@ class SeedpipeHls < Formula
     bin.install "seedpipe" => "seedpipe-hls"
     bin.install worker
     doc.install "README.md", "HLS.md", "LICENSE", "NOTICE", "THIRD-PARTY-LICENSES.txt"
+  end
+
+  def caveats
+    <<~EOS
+      seedpipe now includes HLS, and seedpipe-hls will be removed in a later
+      release. To switch, keep GStreamer and drop this package:
+        brew install gstreamer lieranderl/seedpipe/seedpipe
+        brew uninstall seedpipe-hls
+      If seedpipe-hls runs as a service, point it at seedpipe before that, with
+      any other options you gave it:
+        seedpipe service install -- --web-ui --web-hls
+    EOS
   end
 
   test do

@@ -126,8 +126,9 @@ struct Timing {
 
 impl Hls {
     /// Find `worker` (the bare name `seedpipe-hls-worker` is looked up beside
-    /// this executable, then on `PATH`) and check its GStreamer plugins with
-    /// `--check`. Fails when either is missing. Normally instant, but it may
+    /// this executable, in its Homebrew keg's `libexec`, then on `PATH`) and
+    /// check its GStreamer plugins with `--check`. Fails when either is
+    /// missing, saying how to install GStreamer. Normally instant, but it may
     /// take minutes while GStreamer scans its plugins; dropping the future
     /// stops the check.
     pub async fn start(engine: Engine, worker: PathBuf) -> io::Result<Self> {
@@ -137,18 +138,21 @@ impl Hls {
     async fn start_within(engine: Engine, worker: PathBuf, limit: Duration) -> io::Result<Self> {
         let worker = resolve_worker(worker).await?;
         let mut probe = Command::new(&worker);
-        probe
-            .arg("--check")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .kill_on_drop(true);
-        let status = tokio::time::timeout(limit, probe.status())
+        probe.arg("--check").stdin(Stdio::null()).kill_on_drop(true);
+        // Reads its stderr: the loader's own words for a missing library are
+        // no help, and a plugin scan warns about plugins nobody asked for.
+        let output = tokio::time::timeout(limit, probe.output())
             .await
-            .map_err(|_| io::Error::other("GStreamer worker check timed out"))??;
-        if !status.success() {
-            return Err(io::Error::other(
-                "GStreamer worker or required plugins are unavailable",
-            ));
+            .map_err(|_| io::Error::other("GStreamer worker check timed out"))?
+            .map_err(|error| cannot_run(&worker, &error))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            tracing::debug!(status = %output.status, %stderr, "HLS worker check failed");
+            return Err(io::Error::other(check_failure(
+                &worker,
+                output.status,
+                &stderr,
+            )));
         }
         let key = hmac::Key::generate(hmac::HMAC_SHA256, &SystemRandom::new())
             .map_err(|_| io::Error::other("no randomness for the HLS signing key"))?;
@@ -503,10 +507,8 @@ async fn resolve_worker(worker: PathBuf) -> io::Result<PathBuf> {
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
     let name = format!("seedpipe-hls-worker{}", std::env::consts::EXE_SUFFIX);
-    let adjacent = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
-    for directory in adjacent
+    let own = std::env::current_exe().map_or_else(|_| Vec::new(), |exe| own_dirs(&exe));
+    for directory in own
         .into_iter()
         .chain(std::env::split_paths(&path))
         .filter(|dir| dir.is_absolute())
@@ -521,8 +523,94 @@ async fn resolve_worker(worker: PathBuf) -> io::Result<PathBuf> {
     }
     Err(io::Error::new(
         io::ErrorKind::NotFound,
-        "seedpipe-hls-worker is missing beside seedpipe and on PATH",
+        "seedpipe-hls-worker is missing beside seedpipe and on PATH; keep it next to seedpipe, \
+         as in the release archives for macOS, Windows, and Linux on x86_64 and aarch64",
     ))
+}
+
+/// Where the worker that came with `exe` may be: beside it, or beside the file
+/// a link to it leads to. Homebrew links `bin/seedpipe` from the keg and has
+/// the worker in the keg's `libexec`, off `PATH`.
+fn own_dirs(exe: &FsPath) -> Vec<PathBuf> {
+    let real = exe.canonicalize().ok();
+    let beside = [Some(exe), real.as_deref()].map(|exe| exe.and_then(FsPath::parent));
+    let libexec = beside[1]
+        .and_then(FsPath::parent)
+        .map(|keg| keg.join("libexec"));
+    beside
+        .into_iter()
+        .flatten()
+        .map(FsPath::to_path_buf)
+        .chain(libexec)
+        .collect()
+}
+
+fn cannot_run(worker: &FsPath, error: &io::Error) -> io::Error {
+    // The file is there, so what is missing is the loader it names: this is
+    // a system without glibc, such as Alpine.
+    let reason = if cfg!(target_os = "linux") && error.kind() == io::ErrorKind::NotFound {
+        NEEDS_GLIBC.to_string()
+    } else {
+        error.to_string()
+    };
+    io::Error::new(
+        error.kind(),
+        format!("cannot run {}: {reason}", worker.display()),
+    )
+}
+
+const NEEDS_GLIBC: &str = "the prebuilt worker needs glibc 2.39 or later; \
+    build it on this system (see packaging/hls/README.md in the seedpipe repository)";
+
+/// Why `worker --check` failed and what to do about it, from its exit status
+/// and stderr.
+fn check_failure(worker: &FsPath, status: std::process::ExitStatus, stderr: &str) -> String {
+    if stderr.contains("GLIBC_") && stderr.contains("not found") {
+        return NEEDS_GLIBC.into();
+    }
+    // STATUS_DLL_NOT_FOUND, STATUS_ENTRYPOINT_NOT_FOUND: Windows says nothing
+    // on stderr.
+    let dll = cfg!(windows) && matches!(status.code(), Some(-1073741515 | -1073741511));
+    let reason = if let Some(element) = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("missing GStreamer element: "))
+    {
+        format!("GStreamer lacks a plugin that HLS needs ({element})")
+    } else if dll
+        || stderr.contains("Library not loaded")
+        || stderr.contains("error while loading shared libraries")
+    {
+        "GStreamer is not installed, or the worker cannot find it".into()
+    } else {
+        format!("the GStreamer check failed ({status})")
+    };
+    format!(
+        "{reason}. {}, then start seedpipe again",
+        install_hint(worker)
+    )
+}
+
+/// How to install GStreamer where the worker at `worker` looks for it.
+fn install_hint(worker: &FsPath) -> &'static str {
+    let within = |name: &str| {
+        worker
+            .components()
+            .any(|part| part.as_os_str().eq_ignore_ascii_case(name))
+    };
+    if cfg!(unix) && within("Cellar") {
+        "Run `brew install gstreamer`"
+    } else if cfg!(windows) && within("scoop") {
+        "Run `scoop bucket add extras` and `scoop install extras/gstreamer`, open a new terminal"
+    } else if cfg!(windows) {
+        "Install the MSVC runtime from https://gstreamer.freedesktop.org/download/, \
+         add its bin directory to PATH"
+    } else if cfg!(target_os = "macos") {
+        "Install the runtime from https://gstreamer.freedesktop.org/download/"
+    } else {
+        "Install your distribution's packages (on Debian and Ubuntu: \
+         `sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+         gstreamer1.0-plugins-bad gstreamer1.0-libav`)"
+    }
 }
 
 async fn source_file(
@@ -763,6 +851,57 @@ mod tests {
             .expect("the check is over its limit");
         assert!(error.to_string().contains("timed out"), "{error}");
         engine.shutdown().await;
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_worker_of_a_homebrew_keg_is_found_through_the_link() {
+        let dir = tempfile::tempdir().expect("test directory");
+        let prefix = dir.path().canonicalize().expect("canonical directory");
+        let keg = prefix.join("Cellar/seedpipe/1.2.3");
+        std::fs::create_dir_all(keg.join("bin")).expect("keg");
+        std::fs::create_dir_all(prefix.join("bin")).expect("prefix");
+        std::fs::write(keg.join("bin/seedpipe"), "").expect("daemon");
+        let link = prefix.join("bin/seedpipe");
+        std::os::unix::fs::symlink(keg.join("bin/seedpipe"), &link).expect("link");
+        assert_eq!(
+            own_dirs(&link),
+            [prefix.join("bin"), keg.join("bin"), keg.join("libexec")]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_check_says_how_to_install_gstreamer() {
+        use std::os::unix::process::ExitStatusExt;
+        let status = std::process::ExitStatus::from_raw(1 << 8);
+        let brewed = FsPath::new("/opt/homebrew/Cellar/seedpipe/1.2.3/libexec/seedpipe-hls-worker");
+        for (stderr, reason) in [
+            (
+                "dyld[1]: Library not loaded: @rpath/libgstreamer-1.0.0.dylib\n  Reason: tried",
+                "GStreamer is not installed",
+            ),
+            (
+                "w: error while loading shared libraries: libgstreamer-1.0.so.0: cannot open",
+                "GStreamer is not installed",
+            ),
+            (
+                "a warning\nmissing GStreamer element: avdec_ac3\n",
+                "lacks a plugin that HLS needs (avdec_ac3)",
+            ),
+            ("", "check failed (exit status: 1)"),
+        ] {
+            let message = check_failure(brewed, status, stderr);
+            assert!(message.contains(reason), "{message}");
+            assert!(message.contains("`brew install gstreamer`"), "{message}");
+            let unpacked = check_failure(FsPath::new("/srv/seedpipe-hls-worker"), status, stderr);
+            assert!(!unpacked.contains("brew"), "{unpacked}");
+        }
+        // GStreamer would not help a worker the system's libc is too old for.
+        let old = "libc.so.6: version `GLIBC_2.39' not found (required by ./seedpipe-hls-worker)";
+        let message = check_failure(brewed, status, old);
+        assert!(message.contains("glibc 2.39"), "{message}");
+        assert!(!message.contains("brew"), "{message}");
     }
 
     #[test]
