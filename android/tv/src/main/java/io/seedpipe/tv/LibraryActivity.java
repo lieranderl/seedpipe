@@ -26,6 +26,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Parcel;
 import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.speech.RecognizerIntent;
@@ -254,6 +255,8 @@ public final class LibraryActivity extends Activity {
     private String playedWithoutResult;
     /** The file of {@link #playedWithoutResult}, to offer the next episode if it played to the end. */
     private int playedFileWithoutResult = -1;
+    /** When {@link #playedWithoutResult} got a list (Unix seconds), as any of its files may have played last; else 0. */
+    private long playedListSince;
     /** The torrent a dialog is open for, "Up next" or "Play with", else null. */
     private String asked;
     /** How often {@link #holdTemporary} says a temporary torrent is in use: the server removes one 5 minutes after. */
@@ -347,6 +350,7 @@ public final class LibraryActivity extends Activity {
             playAllSince = state.getLong("play_all_since");
             playedWithoutResult = state.getString("played_without_result");
             playedFileWithoutResult = state.getInt("played_file_without_result", -1);
+            playedListSince = state.getLong("played_list_since");
             restoreDetail = state.getString("detail");
             restoreSettings = state.getString("settings_draft");
             restoreSettingsFocus = state.getString("settings_focus");
@@ -721,6 +725,7 @@ public final class LibraryActivity extends Activity {
         state.putLong("play_all_since", playAllSince);
         state.putString("played_without_result", playedWithoutResult);
         state.putInt("played_file_without_result", playedFileWithoutResult);
+        state.putLong("played_list_since", playedListSince);
         if (detailHash != null && detail.getVisibility() == View.VISIBLE) state.putString("detail", detailHash);
         if (settingsScreen != null && settings.getVisibility() == View.VISIBLE) {
             state.putString("settings_draft", settingsScreen.edits().toString());
@@ -753,14 +758,16 @@ public final class LibraryActivity extends Activity {
         main.post(detailStats);
         String played = playedWithoutResult;
         int playedFile = playedFileWithoutResult;
+        long listSince = playedListSince;
         playedWithoutResult = null;
         playedFileWithoutResult = -1;
+        playedListSince = 0;
         // The engine notes where the stream stopped; give it a moment, then show it.
         if (played != null) {
             main.postDelayed(() -> {
                 refreshDetailFiles(played);
                 refreshContinue();
-                offerNextIfFinished(played, playedFile);
+                offerNextIfFinished(played, playedFile, listSince);
             }, 1500);
         }
         updates.started();
@@ -2272,21 +2279,23 @@ public final class LibraryActivity extends Activity {
      * Continue watching entry). Best effort: a failure leaves them out.
      */
     private static PlayerSubs playerSubs(SeedpipeApi client, String hash, Video video) {
-        PlayerSubs subs = new PlayerSubs();
         try {
             List<Subtitle> listed = video.subtitles;
             // A Continue watching entry: the file listing has them.
             if (listed == null) listed = subtitles(client.files(hash), video.index);
-            if (listed.isEmpty()) return subs;
-            String credential = client.torrentCredential(hash);
-            for (Subtitle sub : listed) {
-                subs.uris.add(client.streamUri(sub.url, credential));
-                subs.names.add(sub.label);
-                subs.langs.add(sub.lang);
-            }
+            return listed.isEmpty() ? new PlayerSubs() : signed(client, listed, client.torrentCredential(hash));
         } catch (Exception error) {
             Log.w(TAG, "Subtitle links failed", error);
             return new PlayerSubs();
+        }
+    }
+
+    private static PlayerSubs signed(SeedpipeApi client, List<Subtitle> listed, String credential) throws IOException {
+        PlayerSubs subs = new PlayerSubs();
+        for (Subtitle sub : listed) {
+            subs.uris.add(client.streamUri(sub.url, credential));
+            subs.names.add(sub.label);
+            subs.langs.add(sub.lang);
         }
         return subs;
     }
@@ -2488,9 +2497,10 @@ public final class LibraryActivity extends Activity {
 
     /**
      * After a player that reports nothing (VLC): if the engine's mark says file {@code index}
-     * played to the end, offer the next episode.
+     * played to the end, offer the next episode. After a list started at {@code listSince} (else 0),
+     * that is the file it played last.
      */
-    private void offerNextIfFinished(String hash, int index) {
+    private void offerNextIfFinished(String hash, int index, long listSince) {
         SeedpipeApi client = RemoteServer.client();
         if (client == null || stopped || index < 0) return;
         try {
@@ -2499,7 +2509,9 @@ public final class LibraryActivity extends Activity {
                     JSONArray files = client.files(hash);
                     main.post(() -> {
                         boolean chain = hash.equals(playAll);
-                        if (finishedIn(files, index, chain ? playAllSince : 0)) offerNext(hash, index, files);
+                        Video last = listSince > 0 ? PlayerLists.lastPlayed(playable(files), listSince) : null;
+                        int ended = last != null ? last.index : index;
+                        if (finishedIn(files, ended, chain ? playAllSince : listSince)) offerNext(hash, ended, files);
                         else if (chain) playAll = null; // Stopped part-way: Play all ends.
                     });
                 } catch (Exception error) {
@@ -3057,13 +3069,20 @@ public final class LibraryActivity extends Activity {
         }
     }
 
-    /** Play all's or a link's files for a player that takes a list: links, titles and file indexes in order, and where it starts. */
+    /**
+     * Play all's or a link's files for a player that takes a list: in order, links, titles, file
+     * names, file indexes and subtitles, and where it starts.
+     */
     private static final class PlayList {
         final String hash;
         final ArrayList<Uri> uris = new ArrayList<>();
         final ArrayList<String> names = new ArrayList<>();
+        final ArrayList<String> files = new ArrayList<>();
         final ArrayList<Integer> indexes = new ArrayList<>();
+        final ArrayList<PlayerSubs> subs = new ArrayList<>();
         int start;
+        /** The files from {@link #start} on as an M3U playlist, for VLC; null without one. */
+        Uri playlist;
 
         PlayList(String hash) {
             this.hash = hash;
@@ -3076,25 +3095,46 @@ public final class LibraryActivity extends Activity {
     /**
      * Play all's list, starting at file {@code index}: one playback credential for the whole
      * torrent signs every file's stream path from the listing (two requests, however many files).
+     * With {@code playlist}, also the link VLC plays (one more).
      */
-    private static PlayList playList(SeedpipeApi client, String hash, String title, List<Video> all, int index) throws Exception {
+    private static PlayList playList(SeedpipeApi client, String hash, String title, List<Video> all, int index, boolean playlist)
+            throws Exception {
         JSONArray files = client.files(hash);
-        var streams = new java.util.HashMap<Integer, String>();
+        var streams = new HashMap<Integer, JSONObject>();
         for (int i = 0; i < files.length(); i++) {
             JSONObject file = files.optJSONObject(i);
-            if (file != null && file.optString("stream", "").startsWith("/stream/")) streams.put(file.optInt("index", -1), file.optString("stream"));
+            if (file != null && file.optString("stream", "").startsWith("/stream/")) streams.put(file.optInt("index", -1), file);
         }
         String credential = client.torrentCredential(hash, LIST_TTL_SECONDS);
         PlayList list = new PlayList(hash);
-        for (Video video : all) {
-            String stream = streams.get(video.index);
-            if (stream == null) continue;
+        int first = 0;
+        for (int i = 0; i < all.size(); i++) if (all.get(i).index == index) first = PlayerLists.from(all.size(), i);
+        for (Video video : all.subList(first, Math.min(all.size(), first + PlayerLists.MAX))) {
+            JSONObject file = streams.get(video.index);
+            if (file == null) continue;
             if (video.index == index) list.start = list.uris.size();
-            list.uris.add(client.streamUri(stream, credential));
+            list.uris.add(client.streamUri(file.optString("stream"), credential));
             list.names.add(title + " · " + episode(video, all));
+            list.files.add(video.name);
             list.indexes.add(video.index);
+            list.subs.add(new PlayerSubs());
         }
         if (list.uris.isEmpty() || list.indexes.get(list.start) != index) throw new java.io.IOException("No stream for the file to play");
+        // Subtitles while they fit: the file that starts always, those after it, then those before.
+        int room = PlayerLists.MAX_CHARS;
+        for (int i = 0; i < list.uris.size(); i++) {
+            room -= PlayerLists.FILE_CHARS + list.uris.get(i).toString().length()
+                    + Math.max(list.names.get(i).length(), list.files.get(i).length());
+        }
+        for (int i = 0; i < list.subs.size(); i++) {
+            int at = (list.start + i) % list.subs.size();
+            PlayerSubs subs = signed(client, subtitles(streams.get(list.indexes.get(at))), credential);
+            for (Uri uri : subs.uris) room -= PlayerLists.SUBTITLE_CHARS + uri.toString().length();
+            for (String name : subs.names) room -= name.length();
+            if (i > 0 && room < 0) break;
+            list.subs.set(at, subs);
+        }
+        if (playlist) list.playlist = client.playlist(hash, credential, list.indexes.subList(list.start, list.indexes.size()));
         return list;
     }
 
@@ -3153,10 +3193,10 @@ public final class LibraryActivity extends Activity {
     }
 
     /**
-     * Play all: {@code video}, then each file after it in episode order. Vimu and MX Player get
-     * the whole list ({@code videos}) and play it themselves, as Lampa hands it to them; players
-     * without a list API (VLC, Just Player, others) get one file per launch, and the next starts
-     * as the one before plays to the end (see {@link #offerNext}); stopping part-way ends it.
+     * Play all: {@code video}, then each file after it in episode order. Players that take a list
+     * ({@link #listed}) get all of {@code videos} and play them themselves; others (Just Player)
+     * get one file per launch, and the next starts as the one before plays to the end (see
+     * {@link #offerNext}); stopping part-way ends it.
      */
     private void playAll(String hash, Video video, String title, boolean resume, List<Video> videos) {
         playAll = hash;
@@ -3177,15 +3217,18 @@ public final class LibraryActivity extends Activity {
         int index = video.index;
         String mime = video.mime;
         // Before buffering: without a player there is nothing to buffer for.
-        if (players(new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("http://127.0.0.1/stream"), mime)).isEmpty()
-                && players(new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("http://127.0.0.1/stream"), anyType(mime))).isEmpty()) {
+        List<Player> players = players(new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("http://127.0.0.1/stream"), mime));
+        if (players.isEmpty()) players = players(new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("http://127.0.0.1/stream"), anyType(mime)));
+        if (players.isEmpty()) {
             showError(noPlayer);
             return;
         }
+        // VLC starts a playlist at its beginning only: a resume gets the one file.
+        boolean playlist = startMs <= 0 && players.stream().anyMatch(player -> VLC.equals(player.component.getPackageName()));
         int buffer = prebufferSetting();
         request(startMs > 0 ? I18n.f("Preparing to resume at %s…", clock(startMs)) : I18n.t("Preparing stream…"), () -> {
             SeedpipeApi client = api();
-            PlayList list = all == null ? null : playList(client, hash, title, all, index);
+            PlayList list = all == null ? null : playList(client, hash, title, all, index, playlist);
             Uri uri = list != null ? list.uris.get(list.start) : client.playback(hash, index);
             PlayerSubs subs = playerSubs(client, hash, video);
             if (buffer == BufferChoice.OFF) return new Prepared(uri, subs, null, null, list);
@@ -3378,6 +3421,12 @@ public final class LibraryActivity extends Activity {
     private static final String VIMU = "net.gtvbox.";
     /** MX Player, free and Pro. */
     private static final String MX = "com.mxtech.videoplayer";
+    /** DDD Video Player. */
+    private static final String DDD = "top.rootu.dddplayer";
+    /** Just+ Player (Just Player, com.brouken.player, takes no list). */
+    private static final String JUST_PLUS = "com.justplus.player";
+    /** Just+ 2.1.1, the first that takes a list (2.22.2 is 2022002). */
+    private static final long JUST_PLUS_LISTS = 2001001;
 
     /**
      * Vimu with Play all's list (vimu.tv/player-api, as Lampa sends it): the file list type,
@@ -3387,13 +3436,8 @@ public final class LibraryActivity extends Activity {
     private Intent vimuList(Intent launch, String pkg, PlayList list) {
         Intent vimu = new Intent(launch).setComponent(null).setPackage(pkg)
                 .setDataAndType(list.uris.get(list.start), "application/vnd.gtvbox.filelist");
-        long version = 0;
-        try {
-            var info = getPackageManager().getPackageInfo(pkg, 0);
-            version = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? info.getLongVersionCode() : info.versionCode;
-        } catch (android.content.pm.PackageManager.NameNotFoundException gone) {
-            return null;
-        }
+        long version = versionOf(pkg);
+        if (version < 0) return null;
         int from = version >= 799 ? 0 : list.start;
         var urls = new ArrayList<String>();
         for (int i = from; i < list.uris.size(); i++) urls.add(list.uris.get(i).toString());
@@ -3405,6 +3449,16 @@ public final class LibraryActivity extends Activity {
         return getPackageManager().resolveActivity(vimu, 0) != null ? vimu : null;
     }
 
+    /** The version code of an installed app, or -1. */
+    private long versionOf(String pkg) {
+        try {
+            var info = getPackageManager().getPackageInfo(pkg, 0);
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? info.getLongVersionCode() : info.versionCode;
+        } catch (android.content.pm.PackageManager.NameNotFoundException gone) {
+            return -1;
+        }
+    }
+
     /**
      * MX Player with Play all's list (its intent API, as Lampa sends it): "video_list" holds every
      * file, and playback starts at the data, the file to play, with its position.
@@ -3414,6 +3468,78 @@ public final class LibraryActivity extends Activity {
                 .putExtra("video_list", list.uris.toArray(new Uri[0]))
                 .putExtra("video_list.name", list.names.toArray(new String[0]))
                 .putExtra("video_list_is_explicit", true);
+    }
+
+    /** DDD Video Player: MX Player's list, with every file's subtitles ("uris" and "names"). */
+    private static Intent dddList(Intent launch, PlayList list) {
+        var subtitles = new ArrayList<Bundle>();
+        for (PlayerSubs subs : list.subs) {
+            Bundle bundle = new Bundle();
+            bundle.putParcelableArray("uris", subs.uris.toArray(new Uri[0]));
+            bundle.putStringArray("names", subs.names.toArray(new String[0]));
+            subtitles.add(bundle);
+        }
+        return mxList(launch, list).putExtra("start_index", list.start).putParcelableArrayListExtra("video_list.subtitles", subtitles);
+    }
+
+    /** Just+ Player's "playlist" (its docs/PLAYLIST_API.md). */
+    private static Intent justPlusList(Intent launch, PlayList list) {
+        Bundle[] items = new Bundle[list.uris.size()];
+        for (int i = 0; i < items.length; i++) {
+            Bundle item = new Bundle();
+            item.putString("uri", list.uris.get(i).toString());
+            String file = list.files.get(i);
+            int[] episode = Episodes.seasonEpisode(file);
+            if (episode != null) {
+                item.putInt("season", episode[0]);
+                item.putInt("episode", episode[1]);
+            } else {
+                item.putString("episode_title", Episodes.which(file, items.length));
+            }
+            PlayerSubs subs = list.subs.get(i);
+            if (!subs.uris.isEmpty()) {
+                Bundle[] subtitles = new Bundle[subs.uris.size()];
+                for (int j = 0; j < subtitles.length; j++) {
+                    subtitles[j] = new Bundle();
+                    subtitles[j].putString("uri", subs.uris.get(j).toString());
+                    subtitles[j].putString("label", subs.names.get(j));
+                    if (subs.langs.get(j) != null) subtitles[j].putString("language", subs.langs.get(j));
+                }
+                item.putParcelableArray("subtitles", subtitles);
+            }
+            items[i] = item;
+        }
+        int position = launch.getIntExtra("position", 0);
+        if (position > 0) items[list.start].putLong("position_ms", position);
+        Bundle playlist = new Bundle();
+        playlist.putString("title", launch.getStringExtra("title"));
+        playlist.putInt("start_index", list.start);
+        // Resume or start over was chosen here already.
+        playlist.putBoolean("ask_resume", false);
+        playlist.putParcelableArray("items", items);
+        return new Intent(launch).putExtra("playlist", playlist);
+    }
+
+    /** What {@code launch} takes on its way to the player, in bytes. */
+    private static int size(Intent launch) {
+        Parcel parcel = Parcel.obtain();
+        try {
+            launch.writeToParcel(parcel, 0);
+            return parcel.dataSize();
+        } finally {
+            parcel.recycle();
+        }
+    }
+
+    /** {@code launch} with the list for player {@code pkg}, or null when it plays one file at a time. */
+    private Intent listed(Intent launch, String pkg, PlayList list) {
+        if (pkg.startsWith(VIMU)) return vimuList(launch, pkg, list);
+        if (pkg.startsWith(MX)) return mxList(launch, list);
+        if (pkg.equals(DDD)) return dddList(launch, list);
+        if (pkg.equals(JUST_PLUS)) return versionOf(pkg) >= JUST_PLUS_LISTS ? justPlusList(launch, list) : null;
+        // VLC opens the playlist like a video, which also lets it load the first file's subtitles.
+        if (pkg.equals(VLC) && list.playlist != null) return new Intent(launch).setDataAndType(list.playlist, launch.getType());
+        return null;
     }
 
     /** The file index in a stream link of torrent {@code hash} ({@code /stream/{hash}/{index}/...}), or -1. */
@@ -3452,14 +3578,14 @@ public final class LibraryActivity extends Activity {
             // player from the background, Seedpipe stays in front and VLC pauses the stream.
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         }
-        // Play all's list, for the players that take one (VLC does not: it plays one file).
+        // Play all's list, for the players that take one.
         PlayList list = pendingList;
         pendingList = null;
         Intent listed = null;
-        if (list != null && list.hash.equals(hash) && list.indexes.get(list.start) == index && !vlc) {
-            String pkg = player.component.getPackageName();
-            if (pkg.startsWith(VIMU)) listed = vimuList(launch, pkg, list);
-            else if (pkg.startsWith(MX)) listed = mxList(launch, list);
+        if (list != null && list.hash.equals(hash) && list.indexes.get(list.start) == index) {
+            listed = listed(launch, player.component.getPackageName(), list);
+            // Too much for Android to deliver (hundreds of long names): one file at a time.
+            if (listed != null && size(listed) > PlayerLists.MAX_BYTES) listed = null;
         }
         if (listed != null) {
             launch = listed;
@@ -3471,6 +3597,8 @@ public final class LibraryActivity extends Activity {
             playing = vlc ? null : hash + ":" + index;
             playedWithoutResult = vlc ? hash : null;
             playedFileWithoutResult = vlc ? index : -1;
+            // A few seconds back, for a clock step between here and the engine's mark.
+            playedListSince = vlc && listed != null ? System.currentTimeMillis() / 1000 - 5 : 0;
             if (vlc) startActivity(launch);
             else startActivityForResult(launch, PLAYER);
             holdWhilePlaying();
@@ -3480,6 +3608,7 @@ public final class LibraryActivity extends Activity {
             playing = null;
             playingLast = -1;
             playedWithoutResult = null;
+            playedListSince = 0;
             cancelLease(hash, index);
             // A default that disappeared or refuses: forget it and ask next time.
             if (player.component.flattenToString().equals(preferredPlayer())) setPreferredPlayer(null);
@@ -4602,8 +4731,8 @@ public final class LibraryActivity extends Activity {
     }
 
     /**
-     * The player returned: save where it stopped if it said so (MX Player and Just Player send
-     * "position"/"duration", VLC "extra_position"/"extra_duration"). Players that report nothing
+     * The player returned: save where it stopped if it said so (MX Player, Just Player and DDD
+     * send "position"/"duration", Just+ with a list "position_ms"/"duration_ms"). Players that report nothing
      * still leave the byte offset the engine noted while streaming.
      */
     private void playerClosed(int resultCode, Intent result) {
@@ -4614,23 +4743,23 @@ public final class LibraryActivity extends Activity {
         if (file == null) return;
         int id = playId;
         Bundle extras = result == null ? null : result.getExtras();
-        long position = extras == null ? -1 : number(extras, "position", "extra_position");
-        long duration = extras == null ? -1 : number(extras, "duration", "extra_duration");
-        // Played to the end (Vimu answers 1; MX Player and Just Player say "end_by"): it is
+        long position = extras == null ? -1 : number(extras, "position", "position_ms", "extra_position");
+        long duration = extras == null ? -1 : number(extras, "duration", "duration_ms", "extra_duration");
+        // Played to the end (Vimu answers 1, the others say "end_by"): it is
         // watched, with nothing left to resume.
         boolean finished = (resultCode == VIMU_COMPLETED && position <= 0)
-                || (extras != null && "playback_completion".equals(extras.getString("end_by")));
+                || (extras != null && PlayerLists.toEnd(extras.getString("end_by")));
         int colon = file.indexOf(':');
         String hash = file.substring(0, colon);
-        // With Play all's list the player says which file it stopped on (Vimu "url", MX Player
-        // the data); a list played through ends on its last file.
+        // With Play all's list the player says which file it stopped on (Vimu "url", the
+        // others the data); a list played through ends on its last file.
         String url = extras == null ? null : extras.getString("url");
         int played = streamIndex(url != null ? Uri.parse(url) : result == null ? null : result.getData(), hash);
         int index = played >= 0 ? played : finished && last >= 0 ? last : Integer.parseInt(file.substring(colon + 1));
         if (position <= 0 && !finished) {
             // A player that says nothing: Play all goes on if the engine's mark says the file
             // played to the end, as after VLC (given a moment to note where the stream stopped).
-            if (hash.equals(playAll)) main.postDelayed(() -> offerNextIfFinished(hash, index), 1500);
+            if (hash.equals(playAll)) main.postDelayed(() -> offerNextIfFinished(hash, index, 0), 1500);
             else returnToSender(id);
             return;
         }

@@ -23,6 +23,7 @@ public final class Tests {
         I18nTest.class,
         LinksTest.class,
         MemoryPressureTest.class,
+        PlayerListsTest.class,
         PosterCacheTest.class,
         PosterHostsTest.class,
         SearchTest.class,

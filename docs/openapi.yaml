@@ -1553,6 +1553,14 @@ paths:
         required: true
         schema: {type: string}
         description: Torrent info hash with an optional .m3u or .m3u8 suffix (the same playlist either way).
+      - name: files
+        in: query
+        schema: {type: string, pattern: '^[0-9]+(,[0-9]+)*$'}
+        example: 3,4,5
+        description: >-
+          File indexes to list, in this order, instead of every media file. A
+          file that is not a media file or does not exist is left out, a
+          repeated one listed once.
     get:
       tags: [Streaming]
       operationId: getPlaylist
@@ -1577,6 +1585,11 @@ paths:
           description: Playlist of media files. Cache-Control is no-store.
           content:
             audio/x-mpegurl:
+              schema: {type: string}
+        '400':
+          description: files holds something other than file indexes.
+          content:
+            text/plain:
               schema: {type: string}
         '401': {$ref: '#/components/responses/PlaybackUnauthorized'}
         '403': {$ref: '#/components/responses/HostNotAllowed'}

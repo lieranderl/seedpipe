@@ -30,6 +30,15 @@ date when cutting the release.
   (`--lan-control`), as the router packages have. See
   [Another Seedpipe on the network](docs/android-tv.md#another-seedpipe-on-the-network).
 
+- **Play all** in the Android app hands DDD Video Player and Just+ (2.1.1 or
+  newer) the whole list of episodes, each with its subtitles, and saves the
+  place in the episode you stopped on. VLC gets the episode you start and those
+  after it; it cannot resume inside a list, so an episode that stopped part-way
+  still opens on its own, and in a list it gets separate subtitle files for the
+  first episode only.
+
+- `GET /playlist/{ih}.m3u?files=3,4,5` lists only those files, in that order.
+
 ### Deprecated
 
 - The `seedpipe-hls` packages. They still work and now install `seedpipe`'s own
@@ -58,9 +67,9 @@ date when cutting the release.
   after VLC, which does not report back, the library shows as before.
 
 - **Play** on a torrent with several videos from another app (and **Play at
-  once**) hands Vimu and MX Player all of them as a list, as **Play all** does,
-  without samples and extras. Other players still get the first file, and
-  **Up next** after it.
+  once**) hands Vimu, MX Player, DDD Video Player, Just+ and VLC all of them as
+  a list, as **Play all** does, without samples and extras. Other players still
+  get the first file, and **Up next** after it.
 
 - Torrents played without being kept (from Lampa with **Keep torrents in
   Seedpipe** off, `--temporary` or the API) stand out: their cards and pages in
