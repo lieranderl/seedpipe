@@ -27,6 +27,22 @@ date when cutting the release.
   back to that app instead of the library. **Up next** still comes first, and
   after VLC, which does not report back, the library shows as before.
 
+- Torrents played without being kept (from Lampa with **Keep torrents in
+  Seedpipe** off, `--temporary` or the API) stand out: their cards and pages in
+  the Android app and the web console have an amber **Temporary** badge with a
+  clock.
+
+- **Play** on a torrent another app hands the Android app (and **Play at
+  once**) no longer keeps it: it is temporary, so it leaves the library soon
+  after you stop and its place is not remembered. **Add**, or **Keep** on its
+  page, saves it. A torrent already in the library stays there.
+
+- Temporary torrents are removed 45 seconds after nothing plays from them, not 5 minutes.
+  While Lampa's file list or its player is open, or a player the Android app or
+  `seedpipe play --exec` started, they stay. Elsewhere a player that drops its
+  connection while paused for longer than that loses the torrent; one that
+  holds it can pause for about 6 minutes, not 10.
+
 ## [1.5.2] - 2026-12-24
 
 ### Added

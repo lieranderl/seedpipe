@@ -199,16 +199,41 @@ final class SeedpipeApi {
         }
     }
 
-    /** Adds a magnet link or info hash; returns the torrent summary. */
-    JSONObject addLink(String link) throws Exception {
+    /**
+     * Adds a magnet link or info hash; returns the torrent summary. A {@code temporary} one is not
+     * kept in the library; one the library has already stays kept.
+     */
+    JSONObject addLink(String link, boolean temporary) throws Exception {
         JSONObject payload = new JSONObject().put("link", link);
+        if (temporary) payload.put("temporary", true);
         return new JSONObject(request("POST", TORRENTS, payload.toString().getBytes(StandardCharsets.UTF_8),
                 "application/json", ADD_TIMEOUT));
     }
 
-    /** Uploads a .torrent file; returns the torrent summary. */
-    JSONObject addFile(InputStream input) throws Exception {
-        return new JSONObject(request(TORRENTS, read(input, 16 * 1024 * 1024), "application/x-bittorrent"));
+    /** Uploads a .torrent file; returns the torrent summary. {@code temporary} as for {@link #addLink}. */
+    JSONObject addFile(InputStream input, boolean temporary) throws Exception {
+        byte[] file = read(input, 16 * 1024 * 1024);
+        if (!temporary) return new JSONObject(request(TORRENTS, file, "application/x-bittorrent"));
+        String boundary = "seedpipe-" + java.util.UUID.randomUUID();
+        return new JSONObject(request(TORRENTS, temporaryForm(file, boundary), "multipart/form-data; boundary=" + boundary));
+    }
+
+    /** The add form for a .torrent file that is not kept: a raw upload has no place for the flag. */
+    static byte[] temporaryForm(byte[] file, String boundary) {
+        String head = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"temporary\"\r\n\r\ntrue\r\n"
+                + "--" + boundary + "\r\nContent-Disposition: form-data; name=\"torrent\"; filename=\"a.torrent\"\r\n"
+                + "Content-Type: application/x-bittorrent\r\n\r\n";
+        byte[] start = head.getBytes(StandardCharsets.UTF_8);
+        byte[] end = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
+        byte[] form = java.util.Arrays.copyOf(start, start.length + file.length + end.length);
+        System.arraycopy(file, 0, form, start.length, file.length);
+        System.arraycopy(end, 0, form, start.length + file.length, end.length);
+        return form;
+    }
+
+    /** One torrent's summary, as the listing gives it. */
+    JSONObject summary(String hash) throws Exception {
+        return new JSONObject(request(torrent(hash), null, null));
     }
 
     /**
@@ -252,6 +277,17 @@ final class SeedpipeApi {
                 .getString("path");
         int query = path.indexOf('?');
         return query < 0 ? "" : path.substring(query + 1);
+    }
+
+    /**
+     * Counts a temporary torrent as in use, as a new playback link does, so the server does not
+     * remove it. Its summary; null for a torrent the library keeps, which needs no holding.
+     */
+    JSONObject holdTemporary(String hash) throws Exception {
+        JSONObject summary = summary(hash);
+        if (!LibraryActivity.temporary(summary)) return null;
+        torrentCredential(hash);
+        return summary;
     }
 
     /** The full URL of a stream path the server gave ({@code /stream/...}), with {@code query} if not empty. */

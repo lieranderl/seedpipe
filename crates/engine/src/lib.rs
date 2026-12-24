@@ -209,7 +209,9 @@ pub struct EngineConfig {
     /// A prebuffer session ends this long after its last prebuffer or status call.
     pub prebuffer_lease: Duration,
     /// How long a temporary torrent ([`AddOptions::temporary`]) stays asleep
-    /// with no stream or prebuffer before it is removed.
+    /// with no stream or prebuffer before it is removed. A client whose player
+    /// may drop its connection while paused holds it with new playback links
+    /// ([`TorrentHandle::touch`]), more often than this.
     pub temporary_linger: Duration,
     /// Why the state store could not be opened when persistence was wanted: the
     /// engine then runs without one and reports this (status, `/metrics`).
@@ -381,7 +383,7 @@ impl Default for EngineConfig {
             keep_warm: Duration::from_secs(300),
             idle_unload: Some(Duration::from_secs(30 * 60)),
             prebuffer_lease: Duration::from_secs(60),
-            temporary_linger: Duration::from_secs(5 * 60),
+            temporary_linger: Duration::from_secs(45),
             upnp: true,
             natpmp: true,
             lsd: true,

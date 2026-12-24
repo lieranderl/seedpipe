@@ -464,6 +464,8 @@ check('continue a manually selected release after confirming its cut', function 
         return [sent['/api/v1/torrents'].temporary, sent['/api/v1/play'].temporary];
     };
     assert.deepStrictEqual(watch(), [undefined, undefined]);
+    var wait = sandbox.setTimeout, turns = [];
+    sandbox.setTimeout = function (fn, ms) { if (ms === 15000) turns.push(fn); else wait(fn, ms); };
     store.seedpipe_keep = false;
     assert.deepStrictEqual(watch(), [true, true]);
     sent = {};
@@ -490,6 +492,29 @@ check('continue a manually selected release after confirming its cut', function 
     assert.strictEqual(sent['/api/v1/torrents'].link, 'http://indexer/dl/1');
     assert.strictEqual(sent['/api/v1/torrents'].temporary, true);
     assert.strictEqual(sent['/api/v1/play'].link, 'aa');
+    // While the list or the player is open the torrent is held, until it is kept or left.
+    var next = function () {
+        calls = [];
+        turns.splice(0).forEach(function (fn) { fn(); });
+        return calls;
+    };
+    var held = ['GET /api/v1/torrents/aa', 'POST /api/v1/torrents/aa/playback'];
+    routes['POST /api/v1/torrents/aa/playback'] = { json: { path: '/stream/aa/0' } };
+    routes['GET /api/v1/torrents/aa'] = { json: { info_hash: 'aa', temporary: true, asleep: true } };
+    Lampa.Torrent.start({ InfoHash: 'aa' }, { id: 7, title: 'Film' });
+    assert.deepStrictEqual(next(), held);
+    rows[rows.length - 1].handlers['hover:enter']();
+    // Starting a file holds it afresh, once: the list's own turn ends.
+    assert.deepStrictEqual(next(), held);
+    for (var i = 0; i < 38; i++) assert.deepStrictEqual(next(), held);
+    assert.deepStrictEqual(next(), held.slice(0, 1), 'asleep for 10 minutes: given up');
+    assert.deepStrictEqual(next(), []);
+    routes['GET /api/v1/torrents/aa'] = { json: { info_hash: 'aa' } };
+    Lampa.Torrent.start({ InfoHash: 'aa' }, { id: 7, title: 'Film' });
+    assert.deepStrictEqual(next(), held.slice(0, 1), 'kept meanwhile');
+    assert.deepStrictEqual(next(), []);
+    sandbox.setTimeout = wait;
+    delete routes['POST /api/v1/torrents/aa/playback'];
     $.ajax = record;
     delete routes['GET /api/v1/torrents/aa'];
     delete store.seedpipe_keep;

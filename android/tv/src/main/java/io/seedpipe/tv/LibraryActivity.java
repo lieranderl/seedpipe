@@ -250,6 +250,13 @@ public final class LibraryActivity extends Activity {
     private String playedWithoutResult;
     /** The file of {@link #playedWithoutResult}, to offer the next episode if it played to the end. */
     private int playedFileWithoutResult = -1;
+    /** The torrent a dialog is open for, "Up next" or "Play with", else null. */
+    private String asked;
+    /** How often {@link #holdTemporary} says a temporary torrent is in use: well within its 45 s. */
+    private static final long HOLD_MS = 15_000;
+    /** It gives up after this many turns asleep in a row, 10 minutes: a player left paused for good. */
+    private static final int HOLD_ASLEEP_MAX = 40;
+    private int heldAsleep;
     /** A torrent playing all its files (Play all): as one plays to the end, the next starts. */
     private String playAll;
     /** The player title for {@link #playAll}. */
@@ -345,6 +352,7 @@ public final class LibraryActivity extends Activity {
         updates = new UpdateFlow(this);
         if (state == null) askLocalNetwork();
         refresh();
+        holdWhilePlaying();
         // After the library's first request, which it waits for.
         if (state == null && updateAsked(getIntent())) updates.notified();
     }
@@ -633,7 +641,7 @@ public final class LibraryActivity extends Activity {
         String what = name != null ? I18n.f("“%s”", name) : I18n.t(magnet ? "a magnet link" : "a .torrent file");
         AlertDialog ask = new AlertDialog.Builder(this).setTitle(I18n.t("Add torrent?"))
                 .setMessage(I18n.f("Another app asked Seedpipe to add %s."
-                        + " Adding it starts downloading it and sharing it from this device.", what))
+                        + " It starts downloading and is shared from this device. Add saves it in the library; Play only plays it.", what))
                 .setNegativeButton(I18n.t("Cancel"), null)
                 .setNeutralButton(I18n.t("Add"), (ignored, which) -> confirmed(intent, false))
                 .setPositiveButton(I18n.t("Play"), (ignored, which) -> confirmed(intent, true))
@@ -787,6 +795,7 @@ public final class LibraryActivity extends Activity {
         main.removeCallbacks(autoRefresh);
         main.removeCallbacks(detailStats);
         main.removeCallbacks(hideMessage);
+        main.removeCallbacks(holdTemporary);
         Buffering session = buffering;
         if (session != null) {
             session.close();
@@ -1300,7 +1309,7 @@ public final class LibraryActivity extends Activity {
             // Only streaming or not moves a card (to or from the Streaming now row); other state
             // changes update its chip in place, so posters and focus stay.
             next.append('\n').append(torrent.optString("info_hash")).append(state(torrent) == STREAMING)
-                    .append(torrent.optString("category")).append(title(torrent)).append(str(torrent, "poster_url"));
+                    .append(temporary(torrent)).append(torrent.optString("category")).append(title(torrent)).append(str(torrent, "poster_url"));
         }
         // Continue watching shows on the whole library only (not a category tab or a search).
         List<JSONObject> resume = tab == 0 && filter.isEmpty() ? continueItems() : new ArrayList<>();
@@ -1528,8 +1537,15 @@ public final class LibraryActivity extends Activity {
         FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
         corner.setMargins(dp(6), dp(6), dp(6), 0);
         poster.addView(chip, corner);
+        String category = categoryNames[categoryIndex(torrent.optString("category"))];
+        if (temporary(torrent)) {
+            FrameLayout.LayoutParams below = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+            below.setMargins(dp(6), dp(32), dp(6), 0);
+            poster.addView(temporaryChip(11, 14), below);
+            category = I18n.t("Temporary") + ", " + category;
+        }
         FrameLayout card = posterFrame(poster);
-        Chip holder = new Chip(card, stateName, fill, name, categoryNames[categoryIndex(torrent.optString("category"))]);
+        Chip holder = new Chip(card, stateName, fill, name, category);
         holder.set(state);
         chips.put(hash, holder);
         card.setOnFocusChangeListener((view, focused) -> {
@@ -1549,6 +1565,21 @@ public final class LibraryActivity extends Activity {
             firstHash = hash;
         }
         return card;
+    }
+
+    /** The amber "Temporary" badge with a clock: this torrent is not kept in the library. */
+    private TextView temporaryChip(int smallest, int size) {
+        TextView chip = bold(label(I18n.t("Temporary"), size, 0xff1a1206));
+        chip.setBackground(round(WARNING, 999));
+        chip.setPadding(dp(6), dp(2), dp(8), dp(2));
+        chip.setGravity(Gravity.CENTER_VERTICAL);
+        Drawable clock = getDrawable(R.drawable.temporary);
+        clock.setBounds(0, 0, dp(size), dp(size));
+        chip.setCompoundDrawablesRelative(clock, null, null, null);
+        chip.setCompoundDrawablePadding(dp(4));
+        chip.setMaxLines(1);
+        chip.setAutoSizeTextTypeUniformWithConfiguration(smallest, size, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        return chip;
     }
 
     private void showHero(String hash) {
@@ -2220,6 +2251,8 @@ public final class LibraryActivity extends Activity {
         if (!episodes) return false;
         String name = title(torrent);
         int id = playId;
+        asked = hash;
+        holdWhilePlaying();
         new AlertDialog.Builder(this).setTitle(I18n.t("Up next"))
                 .setMessage(name + "\n" + after.name)
                 .setPositiveButton(I18n.f("Play %s", episode(after, videos)), (dialog, which) -> {
@@ -2229,6 +2262,7 @@ public final class LibraryActivity extends Activity {
                 })
                 .setNegativeButton(I18n.t("Not now"), (dialog, which) -> returnToSender(id))
                 .setOnCancelListener(dialog -> returnToSender(id))
+                .setOnDismissListener(dialog -> asked = null)
                 .show();
         return true;
     }
@@ -2252,6 +2286,52 @@ public final class LibraryActivity extends Activity {
         }
         fromLink = false;
         if (clear && hasWindowFocus()) moveTaskToBack(true);
+    }
+
+    /**
+     * Keeps a temporary torrent while it buffers, its player is open, or the player or its next
+     * episode is being chosen: a player paused for long can drop its connection, and the server
+     * removes the torrent soon after.
+     */
+    private void holdWhilePlaying() {
+        heldAsleep = 0;
+        main.removeCallbacks(holdTemporary);
+        if (heldHash() != null) main.postDelayed(holdTemporary, HOLD_MS);
+    }
+
+    /** The torrent {@link #holdWhilePlaying} keeps now; null for none. */
+    private String heldHash() {
+        if (playing != null) return playing.substring(0, playing.indexOf(':'));
+        if (buffering != null) return buffering.hash;
+        return playedWithoutResult != null ? playedWithoutResult : asked;
+    }
+
+    private final Runnable holdTemporary = this::holdOnce;
+
+    private void holdOnce() {
+        String hash = heldHash();
+        SeedpipeApi client = SeedpipeService.api;
+        if (hash == null || isDestroyed()) return;
+        try {
+            poller.execute(() -> {
+                boolean asleep = true;
+                try {
+                    JSONObject torrent = client == null ? new JSONObject() : client.holdTemporary(hash);
+                    if (torrent == null) return;
+                    asleep = client == null || torrent.optBoolean("asleep");
+                } catch (Exception error) {
+                    Log.d(TAG, "Cannot hold the torrent", error);
+                }
+                boolean idle = asleep;
+                main.post(() -> {
+                    heldAsleep = idle ? heldAsleep + 1 : 0;
+                    main.removeCallbacks(holdTemporary);
+                    if (heldAsleep < HOLD_ASLEEP_MAX) main.postDelayed(holdTemporary, HOLD_MS);
+                });
+            });
+        } catch (RejectedExecutionException closing) {
+            // Closing.
+        }
     }
 
     /** What played no longer returns to the app that sent it. */
@@ -2355,7 +2435,8 @@ public final class LibraryActivity extends Activity {
         boolean temporary = temporary(torrent);
         if (temporary) {
             // As the console says it: not in the library until kept.
-            body.addView(label(I18n.t(TEMPORARY), 17, WARNING_SOFT), margins(-1, -2, 0, dp(6), 0, 0));
+            body.addView(temporaryChip(16, 16), margins(-2, -2, 0, dp(8), 0, 0));
+            body.addView(label(I18n.t(TEMPORARY_NOTE), 16, WARNING_SOFT), margins(-1, -2, 0, dp(6), 0, 0));
         }
 
         // A long Resume label or longer words can outgrow the column: the buttons then wrap.
@@ -2741,7 +2822,7 @@ public final class LibraryActivity extends Activity {
     private void keep(String hash, String magnet) {
         request(I18n.t("Keeping torrent…"), () -> {
             SeedpipeApi client = api();
-            client.addLink(magnet);
+            client.addLink(magnet, false);
             return client.torrents();
         }, list -> {
             showLibrary(list);
@@ -3121,7 +3202,10 @@ public final class LibraryActivity extends Activity {
                 // No player: drop the prebuffer lease rather than let it hold memory until it lapses.
                 .setNegativeButton(I18n.t("Cancel"), (ignored, which) -> cancelLease(hash, index))
                 .setOnCancelListener(ignored -> cancelLease(hash, index))
+                .setOnDismissListener(ignored -> asked = null)
                 .create();
+        asked = hash;
+        holdWhilePlaying();
         dialog.show();
     }
 
@@ -3242,6 +3326,7 @@ public final class LibraryActivity extends Activity {
             playedFileWithoutResult = vlc ? index : -1;
             if (vlc) startActivity(launch);
             else startActivityForResult(launch, PLAYER);
+            holdWhilePlaying();
             // The service tells, in its notification, when this stream is too slow.
             SeedpipeService.watchStreams();
         } catch (ActivityNotFoundException | SecurityException error) {
@@ -3311,6 +3396,7 @@ public final class LibraryActivity extends Activity {
         void show(Prepared prepared) {
             view = build();
             buffering = this;
+            holdWhilePlaying();
             // "Play when ready" takes focus, so a stray OK press never skips buffering.
             previous = openOverlay(view, whenReady);
             if (prepared.status != null) update(prepared.status);
@@ -4234,11 +4320,11 @@ public final class LibraryActivity extends Activity {
         addLink(link, false);
     }
 
-    /** Adds {@code link}; with {@code watch}, then plays it ({@link #added}). */
+    /** Adds {@code link}; with {@code watch}, plays it instead of keeping it ({@link #added}). */
     private void addLink(String link, boolean watch) {
         request(I18n.t("Adding torrent…"), () -> {
             SeedpipeApi client = api();
-            JSONObject torrent = client.addLink(link);
+            JSONObject torrent = client.addLink(link, watch);
             return new Added(torrent, client.torrents(), watch ? client.files(torrent.optString("info_hash")) : null);
         }, this::added);
     }
@@ -4254,7 +4340,7 @@ public final class LibraryActivity extends Activity {
             JSONObject torrent;
             try (var input = getContentResolver().openInputStream(uri)) {
                 if (input == null) throw new IOException(I18n.t("Could not read the selected file"));
-                torrent = client.addFile(input);
+                torrent = client.addFile(input, watch);
             }
             return new Added(torrent, client.torrents(), watch ? client.files(torrent.optString("info_hash")) : null);
         }, this::added);
@@ -4402,14 +4488,16 @@ public final class LibraryActivity extends Activity {
         try {
             worker.execute(() -> {
                 try {
-                    if (finished) client.setWatched(hash, index, true);
-                    else client.saveResume(hash, index, position, duration);
+                    // The server saves no place for a temporary torrent; its next episode is still offered.
+                    boolean kept = !temporary(client.summary(hash));
+                    if (kept && finished) client.setWatched(hash, index, true);
+                    else if (kept) client.saveResume(hash, index, position, duration);
                     JSONArray files = client.files(hash);
                     main.post(() -> {
                         refreshContinue();
                         // A reported time near the end counts as finished too: no place was saved.
-                        boolean ended = finished || endedIn(files, index);
-                        if (!ended) showError(I18n.f("Saved your place at %s.", clock(position)));
+                        boolean ended = finished || (kept ? endedIn(files, index) : Video.nearEnd(position, duration));
+                        if (kept && !ended) showError(I18n.f("Saved your place at %s.", clock(position)));
                         JSONObject torrent = byHash.get(hash);
                         if (torrent != null && hash.equals(detailHash) && detail.getVisibility() == View.VISIBLE && !busy) {
                             rerenderDetail(torrent, files);
@@ -4755,6 +4843,8 @@ public final class LibraryActivity extends Activity {
 
     /** The marker of a temporary torrent, the same words as the web console's. */
     static final String TEMPORARY = "Temporary · removed when idle";
+    /** What the marker means, shown on the torrent's page beside Keep. */
+    static final String TEMPORARY_NOTE = "Not saved in the library: removed 45 seconds after nothing plays from it. Keep saves it.";
 
     /** Added without keeping (Lampa with "Keep torrents in Seedpipe" off): removed when idle. */
     static boolean temporary(JSONObject torrent) {

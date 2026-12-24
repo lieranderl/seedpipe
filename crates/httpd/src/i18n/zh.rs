@@ -574,10 +574,10 @@ pub(super) const UI: &[(&str, &str)] = &[
         "已加载并连接到节点群。",
     ),
     ("Not started", "尚未启动"),
-    ("Temporary · removed when idle", "临时种子 · 空闲时移除"),
+    ("Temporary", "临时"),
     (
-        "Not saved in the library and saves no positions: removed 5 minutes after nothing plays from it. Keep saves it.",
-        "此种子未存入媒体库，也不会保存播放进度。停止播放 5 分钟后将自动移除。选择保留即可存入媒体库。",
+        "Not saved in the library and saves no positions: removed 45 seconds after nothing plays from it. Keep saves it.",
+        "此种子未存入媒体库，也不会保存播放进度。停止播放 45 秒后将自动移除。选择保留即可存入媒体库。",
     ),
     ("Keep", "保留"),
     ("Kept in the library.", "已保留在媒体库中。"),

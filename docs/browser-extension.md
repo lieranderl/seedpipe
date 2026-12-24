@@ -67,7 +67,7 @@ Right-click a magnet link, a link to a `.torrent` file, or a selected magnet lin
 |---|---|
 | **Add to Seedpipe** | The torrent goes to the library. |
 | **Add and play** | It is added and opens where you stopped, else at the episode after the last one you watched, else at the first episode or the film: the server picks it as the TV app and the web console do. In the system player, VLC continues from the saved time; other players may start that file from the beginning. |
-| **Play without keeping** | It plays, and seedpipe removes it 5 minutes after nothing streams it. Servers up to 1.3 keep it. |
+| **Play without keeping** | It plays, and seedpipe removes it 45 seconds after nothing streams it. Servers up to 1.3 keep it. |
 
 - **Magnet clicks.** In the settings, choose what a click on a magnet link does. Chrome then asks for access to all sites. Hold Ctrl or Cmd to skip it for one click. With it off in every profile, the extension gives that access back.
 - **The browser or your player.** Playing opens the web console (`--web-ui`; sign in there once), or downloads a playlist for your media player. For the player, choose **Always open files of this type** for the first `seedpipe.m3u` in Chrome's downloads.
