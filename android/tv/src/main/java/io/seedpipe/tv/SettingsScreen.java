@@ -124,6 +124,11 @@ final class SettingsScreen {
                     render(LibraryActivity.ASK_CATEGORY);
                 });
         page.addView(category, LibraryActivity.margins(-1, app.dp(76), 0, 0, 0, 0));
+        boolean playsLinks = app.playsLinks();
+        View links = actionRow(LibraryActivity.PLAY_LINKS, I18n.t("Links from other apps"),
+                I18n.t("Whether a torrent another app opens here plays without a question."),
+                I18n.t(playsLinks ? "Play at once" : "Ask first"), () -> setPlaysLinks(!playsLinks));
+        page.addView(links, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
         page.addView(LibraryActivity.bold(app.label(I18n.t("Streaming engine"), 32, LibraryActivity.TEXT)), LibraryActivity.margins(-1, -2, 0, app.dp(28), 0, 0));
         TextView intro = app.label(I18n.t("These apply when the engine restarts. Playback stops for a few seconds while it does."), 17, LibraryActivity.SOFT);
         page.addView(intro, LibraryActivity.margins(-1, -2, 0, app.dp(6), 0, app.dp(14)));
@@ -292,6 +297,23 @@ final class SettingsScreen {
         row.setOnFocusChangeListener((view, focused) -> app.lift(view, focused));
         row.setOnClickListener(view -> { if (!app.busy) action.run(); });
         return row;
+    }
+
+    /** Links from other apps: turning Play at once on says first what it allows; asking again needs no question. */
+    private void setPlaysLinks(boolean on) {
+        Runnable set = () -> {
+            app.setPlaysLinks(on);
+            render(LibraryActivity.PLAY_LINKS);
+        };
+        if (!on) {
+            set.run();
+            return;
+        }
+        LibraryActivity.showOnCancel(new AlertDialog.Builder(app).setTitle(I18n.t("Play links without asking?"))
+                .setMessage(I18n.t("Any app on this device can then start a torrent, which downloads and is shared from this device. Links a browser marks as opened from a web page still ask."))
+                .setNegativeButton(I18n.t("Cancel"), null)
+                .setPositiveButton(I18n.t("Play at once"), (dialog, which) -> set.run())
+                .create());
     }
 
     /** Auto, Off or seconds buffered before the player opens: applies to the next Play, no restart. */

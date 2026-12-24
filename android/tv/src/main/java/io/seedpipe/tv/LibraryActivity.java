@@ -25,6 +25,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.speech.RecognizerIntent;
 import android.text.InputType;
@@ -273,6 +274,12 @@ public final class LibraryActivity extends Activity {
      * waiting for the library to load and for the request running now ({@link #openPending}).
      */
     private Intent pendingOpen;
+    /** Whether {@link #pendingOpen} may play without asking: {@link #playsLinks} was on as it came, and no web page sent it. */
+    private boolean pendingPlays;
+    /** When {@link #openPending} stops waiting for the window's focus and asks (uptime), or 0. */
+    private long focusBy;
+    /** How long a link waits for the focus of a window just opened; a dialog over it keeps that. */
+    private static final long FOCUS_WAIT_MS = 1500;
     /**
      * The ADD the viewer confirmed in {@link #confirmAdd}: only this very object adds (an extra
      * would not do, since other apps can send LibraryActivity an ADD of their own).
@@ -292,6 +299,7 @@ public final class LibraryActivity extends Activity {
     /** The library's own preferences, and the flag set once the viewer declines Nearby devices for good. */
     private static final String LIBRARY_PREFS = "library", LOCAL_NETWORK_DECLINED = "local_network_declined";
     static final String ASK_CATEGORY = "ask_category";
+    static final String PLAY_LINKS = "play_links";
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -313,7 +321,7 @@ public final class LibraryActivity extends Activity {
             restoreSettingsFocus = state.getString("settings_focus");
         } else {
             // A recreated activity gets its first intent again: act on it only once.
-            pendingOpen = opened(getIntent());
+            hold(opened(getIntent()));
         }
         audioPlayable = audioPlayerInstalled();
         if (!audioPlayable && tab == MUSIC_TAB) tab = 0;
@@ -373,7 +381,9 @@ public final class LibraryActivity extends Activity {
         if (updateAsked(intent)) updates.notified();
         Intent open = opened(intent);
         if (open == null) return;
-        pendingOpen = open;
+        hold(open);
+        // What runs now may end in a dialog or a player, which this must not play over: ask.
+        if (loaded && busy) pendingPlays = false;
         if (!loaded && !busy) refresh();
         else openPending();
     }
@@ -392,6 +402,8 @@ public final class LibraryActivity extends Activity {
         super.onWindowFocusChanged(focused);
         // Before Android 11 a dialog or the keyboard brings the system bars back.
         if (focused && !tv) fullScreen();
+        // A link that waited for this ({@link #openPending}), before an offer takes the focus again.
+        if (focused && focusBy != 0) openPending();
         if (focused && updates != null) updates.maybeOffer();
     }
 
@@ -505,19 +517,50 @@ public final class LibraryActivity extends Activity {
                 || OpenActivity.RESUME.equals(action) ? intent : null;
     }
 
+    /** Keeps {@code intent} (or null) for {@link #openPending}. */
+    private void hold(Intent intent) {
+        pendingOpen = intent;
+        // Recents starts a closed library with its first intent again: never play that by itself.
+        pendingPlays = intent != null && playsLinks() && OpenActivity.ADD.equals(intent.getAction())
+                && intent.getBooleanExtra(OpenActivity.EXTRA_MAY_PLAY, false)
+                && (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0;
+        focusBy = 0;
+    }
+
+    /**
+     * Whether {@link #pendingOpen} plays without the question: the setting is on, no web page
+     * sent it, and it would not interrupt buffering or a panel, or drop unsaved settings.
+     */
+    private boolean playsPending() {
+        return pendingPlays && playsLinks() && overlay == null
+                && (settingsScreen == null || settingsScreen.edits().length() == 0);
+    }
+
     /**
      * Acts on {@link #pendingOpen} once the library is loaded and no request runs (else a later
-     * {@link #finish} tries again): an add not yet confirmed asks first ({@link #confirmAdd});
+     * {@link #finish} tries again): an add not yet confirmed asks first ({@link #confirmAdd}),
+     * unless it {@link #playsPending plays at once} and no dialog is open;
      * otherwise it closes what covers Home, then adds the link, searches, or resumes the Watch
      * Next file.
      */
     private void openPending() {
         Intent intent = pendingOpen;
         if (intent == null || !loaded || busy || isDestroyed()) return;
-        pendingOpen = null;
+        boolean plays = intent != confirmedAdd && playsPending();
+        if (plays && !hasWindowFocus()) {
+            // The library is still coming to the front, which plays; or a dialog is open, which asks.
+            long now = SystemClock.uptimeMillis();
+            if (focusBy == 0) {
+                focusBy = now + FOCUS_WAIT_MS;
+                main.postDelayed(this::openPending, FOCUS_WAIT_MS);
+            }
+            if (now < focusBy) return;
+            plays = false;
+        }
+        hold(null);
         String action = intent.getAction();
         if (OpenActivity.ADD.equals(action) && intent != confirmedAdd) {
-            confirmAdd(intent);
+            confirmAdd(intent, plays);
             return;
         }
         confirmedAdd = null;
@@ -551,9 +594,9 @@ public final class LibraryActivity extends Activity {
      * name it and ask before anything downloads (and is shared from this TV's address). Asks over
      * whatever is on screen; only Add or Play interrupts it, through {@link #openPending} again.
      * Play adds, then plays where the torrent's main button would: what catalog apps such as NUM
-     * hand over is meant to be watched.
+     * hand over is meant to be watched. With {@code plays} it does so without asking.
      */
-    private void confirmAdd(Intent intent) {
+    private void confirmAdd(Intent intent, boolean plays) {
         Uri uri = intent.getData();
         if (uri == null) return;
         boolean magnet = "magnet".equalsIgnoreCase(uri.getScheme());
@@ -567,6 +610,11 @@ public final class LibraryActivity extends Activity {
             name = Links.magnetName(link);
         } else {
             name = displayName(uri);
+        }
+        // A magnet the server would refuse asks, so that it closes nothing by itself.
+        if (plays && (!magnet || Links.hasInfoHash(uri.toString()))) {
+            confirmed(intent, true);
+            return;
         }
         String what = name != null ? I18n.f("“%s”", name) : I18n.t(magnet ? "a magnet link" : "a .torrent file");
         AlertDialog ask = new AlertDialog.Builder(this).setTitle(I18n.t("Add torrent?"))
@@ -582,10 +630,16 @@ public final class LibraryActivity extends Activity {
     }
 
     private void confirmed(Intent intent, boolean watch) {
+        Intent waiting = pendingOpen;
         confirmedAdd = intent;
         watchConfirmed = watch;
         pendingOpen = intent;
         openPending();
+        // Another link came while this one's question was open: it asks after this one.
+        if (waiting != null && pendingOpen == null) {
+            pendingOpen = waiting;
+            pendingPlays = false;
+        }
     }
 
     /** The file name a content URI's provider gives, else its last path segment; null if neither. */
@@ -1112,7 +1166,12 @@ public final class LibraryActivity extends Activity {
                     // newer data: an older listing must not overwrite it.
                     if (generation != libraryGeneration) return;
                     if (gone && !busy) showFailure(I18n.t("The engine stopped after a failed restart. Select Retry to start it again."));
-                    else if (list != null && !busy) showLibrary(list, newerResume(ticket, more));
+                    else if (list != null && !busy) {
+                        boolean back = !loaded;
+                        showLibrary(list, newerResume(ticket, more));
+                        // A link the failed start left waiting, now rather than after some later request.
+                        if (back) openPending();
+                    }
                 });
             });
         } catch (RejectedExecutionException closing) {
@@ -1161,6 +1220,8 @@ public final class LibraryActivity extends Activity {
     private void showFailure(String text) {
         View focused = getCurrentFocus();
         loaded = false;
+        // A link waiting for the library asks once it is back: by then nobody may expect it to play.
+        pendingPlays = false;
         signature = "";
         statusDot.setColor(WARNING);
         showStatus(I18n.t("Not running"));
@@ -2699,8 +2760,8 @@ public final class LibraryActivity extends Activity {
         return false;
     }
 
-    /** Shows a question whose OK deletes, starting on Cancel: a stray OK should never delete. */
-    private static void showOnCancel(AlertDialog dialog) {
+    /** Shows a question starting on Cancel: a stray OK should never delete, nor let other apps in. */
+    static void showOnCancel(AlertDialog dialog) {
         dialog.setOnShowListener(ignored -> {
             Button cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
             if (cancel != null) cancel.requestFocus();
@@ -4211,6 +4272,18 @@ public final class LibraryActivity extends Activity {
     }
 
     /**
+     * Settings > Library > Links from other apps: whether a link or file another app hands over
+     * plays without the question ({@link #confirmAdd}). Off by default: any app can send one.
+     */
+    boolean playsLinks() {
+        return getSharedPreferences(LIBRARY_PREFS, MODE_PRIVATE).getBoolean(PLAY_LINKS, false);
+    }
+
+    void setPlaysLinks(boolean on) {
+        getSharedPreferences(LIBRARY_PREFS, MODE_PRIVATE).edit().putBoolean(PLAY_LINKS, on).apply();
+    }
+
+    /**
      * Show the new listing, then ask what an uncategorized torrent is, if Settings > Library >
      * Ask for a category is on. Otherwise it stays under "Uncategorized" until edited.
      */
@@ -4412,6 +4485,8 @@ public final class LibraryActivity extends Activity {
     private void cancelRequest() {
         generation++;
         busy = false;
+        // A link still waiting asks when its turn comes: Back must not lead to playback later.
+        pendingPlays = false;
         syncBack();
         main.post(this::refitWhenIdle);
         Future<?> job = running;

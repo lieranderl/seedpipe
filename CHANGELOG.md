@@ -14,6 +14,13 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Added
+
+- The Android app can play what other apps hand it without the **Add
+  torrent?** question: set **Settings > Library > Links from other apps** to
+  **Play at once**. It is off by default, and links a browser marks as
+  opened from a web page still ask.
+
 ## [1.5.2] - 2026-12-24
 
 ### Added
