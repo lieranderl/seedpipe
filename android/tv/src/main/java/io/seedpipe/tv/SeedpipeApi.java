@@ -284,9 +284,10 @@ final class SeedpipeApi {
      * remove it. Its summary; null for a torrent the library keeps, which needs no holding.
      */
     JSONObject holdTemporary(String hash) throws Exception {
-        JSONObject summary = summary(hash);
+        // Short waits: the thread that asks also polls the buffering.
+        JSONObject summary = new JSONObject(request("GET", torrent(hash), null, null, POLL_TIMEOUT));
         if (!LibraryActivity.temporary(summary)) return null;
-        torrentCredential(hash);
+        request("POST", torrent(hash) + "/playback", "{}".getBytes(StandardCharsets.UTF_8), "application/json", POLL_TIMEOUT);
         return summary;
     }
 

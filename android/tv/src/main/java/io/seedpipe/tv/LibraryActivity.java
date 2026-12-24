@@ -254,8 +254,11 @@ public final class LibraryActivity extends Activity {
     private String asked;
     /** How often {@link #holdTemporary} says a temporary torrent is in use: well within its 45 s. */
     private static final long HOLD_MS = 15_000;
-    /** It gives up after this many turns asleep in a row, 10 minutes: a player left paused for good. */
-    private static final int HOLD_ASLEEP_MAX = 40;
+    /**
+     * It gives up after this many turns asleep in a row: 4 hours, the life of a playback link,
+     * for a player that says when it closes, and 10 minutes otherwise (VLC, an open dialog).
+     */
+    private static final int HOLD_PLAYER_MAX = 4 * 60 * 4, HOLD_ASLEEP_MAX = 40;
     private int heldAsleep;
     /** A torrent playing all its files (Play all): as one plays to the end, the next starts. */
     private String playAll;
@@ -2279,13 +2282,14 @@ public final class LibraryActivity extends Activity {
 
     private void returnToSender(int id, long until) {
         if (!fromLink || id != playId || isDestroyed()) return;
-        boolean clear = !stopped && playing == null && pendingOpen == null && !busy && overlay == null && !onSubScreen();
-        if (clear && !hasWindowFocus() && SystemClock.uptimeMillis() < until) {
+        boolean clear = !stopped && playing == null && pendingOpen == null && overlay == null && !onSubScreen();
+        // Busy: the library loads again after Android recreated the activity behind the player.
+        if (clear && (busy || !hasWindowFocus()) && SystemClock.uptimeMillis() < until) {
             main.postDelayed(() -> returnToSender(id, until), RETURN_MS);
             return;
         }
         fromLink = false;
-        if (clear && hasWindowFocus()) moveTaskToBack(true);
+        if (clear && !busy && hasWindowFocus()) moveTaskToBack(true);
     }
 
     /**
@@ -2326,7 +2330,7 @@ public final class LibraryActivity extends Activity {
                 main.post(() -> {
                     heldAsleep = idle ? heldAsleep + 1 : 0;
                     main.removeCallbacks(holdTemporary);
-                    if (heldAsleep < HOLD_ASLEEP_MAX) main.postDelayed(holdTemporary, HOLD_MS);
+                    if (heldAsleep < (playing != null ? HOLD_PLAYER_MAX : HOLD_ASLEEP_MAX)) main.postDelayed(holdTemporary, HOLD_MS);
                 });
             });
         } catch (RejectedExecutionException closing) {
