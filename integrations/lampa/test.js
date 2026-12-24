@@ -26,7 +26,7 @@ var SHOWN = '&lt;img src=x onerror=alert(1)&gt;&#36;&amp;';
 var TEMPLATES = {
     torrent_file: '<div class="torrent-file selector">\n    <div class="torrent-file__title">{title}<span class="exe">.{exe}</span></div>\n    <div class="torrent-file__size">{size}</div>\n</div>',
     // With data-image for the picture, as the checks look for live <img> tags.
-    torrent_file_serial: '<div class="torrent-serial selector layer--visible layer--render">\n    <data-image data-src="{img}" class="torrent-serial__img" />\n    <div class="torrent-serial__content">\n        <div class="torrent-serial__title">{fname}</div>\n        <div class="torrent-serial__line"><b>{season}</b><span>{air_date}</span></div>\n        <div class="torrent-serial__size">{size}</div>\n        <div class="torrent-serial__exe">.{exe}</div>\n    </div>\n    <div class="torrent-serial__episode">{episode}</div>\n</div>',
+    torrent_file_serial: '<div class="torrent-serial selector layer--visible layer--render">\n    <data-image data-src="{img}" class="torrent-serial__img" />\n    <div class="torrent-serial__content">\n        <div class="torrent-serial__body">\n            <div class="torrent-serial__title">{fname}</div>\n            <div class="torrent-serial__line"><span>#{torrent_serial_season} - <b>{season}</b></span><span>#{torrent_serial_date} - {air_date}</span></div>\n        </div>\n        <div class="torrent-serial__detail">\n            <div class="torrent-serial__size">{size}</div>\n            <div class="torrent-serial__exe">.{exe}</div>\n        </div>\n        <div class="torrent-serial__clear"></div>\n    </div>\n    <div class="torrent-serial__episode">{episode}</div>\n</div>',
     error: '<div class="error">\n    <div class="error__ico"></div>\n    <div class="error__body">\n        <div class="error__title">{title}</div>\n        <div class="error__text">{text}</div>\n    </div>\n</div>',
     selectbox_item: '<div class="selectbox-item selector">\n    <div class="selectbox-item__title">{title}</div>\n    <div class="selectbox-item__subtitle">{subtitle}</div>\n</div>',
     modal_loading: '<div class="modal-loading"></div>'
@@ -53,12 +53,22 @@ function element(html) {
         html: html || '',
         length: 0,
         handlers: {},
+        /** What was appended inside it, with the selector of where. */
+        held: [],
         append: function () { return el; },
         on: function (event, fn) { el.handlers[event] = fn; return el; },
         attr: function () { return el; },
         toggleClass: function () { return el; },
         toggle: function (shown) { el.shown = shown; return el; },
-        find: function () { return element(); },
+        // As in jQuery, a class the markup lacks finds nothing, and what is appended to that is lost.
+        find: function (selector) {
+            var found = element();
+            if (selector.charAt(0) === '.' && el.html.indexOf('"' + selector.slice(1) + '"') >= 0) {
+                found.length = 1;
+                found.append = function (child) { el.held.push([selector, child]); return found; };
+            }
+            return found;
+        },
         first: function () { return el; },
         before: function () { return el; },
         text: function (value) {
@@ -615,10 +625,25 @@ function topLevel(list, separator) {
         assert.strictEqual(shown.length, 3);
         assert.ok(shown[0].indexOf('data-src="http://image/w300/a.jpg"') >= 0, shown[0]);
         assert.ok(shown[0].indexOf('torrent-serial__title">' + SHOWN + '<') >= 0, shown[0]);
-        assert.ok(shown[0].indexOf('<span>on 2020-01-02<') >= 0, shown[0]);
+        assert.ok(shown[0].indexOf(' - on 2020-01-02<') >= 0, shown[0]);
         assert.ok(shown[1].indexOf('torrent-file__title">2 / Show S01E02<') >= 0, shown[1]);
         assert.ok(shown[2].indexOf('torrent-file__title">1 / Show S02E01<') >= 0, shown[2]);
         rows[0].handlers.visible();
+    });
+
+    check('an episode\'s row shows how its preparation goes', function () {
+        routes['POST /api/v1/torrents/cc/files/0/prebuffer'] = { json: { ready: true } };
+        var timer = sandbox.setTimeout;
+        sandbox.setTimeout = function () {};
+        var labels = function () {
+            return rows[0].held.filter(function (held) { return held[0] === '.torrent-serial__detail' && held[1].shown; })
+                .map(function (held) { return held[1].shows; });
+        };
+        assert.deepStrictEqual(labels(), []);
+        rows[0].handlers['hover:long']();
+        select.last.onSelect(select.last.items.find(function (item) { return item.prepare; }));
+        assert.deepStrictEqual(labels(), ['Ready to play']);
+        sandbox.setTimeout = timer;
     });
 
     answer = null;
