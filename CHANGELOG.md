@@ -14,6 +14,12 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Added
+
+- One command that installs or updates seedpipe under Entware, on Keenetic,
+  Netcraze and other routers with an ARM64 or x86-64 CPU. See
+  [Entware](docs/install.md#entware-keenetic-netcraze).
+
 ## [1.5.2-rc.1] - 2026-12-23
 
 ### Added

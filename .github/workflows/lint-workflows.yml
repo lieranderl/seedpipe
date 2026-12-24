@@ -7,9 +7,9 @@ name: Workflow lint
 on:
   push:
     branches: [main]
-    paths: [".github/**", "android/tv/build.sh", "android/tv/test.sh", "packaging/openwrt/install.sh"]
+    paths: [".github/**", "android/tv/build.sh", "android/tv/test.sh", "packaging/*/install.sh"]
   pull_request:
-    paths: [".github/**", "android/tv/build.sh", "android/tv/test.sh", "packaging/openwrt/install.sh"]
+    paths: [".github/**", "android/tv/build.sh", "android/tv/test.sh", "packaging/*/install.sh"]
   workflow_dispatch:
 
 permissions:
@@ -35,7 +35,7 @@ jobs:
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           "$(go env GOPATH)/bin/actionlint" -color
       - name: Check release and Android shell scripts
-        run: shellcheck .github/scripts/*.sh packaging/openwrt/install.sh android/tv/build.sh android/tv/test.sh
+        run: shellcheck .github/scripts/*.sh packaging/*/install.sh android/tv/build.sh android/tv/test.sh
 
   zizmor:
     name: zizmor
