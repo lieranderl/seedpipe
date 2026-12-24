@@ -68,6 +68,10 @@ date when cutting the release.
   phones ("App blocked to protect your device"). It does so in some countries
   for any app that declares an accessibility service; the app no longer has
   one.
+- The Android app's top bar fits a tablet held upright and a split screen in
+  every language. Before, longer words, as in Russian, pushed **Settings** off
+  the screen. When room is short, **Phone** becomes an icon, and in a narrower
+  window the category tabs scroll.
 
 ## [1.5.2] - 2026-12-24
 

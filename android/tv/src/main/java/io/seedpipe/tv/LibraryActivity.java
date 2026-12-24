@@ -12,6 +12,7 @@ import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ClipDrawable;
@@ -198,8 +199,11 @@ public final class LibraryActivity extends Activity {
     private GradientDrawable statusDot;
     private TextView message;
     private LinearLayout topBar;
+    private ImageView topBarMark;
+    private HorizontalScrollView tabsScroll;
     private Button searchButton;
     private Button addButton;
+    private Button phoneButton;
     private final Button[] tabs = new Button[tabNames.length];
     private String filter = "";
     private int tab;
@@ -916,14 +920,24 @@ public final class LibraryActivity extends Activity {
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.seedpipe);
         mark.setContentDescription("Seedpipe");
+        topBarMark = mark;
         bar.addView(mark, margins(dp(30), dp(22), 0, 0, dp(14), 0));
+        tabsScroll = new HorizontalScrollView(this);
+        tabsScroll.setFocusable(false);
+        tabsScroll.setClipChildren(false);
+        tabsScroll.setHorizontalScrollBarEnabled(false);
+        tabsScroll.setFadingEdgeLength(dp(24));
+        LinearLayout tabRow = new LinearLayout(this);
+        tabRow.setClipChildren(false);
+        tabsScroll.addView(tabRow, new FrameLayout.LayoutParams(-2, -2));
+        bar.addView(tabsScroll, new LinearLayout.LayoutParams(-2, -2));
         for (int i = 0; i < tabNames.length; i++) {
             int index = i;
             Button button = button(tabNames[i], TAB, () -> selectTab(index));
             button.setSelected(i == tab);
             if (i == MUSIC_TAB && !audioPlayable) button.setVisibility(View.GONE);
             tabs[i] = button;
-            bar.addView(button, margins(-2, dp(40), 0, 0, dp(4), 0));
+            tabRow.addView(button, margins(-2, dp(40), 0, 0, dp(4), 0));
         }
         searchButton = button(searchLabel(), TAB, this::search);
         bar.addView(searchButton, new LinearLayout.LayoutParams(-2, dp(40)));
@@ -951,10 +965,9 @@ public final class LibraryActivity extends Activity {
         addButton.setPadding(dp(16), 0, dp(16), 0);
         addButton.setContentDescription(I18n.t("Add"));
         bar.addView(addButton, margins(-2, dp(40), 0, 0, dp(8), 0));
-        Button phone = button(I18n.t("Phone"), SECONDARY, this::showWebConsole);
-        phone.setPadding(dp(16), 0, dp(16), 0);
-        phone.setContentDescription(I18n.t("Manage from your phone"));
-        bar.addView(phone, margins(-2, dp(40), 0, 0, dp(8), 0));
+        phoneButton = button("", SECONDARY, this::showWebConsole);
+        phoneButton.setContentDescription(I18n.t("Manage from your phone"));
+        bar.addView(phoneButton, margins(-2, dp(40), 0, 0, dp(8), 0));
         bar.addView(iconButton(R.drawable.settings, I18n.t("Settings"), this::openSettings), new LinearLayout.LayoutParams(dp(40), dp(40)));
         topBar = bar;
         fitTopBar();
@@ -962,19 +975,70 @@ public final class LibraryActivity extends Activity {
     }
 
     /**
-     * Longer words (Russian, a search in the Search button) push Settings off the screen: when the
-     * buttons and at least the torrent count do not fit, tighten the tabs, show Add as "+" and
-     * leave Search the room that remains.
+     * Longer words (Russian, a search in the Search button) or a narrow window push Settings off
+     * the screen. When the buttons and at least the torrent count do not fit, in this order:
+     * tighten the tabs, show Add as "+" and shorten a search in the Search button; show Phone as
+     * an icon; leave out the logo; let the tabs scroll in the room that remains.
      */
     private void fitTopBar() {
+        scrollTabs(0);
+        topBarMark.setVisibility(View.VISIBLE);
+        showPhoneIcon(false);
         searchButton.setMaxWidth(dp(SEARCH_W));
         tightenTopBar(false);
         if (topBarOverflow() > 0) {
             tightenTopBar(true);
-            searchButton.setMaxWidth(dp(SEARCH_W) - Math.max(0, topBarOverflow()));
+            if (shrinkSearch(topBarOverflow()) > 0) {
+                showPhoneIcon(true);
+                searchButton.setMaxWidth(dp(SEARCH_W));
+                if (shrinkSearch(topBarOverflow()) > 0) {
+                    topBarMark.setVisibility(View.GONE);
+                    scrollTabs(shrinkSearch(topBarOverflow()));
+                }
+            }
         }
         // The measuring above was not a layout pass.
         topBar.requestLayout();
+        tabsScroll.post(this::revealTab);
+    }
+
+    /**
+     * Narrows Search, as last measured, by up to {@code overflow} pixels, but never below its
+     * plain label; returns the pixels still missing.
+     */
+    private int shrinkSearch(int overflow) {
+        if (overflow <= 0) return 0;
+        int width = searchButton.getMeasuredWidth();
+        int least = (int) Math.ceil(searchButton.getPaint().measureText(I18n.t("Search")))
+                + searchButton.getPaddingLeft() + searchButton.getPaddingRight();
+        int taken = Math.min(overflow, Math.max(0, width - least));
+        searchButton.setMaxWidth(width - taken);
+        return overflow - taken;
+    }
+
+    /** Makes the tabs, as last measured, narrower by {@code overflow} pixels and scroll; 0 shows them all. */
+    private void scrollTabs(int overflow) {
+        boolean scroll = overflow > 0;
+        int width = Math.max(0, tabsScroll.getMeasuredWidth() - overflow);
+        tabsScroll.getLayoutParams().width = scroll ? width : -2;
+        // The bar does not clip its children (their lift), so tabs scrolled out would cover Search.
+        tabsScroll.setClipBounds(scroll ? new Rect(0, 0, width, dp(40)) : null);
+        tabsScroll.setHorizontalFadingEdgeEnabled(scroll);
+    }
+
+    /** Scrolls the focused tab, else the selected one, into view when the tabs scroll ({@link #scrollTabs}). */
+    private void revealTab() {
+        View shown = tabsScroll.findFocus();
+        if (shown == null) shown = tabs[tab];
+        // Not requestRectangleOnScreen: a single-line button has a huge scroll offset of its own.
+        tabsScroll.smoothScrollTo(shown.getLeft() - (tabsScroll.getWidth() - shown.getWidth()) / 2, 0);
+    }
+
+    private void showPhoneIcon(boolean icon) {
+        int side = dp(icon ? 8 : 16);
+        phoneButton.setPadding(side, 0, side, 0);
+        phoneButton.setText(icon ? "" : I18n.t("Phone"));
+        phoneButton.setCompoundDrawablesRelativeWithIntrinsicBounds(icon ? R.drawable.phone : 0, 0, 0, 0);
     }
 
     /** By how many pixels the top bar, with a three-digit count as its status, exceeds the screen. */
@@ -1330,6 +1394,7 @@ public final class LibraryActivity extends Activity {
     private void selectTab(int index) {
         tab = index;
         for (int i = 0; i < tabs.length; i++) tabs[i].setSelected(i == index);
+        revealTab();
         if (loaded) renderHome(true);
         if (continueShown()) refreshContinue();
     }
