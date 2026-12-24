@@ -24,6 +24,11 @@ public final class OpenActivity extends Activity {
     static final String EXTRA_HASH = "hash";
     static final String EXTRA_FILE = "file";
     static final String EXTRA_QUERY = "query";
+    /**
+     * With {@link #ADD}: no web page sent it, so Settings > Links from other apps may play it
+     * without asking. Absent, the library asks.
+     */
+    static final String EXTRA_MAY_PLAY = "may_play";
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -48,8 +53,12 @@ public final class OpenActivity extends Activity {
         if (Intent.ACTION_VIEW.equals(action)) {
             Uri data = intent.getData();
             if (data == null) return null;
+            Uri referrer = getReferrer();
+            boolean web = Links.fromWebPage(intent.hasCategory(Intent.CATEGORY_BROWSABLE),
+                    referrer == null ? null : referrer.toString());
             // A content URI is readable through the grant this intent carried: pass the grant on.
-            return library.setAction(ADD).setData(data).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            return library.setAction(ADD).setData(data).putExtra(EXTRA_MAY_PLAY, !web)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         }
         if (Intent.ACTION_SEARCH.equals(action)) {
             String query = intent.getStringExtra(SearchManager.QUERY);

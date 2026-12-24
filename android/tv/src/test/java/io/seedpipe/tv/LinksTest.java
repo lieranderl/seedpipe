@@ -33,4 +33,24 @@ final class LinksTest {
         eq(null, Links.magnetName("0123456789abcdef0123456789abcdef01234567"));
         eq(null, Links.magnetName(null));
     }
+
+    /** Only a whole hash plays unasked: the server refuses the rest. */
+    static void testMagnetsWithAWholeHash() {
+        eq(true, Links.hasInfoHash("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"));
+        eq(true, Links.hasInfoHash("MAGNET:?dn=Film&XT=urn:BTIH:ABCDEFGHIJKLMNOPQRSTUVWXYZ234567&tr=x"));
+        eq(false, Links.hasInfoHash("magnet:?xt=urn:btih:0123456789abcdef"));
+        eq(false, Links.hasInfoHash("magnet:?xt=foo"));
+        eq(false, Links.hasInfoHash("magnet:?dn=xt=urn:btih:0123456789abcdef0123456789abcdef01234567"));
+        eq(false, Links.hasInfoHash("magnet:"));
+    }
+
+    /** What a browser hands over always asks, whichever of the two marks it leaves. */
+    static void testWebPageLinksAreTold() {
+        eq(true, Links.fromWebPage(true, null));
+        eq(true, Links.fromWebPage(true, "android-app://com.example.catalog"));
+        eq(true, Links.fromWebPage(false, "https://example.com/film"));
+        eq(true, Links.fromWebPage(false, "HTTP://example.com"));
+        eq(false, Links.fromWebPage(false, null));
+        eq(false, Links.fromWebPage(false, "android-app://com.example.catalog"));
+    }
 }

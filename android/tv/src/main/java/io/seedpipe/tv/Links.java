@@ -25,6 +25,26 @@ final class Links {
         return link.toLowerCase(Locale.ROOT).contains("xt=") ? link : null;
     }
 
+    /** Whether a magnet link names its torrent by a whole v1 info hash, as the server needs. */
+    static boolean hasInfoHash(String magnet) {
+        int query = magnet.indexOf('?');
+        String topic = "xt=urn:btih:";
+        for (String part : magnet.substring(query + 1).trim().split("&")) {
+            if (part.regionMatches(true, 0, topic, 0, topic.length())
+                    && HASH.matcher(part.substring(topic.length())).matches()) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Whether a link another app handed over may come from a web page: browsers mark what a page
+     * opens {@code BROWSABLE}, or name the page as the {@code referrer} (null when there is none).
+     */
+    static boolean fromWebPage(boolean browsable, String referrer) {
+        return browsable || referrer != null && (referrer.regionMatches(true, 0, "http:", 0, 5)
+                || referrer.regionMatches(true, 0, "https:", 0, 6));
+    }
+
     /**
      * The name a magnet link gives its torrent ({@code dn=}, percent-decoded and trimmed), to show
      * before adding it; null when it has none.
