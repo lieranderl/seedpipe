@@ -7,16 +7,23 @@ import java.util.List;
  * Java, so the JVM tests cover it.
  */
 final class PlayerLists {
-    /** The most files in one list: Android refuses a launch whose extras near 1 MB. */
+    /**
+     * The most a launch with a list may take, in bytes: Android hands it to the player in a one-way
+     * call, which gets half of the 1 MB buffer. One over that never arrives, and nothing says so.
+     */
+    static final int MAX_BYTES = 450_000;
+    /** The most files in one list. */
     static final int MAX = 300;
     /** Files kept before the one that starts, when not all of them fit. */
     private static final int BEFORE = 50;
 
     /**
-     * The most characters of subtitle links and labels in one list, about 200 KB: files with many
-     * subtitles pass Android's limit long before {@link #MAX}.
+     * The characters (two bytes each) a list's links, titles and subtitles share, so that it stays
+     * under {@link #MAX_BYTES}: subtitles are left out from where they no longer fit.
      */
-    static final int MAX_SUBTITLE_CHARS = 100_000;
+    static final int MAX_CHARS = 200_000;
+    /** What a file and a subtitle take besides their link and name, in Just+'s format, the largest. */
+    static final int FILE_CHARS = 60, SUBTITLE_CHARS = 80;
 
     private PlayerLists() {}
 

@@ -27,6 +27,20 @@ final class ServerAddress {
         return origin.substring(origin.indexOf("://") + 3, origin.lastIndexOf(':'));
     }
 
+    /**
+     * Whether {@code link} is on {@code origin}. An origin always names its port; a link leaves it
+     * out when it is the scheme's own (80, 443).
+     */
+    static boolean serves(String origin, String link) {
+        String standard = origin.startsWith("https://") ? ":443" : ":80";
+        return begins(link, origin + "/")
+                || (origin.endsWith(standard) && begins(link, origin.substring(0, origin.length() - standard.length()) + "/"));
+    }
+
+    private static boolean begins(String link, String start) {
+        return link.regionMatches(true, 0, start, 0, start.length());
+    }
+
     /** An {@link #origin} as shown and typed: without http://. */
     static String shown(String origin) {
         return origin.startsWith("http://") ? origin.substring(7) : origin;

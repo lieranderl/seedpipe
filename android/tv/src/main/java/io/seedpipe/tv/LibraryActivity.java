@@ -26,6 +26,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Parcel;
 import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.speech.RecognizerIntent;
@@ -3119,14 +3120,18 @@ public final class LibraryActivity extends Activity {
             list.subs.add(new PlayerSubs());
         }
         if (list.uris.isEmpty() || list.indexes.get(list.start) != index) throw new java.io.IOException("No stream for the file to play");
-        // Subtitles while they fit: the file that starts first, those after it, then those before.
-        int room = PlayerLists.MAX_SUBTITLE_CHARS;
+        // Subtitles while they fit: the file that starts always, those after it, then those before.
+        int room = PlayerLists.MAX_CHARS;
+        for (int i = 0; i < list.uris.size(); i++) {
+            room -= PlayerLists.FILE_CHARS + list.uris.get(i).toString().length()
+                    + Math.max(list.names.get(i).length(), list.files.get(i).length());
+        }
         for (int i = 0; i < list.subs.size(); i++) {
             int at = (list.start + i) % list.subs.size();
             PlayerSubs subs = signed(client, subtitles(streams.get(list.indexes.get(at))), credential);
-            for (Uri uri : subs.uris) room -= uri.toString().length();
+            for (Uri uri : subs.uris) room -= PlayerLists.SUBTITLE_CHARS + uri.toString().length();
             for (String name : subs.names) room -= name.length();
-            if (room < 0) break;
+            if (i > 0 && room < 0) break;
             list.subs.set(at, subs);
         }
         if (playlist) list.playlist = client.playlist(hash, credential, list.indexes.subList(list.start, list.indexes.size()));
@@ -3515,6 +3520,17 @@ public final class LibraryActivity extends Activity {
         return new Intent(launch).putExtra("playlist", playlist);
     }
 
+    /** What {@code launch} takes on its way to the player, in bytes. */
+    private static int size(Intent launch) {
+        Parcel parcel = Parcel.obtain();
+        try {
+            launch.writeToParcel(parcel, 0);
+            return parcel.dataSize();
+        } finally {
+            parcel.recycle();
+        }
+    }
+
     /** {@code launch} with the list for player {@code pkg}, or null when it plays one file at a time. */
     private Intent listed(Intent launch, String pkg, PlayList list) {
         if (pkg.startsWith(VIMU)) return vimuList(launch, pkg, list);
@@ -3568,6 +3584,8 @@ public final class LibraryActivity extends Activity {
         Intent listed = null;
         if (list != null && list.hash.equals(hash) && list.indexes.get(list.start) == index) {
             listed = listed(launch, player.component.getPackageName(), list);
+            // Too much for Android to deliver (hundreds of long names): one file at a time.
+            if (listed != null && size(listed) > PlayerLists.MAX_BYTES) listed = null;
         }
         if (listed != null) {
             launch = listed;

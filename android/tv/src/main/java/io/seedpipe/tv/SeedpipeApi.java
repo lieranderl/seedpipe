@@ -352,7 +352,7 @@ final class SeedpipeApi {
             var listed = new ArrayList<Integer>();
             for (String line : request(path.toString(), null, null).split("\n")) {
                 if (line.isEmpty() || line.charAt(0) == '#') continue;
-                listed.add(line.startsWith(origin + "/stream/") ? LibraryActivity.streamIndex(Uri.parse(line), hash) : -1);
+                listed.add(ServerAddress.serves(origin, line) ? LibraryActivity.streamIndex(Uri.parse(line), hash) : -1);
             }
             return listed.equals(files) ? Uri.parse(origin + path) : null;
         } catch (Exception error) {

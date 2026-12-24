@@ -34,7 +34,8 @@ date when cutting the release.
   newer) the whole list of episodes, each with its subtitles, and saves the
   place in the episode you stopped on. VLC gets the episode you start and those
   after it; it cannot resume inside a list, so an episode that stopped part-way
-  still opens on its own.
+  still opens on its own, and in a list it gets separate subtitle files for the
+  first episode only.
 
 - `GET /playlist/{ih}.m3u?files=3,4,5` lists only those files, in that order.
 
