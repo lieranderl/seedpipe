@@ -2,7 +2,7 @@
 
 `.github/scripts/build-openwrt.py` wraps the static Linux binary of a release
 archive as an `.ipk` (OpenWrt 24.10 and older) and an `.apk` (25.12 and newer;
-not an Android app). Releases after 1.5.1 carry both.
+not an Android app). Releases from 1.5.2 on carry both.
 
 ## Build
 
