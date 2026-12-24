@@ -257,6 +257,17 @@ impl Server {
             );
             #[cfg(not(feature = "web-ui"))]
             let _ = (settings, auth);
+            // With the console off too: the app's Edit list searches with the
+            // key saved on the console's Settings page.
+            #[cfg(feature = "web-ui")]
+            let posters = seedpipe_httpd::PosterSearch::load(None, Some(store.clone())).await;
+            #[cfg(feature = "web-ui")]
+            let router = seedpipe_httpd::with_posters_api(
+                router,
+                engine.clone(),
+                auth.clone(),
+                posters.clone(),
+            );
             #[cfg(feature = "web-ui")]
             let router = if surfaces.web_console {
                 // One-time codes for the Phone panel's QR code, so it never
@@ -286,6 +297,7 @@ impl Server {
                         http_port: None,
                         update: Some(update.clone()),
                         network_access: Some(Arc::downgrade(&network)),
+                        posters: Some(posters),
                     },
                 )
                 .await

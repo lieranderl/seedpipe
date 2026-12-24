@@ -25,6 +25,8 @@ var SHOWN = '&lt;img src=x onerror=alert(1)&gt;&#36;&amp;';
 /** Lampa's templates the plugin uses, as Lampa ships them. */
 var TEMPLATES = {
     torrent_file: '<div class="torrent-file selector">\n    <div class="torrent-file__title">{title}<span class="exe">.{exe}</span></div>\n    <div class="torrent-file__size">{size}</div>\n</div>',
+    // With data-image for the picture, as the checks look for live <img> tags.
+    torrent_file_serial: '<div class="torrent-serial selector layer--visible layer--render">\n    <data-image data-src="{img}" class="torrent-serial__img" />\n    <div class="torrent-serial__content">\n        <div class="torrent-serial__title">{fname}</div>\n        <div class="torrent-serial__line"><b>{season}</b><span>{air_date}</span></div>\n        <div class="torrent-serial__size">{size}</div>\n        <div class="torrent-serial__exe">.{exe}</div>\n    </div>\n    <div class="torrent-serial__episode">{episode}</div>\n</div>',
     error: '<div class="error">\n    <div class="error__ico"></div>\n    <div class="error__body">\n        <div class="error__title">{title}</div>\n        <div class="error__text">{text}</div>\n    </div>\n</div>',
     selectbox_item: '<div class="selectbox-item selector">\n    <div class="selectbox-item__title">{title}</div>\n    <div class="selectbox-item__subtitle">{subtitle}</div>\n</div>',
     modal_loading: '<div class="modal-loading"></div>'
@@ -55,11 +57,13 @@ function element(html) {
         on: function (event, fn) { el.handlers[event] = fn; return el; },
         attr: function () { return el; },
         toggleClass: function () { return el; },
+        toggle: function (shown) { el.shown = shown; return el; },
         find: function () { return element(); },
         first: function () { return el; },
         before: function () { return el; },
         text: function (value) {
             if (value === undefined) return '';
+            el.shows = value;
             text.push(value);
             return el;
         }
@@ -73,7 +77,7 @@ function template(name, vars) {
     for (var n in vars) tpl = tpl.replace(new RegExp('{' + n + '}', 'g'), vars[n]);
     markup.push(tpl);
     var el = element(tpl);
-    if (name === 'torrent_file') rows.push(el);
+    if (name === 'torrent_file' || name === 'torrent_file_serial') rows.push(el);
     return el;
 }
 
@@ -88,8 +92,13 @@ function select(params) {
     select.last = params;
 }
 
+/** Every element made from markup, to find a row's label. */
+var made = [];
+
 function $(selector) {
-    return element(typeof selector === 'string' && selector.charAt(0) === '<' ? selector : '');
+    var el = element(typeof selector === 'string' && selector.charAt(0) === '<' ? selector : '');
+    made.push(el);
+    return el;
 }
 
 $.ajax = function (options) {
@@ -158,7 +167,8 @@ var Lampa = {
     },
     Utils: {
         hash: function (value) { return String(value); },
-        bytesToSize: function (bytes) { return bytes + ' B'; }
+        bytesToSize: function (bytes) { return bytes + ' B'; },
+        parseTime: function (date) { return { full: 'on ' + date }; }
     },
     Template: { get: template },
     Modal: {
@@ -296,6 +306,11 @@ check('preparing a selected file does not start the player', function () {
     select.last.onSelect(select.last.items.find(function (item) { return item.prepare; }));
     assert.strictEqual(player.data, previous);
     assert.deepStrictEqual(sent, { start_bytes: 0, seconds: 'auto' });
+    // Only the row being prepared shows its label: an empty one is a dark stub.
+    var labels = made.filter(function (el) { return el.shown !== undefined; });
+    assert.ok(labels.length >= 2, 'labels not found');
+    labels.forEach(function (label) { assert.strictEqual(label.shown, !!label.shows); });
+    assert.deepStrictEqual(labels.filter(function (label) { return label.shown; }).map(function (label) { return label.shows; }), ['Ready to play']);
     sandbox.setTimeout = timer;
     $.ajax = ajax;
 });
@@ -565,6 +580,61 @@ function topLevel(list, separator) {
     parts.push(list.slice(from).trim());
     return parts;
 }
+
+// A series lists its episodes as Lampa's own torrent list does; a file whose
+// episode the catalog does not know, or an answer that never comes, keeps names.
+(function () {
+    var list = routes['GET /api/v1/torrents?sort=added&order=desc&limit=200'];
+    routes['GET /api/v1/torrents?sort=added&order=desc&limit=200'] = {
+        json: [{ info_hash: 'cc', title: 'Show', description_url: 'https://www.themoviedb.org/tv/42' }]
+    };
+    routes['GET /api/v1/torrents/cc/files'] = {
+        json: ['Show.S01E01.mkv', 'Show.S01E02.mkv', 'Show.S02E01.mkv'].map(function (name, i) {
+            return { index: i, path: ['Show', name], bytes: 1, stream: '/stream/cc/' + i + '?k=v' };
+        })
+    };
+    var asked = [];
+    var answer = null;
+    var open = function () {
+        rows = [];
+        menuOpen();
+        select.last.onSelect(select.last.items[0]);
+        return rows.map(function (row) { return row.html; });
+    };
+    Lampa.Api = {
+        img: function (path, size) { return 'http://image/' + size + path; },
+        seasons: function (movie, seasons, done) {
+            asked.push([movie.id, Array.from(seasons)]);
+            if (answer) done(answer);
+        }
+    };
+    answer = { 1: { episodes: [{ episode_number: 1, name: HOSTILE, still_path: '/a.jpg', air_date: '2020-01-02' }] } };
+    check('series rows with the episode\'s picture, name and date', function () {
+        var shown = open();
+        assert.deepStrictEqual(asked, [[42, [1, 2]]]);
+        assert.strictEqual(shown.length, 3);
+        assert.ok(shown[0].indexOf('data-src="http://image/w300/a.jpg"') >= 0, shown[0]);
+        assert.ok(shown[0].indexOf('torrent-serial__title">' + SHOWN + '<') >= 0, shown[0]);
+        assert.ok(shown[0].indexOf('<span>on 2020-01-02<') >= 0, shown[0]);
+        assert.ok(shown[1].indexOf('torrent-file__title">2 / Show S01E02<') >= 0, shown[1]);
+        assert.ok(shown[2].indexOf('torrent-file__title">1 / Show S02E01<') >= 0, shown[2]);
+        rows[0].handlers.visible();
+    });
+
+    answer = null;
+    var timer = sandbox.setTimeout;
+    var late = null;
+    sandbox.setTimeout = function (fn) { late = fn; return 0; };
+    check('series rows without an answer from the catalog', function () {
+        assert.strictEqual(open().length, 0);
+        late();
+        assert.strictEqual(rows.length, 3);
+        assert.ok(rows[0].html.indexOf('torrent-file__title">1 / Show S01E01<') >= 0, rows[0].html);
+    });
+    sandbox.setTimeout = timer;
+    delete Lampa.Api;
+    routes['GET /api/v1/torrents?sort=added&order=desc&limit=200'] = list;
+}());
 
 // Every Template.get value and Noty.show message is escaped or a translated
 // constant: a guard for call sites the checks above do not reach.

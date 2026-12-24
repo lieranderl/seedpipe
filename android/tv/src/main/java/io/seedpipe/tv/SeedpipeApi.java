@@ -37,6 +37,8 @@ final class SeedpipeApi {
     private static final int PREBUFFER_START_TIMEOUT = 25000;
     /** Read timeout for adding a magnet: the server waits up to 20 s for its metadata. */
     private static final int ADD_TIMEOUT = 25000;
+    /** Read timeout for a poster search: the server gives TMDB up to 15 s. */
+    private static final int POSTERS_TIMEOUT = 20000;
     /** Read timeout for everything else: the server answers at once, so a long wait means it is wedged. */
     private static final int DEFAULT_TIMEOUT = 15000;
     static final String TOO_SLOW = "too_slow";
@@ -223,6 +225,23 @@ final class SeedpipeApi {
     JSONObject edit(String hash, JSONObject details) throws Exception {
         return new JSONObject(request("PATCH", torrent(hash), details.toString().getBytes(StandardCharsets.UTF_8),
                 "application/json", DEFAULT_TIMEOUT));
+    }
+
+    /**
+     * The posters TMDB has for a torrent's titles ({@code GET /api/v1/torrents/{hash}/posters}):
+     * {@code title}, {@code year}, the {@code poster_url} to save and a smaller
+     * {@code thumbnail_url} to show. Empty when it has none; null when the server has no TMDB key.
+     */
+    JSONArray posters(String hash) throws Exception {
+        try {
+            return new JSONArray(request("GET", torrent(hash) + "/posters", null, null, POSTERS_TIMEOUT));
+        } catch (Refused refused) {
+            if (refused.status == 409) return null;
+            if (refused.status != 404) throw refused;
+            // Another Seedpipe older than this search. A torrent that is gone fails here, saying so.
+            summary(hash);
+            throw new Refused(404, I18n.t("The Seedpipe in use is too old to search for posters. Update it first."));
+        }
     }
 
     JSONArray files(String hash) throws Exception {

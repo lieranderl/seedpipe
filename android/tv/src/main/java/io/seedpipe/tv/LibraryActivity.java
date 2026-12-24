@@ -113,6 +113,8 @@ public final class LibraryActivity extends Activity {
     private static final int RING = 6;
     /** A focused poster's zoom: it grows by 2.5 dp at the top and bottom, inside the ring's 3 dp stroke. */
     private static final float ZOOM = 1.03f;
+    /** The notice TMDB asks for, in its own words in every language, as on the console's Settings page. */
+    private static final String TMDB_NOTICE = "This product uses the TMDB API but is not endorsed or certified by TMDB.";
     /** Lines a fact under Detail's poster may take: State needs three in Russian with a large font. */
     private static final int FACT_LINES = 3;
     /** The widest the Search button gets with a search in it, in dp. */
@@ -1578,17 +1580,20 @@ public final class LibraryActivity extends Activity {
 
     /** A poster tile: tinted colour with the title, covered by the poster image once it loads. */
     private FrameLayout tile(JSONObject torrent, int width, int height, int textSize) {
-        String hash = torrent.optString("info_hash");
+        return tile(torrent.optString("info_hash"), title(torrent), str(torrent, "poster_url"), width, height, textSize);
+    }
+
+    /** As above, for any poster address; {@code seed} picks the tile's colour. */
+    private FrameLayout tile(String seed, String title, String poster, int width, int height, int textSize) {
         FrameLayout tile = new FrameLayout(this);
-        tile.setBackground(round(tint(hash), 10));
+        tile.setBackground(round(tint(seed), 10));
         tile.setClipToOutline(true);
-        TextView name = bold(label(title(torrent), textSize, 0xebffffff));
+        TextView name = bold(label(title, textSize, 0xebffffff));
         name.setGravity(Gravity.BOTTOM | Gravity.START);
         name.setPadding(dp(10), dp(34), dp(10), dp(10));
         name.setMaxLines(5);
         name.setEllipsize(TextUtils.TruncateAt.END);
         tile.addView(name, new FrameLayout.LayoutParams(-1, -1));
-        String poster = str(torrent, "poster_url");
         // Cleartext is blocked except to the local daemon: http posters are tried over https.
         if (PosterHosts.https(poster) != null) {
             ImageView image = new ImageView(this);
@@ -2890,18 +2895,19 @@ public final class LibraryActivity extends Activity {
         });
     }
 
-    /** Edit: the category or the display title. The poster and original title are set from the phone console. */
+    /** Edit: the category, the display title or a poster from TMDB. The original title is set from the phone console. */
     private void editDetails(String hash) {
         JSONObject torrent = byHash.get(hash);
         if (torrent == null) return;
         String name = title(torrent);
         new AlertDialog.Builder(this).setTitle(I18n.f("Edit “%s”", name))
                 .setItems(new String[]{I18n.f("Category: %s", categoryNames[categoryIndex(torrent.optString("category"))]),
-                        I18n.f("Title: %s", name)}, (dialog, which) -> {
-                    // Back or Cancel in either editor returns here.
+                        I18n.f("Title: %s", name), I18n.t("Find poster")}, (dialog, which) -> {
+                    // Back or Cancel in any of them returns here.
                     Runnable back = () -> editDetails(hash);
                     if (which == 0) chooseCategory(hash, I18n.t("Category"), I18n.t("Cancel"), back);
-                    else editTitle(hash, back);
+                    else if (which == 1) editTitle(hash, back);
+                    else findPoster(hash, back);
                 })
                 .setNegativeButton(I18n.t("Cancel"), null).show();
     }
@@ -2948,6 +2954,85 @@ public final class LibraryActivity extends Activity {
             saveDetails(hash, "title", text.isEmpty() ? JSONObject.NULL : text);
         }));
         dialog.show();
+    }
+
+    /** Searches TMDB, through the server, for the torrent's titles. Nothing is saved until a poster is chosen. */
+    private void findPoster(String hash, Runnable back) {
+        request(I18n.t("Searching TMDB for posters…"), () -> api().posters(hash), found -> {
+            if (found == null) {
+                // The key is long, so it is typed or pasted in the console, not here with a remote.
+                posterProblem(I18n.t("Poster search needs your own TMDB key, which is free. Select Phone to open the web console,"
+                        + " then add the key there under Settings > Posters."), I18n.t("Phone"), this::showWebConsole, back);
+            } else if (found.length() == 0) {
+                posterProblem(I18n.t("TMDB has no poster for this title. Change the title and try again."),
+                        I18n.t("Change title"), () -> editTitle(hash, back), back);
+            } else {
+                choosePoster(hash, found, back);
+            }
+        });
+    }
+
+    /** Why there is nothing to choose from, with what to do about it. */
+    private void posterProblem(String text, String action, Runnable run, Runnable back) {
+        new AlertDialog.Builder(this).setTitle(I18n.t("Find poster")).setMessage(text)
+                .setPositiveButton(action, (dialog, which) -> run.run())
+                .setNegativeButton(I18n.t("Cancel"), (dialog, which) -> back.run())
+                .setOnCancelListener(dialog -> back.run()).show();
+    }
+
+    /** The posters found, in a row to walk with the remote; OK saves one as the torrent's. */
+    private void choosePoster(String hash, JSONArray found, Runnable back) {
+        LinearLayout line = new LinearLayout(this);
+        line.setClipChildren(false);
+        line.setClipToPadding(false);
+        line.setPadding(dp(24 - RING), dp(12 - RING), dp(24 - RING), 0);
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setFocusable(false);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setHorizontalFadingEdgeEnabled(true);
+        scroll.addView(line);
+        LinearLayout content = column();
+        content.addView(scroll);
+        TextView credit = label(TMDB_NOTICE, 13, MUTED);
+        content.addView(credit, margins(-1, -2, dp(24), dp(10), dp(24), 0));
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(I18n.t("Choose a poster")).setView(content)
+                .setNegativeButton(I18n.t("Cancel"), (ignored, which) -> back.run())
+                .setOnCancelListener(ignored -> back.run()).create();
+        for (int i = 0; i < found.length(); i++) {
+            JSONObject choice = found.optJSONObject(i);
+            String url = choice == null ? null : str(choice, "poster_url");
+            if (url == null) continue;
+            String name = choice.optString("title");
+            String year = choice.has("year") ? String.valueOf(choice.optInt("year")) : "";
+            String thumbnail = str(choice, "thumbnail_url");
+            FrameLayout poster = tile(url, name, thumbnail == null ? url : thumbnail, CARD_W, CARD_H, 16);
+            FrameLayout card = posterFrame(poster);
+            card.setContentDescription(year.isEmpty() ? name : name + ", " + year);
+            card.setOnFocusChangeListener((view, focused) -> zoom(poster, focused));
+            card.setOnClickListener(view -> {
+                dialog.dismiss();
+                saveDetails(hash, "poster_url", url);
+            });
+            LinearLayout entry = column();
+            entry.addView(card, new LinearLayout.LayoutParams(dp(CARD_W + 2 * RING), dp(CARD_H + 2 * RING)));
+            entry.addView(caption(name, 2, TEXT), margins(-1, -2, dp(RING), dp(2), dp(RING), 0));
+            entry.addView(caption(year, 1, MUTED), margins(-1, -2, dp(RING), 0, dp(RING), 0));
+            line.addView(entry, margins(dp(CARD_W + 2 * RING), -2, 0, 0, dp(CARD_GAP - 2 * RING), 0));
+        }
+        dialog.setOnShowListener(ignored -> {
+            // Else Cancel has the focus, and the posters look like something only to read.
+            if (line.getChildAt(0) instanceof LinearLayout first) first.getChildAt(0).requestFocus();
+        });
+        dialog.show();
+    }
+
+    /** Text under a poster to choose; the poster's own description says the same to a screen reader. */
+    private TextView caption(String text, int lines, int color) {
+        TextView caption = label(text, 14, color);
+        caption.setMaxLines(lines);
+        caption.setEllipsize(TextUtils.TruncateAt.END);
+        caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return caption;
     }
 
     /** PATCH one detail, then redraw Home and, if it shows this torrent, Detail. */

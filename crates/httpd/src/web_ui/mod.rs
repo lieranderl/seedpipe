@@ -7,6 +7,7 @@ mod hls;
 mod icons;
 mod network_access;
 mod player;
+mod posters;
 mod reference;
 mod settings;
 mod views;
@@ -74,6 +75,8 @@ struct Ui {
     local_name: Option<Arc<str>>,
     settings: settings::Settings,
     engine_settings: Arc<crate::SettingsService>,
+    /// The TMDB key and the poster search it allows.
+    posters: crate::PosterSearch,
     snapshots: watch::Receiver<Arc<views::Snapshot>>,
     viewers: Arc<Semaphore>,
     /// Whether the sampler is sampling, i.e. the snapshot is current; it
@@ -183,6 +186,10 @@ pub struct WebUiOptions {
     /// The daemon's update check, shown as a notice when a newer release is
     /// out; `None` shows none.
     pub update: Option<crate::update::UpdateCheck>,
+    /// The poster search and its TMDB key, for the Add and Edit dialogs and the
+    /// Settings page. Give the same one to [`crate::with_posters_api`]. `None`
+    /// uses one of the console's own, with the key saved in `store`, if any.
+    pub posters: Option<crate::PosterSearch>,
 }
 
 pub use settings::parse_web_playback_origin;
@@ -242,6 +249,10 @@ pub async fn with_web_ui(
             None,
         ))
     });
+    let posters = match options.posters {
+        Some(posters) => posters,
+        None => crate::PosterSearch::load(None, options.store.clone()).await,
+    };
     let state = Ui {
         network_access: options.network_access,
         #[cfg(not(target_os = "android"))]
@@ -254,6 +265,7 @@ pub async fn with_web_ui(
         http_port: options.http_port,
         update: options.update,
         engine_settings,
+        posters,
         settings: settings::Settings::load(
             options.playback_origin,
             options.store,
@@ -279,6 +291,12 @@ pub async fn with_web_ui(
         .route("/events", get(events))
         .route("/settings", get(settings::page).post(settings::save))
         .route("/settings/engine", post(engine_settings::save))
+        .route(
+            "/settings/posters",
+            post(posters::save).delete(posters::forget),
+        )
+        .route("/posters", post(posters::search_new))
+        .route("/torrents/{ih}/posters", post(posters::search_existing))
         .route(
             "/settings/network-access",
             // GET: the address a submit leaves in the browser, reloaded.
@@ -783,6 +801,7 @@ async fn page(
             sort,
             &notice,
             &views::access_requests(ui.access.as_deref()),
+            ui.posters.enabled(),
         )
     };
     ([(header::CACHE_CONTROL, "no-store")], Html(body))
@@ -1967,7 +1986,7 @@ mod tests {
     }
 
     /// Words a localized page keeps in Latin letters: names, units and commands.
-    const KEPT_LATIN: [&str; 29] = [
+    const KEPT_LATIN: [&str; 31] = [
         "seedpipe.example.net",
         "app.example.net",
         "http://",
@@ -1980,6 +1999,8 @@ mod tests {
         "https://",
         "BitTorrent",
         "--token",
+        "--tmdb-key",
+        "TMDB",
         "Ctrl",
         "GiB",
         "MiB",
@@ -2061,6 +2082,14 @@ mod tests {
         let options = WebUiOptions {
             update: Some(update),
             network_access: Some(Arc::downgrade(&network)),
+            // The poster search is in the Add and Edit dialogs.
+            posters: Some(
+                crate::PosterSearch::load(
+                    Some("0123456789abcdef0123456789abcdef".to_owned()),
+                    None,
+                )
+                .await,
+            ),
             ..WebUiOptions::default()
         };
         let app = with_web_ui(Router::new(), engine.clone(), auth, options)

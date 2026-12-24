@@ -16,7 +16,7 @@ seedpipe keeps the following locally and never uploads it:
 
 - **The torrent list:** each torrent's metadata, tracker addresses and file list, and the title, original title, category, poster address and description link you or a client such as Lampa set.
 - **Viewing history:** where each file stopped, the times players reported, and which files were watched and when. These drive **Continue watching**.
-- **Settings**, the management token (the sign-in code) and the secret used to sign playback links.
+- **Settings**, the management token (the sign-in code), the secret used to sign playback links and, if you add one, your TMDB key.
 - **Network state:** DHT nodes learned last time, and up to 50 recent peer addresses per torrent, removed with the torrent.
 - **Video data**, in a memory cache with a fixed size limit. Media is not written to disk as files.
 
@@ -29,7 +29,7 @@ Where it is kept:
 | Windows | `%LOCALAPPDATA%\seedpipe` | `%APPDATA%\seedpipe` | the state directory |
 | Android TV app | the app's private storage | the app's private settings | none (see [Logs](#logs)) |
 
-`--state-dir` or `SEEDPIPE_STATE_DIR` moves the state, and `--config` or `SEEDPIPE_CONFIG` the config. The Docker image keeps its state on the `/data` volume. The config file can hold the management token in plain text, so keep it readable by you only. The TV app also keeps up to 8 MiB of poster images in its cache directory. Its data is excluded from Android backup (`allowBackup="false"`), so none of it goes to a cloud backup.
+`--state-dir` or `SEEDPIPE_STATE_DIR` moves the state, and `--config` or `SEEDPIPE_CONFIG` the config. The Docker image keeps its state on the `/data` volume. The config file can hold the management token and a TMDB key in plain text, so keep it readable by you only. The TV app also keeps up to 8 MiB of poster images in its cache directory. Its data is excluded from Android backup (`allowBackup="false"`), so none of it goes to a cloud backup.
 
 ## The browser extension
 
@@ -67,6 +67,7 @@ If you do not want your IP address visible to the swarm, use a VPN. Builds with 
 | Your local network, by mDNS | Only in builds with the `mdns` feature, with `serve --mdns` | The name `seedpipe on <hostname>`, its address and port | Off unless you turn it on |
 | The site of a `.torrent` link | When you or a client such as Lampa add an `http`/`https` link; only public addresses unless the daemon runs with `--fetch-private` (or `"fetch_private": true` in its config file; the TV app has no such switch) | Your IP address, and a User-Agent of `seedpipe/` and the version | Add magnets or files instead |
 | Poster image hosts (often TMDB or Lampa's image servers) | When a torrent has a poster address and the TV app, your browser or the TV's home screen shows it | The viewing device's IP address | Clear the torrent's poster address |
+| TMDB (`api.themoviedb.org`) | Only with a TMDB key you added, and only when you select **Find poster** in the web console's Add or Edit dialog or the TV app's **Edit**; your browser or the TV app then loads the posters found from TMDB's image host, as in the row above | The seedpipe host's IP address (or its `--proxy`'s), your key, the title from the dialog, the torrent's details or its name, the year and the console's or app's language | Do not add a key, or select **Remove key** in the console's **Posters** settings |
 | `imagetmdb.com`, a third-party mirror of TMDB's images that Lampa uses too | When a TMDB poster does not load from TMDB (where it is blocked), in the TV app, the web console or the TV's home screen; TMDB is tried again about once an hour | The viewing device's IP address and which poster it asks for | Clear the torrent's poster address |
 | GitHub (`api.github.com`) | The update check, on by default: `seedpipe serve` and the engine in the TV app ask `GET /repos/lieranderl/seedpipe/releases/latest` 3 minutes after start and then once a day (sooner, from an hour, after a failure). Only the latest version number is read; the daemon downloads and installs nothing | Your IP address and a User-Agent of `seedpipe/` and the version; GitHub's own [privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) applies | `--no-update-check`, `"no_update_check": true` in the config file, **Check for updates** in the console's **Network & cache** settings, `PUT /api/v1/settings` with `"update_check": false`, or **Settings > About > Check automatically** in the TV app |
 | GitHub (`api.github.com`, `github.com` and its download host), from the TV app | When you select **Settings > About > Check for updates**; when the update check found a newer release, to look up its APK before offering it; once a day while the app is open and uses another server (**Settings > Server**), as its own engine is stopped then; the download only when you select **Update** | The TV's IP address and a User-Agent of `seedpipe-tv/` and the installed version | Turn **Check automatically** off and do not select **Check for updates** |
@@ -119,7 +120,7 @@ When you choose an external player, the app hands it a link to the video on the 
 
 ## Lampa plugin
 
-The plugin talks only to the seedpipe address you enter in Lampa. It requests error messages in Lampa’s language when available. Once you allow it in Seedpipe, it keeps the management token in Lampa's storage. Before playback it writes seedpipe's address into Lampa's **Other torrent server** setting, on the same device, so Lampa counts the video as a torrent. It sends seedpipe the torrents you choose with their title and poster, and your playback position. Lampa itself, its indexers and image hosts work under their own policies.
+The plugin talks only to the seedpipe address you enter in Lampa. It requests error messages in Lampa’s language when available. Once you allow it in Seedpipe, it keeps the management token in Lampa's storage. Before playback it writes seedpipe's address into Lampa's **Other torrent server** setting, on the same device, so Lampa counts the video as a torrent. It sends seedpipe the torrents you choose with their title and poster, and your playback position. For a series, it asks Lampa for the episodes' names and pictures, which Lampa loads from the catalog it uses for its own pages. Lampa itself, its indexers and image hosts work under their own policies.
 
 ## Deleting your data
 

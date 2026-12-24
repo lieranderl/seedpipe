@@ -72,7 +72,7 @@ pub(super) async fn add(
                 }
             };
             let message = views::message(text, false);
-            let reset = PatchElements::new(views::add_form())
+            let reset = PatchElements::new(views::add_form(ui.posters.enabled()))
                 .mode(ElementPatchMode::Replace)
                 .write_as_axum_sse_event();
             response([
@@ -449,10 +449,15 @@ pub(super) async fn debug_report(State(ui): State<Ui>, Path(ih): Path<String>) -
 }
 
 pub(super) async fn edit_form(State(ui): State<Ui>, Path(ih): Path<String>) -> Response {
-    dialog(
-        api::get_entry(&ui.engine, &ih)
-            .map(|entry| views::edit_form(entry.info_hash(), entry.name(), &entry.details(), None)),
-    )
+    dialog(api::get_entry(&ui.engine, &ih).map(|entry| {
+        views::edit_form(
+            entry.info_hash(),
+            entry.name(),
+            &entry.details(),
+            None,
+            ui.posters.enabled(),
+        )
+    }))
 }
 
 pub(super) async fn save_edit(
@@ -472,6 +477,7 @@ pub(super) async fn save_edit(
                 entry.name(),
                 &entry.details(),
                 Some("Could not read the edit form."),
+                ui.posters.enabled(),
             )));
         }
     };
@@ -485,6 +491,7 @@ pub(super) async fn save_edit(
             entry.name(),
             &details,
             Some(error.detail()),
+            ui.posters.enabled(),
         ))),
     }
 }
@@ -935,6 +942,14 @@ pub(super) fn patches(html: String, signals: Option<&str>) -> Response {
     let patch = PatchElements::new(&html).write_as_axum_sse_event();
     let signal = signals.map(|value| PatchSignals::new(value).write_as_axum_sse_event());
     response([Some(patch), signal].into_iter().flatten())
+}
+
+/// Put `html` in place of the element with its id, without keeping what was
+/// typed in it.
+pub(super) fn replace(html: &str) -> Response {
+    response([PatchElements::new(html)
+        .mode(ElementPatchMode::Replace)
+        .write_as_axum_sse_event()])
 }
 
 fn response(events: impl IntoIterator<Item = Event, IntoIter: Send + 'static>) -> Response {

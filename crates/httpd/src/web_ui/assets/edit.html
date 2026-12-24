@@ -22,6 +22,7 @@
                data-on:change="const preview = document.getElementById('edit-poster-preview'); const url = el.value.trim(); preview.hidden = !/^https?:\/\//i.test(url); preview.hidden || (preview.src = url)">
       </div>
     </fieldset>
+    {{find_posters}}
     <fieldset class="fieldset min-w-0 sm:col-span-2">
       <label class="fieldset-legend" for="edit-description-url">Description URL</label>
       <input id="edit-description-url" name="description_url" class="input w-full" type="url" maxlength="2048" value="{{description_url}}" placeholder="https://…">

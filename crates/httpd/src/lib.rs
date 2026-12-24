@@ -31,6 +31,8 @@ mod metrics;
 mod pairing;
 mod play;
 mod playlist;
+#[cfg(feature = "web-ui")]
+mod posters;
 mod precompressed;
 mod problem;
 mod range;
@@ -79,6 +81,8 @@ pub use metrics::{HostSample, HostSampler};
 pub use network_access::{NetworkAccess, with_network_access_api};
 pub use pairing::{IssuedCode, PAIRING_CODE_TTL, Pairing, random_short_token, with_pairing_api};
 pub use playlist::{PublicOrigin, is_media, m3u, media_files, media_files_of, natural_cmp};
+#[cfg(feature = "web-ui")]
+pub use posters::{PosterSearch, parse_tmdb_key, with_posters_api};
 pub use range::{RangeReq, if_range_allows, parse as parse_range};
 pub use self_signed::{
     SELF_SIGNED_CERT_FILE, SELF_SIGNED_KEY_FILE, SelfSigned, fingerprint_colons, fingerprint_hex,

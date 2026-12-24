@@ -47,6 +47,17 @@ date when cutting the release.
 
 - `GET /playlist/{ih}.m3u?files=3,4,5` lists only those files, in that order.
 
+- Search TMDB for a poster: **Find poster** in the web console's Add and Edit
+  dialogs, in the TV app under **Edit**, and `GET /api/v1/torrents/{ih}/posters`
+  in the API. It is off until you add your own TMDB key in the console under
+  **Settings > Posters**, or start with `serve --tmdb-key`, `SEEDPIPE_TMDB_KEY`
+  or `tmdb_key` in the config file. See
+  [Posters from TMDB](docs/guide.md#posters-from-tmdb).
+
+- The Lampa plugin's file list shows each episode's picture, name and date for
+  a series, as Lampa's own torrent list does. Lampa looks them up, so this
+  needs no key. Files it does not know keep their names.
+
 ### Deprecated
 
 - The `seedpipe-hls` packages. They still work and now install `seedpipe`'s own
@@ -103,6 +114,9 @@ date when cutting the release.
 
 - After saving only settings that apply at once, such as the rate limits, the
   web console says **Saved and applied.** instead of asking for a restart.
+
+- The Lampa plugin's file list no longer shows an empty dark mark beside each
+  file's size.
 
 ## [1.5.2] - 2026-12-24
 

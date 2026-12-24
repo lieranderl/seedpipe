@@ -313,6 +313,7 @@ fn serve_keys(profile: Profile) -> Vec<Key> {
     if cfg!(feature = "web-ui") {
         keys.push(key("web_ui", None, "false"));
         keys.push(key("web_ui_playback_origin", None, "the browser's origin"));
+        keys.push(key("tmdb_key", Some("SEEDPIPE_TMDB_KEY"), "none"));
     }
     keys.extend([
         key("no_dht", None, "false"),
@@ -358,10 +359,10 @@ fn without_credentials(url: &str) -> String {
     }
 }
 
-/// A setting's value for display; tokens are never shown.
+/// A setting's value for display; tokens and keys are never shown.
 fn shown(name: &str, value: &Value) -> String {
     match value {
-        _ if name == "token" => "(set)".to_owned(),
+        _ if matches!(name, "token" | "tmdb_key") => "(set)".to_owned(),
         Value::String(s) if name == "proxy" => without_credentials(s),
         Value::String(s) => s.clone(),
         Value::Array(items) if items.is_empty() => "none".to_owned(),
@@ -532,7 +533,7 @@ fn serve_map(
     for key in serve_keys(profile) {
         let (value, source) = if let Some(value) = from_env(key.env) {
             let value = match key.name {
-                "token" => "(set)".to_owned(),
+                "token" | "tmdb_key" => "(set)".to_owned(),
                 "proxy" => without_credentials(&value),
                 _ => value,
             };
@@ -938,7 +939,7 @@ mod tests {
     #[test]
     fn show_reports_each_value_with_its_source() {
         let file: serde_json::Map<String, Value> =
-            serde_json::from_str(r#"{"cache":"128MiB","token":"hunter2","allow_hosts":["a.example","b.example"],"profile":"tv","no_natpmp":true,"download_limit":512,"no_upload":true,"proxy":"socks5://me:pw@10.0.0.1:1080"}"#)
+            serde_json::from_str(r#"{"cache":"128MiB","token":"hunter2","tmdb_key":"hunter3","allow_hosts":["a.example","b.example"],"profile":"tv","no_natpmp":true,"download_limit":512,"no_upload":true,"proxy":"socks5://me:pw@10.0.0.1:1080"}"#)
                 .unwrap_or_else(|e| panic!("{e}"));
         let settings =
             client_settings(None, None, false, None, None).unwrap_or_else(|e| panic!("{e}"));
@@ -959,6 +960,9 @@ mod tests {
             json!({"value": "128MiB", "source": "config file"})
         );
         assert_eq!(serve["token"]["value"], "(set)");
+        #[cfg(feature = "web-ui")]
+        assert_eq!(serve["tmdb_key"]["value"], "(set)");
+        assert!(!report.to_string().contains("hunter"));
         assert_eq!(serve["allow_hosts"]["value"], "a.example, b.example");
         assert_eq!(
             serve["no_natpmp"],

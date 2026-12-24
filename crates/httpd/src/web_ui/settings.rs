@@ -330,6 +330,7 @@ pub(super) async fn render_page(
     let body = include_str!("assets/settings.html")
         .replace("{{form}}", &form)
         .replace("{{effective}}", &effective)
+        .replace("{{posters}}", &super::posters::section(&ui.posters))
         .replace("{{access}}", &access(ui, ui.settings.store.is_some()))
         .replace(
             "{{network_access}}",

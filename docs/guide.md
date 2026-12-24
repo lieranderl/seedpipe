@@ -138,6 +138,17 @@ A torrent played without being kept is temporary: from [Lampa](lampa.md) with **
 
 The default binary includes the console assets and the API docs page. Use `cargo build --release -p seedpipe --no-default-features --features persist` to build the daemon with persistence and omit both (add `api-docs` to keep the docs page without the console). To rebuild the bundled stylesheet after editing the UI, run `npm ci && npm run build` in `crates/httpd/src/web_ui/assets`.
 
+#### Posters from TMDB
+
+The Add and Edit dialogs, and **Edit** in the TV app, can search [TMDB](https://www.themoviedb.org) for a poster. This is off until you add your own key, as seedpipe has none built in:
+
+1. Get a free key from [your TMDB account's API settings](https://www.themoviedb.org/settings/api): the **API Key** or the **API Read Access Token**, either works.
+2. Enter it under **Settings > Posters**. It applies at once and survives restarts when daemon state is enabled. Or give it at launch with `--tmdb-key`, `SEEDPIPE_TMDB_KEY` or `tmdb_key` in the config file; that one wins, and the page then cannot change it. The page never shows the key, and `seedpipe config show` says only that it is set.
+
+**Find poster** then looks for the title you typed, or else the one in the torrent's name, with its year and the category (Movie or Series). Choose a poster and save. Nothing is chosen for you, and TMDB is asked only when you select the button. The server asks, through its `--proxy` or interface if it has one; where TMDB is blocked, the search needs such a proxy, while posters already chosen load from a mirror.
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.
+
 #### Browser player and desktop HLS
 
 **Watch in browser** uses the same controls for direct media and HLS. The
@@ -211,6 +222,7 @@ The client commands (`ls`, `play`, `status` and the rest) read the same file (`-
 | Advertise the HTTP listener with multicast DNS (a build with the `mdns` feature, Unix only) | `--mdns` | — | `mdns` |
 | DLNA media server for smart TVs (see [DLNA for smart TVs](#dlna-for-smart-tvs)) | `--dlna` | — | `dlna` |
 | Playback origin for the web console | `--web-ui-playback-origin` | — | `web_ui_playback_origin` |
+| TMDB key for the poster search (see [Posters from TMDB](#posters-from-tmdb)) | `--tmdb-key` | `SEEDPIPE_TMDB_KEY` | `tmdb_key` |
 | Disable DHT, the built-in [public trackers](#public-trackers), UPnP, NAT-PMP/PCP or local service discovery (`--dht`, `--upnp` override the file) | `--no-dht`, `--no-public-trackers`, `--no-upnp`, `--no-natpmp`, `--no-lsd` | — | `no_dht`, `no_public_trackers`, `no_upnp`, `no_natpmp`, `no_lsd` |
 | Peer, tracker and DHT traffic only through a SOCKS5 proxy, a network interface or a local address (one of them; a build with the `proxy` feature, see [Egress control](#egress-control)) | `--proxy`, `--bind-interface`, `--bind-address` | `SEEDPIPE_PROXY`, `SEEDPIPE_BIND_INTERFACE`, `SEEDPIPE_BIND_ADDRESS` | `proxy`, `bind_interface`, `bind_address` |
 | Terminal read stall timeout: a stream fails after this long without data for the part it waits on (seconds, default `30`, minimum `11`) | `--stall-timeout` | `SEEDPIPE_STALL_TIMEOUT` | `stall_timeout` |

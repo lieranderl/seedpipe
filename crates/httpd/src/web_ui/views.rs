@@ -7,7 +7,10 @@ use seedpipe_engine::{
 };
 use tokio::sync::{Semaphore, watch};
 
-use super::icons::{self, MAGNET_ICON};
+use super::{
+    icons::{self, MAGNET_ICON},
+    posters,
+};
 
 const SLOW_WARNING: &str = "Connection too slow for smooth playback";
 const NO_PEERS_WARNING: &str =
@@ -220,8 +223,14 @@ pub(super) async fn sample(
     }
 }
 
-pub(super) fn add_form() -> String {
-    include_str!("assets/add.html").replace("{{categories}}", &category_options(None))
+/// The Add dialog's form; `find_posters`: with the poster search.
+pub(super) fn add_form(find_posters: bool) -> String {
+    include_str!("assets/add.html")
+        .replace("{{categories}}", &category_options(None))
+        .replace(
+            "{{find_posters}}",
+            &posters::finder(posters::Dialog::Add, "/ui/posters", find_posters),
+        )
 }
 
 fn category_options(selected: Option<TorrentCategory>) -> String {
@@ -402,6 +411,7 @@ pub(super) fn page(
     sort: Sort,
     notice: &str,
     access: &str,
+    find_posters: bool,
 ) -> String {
     let body = include_str!("assets/index.html")
         .replace("{{access}}", access)
@@ -410,7 +420,7 @@ pub(super) fn page(
         .replace("{{sorts}}", &sort_options(sort))
         .replace("{{sort}}", sort.as_str())
         .replace("{{events}}", super::EVENTS)
-        .replace("{{add-form}}", &add_form())
+        .replace("{{add-form}}", &add_form(find_posters))
         .replace("{{categories}}", &category_filters())
         .replace("{{playback}}", playback)
         .replace("{{library}}", library);
@@ -1273,12 +1283,14 @@ pub(super) fn watch(show_logout: bool, page: &Watch) -> String {
     )
 }
 
-/// The Edit details form; `name` (the torrent's own) is the title placeholder.
+/// The Edit details form; `name` (the torrent's own) is the title placeholder,
+/// `find_posters`: with the poster search.
 pub(super) fn edit_form(
     ih: Id20,
     name: &str,
     details: &TorrentDetails,
     error: Option<&str>,
+    find_posters: bool,
 ) -> String {
     let error = error
         .map(|text| {
@@ -1291,6 +1303,14 @@ pub(super) fn edit_form(
     let field = |value: &Option<String>| escape(value.as_deref().unwrap_or_default());
     let content = include_str!("assets/edit.html")
         .replace("{{ih}}", &ih.as_string())
+        .replace(
+            "{{find_posters}}",
+            &posters::finder(
+                posters::Dialog::Edit,
+                &format!("/ui/torrents/{}/posters", ih.as_string()),
+                find_posters,
+            ),
+        )
         .replace("{{categories}}", &category_options(Some(details.category)))
         .replace("{{title}}", &field(&details.title))
         .replace("{{original_title}}", &field(&details.original_title))
@@ -3582,7 +3602,7 @@ mod tests {
         // select would load one); Apply is only for a page without scripts.
         // The browser must not restore a choice over a list it does not
         // describe (autocomplete).
-        let html = page(false, "", "", Sort::Size, "", "");
+        let html = page(false, "", "", Sort::Size, "", "", false);
         assert!(html.contains(&format!(r#"<select id="library-sort" name="sort" class="select w-auto" autocomplete="off" data-bind:sort data-on:change="const u = new URL(location.href); u.searchParams.set('sort', $sort); history.replaceState(history.state, '', u); {}"><option"#, super::super::EVENTS)), "{html}");
         // The `sort` signal starts in the page's order; the stream reads it.
         assert!(

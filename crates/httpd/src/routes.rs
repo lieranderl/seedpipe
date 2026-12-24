@@ -14,6 +14,7 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/api/v1/torrents", &["get", "post"]),
     ("/api/v1/torrents/{ih}", &["get", "patch", "delete"]),
     ("/api/v1/torrents/{ih}/files", &["get"]),
+    ("/api/v1/torrents/{ih}/posters", &["get"]),
     ("/api/v1/torrents/{ih}/files/{file}/info", &["get"]),
     ("/api/v1/torrents/{ih}/files/{file}/tracks", &["get"]),
     ("/api/v1/torrents/{ih}/files/{file}/hls", &["post"]),
@@ -372,6 +373,13 @@ async fn the_router_serves_exactly_the_table() {
     let app = crate::with_network_access_api(app, Arc::downgrade(&network), auth.clone());
     let app =
         crate::with_access_requests(app, auth.clone(), Arc::new(crate::AccessRequests::new("t")));
+    #[cfg(feature = "web-ui")]
+    let app = crate::with_posters_api(
+        app,
+        engine.clone(),
+        auth.clone(),
+        crate::PosterSearch::load(None, None).await,
+    );
     let app = crate::with_pairing_api(app, auth, Arc::new(crate::Pairing::new("t")))
         // Unrouted paths get a status no handler sends.
         .fallback(|| async { StatusCode::IM_A_TEAPOT })
@@ -383,6 +391,10 @@ async fn the_router_serves_exactly_the_table() {
         .iter()
         .map(|(alias, _, methods)| (*alias, *methods));
     for (path, methods) in ROUTES.iter().copied().chain(aliases) {
+        // The poster search comes with the console, where its key is saved.
+        if cfg!(not(feature = "web-ui")) && path.ends_with("/posters") {
+            continue;
+        }
         let uri = path
             .replace("{ih}", hash)
             .replace("{file}", "0")

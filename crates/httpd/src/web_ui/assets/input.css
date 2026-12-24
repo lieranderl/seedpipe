@@ -8,10 +8,12 @@
 @source "../settings.rs";
 @source "../engine_settings.rs";
 @source "../network_access.rs";
+@source "../posters.rs";
 @source "./network-access.html";
 @source "./layout.html";
 @source "./settings.html";
 @source "./settings-form.html";
+@source "./poster-settings.html";
 @source "./pair-form.html";
 @source "./index.html";
 /* Toggled by data-class:…, which Tailwind reads as a variant, not a class. */
