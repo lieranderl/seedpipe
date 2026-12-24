@@ -28,6 +28,10 @@ pub const CACHE_BURST_SETTING_KEY: &str = "engine_settings_cache_burst_v1";
 /// `null`), apart from [`ENGINE_SETTINGS_KEY`] for the same reason as
 /// [`NATPMP_SETTING_KEY`].
 pub const PUBLIC_TRACKERS_SETTING_KEY: &str = "engine_settings_public_trackers_v1";
+/// Store key of the saved `no_upload` override (JSON `true`, `false` or
+/// `null`), apart from [`ENGINE_SETTINGS_KEY`] for the same reason as
+/// [`NATPMP_SETTING_KEY`].
+pub const NO_UPLOAD_SETTING_KEY: &str = "engine_settings_no_upload_v1";
 
 /// Payload cache bounds, in MiB. A 32-bit process cannot map gigabytes of
 /// cache next to everything else (and such hosts are low-memory TVs), so its
@@ -74,6 +78,9 @@ pub struct EngineSettings {
     pub download_limit_kib: Option<u32>,
     /// Engine-wide upload limit in KiB/s; 0 is none. Applies at once.
     pub upload_limit_kib: Option<u32>,
+    /// Upload nothing to other peers. Applies at once. Saved under
+    /// [`NO_UPLOAD_SETTING_KEY`], never in the main record.
+    pub no_upload: Option<bool>,
     /// Ask GitHub once a day for a newer release. Saved under
     /// [`UPDATE_CHECK_SETTING_KEY`], never in the main record.
     pub update_check: Option<bool>,
@@ -93,6 +100,7 @@ pub struct Locked {
     pub stall_timeout: bool,
     pub download_limit: bool,
     pub upload_limit: bool,
+    pub no_upload: bool,
     pub update_check: bool,
 }
 
@@ -111,6 +119,7 @@ impl Locked {
             (self.stall_timeout, "stall_timeout_secs"),
             (self.download_limit, "download_limit_kib"),
             (self.upload_limit, "upload_limit_kib"),
+            (self.no_upload, "no_upload"),
             (self.update_check, "update_check"),
         ]
         .into_iter()
@@ -201,6 +210,9 @@ impl EngineSettings {
         if let (Some(kib), false) = (self.upload_limit_kib, locked.upload_limit) {
             cfg.upload_limit = u64::from(kib) << 10;
         }
+        if let (Some(off), false) = (self.no_upload, locked.no_upload) {
+            cfg.no_upload = off;
+        }
         if let (Some(check), false) = (self.update_check, locked.update_check) {
             cfg.update_check = check;
         }
@@ -225,17 +237,19 @@ impl EngineSettings {
             ),
             download_limit_kib: Some(kib(config.download_limit)),
             upload_limit_kib: Some(kib(config.upload_limit)),
+            no_upload: Some(config.no_upload),
             update_check: Some(config.update_check),
         }
     }
 
     /// What a running engine uses: [`of`](Self::of) its configuration, with the
-    /// rate limits it has now (they change without a restart).
+    /// rate limits and `no_upload` it has now (they change without a restart).
     pub fn running(engine: &crate::Engine) -> Self {
         let (download, upload) = engine.rate_limits();
         Self {
             download_limit_kib: Some(kib(download)),
             upload_limit_kib: Some(kib(upload)),
+            no_upload: Some(engine.no_upload()),
             ..Self::of(engine.config(), Some(engine.peer_port()))
         }
     }
@@ -275,6 +289,9 @@ impl EngineSettings {
         if locked.upload_limit {
             self.upload_limit_kib = None;
         }
+        if locked.no_upload {
+            self.no_upload = None;
+        }
         if locked.update_check {
             self.update_check = None;
         }
@@ -302,18 +319,19 @@ impl EngineSettings {
             stall_timeout_secs,
             download_limit_kib,
             upload_limit_kib,
+            no_upload,
             update_check
         );
         self
     }
 
     /// Every field's API name, in order.
-    pub fn names() -> [&'static str; 12] {
+    pub fn names() -> [&'static str; 13] {
         Self::default().fields().map(|(name, _)| name)
     }
 
     /// Every field by its API name; a switch is 0 or 1.
-    fn fields(&self) -> [(&'static str, Option<u32>); 12] {
+    fn fields(&self) -> [(&'static str, Option<u32>); 13] {
         let switch = |on: Option<bool>| on.map(u32::from);
         [
             ("cache_mib", self.cache_mib),
@@ -327,6 +345,7 @@ impl EngineSettings {
             ("stall_timeout_secs", self.stall_timeout_secs),
             ("download_limit_kib", self.download_limit_kib),
             ("upload_limit_kib", self.upload_limit_kib),
+            ("no_upload", switch(self.no_upload)),
             ("update_check", switch(self.update_check)),
         ]
     }
@@ -373,6 +392,7 @@ impl EngineSettings {
                 CACHE_BURST_SETTING_KEY,
                 UPDATE_CHECK_SETTING_KEY,
                 PUBLIC_TRACKERS_SETTING_KEY,
+                NO_UPLOAD_SETTING_KEY,
             ])?
             .into_iter();
         let mut next = || values.next().flatten();
@@ -384,6 +404,7 @@ impl EngineSettings {
         apart(&mut settings.cache_burst_mib, next())?;
         apart(&mut settings.update_check, next())?;
         apart(&mut settings.public_trackers, next())?;
+        apart(&mut settings.no_upload, next())?;
         // A cache saved by a build with a higher ceiling (64-bit, or before the
         // 32-bit cap) is clamped rather than dropping every saved field.
         for mib in [&mut settings.cache_mib, &mut settings.cache_burst_mib] {
@@ -403,13 +424,14 @@ impl EngineSettings {
     }
 
     /// What stands for the saved settings when the record cannot be loaded:
-    /// the defaults, but with the saved `update_check` and `public_trackers`,
-    /// which have their own keys, so saving other settings over a bad record
-    /// keeps those opt-outs.
+    /// the defaults, but with the saved `update_check`, `public_trackers` and
+    /// `no_upload`, which have their own keys, so saving other settings over a
+    /// bad record keeps those opt-outs.
     pub fn fallback(store: &dyn MetaStore) -> Self {
         Self {
             update_check: Self::saved_update_check(store),
             public_trackers: Self::saved_public_trackers(store),
+            no_upload: Self::saved_no_upload(store),
             ..Self::default()
         }
     }
@@ -427,6 +449,11 @@ impl EngineSettings {
         Self::saved_switch(store, PUBLIC_TRACKERS_SETTING_KEY)
     }
 
+    /// The saved `no_upload` alone, for the same reason.
+    pub fn saved_no_upload(store: &dyn MetaStore) -> Option<bool> {
+        Self::saved_switch(store, NO_UPLOAD_SETTING_KEY)
+    }
+
     fn saved_switch(store: &dyn MetaStore, key: &str) -> Option<bool> {
         let bytes = store.get_value(key).ok()??;
         serde_json::from_slice::<Option<bool>>(&bytes).ok()?
@@ -434,9 +461,9 @@ impl EngineSettings {
 
     /// Saved whole or not at all, and durable when it returns. Unset rate
     /// limits are left out of the record, and `natpmp`, `update_check`,
-    /// `cache_burst_mib` and `public_trackers` go under their own keys, so a
-    /// build from before them (which refuses unknown fields) still loads it
-    /// after a rollback.
+    /// `cache_burst_mib`, `public_trackers` and `no_upload` go under their own
+    /// keys, so a build from before them (which refuses unknown fields) still
+    /// loads it after a rollback.
     pub fn save(&self, store: &dyn MetaStore) -> Result<(), StoreError> {
         fn json(value: &impl Serialize) -> Result<Vec<u8>, StoreError> {
             serde_json::to_vec(value).map_err(|error| StoreError(error.to_string()))
@@ -450,6 +477,7 @@ impl EngineSettings {
                 "update_check",
                 "cache_burst_mib",
                 "public_trackers",
+                "no_upload",
             ] {
                 fields.remove(key);
             }
@@ -464,6 +492,7 @@ impl EngineSettings {
             (UPDATE_CHECK_SETTING_KEY, &json(&self.update_check)?),
             (CACHE_BURST_SETTING_KEY, &json(&self.cache_burst_mib)?),
             (PUBLIC_TRACKERS_SETTING_KEY, &json(&self.public_trackers)?),
+            (NO_UPLOAD_SETTING_KEY, &json(&self.no_upload)?),
             (ENGINE_SETTINGS_KEY, &json(&record)?),
         ])
     }
@@ -508,6 +537,7 @@ mod tests {
             stall_timeout_secs: Some(45),
             download_limit_kib: Some(2048),
             upload_limit_kib: Some(64),
+            no_upload: Some(true),
             update_check: Some(false),
         };
         let mut cfg = EngineConfig::default();
@@ -534,6 +564,7 @@ mod tests {
         assert_eq!(cfg.sched.stall_ladder[3], seedpipe_types::ticks::secs(45));
         assert_eq!(cfg.download_limit, 2048 << 10);
         assert_eq!(cfg.upload_limit, 0, "locked by a launch option");
+        assert!(cfg.no_upload);
         assert!(!cfg.update_check);
 
         let mut untouched = EngineConfig::default();
@@ -676,6 +707,36 @@ mod tests {
         let mut cfg = EngineConfig::tv();
         loaded.apply(&mut cfg, Locked::default());
         assert!(cfg.update_check, "on by default");
+    }
+
+    /// `no_upload` lives under its own key, like `update_check`: an older build
+    /// still loads the main record, an unreadable one keeps the opt-out, and a
+    /// record from before the key leaves uploading on.
+    #[test]
+    fn no_upload_is_stored_apart_and_off_by_default() {
+        let store = MemStore::default();
+        let saved = EngineSettings {
+            peers: Some(60),
+            no_upload: Some(true),
+            ..EngineSettings::default()
+        };
+        saved.save(&store).unwrap();
+        let main = store.get_value(ENGINE_SETTINGS_KEY).unwrap().unwrap();
+        assert!(!String::from_utf8_lossy(&main).contains("no_upload"));
+        assert_eq!(EngineSettings::load(&store).unwrap(), saved);
+        store.put_value(ENGINE_SETTINGS_KEY, b"{not json").unwrap();
+        assert!(EngineSettings::load(&store).is_err());
+        assert_eq!(EngineSettings::fallback(&store).no_upload, Some(true));
+
+        let old = MemStore::default();
+        old.put_value(ENGINE_SETTINGS_KEY, br#"{"peers":40}"#)
+            .unwrap();
+        let loaded = EngineSettings::load(&old).unwrap();
+        assert_eq!(loaded.no_upload, None);
+        for mut cfg in [EngineConfig::default(), EngineConfig::tv()] {
+            loaded.apply(&mut cfg, Locked::default());
+            assert!(!cfg.no_upload, "peers are uploaded to by default");
+        }
     }
 
     /// `cache_burst_mib` lives under its own key, like `update_check`; 0 is
@@ -872,11 +933,12 @@ mod tests {
             stall_timeout_secs: Some(45),
             download_limit_kib: Some(2048),
             upload_limit_kib: Some(64),
+            no_upload: Some(true),
             update_check: Some(false),
         }
     }
 
-    /// The settings lie under five keys, but a save is one transaction and a
+    /// The settings lie under six keys, but a save is one transaction and a
     /// load one snapshot: a crash or a failed write between keys cannot leave
     /// new values beside old ones, nor can a load see half of a save.
     #[test]
@@ -910,6 +972,7 @@ mod tests {
             stall_timeout: true,
             download_limit: true,
             upload_limit: true,
+            no_upload: true,
             update_check: true,
         };
         let mut locked = all.names();

@@ -416,6 +416,16 @@ async fn write_loop(
                     }
                 }
             }
+            // Uploading was turned off while the block waited: refuse it (only a
+            // fast peer is told; the choke tells the others).
+            if ctx.limits.no_upload() {
+                ctx.outbox.control(Ctl::Reject {
+                    index: up.key.piece.get(),
+                    begin: up.begin,
+                    len: up.len,
+                });
+                continue;
+            }
             let mut head = Vec::with_capacity(13);
             wr.encode_piece_header(up.key.piece.get(), up.begin, len, &mut head)?;
             let parts: Vec<&[u8]> = up.data.iter().map(|b| &b[..]).collect();
@@ -478,7 +488,12 @@ impl Link<'_> {
                 Ctl::Metadata(piece) => {
                     self.metadata_queued.fetch_sub(1, Ordering::AcqRel);
                     // A peer that asks without offering ut_metadata cannot be answered.
-                    let _ = wr.encode(&ctx.swarm.metadata(piece), &mut out);
+                    let reply = if ctx.limits.no_upload() {
+                        ext::Swarm::refuse_metadata(piece)
+                    } else {
+                        ctx.swarm.metadata(piece)
+                    };
+                    let _ = wr.encode(&reply, &mut out);
                 }
                 Ctl::Reject { index, begin, len } => {
                     if self.fast {

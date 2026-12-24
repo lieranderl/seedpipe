@@ -611,9 +611,9 @@ final class I18nRu {
         "Seedpipe по адресу %s не может дать доступ. Обновите его до 1.5.0 или новее и запустите с токеном.",
         "Access was refused at %s.", "На %s отказали в доступе.",
         "Nobody allowed this device at %s. Try again.", "На %s никто не разрешил доступ этому устройству. Повторите попытку.",
-        "These are the settings of Seedpipe at %s, for everyone who uses it. The download and upload limits apply at once, the"
+        "These are the settings of Seedpipe at %s, for everyone who uses it. The download and upload settings apply at once, the"
                 + " others when it restarts. That stops playback for a few seconds.",
-        "Это настройки Seedpipe по адресу %s, общие для всех, кто им пользуется. Ограничения загрузки и отдачи применяются"
+        "Это настройки Seedpipe по адресу %s, общие для всех, кто им пользуется. Настройки загрузки и отдачи применяются"
                 + " сразу, остальные настройки — при перезапуске Seedpipe. Воспроизведение при этом остановится на несколько секунд.",
         "This server runs without a state folder, so it cannot save settings.",
         "Этот сервер работает без папки для данных, поэтому не может сохранять настройки.",
@@ -656,6 +656,9 @@ final class I18nRu {
         "Most seedpipe downloads per second, over all torrents. Blocks a stream needs right away are let through first.",
                 "Сколько seedpipe загружает в секунду, по всем торрентам. Блоки, нужные потоку немедленно, пропускаются первыми.",
         "Most seedpipe uploads per second, over all torrents.", "Сколько seedpipe отдаёт в секунду, по всем торрентам.",
+        "Disable uploading", "Отключить отдачу",
+        "Send nothing to other peers. Torrents with few seeders may start slower and buffer more, and your ratio on private trackers drops.",
+        "Ничего не отдавать другим пирам. Торренты с малым числом сидов могут запускаться медленнее и чаще буферизоваться, а рейтинг на приватных трекерах снизится.",
         "Check automatically", "Проверять автоматически",
         "Once a day, ask GitHub for a newer Seedpipe and offer it here and in the phone console. On by default.",
         "Раз в день спрашивать у GitHub о новой версии Seedpipe и предлагать её здесь и в консоли на телефоне. По умолчанию включено.",

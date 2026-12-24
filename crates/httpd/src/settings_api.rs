@@ -1,8 +1,8 @@
 //! Engine settings over the REST API (`/api/v1/settings`, `/api/v1/restart`,
 //! `/api/v1/shutdown`) and the store-backed service the web console shares, so
 //! both always show the same saved values. Settings apply when the engine next
-//! starts, except the rate limits and the update check, which apply as soon as
-//! they are saved.
+//! starts, except the rate limits, `no_upload` and the update check, which apply
+//! as soon as they are saved.
 
 use std::sync::{Arc, Mutex};
 
@@ -206,7 +206,7 @@ impl SettingsService {
     }
 
     /// Change the saved settings and apply what needs no restart (the rate
-    /// limits and the update check) to `engine`. `edit` gets the saved settings
+    /// limits, `no_upload` and the update check) to `engine`. `edit` gets the saved settings
     /// and returns the new ones, which this returns as saved. Fields launch
     /// options lock are dropped: they would never apply, and a stale one must
     /// not block later saves.
@@ -233,6 +233,7 @@ impl SettingsService {
             .map_err(|error| SaveError::Store(error.to_string()))?;
         let next = self.next_config(&settings);
         engine.set_rate_limits(next.download_limit, next.upload_limit);
+        engine.set_no_upload(next.no_upload);
         if let Some(check) = &self.update {
             check.set_enabled(next.update_check);
         }
@@ -452,7 +453,7 @@ fn invalid_body() -> Response {
     problem(
         StatusCode::BAD_REQUEST,
         "invalid-settings",
-        "send a JSON object with only cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib and update_check".into(),
+        "send a JSON object with only cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib, no_upload and update_check".into(),
     )
 }
 

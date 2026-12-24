@@ -167,8 +167,8 @@ pub(super) const API: &[(&str, &str)] = &[
         "sort — hash, name, added или size; order — asc или desc; limit — от 1 до 500; cursor должен быть из X-Next-Cursor с той же сортировкой и порядком",
     ),
     (
-        "send a JSON object with only cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib and update_check",
-        "отправьте JSON-объект только с cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib и update_check",
+        "send a JSON object with only cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib, no_upload and update_check",
+        "отправьте JSON-объект только с cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib, no_upload и update_check",
     ),
     (
         "Persistence is off, so engine settings cannot be saved.",
@@ -1290,6 +1290,11 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Most seedpipe uploads per second, over all torrents.",
         "Сколько seedpipe отдаёт в секунду, по всем торрентам.",
     ),
+    ("Disable uploading", "Отключить отдачу"),
+    (
+        "Send nothing to other peers. Torrents with few seeders may start slower and buffer more, and your ratio on private trackers drops.",
+        "Ничего не отдавать другим пирам. Торренты с малым числом сидов могут запускаться медленнее и чаще буферизоваться, а рейтинг на приватных трекерах снизится.",
+    ),
     ("DHT peer discovery", "Поиск пиров через DHT"),
     (
         "Find peers without trackers.",
@@ -1361,6 +1366,7 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Saved. A restart is already under way; restart again in a few seconds to apply this change.",
         "Сохранено. Перезапуск уже идёт; перезапустите ещё раз через несколько секунд, чтобы применить это изменение.",
     ),
+    ("Saved and applied.", "Сохранено и уже действует."),
     (
         "Saved. Restart the engine to apply.",
         "Сохранено. Перезапустите движок, чтобы применить.",

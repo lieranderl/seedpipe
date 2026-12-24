@@ -443,6 +443,7 @@ struct FileConfig {
     download_limit: Option<u32>,
     /// KiB/s; 0 is none.
     upload_limit: Option<u32>,
+    no_upload: bool,
     #[cfg(feature = "blocklist")]
     blocklist: Option<PathBuf>,
     #[cfg(feature = "mse")]
@@ -748,6 +749,7 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
         stall_timeout: options.stall_timeout.is_some() || file.stall_timeout.is_some(),
         download_limit: options.limits.download_limit.is_some() || file.download_limit.is_some(),
         upload_limit: options.limits.upload_limit.is_some() || file.upload_limit.is_some(),
+        no_upload: options.limits.no_upload || file.no_upload,
         update_check: switch(
             options.update_check,
             options.no_update_check,
@@ -760,6 +762,7 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
     crate::RateLimitArgs {
         download_limit,
         upload_limit,
+        no_upload: options.limits.no_upload || file.no_upload,
     }
     .apply(&mut cfg)?;
     #[cfg(feature = "blocklist")]
@@ -1143,6 +1146,13 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
                 seedpipe_engine::EngineSettings::saved_public_trackers(store.as_ref())
         {
             cfg.public_trackers = public;
+        }
+        // And so does uploading nothing.
+        if let Some(store) = &store
+            && !locked.no_upload
+            && let Some(off) = seedpipe_engine::EngineSettings::saved_no_upload(store.as_ref())
+        {
+            cfg.no_upload = off;
         }
         update.set_enabled(cfg.update_check);
         let engine = match &store {

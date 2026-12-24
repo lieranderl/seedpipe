@@ -235,6 +235,22 @@ async fn peers_get_metadata_and_pex_both_ways() {
     assert!(dialed(&named, fx.info_hash, Duration::from_secs(10)).await);
 }
 
+/// With uploading off the info dictionary is refused too, and served again as
+/// soon as uploading is back on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn uploading_off_refuses_metadata() {
+    let fx = Fixture::new(16 * 1024, &[256 * 1024], 15);
+    let eng = engine().await;
+    let (_t, _reader) = add(&eng, fx.meta()).await;
+    let (mut rd, mut wr, _) = dial(&eng, fx.info_hash, 1, 0).await;
+    let ask = Message::Extended(ExtendedMessage::UtMetadata(UtMetadata::Request(0)));
+    for (off, served) in [(true, false), (false, true)] {
+        eng.set_no_upload(off);
+        send(&mut wr, &ask).await;
+        assert_eq!(metadata_answer(&mut rd).await, Some((0, served)));
+    }
+}
+
 /// A peer that served a magnet's metadata goes on as the torrent's peer. It offered
 /// PEX to the lookup, and gets it from the torrent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

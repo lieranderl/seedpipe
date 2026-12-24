@@ -43,13 +43,15 @@ final class SettingsScreen {
     /** Download limit in KiB/s, 0 for none: applies at once, like {@link #UPLOAD_LIMIT}. */
     private static final String DOWNLOAD_LIMIT = "download_limit_kib";
     private static final String UPLOAD_LIMIT = "upload_limit_kib";
+    /** Upload nothing to other peers: off by default, applies at once like the limits. */
+    private static final String NO_UPLOAD = "no_upload";
     /**
-     * The engine's settings on this screen. All but the rate limits are only read when the engine
-     * starts; the rate limits are saved and applied as soon as one is chosen. Not
+     * The engine's settings on this screen. All but the rate limits and {@link #NO_UPLOAD} are only
+     * read when the engine starts; those are saved and applied as soon as one is chosen. Not
      * {@link #UPDATE_CHECK}, which applies at once from About; a save without it keeps the saved value.
      */
     static final String[] SETTING_KEYS = {"cache_mib", CACHE_BURST, "peers", "bt_port", "stall_timeout_secs", "dht", "public_trackers", "upnp", "natpmp",
-            DOWNLOAD_LIMIT, UPLOAD_LIMIT};
+            DOWNLOAD_LIMIT, UPLOAD_LIMIT, NO_UPLOAD};
     /** The rate limit choices besides Off, in KiB/s. */
     private static final int[] DOWNLOAD_CHOICES = {512, 1024, 2048, 5120, 10240, 25600};
     private static final int[] UPLOAD_CHOICES = {64, 128, 256, 512, 1024, 2048};
@@ -169,7 +171,7 @@ final class SettingsScreen {
     private void addEngine(LinearLayout page) {
         page.addView(LibraryActivity.bold(app.label(I18n.t("Streaming engine"), 32, LibraryActivity.TEXT)), LibraryActivity.margins(-1, -2, 0, app.dp(28), 0, 0));
         TextView intro = app.label(!remote ? I18n.t("These apply when the engine restarts. Playback stops for a few seconds while it does.")
-                : I18n.f("These are the settings of Seedpipe at %s, for everyone who uses it. The download and upload limits apply at once,"
+                : I18n.f("These are the settings of Seedpipe at %s, for everyone who uses it. The download and upload settings apply at once,"
                         + " the others when it restarts. That stops playback for a few seconds.", RemoteServer.name()), 17, remote ? LibraryActivity.WARNING_SOFT : LibraryActivity.SOFT);
         page.addView(intro, LibraryActivity.margins(-1, -2, 0, app.dp(6), 0, app.dp(14)));
         if (unavailable != null) {
@@ -179,6 +181,8 @@ final class SettingsScreen {
 
         View last = null;
         for (String key : SETTING_KEYS) {
+            // Another server from before this setting refuses it.
+            if (key.equals(NO_UPLOAD) && !defaults.has(key)) continue;
             View row = row(key);
             last = row;
             page.addView(row, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
@@ -697,6 +701,7 @@ final class SettingsScreen {
             case "natpmp" -> "NAT-PMP and PCP port mapping";
             case DOWNLOAD_LIMIT -> "Download limit";
             case UPLOAD_LIMIT -> "Upload limit";
+            case NO_UPLOAD -> "Disable uploading";
             default -> "UPnP port mapping";
         });
     }
@@ -715,6 +720,7 @@ final class SettingsScreen {
             case "natpmp" -> "Forward the BitTorrent port with one small router message an hour.";
             case DOWNLOAD_LIMIT -> "Most seedpipe downloads per second, over all torrents. Blocks a stream needs right away are let through first.";
             case UPLOAD_LIMIT -> "Most seedpipe uploads per second, over all torrents.";
+            case NO_UPLOAD -> "Send nothing to other peers. Torrents with few seeders may start slower and buffer more, and your ratio on private trackers drops.";
             default -> "Ask the router to forward the BitTorrent port so more peers can reach this device.";
         });
     }
@@ -780,7 +786,7 @@ final class SettingsScreen {
     /** "Running: …" when the engine runs with something else than the next start would use. */
     private String pendingText(String key) {
         // Saved and applied at once: nothing waits for a restart.
-        if (key.equals(DOWNLOAD_LIMIT) || key.equals(UPLOAD_LIMIT)) return null;
+        if (key.equals(DOWNLOAD_LIMIT) || key.equals(UPLOAD_LIMIT) || key.equals(NO_UPLOAD)) return null;
         JSONObject next = draft.has(key) ? draft : defaults;
         if (key.equals("bt_port")) {
             int port = next.optInt(key);
@@ -840,6 +846,11 @@ final class SettingsScreen {
             case "stall_timeout_secs" -> choose(key, I18n.t("Stall timeout"), I18n.t("s"), new int[]{15, 20, 30, 45, 60, 120}, I18n.t("Default"));
             case DOWNLOAD_LIMIT -> chooseRate(key, DOWNLOAD_CHOICES);
             case UPLOAD_LIMIT -> chooseRate(key, UPLOAD_CHOICES);
+            case NO_UPLOAD -> {
+                boolean off = !(draft.has(key) ? draft : defaults).optBoolean(key);
+                // As with the limits, the default is not saved.
+                saveNow(key, off == defaults.optBoolean(key) ? null : off);
+            }
             default -> choosePort();
         }
     }
@@ -882,15 +893,18 @@ final class SettingsScreen {
                     dialog.dismiss();
                     int chosen = which == 0 ? 0 : values[which - 1];
                     // Off is the default when no limit is set at launch: then nothing is saved.
-                    saveRate(key, chosen == defaults.optInt(key) ? null : chosen);
+                    saveNow(key, chosen == defaults.optInt(key) ? null : chosen);
                 })
                 .setNegativeButton(I18n.t("Cancel"), null).show();
     }
 
-    /** Save one rate limit alone (not the unsaved edits), null for the default; the engine applies it at once. */
-    private void saveRate(String key, Integer kib) {
+    /**
+     * Save one setting that needs no restart alone (not the unsaved edits), null for the default;
+     * the engine in use, this device's or another server's, applies it at once.
+     */
+    private void saveNow(String key, Object value) {
         app.request(I18n.t("Saving…"), () -> {
-            JSONObject edit = new JSONObject().put(key, kib == null ? JSONObject.NULL : kib);
+            JSONObject edit = new JSONObject().put(key, value == null ? JSONObject.NULL : value);
             if (remote) {
                 LibraryActivity.api().saveSettings(edit);
                 return key;
@@ -905,16 +919,16 @@ final class SettingsScreen {
             }
             return key;
         }, ignored -> {
-            if (kib == null) {
+            if (value == null) {
                 saved.remove(key);
                 draft.remove(key);
             } else {
                 try {
-                    saved.put(key, kib);
+                    saved.put(key, value);
                 } catch (org.json.JSONException impossible) {
                     throw new IllegalStateException(impossible);
                 }
-                put(key, kib);
+                put(key, value);
             }
             render(key);
         });

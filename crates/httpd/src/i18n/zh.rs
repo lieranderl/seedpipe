@@ -156,8 +156,8 @@ pub(super) const API: &[(&str, &str)] = &[
         "sort 可为 hash、name、added 或 size，order 可为 asc 或 desc，limit 范围为 1 至 500，cursor 必须来自 sort 和 order 均相同的响应中的 X-Next-Cursor",
     ),
     (
-        "send a JSON object with only cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib and update_check",
-        "请发送 JSON 对象，仅允许以下字段：cache_mib、cache_burst_mib、peers、bt_port、dht、public_trackers、upnp、natpmp、stall_timeout_secs、download_limit_kib、upload_limit_kib 和 update_check",
+        "send a JSON object with only cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib, no_upload and update_check",
+        "请发送 JSON 对象，仅允许以下字段：cache_mib、cache_burst_mib、peers、bt_port、dht、public_trackers、upnp、natpmp、stall_timeout_secs、download_limit_kib、upload_limit_kib、no_upload 和 update_check",
     ),
     (
         "Persistence is off, so engine settings cannot be saved.",
@@ -1138,6 +1138,11 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Most seedpipe uploads per second, over all torrents.",
         "seedpipe 所有种子的每秒上传总量上限。",
     ),
+    ("Disable uploading", "禁用上传"),
+    (
+        "Send nothing to other peers. Torrents with few seeders may start slower and buffer more, and your ratio on private trackers drops.",
+        "不向其他节点上传任何数据。做种者较少的种子可能启动更慢、缓冲更频繁，您在私有 Tracker 上的分享率也会下降。",
+    ),
     ("DHT peer discovery", "通过 DHT 发现节点"),
     (
         "Find peers without trackers.",
@@ -1206,6 +1211,7 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Saved. A restart is already under way; restart again in a few seconds to apply this change.",
         "已保存。重启已在进行中，请在几秒后再次重启以应用此更改。",
     ),
+    ("Saved and applied.", "已保存并生效。"),
     (
         "Saved. Restart the engine to apply.",
         "已保存。请重启引擎以应用设置。",

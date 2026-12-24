@@ -215,6 +215,9 @@ impl Server {
             if let Some(public) = EngineSettings::saved_public_trackers(store.as_ref()) {
                 config.public_trackers = public;
             }
+            if let Some(off) = EngineSettings::saved_no_upload(store.as_ref()) {
+                config.no_upload = off;
+            }
             let update = seedpipe_httpd::update::UpdateCheck::new(config.update_check);
             match seedpipe_httpd::update::client(&config) {
                 Ok(client) => drop(update.spawn(client)),
@@ -689,6 +692,36 @@ mod tests {
         assert!(saved["dht"].is_null(), "back to the default: {saved}");
         assert!(server.save_settings(r#"{"cache_mb":96}"#).is_err());
         assert!(server.save_settings("[]").is_err());
+        server.stop();
+    }
+
+    /// The TV's **Disable uploading** switch: off by default, applied at once,
+    /// and still on after a restart; null puts the default back.
+    #[test]
+    fn a_tv_save_turns_uploading_off_at_once_and_for_good() {
+        let directory = tempfile::tempdir().expect("temporary state directory");
+        let start = || Server::start(directory.path(), "test-token", 0, true, None).expect("start");
+        let view = |server: &Server| -> serde_json::Value {
+            serde_json::from_str(&server.settings_json()).expect("settings JSON")
+        };
+        let server = start();
+        let first = view(&server);
+        assert_eq!(first["defaults"]["no_upload"], false, "{first}");
+        assert_eq!(first["running"]["no_upload"], false, "{first}");
+        server
+            .save_settings(r#"{"no_upload":true}"#)
+            .expect("turn uploading off");
+        let off = view(&server);
+        assert_eq!(off["running"]["no_upload"], true, "at once: {off}");
+        assert!(server.engine.no_upload());
+        server.stop();
+
+        let server = start();
+        assert!(server.engine.no_upload(), "kept across a restart");
+        server
+            .save_settings(r#"{"no_upload":null}"#)
+            .expect("back to the default");
+        assert!(!server.engine.no_upload());
         server.stop();
     }
 

@@ -26,7 +26,7 @@ use std::{
 
 use seedpipe_types::BLOCK_LEN;
 use tokio::{
-    sync::Notify,
+    sync::{Notify, watch},
     time::{Instant, sleep},
 };
 
@@ -161,19 +161,39 @@ fn lock(m: &Mutex<Bucket>) -> std::sync::MutexGuard<'_, Bucket> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The engine's two limits.
+/// The engine's two limits, and whether it uploads at all.
 #[derive(Debug)]
 pub struct RateLimits {
     pub download: RateLimit,
     pub upload: RateLimit,
+    /// Nothing is uploaded, whatever the upload limit says (0 is no limit).
+    no_upload: watch::Sender<bool>,
 }
 
 impl RateLimits {
-    pub fn new(download: u64, upload: u64) -> Self {
+    pub fn new(download: u64, upload: u64, no_upload: bool) -> Self {
         Self {
             download: RateLimit::new(download),
             upload: RateLimit::new(upload),
+            no_upload: watch::Sender::new(no_upload),
         }
+    }
+
+    /// Whether uploading is off.
+    pub fn no_upload(&self) -> bool {
+        *self.no_upload.borrow()
+    }
+
+    /// Turn uploading off or on; every torrent's actor hears of a change
+    /// ([`watch_no_upload`](Self::watch_no_upload)).
+    pub fn set_no_upload(&self, off: bool) {
+        self.no_upload
+            .send_if_modified(|now| std::mem::replace(now, off) != off);
+    }
+
+    /// Resolves when uploading is turned off or on.
+    pub fn watch_no_upload(&self) -> watch::Receiver<bool> {
+        self.no_upload.subscribe()
     }
 }
 

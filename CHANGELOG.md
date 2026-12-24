@@ -30,6 +30,14 @@ date when cutting the release.
   (`--lan-control`), as the router packages have. See
   [Another Seedpipe on the network](docs/android-tv.md#another-seedpipe-on-the-network).
 
+- **Disable uploading** in the web console and the Android app, `no_upload` in
+  the settings API and the config file, and `--no-upload`: seedpipe then sends
+  nothing to other peers. It is off by default and applies at once. Torrents
+  with few seeders may start slower and buffer more with it, and your ratio on
+  private trackers drops. In the Android app it changes the engine in use: this
+  device's, or another Seedpipe's of this version or newer. See
+  [Uploading](docs/guide.md#uploading).
+
 - **Play all** in the Android app hands DDD Video Player and Just+ (2.1.1 or
   newer) the whole list of episodes, each with its subtitles, and saves the
   place in the episode you stopped on. VLC gets the episode you start and those
@@ -87,6 +95,9 @@ date when cutting the release.
   every language. Before, longer words, as in Russian, pushed **Settings** off
   the screen. When room is short, **Phone** becomes an icon, and in a narrower
   window the category tabs scroll.
+
+- After saving only settings that apply at once, such as the rate limits, the
+  web console says **Saved and applied.** instead of asking for a restart.
 
 ## [1.5.2] - 2026-12-24
 

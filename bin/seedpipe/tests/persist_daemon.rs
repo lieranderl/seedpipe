@@ -928,6 +928,15 @@ async fn settings_change_generated_links_and_persist_alongside_api_reference() {
         .await
         .unwrap();
     assert!(rejected.contains("between 16 and 4096 MiB"));
+    // Only a setting that applies at once changed: nothing to restart for.
+    let live = engine("orig_dht=on&dht=on&no_upload=on")
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(live.contains("Saved and applied."), "{live}");
     let saved = engine("cache_mib=96&peers=&bt_port=&stall_timeout_secs=45&dht=on")
         .send()
         .await
