@@ -44,7 +44,7 @@ The use of this data follows the [Chrome Web Store User Data Policy](https://dev
 
 ## What others see when you use BitTorrent
 
-BitTorrent is a public, peer-to-peer protocol. When seedpipe downloads or streams a torrent, it also uploads pieces of it to other peers. As a result:
+BitTorrent is a public, peer-to-peer protocol. When seedpipe downloads or streams a torrent, it also uploads pieces of it to other peers, unless you turn on [**Disable uploading**](docs/guide.md#uploading) (`--no-upload`), which changes nothing below except that no pieces are shared. As a result:
 
 - **Peers** in the swarm see your IP address and port, which torrent you are fetching and sharing, and your client name and version (`seedpipe` followed by the version number, and a peer ID that starts with `-SE` and the version digits, such as `-SE0100-` for 0.1.0).
 - **Trackers** named in the torrent, and a built-in list of public ones unless the torrent is known to be private (a magnet link does not say until its metadata has arrived), receive its info hash, your IP address and port, and how much you have transferred. HTTP trackers also see a User-Agent of `seedpipe/` and the version.

@@ -624,10 +624,10 @@ final class I18nFr {
                 + " jeton.",
         "Access was refused at %s.", "L’accès a été refusé sur %s.",
         "Nobody allowed this device at %s. Try again.", "Personne n’a autorisé cet appareil sur %s. Réessayez.",
-        "These are the settings of Seedpipe at %s, for everyone who uses it. The download and upload limits apply at once, the"
+        "These are the settings of Seedpipe at %s, for everyone who uses it. The download and upload settings apply at once, the"
                 + " others when it restarts. That stops playback for a few seconds.",
-        "Ces paramètres sont ceux de Seedpipe à l’adresse %s, pour tous ceux qui l’utilisent. Les débits maximaux s’appliquent"
-                + " immédiatement, les autres paramètres à son redémarrage, qui interrompt la lecture quelques secondes.",
+        "Ces paramètres sont ceux de Seedpipe à l’adresse %s, pour tous ceux qui l’utilisent. Les paramètres de téléchargement"
+                + " et d’envoi s’appliquent immédiatement, les autres paramètres à son redémarrage, qui interrompt la lecture quelques secondes.",
         "This server runs without a state folder, so it cannot save settings.",
         "Ce serveur fonctionne sans dossier de données et ne peut donc pas enregistrer de paramètres.",
         "Fixed by the options that server was started with. Change it there.",
@@ -670,6 +670,9 @@ final class I18nFr {
         "Most seedpipe downloads per second, over all torrents. Blocks a stream needs right away are let through first.",
                 "Débit maximal de téléchargement de seedpipe, tous torrents confondus. Les blocs nécessaires à la lecture immédiate sont prioritaires.",
         "Most seedpipe uploads per second, over all torrents.", "Débit maximal d’envoi de seedpipe, tous torrents confondus.",
+        "Disable uploading", "Désactiver l’envoi",
+        "Send nothing to other peers. Torrents with few seeders may start slower and buffer more, and your ratio on private trackers drops.",
+        "Ne rien envoyer aux autres pairs. Les torrents qui ont peu de sources peuvent démarrer plus lentement et se mettre plus souvent en mémoire tampon, et votre ratio sur les trackers privés baisse.",
         "Check automatically", "Vérifier automatiquement",
         "Once a day, ask GitHub for a newer Seedpipe and offer it here and in the phone console. On by default.",
         "Recherche chaque jour une nouvelle version de Seedpipe sur GitHub et la propose ici et dans la console pour téléphone."

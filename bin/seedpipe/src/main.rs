@@ -172,7 +172,7 @@ fn blocklist_file(path: Option<std::path::PathBuf>) -> Result<Option<std::path::
     }
 }
 
-/// Engine-wide transfer rate limits.
+/// Engine-wide transfer rate limits, and whether to upload at all.
 #[derive(clap::Args, Clone, Copy, Default)]
 struct RateLimitArgs {
     /// Limit downloads to this many KiB/s over all torrents (0 = no limit).
@@ -197,6 +197,12 @@ struct RateLimitArgs {
         help_heading = "Bandwidth"
     )]
     upload_limit: Option<u32>,
+    /// Upload nothing to other peers.
+    ///
+    /// Torrents with few seeders may start slower and buffer more, since peers
+    /// favour those that upload back, and your ratio on private trackers drops.
+    #[arg(long, help_heading = "Bandwidth")]
+    no_upload: bool,
 }
 
 impl RateLimitArgs {
@@ -219,6 +225,7 @@ impl RateLimitArgs {
         if let Some(kib) = self.upload_limit {
             cfg.upload_limit = u64::from(kib) << 10;
         }
+        cfg.no_upload |= self.no_upload;
         Ok(())
     }
 }
@@ -1975,12 +1982,20 @@ mod tests {
         let args = RateLimitArgs {
             download_limit: Some(512),
             upload_limit: Some(0),
+            no_upload: false,
         };
         assert!(args.apply(&mut cfg).is_ok());
         assert_eq!((cfg.download_limit, cfg.upload_limit), (512 << 10, 0));
+        assert!(!cfg.no_upload, "0 is no limit, not no upload");
+        let off = RateLimitArgs {
+            no_upload: true,
+            ..RateLimitArgs::default()
+        };
+        assert!(off.apply(&mut cfg).is_ok());
+        assert!(cfg.no_upload);
         let below = RateLimitArgs {
             download_limit: Some(8),
-            upload_limit: None,
+            ..RateLimitArgs::default()
         };
         assert!(below.apply(&mut cfg).is_err());
     }

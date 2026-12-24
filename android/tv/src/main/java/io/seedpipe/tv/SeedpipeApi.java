@@ -13,7 +13,9 @@ import java.net.SocketException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.io.InterruptedIOException;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.net.ssl.SSLException;
 import org.json.JSONArray;
@@ -335,6 +337,28 @@ final class SeedpipeApi {
                 .getString("path");
         int query = path.indexOf('?');
         return query < 0 ? "" : path.substring(query + 1);
+    }
+
+    /**
+     * The link to an M3U playlist of {@code files} (indexes) in that order, signed with a
+     * {@link #torrentCredential}. Null when VLC cannot use it: a server before 1.6 lists every
+     * file whatever was asked, and one with a public origin links there, not to this address.
+     */
+    Uri playlist(String hash, String credential, List<Integer> files) {
+        StringBuilder path = new StringBuilder("/playlist/").append(hash).append(".m3u?files=");
+        for (int i = 0; i < files.size(); i++) path.append(i == 0 ? "" : ",").append(files.get(i));
+        if (!credential.isEmpty()) path.append('&').append(credential);
+        try {
+            var listed = new ArrayList<Integer>();
+            for (String line : request(path.toString(), null, null).split("\n")) {
+                if (line.isEmpty() || line.charAt(0) == '#') continue;
+                listed.add(ServerAddress.serves(origin, line) ? LibraryActivity.streamIndex(Uri.parse(line), hash) : -1);
+            }
+            return listed.equals(files) ? Uri.parse(origin + path) : null;
+        } catch (Exception error) {
+            Log.w("Seedpipe", "No playlist for VLC", error);
+            return null;
+        }
     }
 
     /**

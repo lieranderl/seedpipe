@@ -170,8 +170,8 @@ pub(super) const API: &[(&str, &str)] = &[
         "sort doit valoir hash, name, added ou size, order doit valoir asc ou desc et limit doit être compris entre 1 et 500. Utilisez pour cursor la valeur de X-Next-Cursor avec les mêmes paramètres sort et order",
     ),
     (
-        "send a JSON object with only cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib and update_check",
-        "envoyez un objet JSON contenant uniquement cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib et update_check",
+        "send a JSON object with only cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib, no_upload and update_check",
+        "envoyez un objet JSON contenant uniquement cache_mib, cache_burst_mib, peers, bt_port, dht, public_trackers, upnp, natpmp, stall_timeout_secs, download_limit_kib, upload_limit_kib, no_upload et update_check",
     ),
     (
         "Persistence is off, so engine settings cannot be saved.",
@@ -1326,6 +1326,11 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Most seedpipe uploads per second, over all torrents.",
         "Débit maximal d’envoi de seedpipe, tous torrents confondus.",
     ),
+    ("Disable uploading", "Désactiver l’envoi"),
+    (
+        "Send nothing to other peers. Torrents with few seeders may start slower and buffer more, and your ratio on private trackers drops.",
+        "Ne rien envoyer aux autres pairs. Les torrents qui ont peu de sources peuvent démarrer plus lentement et se mettre plus souvent en mémoire tampon, et votre ratio sur les trackers privés baisse.",
+    ),
     ("DHT peer discovery", "Recherche de pairs par DHT"),
     (
         "Find peers without trackers.",
@@ -1399,6 +1404,10 @@ pub(super) const UI: &[(&str, &str)] = &[
     (
         "Saved. A restart is already under way; restart again in a few seconds to apply this change.",
         "Paramètres enregistrés. Un redémarrage est déjà en cours. Relancez le redémarrage dans quelques secondes pour appliquer ce changement.",
+    ),
+    (
+        "Saved and applied.",
+        "Paramètres enregistrés et déjà appliqués.",
     ),
     (
         "Saved. Restart the engine to apply.",

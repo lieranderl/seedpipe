@@ -1,6 +1,7 @@
 //! Engine settings on the console's Settings page: cache, peers, port, DHT, UPnP,
-//! NAT-PMP, stall timeout and rate limits. They are saved in the store and take
-//! effect when the engine next starts; the rate limits apply at once. A host
+//! NAT-PMP, stall timeout, rate limits and uploading. They are saved in the store
+//! and take effect when the engine next starts; the rate limits, uploading and
+//! the update check apply at once. A host
 //! that can restart its engine in place (`seedpipe serve`, the Android TV app)
 //! passes a [`Restart`] hook, and the form offers "Save and restart".
 //!
@@ -35,6 +36,7 @@ pub(super) struct EngineInput {
     stall_timeout_secs: String,
     download_limit_kib: String,
     upload_limit_kib: String,
+    no_upload: Option<String>,
     dht: Option<String>,
     public_trackers: Option<String>,
     upnp: Option<String>,
@@ -69,6 +71,7 @@ impl EngineInput {
                 "stall_timeout_secs" => input.stall_timeout_secs = text,
                 "download_limit_kib" => input.download_limit_kib = text,
                 "upload_limit_kib" => input.upload_limit_kib = text,
+                "no_upload" => input.no_upload = on,
                 "dht" => input.dht = on,
                 "public_trackers" => input.public_trackers = on,
                 "upnp" => input.upnp = on,
@@ -83,7 +86,7 @@ impl EngineInput {
 
     /// Every field by its API name, as the form sends it: a number's text
     /// (trimmed), a box's "on" or "".
-    fn fields(&self) -> [(&'static str, &str); 12] {
+    fn fields(&self) -> [(&'static str, &str); 13] {
         let on = |value: &Option<String>| if value.is_some() { "on" } else { "" };
         [
             ("cache_mib", self.cache_mib.trim()),
@@ -97,6 +100,7 @@ impl EngineInput {
             ("stall_timeout_secs", self.stall_timeout_secs.trim()),
             ("download_limit_kib", self.download_limit_kib.trim()),
             ("upload_limit_kib", self.upload_limit_kib.trim()),
+            ("no_upload", on(&self.no_upload)),
             ("update_check", on(&self.update_check)),
         ]
     }
@@ -126,6 +130,7 @@ impl EngineInput {
             stall_timeout_secs: text(saved.stall_timeout_secs.map(|v| v.to_string())),
             download_limit_kib: text(saved.download_limit_kib.map(|v| v.to_string())),
             upload_limit_kib: text(saved.upload_limit_kib.map(|v| v.to_string())),
+            no_upload: on(saved.no_upload.unwrap_or(defaults.no_upload)),
             dht: on(saved.dht.unwrap_or(defaults.dht)),
             public_trackers: on(saved.public_trackers.unwrap_or(defaults.public_trackers)),
             upnp: on(saved.upnp.unwrap_or(defaults.upnp)),
@@ -172,6 +177,7 @@ impl EngineInput {
                 "Download limit",
             )?,
             upload_limit_kib: number(locked.upload_limit, &self.upload_limit_kib, "Upload limit")?,
+            no_upload: Some(self.no_upload.is_some()),
             dht: Some(self.dht.is_some()),
             public_trackers: Some(self.public_trackers.is_some()),
             upnp: Some(self.upnp.is_some()),
@@ -248,6 +254,8 @@ pub(super) async fn save(
                 "Saved. A restart is already under way; restart again in a few seconds to apply this change."
             }
         }
+        // Only settings that apply at once changed, and none waits from before.
+        _ if settings.pending(&ui.engine, &new).is_empty() => "Saved and applied.",
         (true, false) => "Saved. Restart the engine to apply.",
         (false, _) => "Saved. Restart seedpipe to apply.",
     };
@@ -551,6 +559,23 @@ fn form(
     }
     let on_off = |on: bool| if on { "on" } else { "off" };
     fields.push_str(&toggle(
+        "no_upload",
+        "_engineNoUpload",
+        "Disable uploading",
+        input.no_upload.is_some(),
+        format!(
+            "Send nothing to other peers. Torrents with few seeders may start slower and buffer more, and your ratio on private trackers drops.{}{}",
+            lock_note(locked.no_upload, "--no-upload"),
+            values(
+                locked.no_upload,
+                on_off(defaults.no_upload),
+                on_off(running.no_upload.unwrap_or_default())
+            ),
+        ),
+        locked.no_upload,
+        true,
+    ));
+    fields.push_str(&toggle(
         "dht",
         "_engineDht",
         "DHT peer discovery",
@@ -728,6 +753,7 @@ mod tests {
             stall_timeout_secs: String::new(),
             download_limit_kib: "512".into(),
             upload_limit_kib: "64".into(),
+            no_upload: Some("on".into()),
             dht: Some("on".into()),
             public_trackers: None,
             upnp: None,
@@ -746,6 +772,7 @@ mod tests {
         assert_eq!(parsed.cache_burst_mib, Some(0), "0 turns the burst off");
         assert_eq!(parsed.peers, None, "locked: never saved");
         assert_eq!(parsed.bt_port, None);
+        assert_eq!(parsed.no_upload, Some(true));
         assert_eq!(parsed.dht, Some(true));
         assert_eq!(parsed.public_trackers, Some(false));
         assert_eq!(parsed.upnp, Some(false));

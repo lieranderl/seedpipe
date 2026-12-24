@@ -425,7 +425,7 @@ impl Actor {
             closed: None,
             uploads: crate::outbox::UploadBudget::new(0),
             swarm,
-            limits: Arc::new(crate::rate::RateLimits::new(0, 0)),
+            limits: Arc::new(crate::rate::RateLimits::new(0, 0, false)),
             incarnation: 0,
             connection_activity,
             network_changes,
@@ -466,6 +466,7 @@ impl Actor {
     /// panic: the supervisor starts the next run on it.
     pub async fn run(mut self, rx: &mut mpsc::Receiver<ActorMsg>) {
         let mut done: Option<oneshot::Sender<()>> = None;
+        let mut no_upload = self.limits.watch_no_upload();
         self.activity = Activity::Quiet(self.clock.now().saturating_add(self.sleep_after));
         loop {
             let mut wake = if matches!(self.activity, Activity::Asleep) {
@@ -507,6 +508,11 @@ impl Actor {
                         break;
                     }
                     Some(ActorMsg::NetworkChanged)
+                }
+                // Uploading was turned off or on: rechoke this turn, not in 10 s.
+                Ok(()) = no_upload.changed(), if !matches!(self.activity, Activity::Asleep) => {
+                    self.next_rechoke = 0;
+                    Some(ActorMsg::Wake)
                 }
                 m = rx.recv() => match m {
                     Some(m) => Some(m),
@@ -1805,9 +1811,10 @@ impl Actor {
     /// slots to the interested peers that sent us the most since the last one and
     /// rotates the optimistic slot when due. Otherwise only peers that lost
     /// interest (or are closing) are choked, and a free slot goes to the best
-    /// candidate at once.
+    /// candidate at once. With uploading off there are no slots at all.
     fn rechoke(&mut self, full: bool) {
         let now = self.clock.now();
+        let off = self.limits.no_upload();
         let cands: smallvec::SmallVec<[choke::Cand; 16]> = self
             .peers
             .iter()
@@ -1816,7 +1823,7 @@ impl Actor {
                 let e = e.as_ref()?;
                 Some(choke::Cand {
                     slot,
-                    eligible: e.interested && !e.closing,
+                    eligible: e.interested && !e.closing && !off,
                     received: e.received,
                     unchoked: e.unchoked.load(Ordering::Acquire),
                 })
@@ -1850,7 +1857,7 @@ impl Actor {
         for (slot, e) in self.peers.iter().enumerate() {
             let Some(e) = e else { continue };
             let free = !e.interested || e.closing;
-            if e.unchoked.load(Ordering::Acquire) && !wanted(slot) && (full || free) {
+            if e.unchoked.load(Ordering::Acquire) && !wanted(slot) && (full || free || off) {
                 open -= 1;
                 e.unchoked.store(false, Ordering::Release);
                 let dropped = e.outbox.clear_uploads();
