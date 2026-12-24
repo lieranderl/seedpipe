@@ -28,12 +28,25 @@ final class Links {
     /** Whether a magnet link names its torrent by a whole v1 info hash, as the server needs. */
     static boolean hasInfoHash(String magnet) {
         int query = magnet.indexOf('?');
-        String topic = "xt=urn:btih:";
+        String topic = "urn:btih:";
         for (String part : magnet.substring(query + 1).trim().split("&")) {
-            if (part.regionMatches(true, 0, topic, 0, topic.length())
-                    && HASH.matcher(part.substring(topic.length())).matches()) return true;
+            if (!part.regionMatches(true, 0, "xt=", 0, 3)) continue;
+            // Decoded, as the server reads it: some apps encode the colons.
+            String value = decoded(part.substring(3));
+            if (value.regionMatches(true, 0, topic, 0, topic.length())
+                    && HASH.matcher(value.substring(topic.length())).matches()) return true;
         }
         return false;
+    }
+
+    /** A query value percent-decoded, or as it came with a stray '%'. */
+    private static String decoded(String value) {
+        try {
+            // The String overload: decode(String, Charset) needs Android 13 (API 33).
+            return URLDecoder.decode(value, "UTF-8");
+        } catch (UnsupportedEncodingException | IllegalArgumentException malformed) {
+            return value;
+        }
     }
 
     /**
@@ -55,14 +68,7 @@ final class Links {
         if (query < 0) return null;
         for (String part : link.substring(query + 1).split("&")) {
             if (!part.regionMatches(true, 0, "dn=", 0, 3)) continue;
-            String name = part.substring(3);
-            try {
-                // The String overload: decode(String, Charset) needs Android 13 (API 33).
-                name = URLDecoder.decode(name, "UTF-8");
-            } catch (UnsupportedEncodingException | IllegalArgumentException malformed) {
-                // A stray '%': show it as it came.
-            }
-            name = name.trim();
+            String name = decoded(part.substring(3)).trim();
             return name.isEmpty() ? null : name;
         }
         return null;

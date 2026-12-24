@@ -38,6 +38,9 @@ final class LinksTest {
     static void testMagnetsWithAWholeHash() {
         eq(true, Links.hasInfoHash("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"));
         eq(true, Links.hasInfoHash("MAGNET:?dn=Film&XT=urn:BTIH:ABCDEFGHIJKLMNOPQRSTUVWXYZ234567&tr=x"));
+        eq(true, Links.hasInfoHash("magnet:?dn=Film&xt=urn%3Abtih%3A0123456789abcdef0123456789abcdef01234567"));
+        eq(false, Links.hasInfoHash("magnet:?xt=urn%3Abtih%3A0123456789abcdef"));
+        eq(false, Links.hasInfoHash("magnet:?xt=urn:btih:%zz"));
         eq(false, Links.hasInfoHash("magnet:?xt=urn:btih:0123456789abcdef"));
         eq(false, Links.hasInfoHash("magnet:?xt=foo"));
         eq(false, Links.hasInfoHash("magnet:?dn=xt=urn:btih:0123456789abcdef0123456789abcdef01234567"));
