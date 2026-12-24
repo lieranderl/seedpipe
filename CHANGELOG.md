@@ -42,6 +42,13 @@ date when cutting the release.
   after you stop and its place is not remembered. **Add**, or **Keep** on its
   page, saves it. A torrent already in the library stays there.
 
+### Fixed
+
+- The Android app's top bar fits a tablet held upright and a split screen in
+  every language. Before, longer words, as in Russian, pushed **Settings** off
+  the screen. When room is short, **Phone** becomes an icon, and in a narrower
+  window the category tabs scroll.
+
 ## [1.5.2] - 2026-12-24
 
 ### Added
