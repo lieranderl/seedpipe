@@ -1286,6 +1286,19 @@ async fn it_series_playlist() {
         assert_eq!(got.status, 200, "{path}");
         assert_eq!(got.body.len() as u64, len, "{path}");
     }
+    // Only the files asked for, in that order: the video to start with and those
+    // after it. What is no media file (readme.txt) or not there is left out.
+    let some = request(addr, "GET", &format!("{playlist}&files=4,0,3,99,4"), &[]).await;
+    assert_eq!(some.status, 200);
+    let some = String::from_utf8(some.body).unwrap();
+    let titles: Vec<&str> = some
+        .lines()
+        .filter_map(|l| l.strip_prefix("#EXTINF:-1,"))
+        .collect();
+    assert_eq!(titles, ["Show.S01E3.mp4", "Show.S01E10.mkv"]);
+    assert!(some.lines().last().unwrap().ends_with(credential), "{some}");
+    let bad = request(addr, "GET", &format!("{playlist}&files=1,x"), &[]).await;
+    assert_eq!(bad.status, 400);
     eng.shutdown().await;
 }
 

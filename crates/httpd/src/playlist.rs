@@ -1,11 +1,11 @@
 //! Playlists of a torrent's media files (DESIGN §11: `/playlist/{ih}.m3u`), so a
 //! player shows a whole series and switches episodes itself.
 
-use std::cmp::Ordering;
+use std::{cmp::Ordering, collections::HashMap};
 
 use axum::{
     Extension,
-    extract::{Path, State},
+    extract::{Path, RawQuery, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -82,16 +82,33 @@ fn sorted_media<'a>(files: impl Iterator<Item = (&'a [String], bool)>) -> Vec<(F
 /// `query` (e.g. `token=...`) appended to each. A video with sidecar subtitles
 /// gets one as `#EXTVLCOPT:sub-file` (VLC takes one): in language `lang` (an
 /// ISO 639-1 code) when there is one, else the one named like the video, else
-/// the first. A stored torrent is listed without loading it.
-pub fn m3u(t: &Entry, base: &str, query: Option<&str>, lang: Option<&str>) -> String {
+/// the first. With `only`, it lists just the media files with those indexes, in
+/// that order. A stored torrent is listed without loading it.
+pub fn m3u(
+    t: &Entry,
+    base: &str,
+    query: Option<&str>,
+    lang: Option<&str>,
+    only: Option<&[u32]>,
+) -> String {
     let files = t.files();
+    let mut listed = media_files_of(&files);
+    if let Some(only) = only {
+        // Taken out as they are used, so a repeated index is listed once.
+        let mut by_index: HashMap<u32, String> =
+            listed.into_iter().map(|(f, p)| (f.0, p)).collect();
+        listed = only
+            .iter()
+            .filter_map(|i| Some((FileIdx(*i), by_index.remove(i)?)))
+            .collect();
+    }
     let subtitles = crate::subtitles_of(&files);
     let query = query
         .filter(|q| !q.is_empty())
         .map(|q| format!("?{q}"))
         .unwrap_or_default();
     let mut out = String::from("#EXTM3U\n");
-    for (f, path) in media_files_of(&files) {
+    for (f, path) in listed {
         let title = path.rsplit('/').next().unwrap_or(&path);
         out.push_str(&format!(
             "#EXTINF:-1,{}\n",
@@ -222,11 +239,28 @@ fn accept_language(headers: &HeaderMap) -> Option<String> {
         .then(|| primary.to_ascii_lowercase())
 }
 
+/// `?files=3,4,5` of a playlist link: the files to list. `Ok(None)` without it,
+/// `Err` when it holds anything but file indexes.
+fn requested_files(query: Option<&str>) -> Result<Option<Vec<u32>>, ()> {
+    query
+        .and_then(|q| q.split('&').find_map(|part| part.strip_prefix("files=")))
+        .map(|list| {
+            // A comma is also sent percent-encoded.
+            list.replace("%2C", ",")
+                .replace("%2c", ",")
+                .split(',')
+                .map(|index| index.parse().map_err(|_| ()))
+                .collect()
+        })
+        .transpose()
+}
+
 /// `GET /playlist/{ih}.m3u`: entries are absolute URLs on the host the request
 /// named, relative (`/stream/...`) when it named none.
 pub(crate) async fn playlist(
     State(engine): State<Engine>,
     Path(name): Path<String>,
+    RawQuery(query): RawQuery,
     credential: Option<Extension<PlaybackQuery>>,
     scheme: Option<Extension<Scheme>>,
     public: Option<Extension<PublicOrigin>>,
@@ -239,6 +273,13 @@ pub(crate) async fn playlist(
     let Some(t) = ih.parse::<Id20>().ok().and_then(|ih| engine.entry(&ih)) else {
         return (StatusCode::NOT_FOUND, "no such torrent\n").into_response();
     };
+    let Ok(only) = requested_files(query.as_deref()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "files must be file indexes separated by commas\n",
+        )
+            .into_response();
+    };
     let base = origin(
         &headers,
         scheme.map(|Extension(s)| s),
@@ -249,6 +290,7 @@ pub(crate) async fn playlist(
         &base,
         credential.as_ref().map(|query| query.0.0.as_str()),
         accept_language(&headers).as_deref(),
+        only.as_deref(),
     );
     (
         [
@@ -263,6 +305,26 @@ pub(crate) async fn playlist(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_to_list() {
+        assert_eq!(requested_files(None), Ok(None));
+        assert_eq!(requested_files(Some("playback=a.b")), Ok(None));
+        assert_eq!(
+            requested_files(Some("playback=a.b&files=4,2,10")),
+            Ok(Some(vec![4, 2, 10]))
+        );
+        assert_eq!(requested_files(Some("files=4%2C2")), Ok(Some(vec![4, 2])));
+        for bad in [
+            "files=",
+            "files=1,",
+            "files=a",
+            "files=-1",
+            "files=4294967296",
+        ] {
+            assert_eq!(requested_files(Some(bad)), Err(()), "{bad}");
+        }
+    }
 
     #[test]
     fn natural_order() {

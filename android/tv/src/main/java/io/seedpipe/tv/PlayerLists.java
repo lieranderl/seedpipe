@@ -1,0 +1,54 @@
+package io.seedpipe.tv;
+
+import java.util.List;
+
+/**
+ * Rules for handing a player several files as a list and reading back where it stopped. Plain
+ * Java, so the JVM tests cover it.
+ */
+final class PlayerLists {
+    /**
+     * The most a launch with a list may take, in bytes: Android hands it to the player in a one-way
+     * call, which gets half of the 1 MB buffer. One over that never arrives, and nothing says so.
+     */
+    static final int MAX_BYTES = 450_000;
+    /** The most files in one list. */
+    static final int MAX = 300;
+    /** Files kept before the one that starts, when not all of them fit. */
+    private static final int BEFORE = 50;
+
+    /**
+     * The characters (two bytes each) a list's links, titles and subtitles share, so that it stays
+     * under {@link #MAX_BYTES}: subtitles are left out from where they no longer fit.
+     */
+    static final int MAX_CHARS = 200_000;
+    /** What a file and a subtitle take besides their link and name, in Just+'s format, the largest. */
+    static final int FILE_CHARS = 60, SUBTITLE_CHARS = 80;
+
+    private PlayerLists() {}
+
+    /** Where a list of at most {@link #MAX} of {@code size} files begins, so file {@code start} is in it. */
+    static int from(int size, int start) {
+        return Math.max(0, Math.min(start - BEFORE, size - MAX));
+    }
+
+    /**
+     * Whether a player's "end_by" says it played to the end: MX Player and Just Player say
+     * "playback_completion", DDD and Just+ with a list "completion".
+     */
+    static boolean toEnd(String endBy) {
+        return "playback_completion".equals(endBy) || "completion".equals(endBy);
+    }
+
+    /**
+     * The file played last at or after {@code since} (Unix seconds), by the server's marks: for a
+     * list in a player that reports nothing (VLC). The later one of a tie; null when none was.
+     */
+    static Video lastPlayed(List<Video> files, long since) {
+        Video last = null;
+        for (Video file : files) {
+            if (file.resumeAt >= since && file.resumeAt > 0 && (last == null || file.resumeAt >= last.resumeAt)) last = file;
+        }
+        return last;
+    }
+}
