@@ -32,10 +32,16 @@ Without a token, seedpipe takes no changes from a browser. Choose your own and k
 
 ## 2. Add the extension to Chrome
 
+1. Open [Seedpipe in the Chrome Web Store](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk) and choose **Add to Chrome**. The extension's settings open in a new tab.
+2. To keep the icon in sight, choose the puzzle icon in Chrome's toolbar and pin **Seedpipe**.
+
+### Without the store
+
+A release's ZIP holds the same extension:
+
 1. Download `seedpipe-browser-X.Y.Z.zip` from the [latest release](https://github.com/lieranderl/seedpipe/releases/latest) and unpack it into a folder you will keep: Chrome runs the extension from there. Releases up to 1.3.0 do not have the ZIP; take the folder `integrations/browser/extension` of the repository instead.
 2. Open `chrome://extensions` and turn on **Developer mode** at the top right.
 3. Choose **Load unpacked** and pick the folder with `manifest.json` in it. The extension's settings open in a new tab.
-4. To keep the icon in sight, choose the puzzle icon in Chrome's toolbar and pin **Seedpipe**.
 
 ## 3. Connect it to the server
 
@@ -47,7 +53,9 @@ Without a token, seedpipe takes no changes from a browser. Choose your own and k
 
 ## Update or remove
 
-Chrome does not update the extension by itself. Replace the files in the same folder with a newer ZIP's, then press **Reload** on the extension's card in `chrome://extensions`. Your settings belong to the folder: from another folder the extension starts with none.
+Chrome updates the extension from the store by itself.
+
+One loaded from a ZIP you update yourself. Replace the files in the same folder with a newer ZIP's, then press **Reload** on the extension's card in `chrome://extensions`. Your settings belong to the folder: from another folder the extension starts with none. To move to the store's, add it, connect it as in step 3 and remove the old one: Chrome treats them as two extensions, so the settings do not carry over.
 
 **Remove** on the same card deletes the extension and its settings. Torrents stay on the server.
 

@@ -1,9 +1,11 @@
 # Publishing to the Chrome Web Store
 
-Optional, and not done yet: each GitHub release attaches the extension as
-`seedpipe-browser-X.Y.Z.zip`, which users load unpacked. The store would add
-one-click installs and automatic updates. Its copy has another extension ID, so
-users who move to it enter their settings again.
+The extension is in the
+[Chrome Web Store](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk).
+Releases do not update it there: upload each one's ZIP by hand (see below). A
+release's `seedpipe-browser-X.Y.Z.zip` can also be loaded unpacked. The store's
+copy has another extension ID, so users who move to it enter their settings
+again.
 
 ## Once
 
