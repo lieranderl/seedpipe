@@ -10,6 +10,7 @@ Every way to install seedpipe. The short version is in the [README](../README.md
 | Windows | [Scoop](#scoop-windows), or the [Windows archive](#windows-archive) |
 | A server or NAS | [Docker](#docker), or a [release archive](#release-archives) |
 | An OpenWrt router | [OpenWrt](#openwrt) |
+| A Keenetic, Netcraze or other router with Entware | [Entware](#entware-keenetic-netcraze) |
 | An Android TV or TV box | [Android TV](#android-tv) |
 | Termux or adb on Android | [Android command line](#android-command-line-termux-adb) |
 | A desktop browser that should play MKV | [Desktop browser playback with HLS](#desktop-browser-playback-with-hls) |
@@ -254,6 +255,18 @@ printf '/etc/init.d/seedpipe\n/etc/rc.d/S95seedpipe\n/etc/rc.d/K10seedpipe\n/etc
 ```
 
 The library is written to the router's flash. With a USB drive mounted, point `--state-dir` at a directory on it; the drive keeps it through a firmware upgrade, so leave that path out of `sysupgrade.conf`, which would copy it onto the flash. To update seedpipe, run `/etc/init.d/seedpipe stop`, copy the new binary as above and start it again.
+
+### Entware (Keenetic, Netcraze)
+
+For routers with an ARM64 (`aarch64`) or x86-64 CPU and [Entware](https://github.com/Entware/Entware/wiki) installed in `/opt`. There is no build for MIPS, which many Keenetic models have; `uname -m` prints the CPU. In Entware's shell, as root:
+
+```bash
+opkg update && opkg install curl ca-bundle && curl -fsSL https://raw.githubusercontent.com/lieranderl/seedpipe/main/packaging/entware/install.sh | sh
+```
+
+It installs seedpipe, starts it at every boot and prints the console's address and token. Run it again to update. The [Entware guide](../packaging/entware/README.md) covers the settings, moving from a setup by hand and removal.
+
+The installer was checked with Keenetic's Entware set in an ARM64 virtual machine, not yet on a real router; if you try it, please [tell us how it went](https://github.com/lieranderl/seedpipe/discussions).
 
 ### Windows archive
 

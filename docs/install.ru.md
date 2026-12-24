@@ -10,6 +10,7 @@
 | Windows | [Scoop](#scoop-windows) или [архив для Windows](#архив-для-windows) |
 | Сервер или NAS | [Docker](#docker) или [архив релиза](#архивы-релизов) |
 | Роутер с OpenWrt | [OpenWrt](#openwrt) |
+| Роутер Keenetic, Netcraze или другой с Entware | [Entware](#entware-keenetic-netcraze) |
 | Телевизор или приставка с Android TV | [Android TV](#android-tv) |
 | Termux или adb на Android | [Командная строка Android](#командная-строка-android-termux-adb) |
 | Браузер на компьютере, в котором нужно воспроизводить MKV | [Воспроизведение в браузере на компьютере через HLS](#воспроизведение-в-браузере-на-компьютере-через-hls) |
@@ -216,6 +217,18 @@ printf '/etc/init.d/seedpipe\n/etc/rc.d/S95seedpipe\n/etc/rc.d/K10seedpipe\n/etc
 ```
 
 Библиотека записывается во флеш-память роутера. Если подключён USB-накопитель, укажите в `--state-dir` каталог на нём. При обновлении прошивки накопитель сохраняет его сам, поэтому не вписывайте этот путь в `sysupgrade.conf`: иначе библиотека скопируется во флеш-память. Чтобы обновить seedpipe, выполните `/etc/init.d/seedpipe stop`, скопируйте новый исполняемый файл, как описано выше, и запустите службу снова.
+
+### Entware (Keenetic, Netcraze)
+
+Для роутеров с процессором ARM64 (`aarch64`) или x86-64, на которых в `/opt` установлен [Entware](https://github.com/Entware/Entware/wiki). Для MIPS, который стоит во многих моделях Keenetic, сборки нет; процессор покажет `uname -m`. В консоли Entware, от имени root:
+
+```bash
+opkg update && opkg install curl ca-bundle && curl -fsSL https://raw.githubusercontent.com/lieranderl/seedpipe/main/packaging/entware/install.sh | sh
+```
+
+Команда установит seedpipe, включит запуск при каждой загрузке и выведет адрес консоли и токен. Чтобы обновить seedpipe, выполните её ещё раз. Настройки, переход с ручной установки и удаление описаны в [руководстве для Entware](../packaging/entware/README.md) (на английском).
+
+Установщик проверен с набором Entware для Keenetic в виртуальной машине ARM64, но пока не на настоящем роутере; если попробуете, [расскажите, что получилось](https://github.com/lieranderl/seedpipe/discussions).
 
 ### Архив для Windows
 
