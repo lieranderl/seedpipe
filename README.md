@@ -125,12 +125,31 @@ seedpipe is young: the first release was in December 2026, and it has one develo
 | macOS, Linux | `brew install lieranderl/seedpipe/seedpipe` |
 | Windows | `scoop bucket add seedpipe https://github.com/lieranderl/scoop-seedpipe`, then `scoop install seedpipe` |
 | Docker (amd64, arm64, arm/v7) | `ghcr.io/lieranderl/seedpipe`; see [Docker](docs/install.md#docker) |
+| Routers with OpenWrt or Entware (Keenetic, Netcraze) | One command; see [Routers](#routers) |
 | Android TV | `seedpipe-tv-X.Y.Z.apk` from the [latest release](https://github.com/lieranderl/seedpipe/releases/latest), sideloaded; see [Android TV](docs/install.md#android-tv) |
 | Yandex station (YaOS) | `seedpipe-tv-X.Y.Z-yaos.apk` from the [latest release](https://github.com/lieranderl/seedpipe/releases/latest), installed through Я.Диалоги; see [Yandex stations](docs/android-tv.md#yandex-stations) |
 | Chrome extension | [Chrome Web Store](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk); see [Browser extension](docs/browser-extension.md) |
 | Linux (x86_64, aarch64, armv7, i686, riscv64), FreeBSD, Windows ARM64, Android command line | [Release archives](docs/install.md#release-archives): static binaries with checksums and build attestations |
 
 To play MKV files in a desktop browser, install `seedpipe-hls` instead of `seedpipe` (same commands, other package name); see [Desktop browser playback with HLS](docs/install.md#desktop-browser-playback-with-hls). To run seedpipe in the background, `seedpipe service install -- --web-ui` sets up a systemd user unit or a launchd agent.
+
+### Routers
+
+For an ARM64 (`aarch64`) or x86-64 CPU (`uname -m` prints it); there is no MIPS build. Run the command on the router, as root. It installs seedpipe as a service that starts at boot and prints the console's address and token. Run it again to update.
+
+**OpenWrt 24.10 or newer:**
+
+```bash
+wget -O- https://raw.githubusercontent.com/lieranderl/seedpipe/main/packaging/openwrt/install.sh | sh
+```
+
+**Entware (Keenetic, Netcraze and others),** already installed in `/opt`:
+
+```bash
+opkg update && opkg install curl ca-bundle && curl -fsSL https://raw.githubusercontent.com/lieranderl/seedpipe/main/packaging/entware/install.sh | sh
+```
+
+Settings, a library on a USB drive and removal: [OpenWrt](docs/install.md#openwrt), [Entware](docs/install.md#entware-keenetic-netcraze).
 
 [Install](docs/install.md) covers all of these in full, with building from source and the optional build features (SOCKS5 proxy, an IP blocklist, mDNS).
 

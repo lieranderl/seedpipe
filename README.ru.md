@@ -123,12 +123,31 @@ seedpipe — молодой проект: первый релиз вышел в 
 | macOS, Linux | `brew install lieranderl/seedpipe/seedpipe` |
 | Windows | `scoop bucket add seedpipe https://github.com/lieranderl/scoop-seedpipe`, затем `scoop install seedpipe` |
 | Docker (amd64, arm64, arm/v7) | `ghcr.io/lieranderl/seedpipe`; см. [Docker](docs/install.ru.md#docker) |
+| Роутеры с OpenWrt или Entware (Keenetic, Netcraze) | Одной командой; см. [Роутеры](#роутеры) |
 | Android TV | `seedpipe-tv-X.Y.Z.apk` из [последнего релиза](https://github.com/lieranderl/seedpipe/releases/latest); см. [Android TV](docs/install.ru.md#android-tv) |
 | Станция Яндекса (YaOS) | `seedpipe-tv-X.Y.Z-yaos.apk` из [последнего релиза](https://github.com/lieranderl/seedpipe/releases/latest), установка через Я.Диалоги; см. [Станции Яндекса](docs/android-tv.ru.md#станции-яндекса) |
 | Расширение для Chrome | [Интернет-магазин Chrome](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk); см. [Расширение для браузера](docs/browser-extension.ru.md) |
 | Linux (x86_64, aarch64, armv7, i686, riscv64), FreeBSD, Windows ARM64, командная строка Android | [Архивы релизов](docs/install.ru.md#архивы-релизов): статические файлы с контрольными суммами и аттестациями сборки |
 
 Чтобы воспроизводить MKV в браузере на компьютере, установите `seedpipe-hls` вместо `seedpipe` (команды те же, отличается только имя пакета); см. [Воспроизведение в браузере на компьютере через HLS](docs/install.ru.md#воспроизведение-в-браузере-на-компьютере-через-hls). Чтобы seedpipe работал в фоне, `seedpipe service install -- --web-ui` создаёт пользовательский юнит systemd или агент launchd.
+
+### Роутеры
+
+Нужен процессор ARM64 (`aarch64`) или x86-64 (его покажет `uname -m`); сборки для MIPS нет. Выполните команду на роутере от имени root. Она установит seedpipe как службу с автозапуском и напечатает адрес консоли и токен. Чтобы обновить seedpipe, выполните её ещё раз.
+
+**OpenWrt 24.10 или новее:**
+
+```bash
+wget -O- https://raw.githubusercontent.com/lieranderl/seedpipe/main/packaging/openwrt/install.sh | sh
+```
+
+**Entware (Keenetic, Netcraze и другие),** уже установленный в `/opt`:
+
+```bash
+opkg update && opkg install curl ca-bundle && curl -fsSL https://raw.githubusercontent.com/lieranderl/seedpipe/main/packaging/entware/install.sh | sh
+```
+
+Настройки, библиотека на USB-накопителе и удаление: [OpenWrt](docs/install.ru.md#openwrt), [Entware](docs/install.ru.md#entware-keenetic-netcraze).
 
 Всё это подробно описано в документе [Установка](docs/install.ru.md), вместе со сборкой из исходников и необязательными возможностями сборки (прокси SOCKS5, список блокировки IP, mDNS).
 
