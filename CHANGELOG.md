@@ -30,6 +30,16 @@ date when cutting the release.
   (`--lan-control`), as the router packages have. See
   [Another Seedpipe on the network](docs/android-tv.md#another-seedpipe-on-the-network).
 
+### Deprecated
+
+- The `seedpipe-hls` packages. They still work and now install `seedpipe`'s own
+  files with GStreamer, but a later release will remove them. See
+  [how to switch](docs/install.md#desktop-browser-playback-with-hls).
+
+### Removed
+
+- The `-hls` archives: the normal ones hold the same files.
+
 ### Changed
 
 - One package for everything on the desktop: `seedpipe` from Homebrew and
@@ -61,16 +71,6 @@ date when cutting the release.
   once**) no longer keeps it: it is temporary, so it goes 5 minutes
   after you stop and its place is not remembered. **Add**, or **Keep** on its
   page, saves it. A torrent already in the library stays there.
-
-### Deprecated
-
-- The `seedpipe-hls` packages. They still work and now install `seedpipe`'s own
-  files with GStreamer, but a later release will remove them. See
-  [how to switch](docs/install.md#desktop-browser-playback-with-hls).
-
-### Removed
-
-- The `-hls` archives: the normal ones hold the same files.
 
 ## [1.5.2] - 2026-12-24
 
