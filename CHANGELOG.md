@@ -21,6 +21,12 @@ date when cutting the release.
   **Play at once**. It is off by default, and links a browser marks as
   opened from a web page still ask.
 
+### Changed
+
+- After a video another app opened in the Android app, closing the player goes
+  back to that app instead of the library. **Up next** still comes first, and
+  after VLC, which does not report back, the library shows as before.
+
 ## [1.5.2] - 2026-12-24
 
 ### Added

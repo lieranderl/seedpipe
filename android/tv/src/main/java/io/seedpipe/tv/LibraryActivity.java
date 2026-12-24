@@ -235,6 +235,17 @@ public final class LibraryActivity extends Activity {
     private int playingLast = -1;
     /** Play all's list for the launch being prepared, read once by {@link #startPlayer}. */
     private PlayList pendingList;
+    /**
+     * What plays, or gets ready to, came from another app ({@link #openPending}): once the player
+     * closes with nothing to go on with, go back to that app ({@link #returnToSender}).
+     */
+    private boolean fromLink;
+    /** Counts what was set to play, so a late {@link #returnToSender} never acts for a newer playback. */
+    private int playId;
+    /** How long {@link #returnToSender} gives a new link that closed the player to arrive, and checks again. */
+    private static final long RETURN_MS = 300;
+    /** How long it waits for the window's focus; without it a dialog is open, and stays. */
+    private static final long RETURN_WAIT_MS = 1500;
     /** A torrent last opened in a player that reports nothing back (VLC): refresh its Detail on return. */
     private String playedWithoutResult;
     /** The file of {@link #playedWithoutResult}, to offer the next episode if it played to the end. */
@@ -310,6 +321,7 @@ public final class LibraryActivity extends Activity {
             filter = state.getString("filter", "");
             tab = Math.max(0, Math.min(tabNames.length - 1, state.getInt("tab")));
             playing = state.getString("playing");
+            fromLink = state.getBoolean("from_link");
             playingLast = state.getInt("playing_last", -1);
             playAll = state.getString("play_all");
             playAllTitle = state.getString("play_all_title");
@@ -381,6 +393,8 @@ public final class LibraryActivity extends Activity {
         if (updateAsked(intent)) updates.notified();
         Intent open = opened(intent);
         if (open == null) return;
+        // Something new to show here: what played before no longer goes back to its sender.
+        if (!busy && buffering == null) endLink();
         hold(open);
         // What runs now may end in a dialog or a player, which this must not play over: ask.
         if (loaded && busy) pendingPlays = false;
@@ -678,6 +692,7 @@ public final class LibraryActivity extends Activity {
         state.putString("filter", filter);
         state.putInt("tab", tab);
         state.putString("playing", playing);
+        state.putBoolean("from_link", fromLink);
         state.putInt("playing_last", playingLast);
         state.putString("play_all", playAll);
         state.putString("play_all_title", playAllTitle);
@@ -758,6 +773,8 @@ public final class LibraryActivity extends Activity {
         main.removeCallbacks(autoRefresh);
         main.removeCallbacks(detailStats);
         if (buffering != null) buffering.pause();
+        // Left with nothing to play (Home over "Up next", say): opened again, the app stays.
+        if (playing == null && !busy && buffering == null && pendingLaunch == null) endLink();
         super.onStop();
     }
 
@@ -2173,14 +2190,14 @@ public final class LibraryActivity extends Activity {
     /**
      * Up next: after file {@code index} of a pack played to the end, offer the file after it in
      * episode order, for a series or files numbered like episodes (not an album or extras). It
-     * resumes where that file stopped, if it did.
+     * resumes where that file stopped, if it did. False when there is nothing to offer.
      */
-    private void offerNext(String hash, int index, JSONArray files) {
+    private boolean offerNext(String hash, int index, JSONArray files) {
         boolean chain = hash.equals(playAll);
         JSONObject torrent = byHash.get(hash);
         if ((torrent == null && !chain) || stopped || isDestroyed() || busy || overlay != null) {
             if (chain) playAll = null; // Cannot go on now: Play all ends.
-            return;
+            return false;
         }
         List<Video> videos = playable(files);
         var paths = new ArrayList<String>();
@@ -2194,19 +2211,53 @@ public final class LibraryActivity extends Activity {
             // Play all: straight on to the next file, whatever it is; done after the last.
             if (next < 0) playAll = null;
             else playAll(hash, videos.get(next), playAllTitle, videos.get(next).resumable(), videos);
-            return;
+            return next >= 0;
         }
-        if (next < 0) return;
+        if (next < 0) return false;
         Video after = videos.get(next);
         boolean episodes = "series".equals(torrent.optString("category"))
                 || (Episodes.seasonEpisode(paths.get(current)) != null && Episodes.seasonEpisode(after.path) != null);
-        if (!episodes) return;
+        if (!episodes) return false;
         String name = title(torrent);
+        int id = playId;
         new AlertDialog.Builder(this).setTitle(I18n.t("Up next"))
                 .setMessage(name + "\n" + after.name)
-                .setPositiveButton(I18n.f("Play %s", episode(after, videos)), (dialog, which) -> play(hash, after, name, after.resumable()))
-                .setNegativeButton(I18n.t("Not now"), null)
+                .setPositiveButton(I18n.f("Play %s", episode(after, videos)), (dialog, which) -> {
+                    boolean link = fromLink && id == playId;
+                    play(hash, after, name, after.resumable());
+                    fromLink = link;
+                })
+                .setNegativeButton(I18n.t("Not now"), (dialog, which) -> returnToSender(id))
+                .setOnCancelListener(dialog -> returnToSender(id))
                 .show();
+        return true;
+    }
+
+    /**
+     * After a link's video ({@link #fromLink}, {@link #playId} {@code id}): puts the library behind
+     * the app that sent it, unless something else came up meanwhile (another link, a request, a dialog).
+     */
+    private void returnToSender(int id) {
+        if (!fromLink || id != playId) return;
+        long until = SystemClock.uptimeMillis() + RETURN_WAIT_MS;
+        main.postDelayed(() -> returnToSender(id, until), RETURN_MS);
+    }
+
+    private void returnToSender(int id, long until) {
+        if (!fromLink || id != playId || isDestroyed()) return;
+        boolean clear = !stopped && playing == null && pendingOpen == null && !busy && overlay == null && !onSubScreen();
+        if (clear && !hasWindowFocus() && SystemClock.uptimeMillis() < until) {
+            main.postDelayed(() -> returnToSender(id, until), RETURN_MS);
+            return;
+        }
+        fromLink = false;
+        if (clear && hasWindowFocus()) moveTaskToBack(true);
+    }
+
+    /** What played no longer returns to the app that sent it. */
+    private void endLink() {
+        fromLink = false;
+        playId++;
     }
 
     /** Whether the stop just reported for file {@code index} of a listing was at its end. */
@@ -2898,6 +2949,8 @@ public final class LibraryActivity extends Activity {
 
     /** {@code all}: Play all's files in order, {@code video} among them, for a player that takes a list; or null. */
     private void playAt(String hash, Video video, String title, long startMs, long startBytes, List<Video> all) {
+        // A link's own playback sets it again after this ({@link #added}, {@link #offerNext}).
+        endLink();
         int index = video.index;
         String mime = video.mime;
         // Before buffering: without a player there is nothing to buffer for.
@@ -3151,6 +3204,8 @@ public final class LibraryActivity extends Activity {
         if (stopped) return;
         Intent launch = new Intent(view).setComponent(player.component);
         boolean vlc = VLC.equals(player.component.getPackageName());
+        // VLC does not say when it closes, and coming back from it looks like opening Seedpipe: stay.
+        if (vlc) fromLink = false;
         if (vlc) {
             // VLC's player is single-task: started for a result from another app, Android
             // answers at once, Seedpipe comes back over it and VLC stops. So start it
@@ -4298,6 +4353,7 @@ public final class LibraryActivity extends Activity {
             else {
                 Start start = Start.of(videos);
                 play(hash, start.video, title(torrent), start.resume);
+                fromLink = true;
             }
             return;
         }
@@ -4319,6 +4375,7 @@ public final class LibraryActivity extends Activity {
         playing = null;
         playingLast = -1;
         if (file == null) return;
+        int id = playId;
         Bundle extras = result == null ? null : result.getExtras();
         long position = extras == null ? -1 : number(extras, "position", "extra_position");
         long duration = extras == null ? -1 : number(extras, "duration", "extra_duration");
@@ -4337,6 +4394,7 @@ public final class LibraryActivity extends Activity {
             // A player that says nothing: Play all goes on if the engine's mark says the file
             // played to the end, as after VLC (given a moment to note where the stream stopped).
             if (hash.equals(playAll)) main.postDelayed(() -> offerNextIfFinished(hash, index), 1500);
+            else returnToSender(id);
             return;
         }
         SeedpipeApi client = SeedpipeService.api;
@@ -4356,12 +4414,14 @@ public final class LibraryActivity extends Activity {
                         if (torrent != null && hash.equals(detailHash) && detail.getVisibility() == View.VISIBLE && !busy) {
                             rerenderDetail(torrent, files);
                         }
-                        if (ended) offerNext(hash, index, files);
-                        else if (hash.equals(playAll)) playAll = null; // Stopped part-way: Play all ends.
+                        boolean next = ended && offerNext(hash, index, files);
+                        if (!ended && hash.equals(playAll)) playAll = null; // Stopped part-way: Play all ends.
+                        if (!next) returnToSender(id);
                     });
                 } catch (Exception error) {
                     Log.w(TAG, "Saving the resume position failed", error);
                     // The engine's own byte offset still marks the place.
+                    main.post(() -> returnToSender(id));
                 }
             });
         } catch (RejectedExecutionException closing) {
