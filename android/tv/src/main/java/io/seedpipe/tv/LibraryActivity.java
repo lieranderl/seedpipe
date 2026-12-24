@@ -544,9 +544,15 @@ public final class LibraryActivity extends Activity {
         });
     }
 
-    /** {@code intent} when it is one of OpenActivity's (add, search, resume), else null. */
+    /**
+     * {@code intent} when it is one of OpenActivity's (add, search, resume), else null. Also null
+     * for an old one that Android starts the library with again: from Recents once it closed, and on
+     * Android 17 after an update of the app, then without the extras OpenActivity always sends.
+     */
     private static Intent opened(Intent intent) {
-        String action = intent == null ? null : intent.getAction();
+        if (intent == null || intent.getExtras() == null
+                || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return null;
+        String action = intent.getAction();
         return OpenActivity.ADD.equals(action) || OpenActivity.SEARCH.equals(action)
                 || OpenActivity.RESUME.equals(action) ? intent : null;
     }
@@ -554,10 +560,8 @@ public final class LibraryActivity extends Activity {
     /** Keeps {@code intent} (or null) for {@link #openPending}. */
     private void hold(Intent intent) {
         pendingOpen = intent;
-        // Recents starts a closed library with its first intent again: never play that by itself.
         pendingPlays = intent != null && playsLinks() && OpenActivity.ADD.equals(intent.getAction())
-                && intent.getBooleanExtra(OpenActivity.EXTRA_MAY_PLAY, false)
-                && (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0;
+                && intent.getBooleanExtra(OpenActivity.EXTRA_MAY_PLAY, false);
         focusBy = 0;
     }
 
