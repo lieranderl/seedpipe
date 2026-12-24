@@ -133,6 +133,8 @@ seedpipe is young: the first release was in December 2026, and it has one develo
 
 To play MKV files in a desktop browser, install `seedpipe-hls` instead of `seedpipe` (same commands, other package name); see [Desktop browser playback with HLS](docs/install.md#desktop-browser-playback-with-hls). To run seedpipe in the background, `seedpipe service install -- --web-ui` sets up a systemd user unit or a launchd agent.
 
+[Install](docs/install.md) covers all of these in full, with building from source and the optional build features (SOCKS5 proxy, an IP blocklist, mDNS).
+
 ### Routers
 
 For an ARM64 (`aarch64`) or x86-64 CPU (`uname -m` prints it); there is no MIPS build. Run the command on the router, as root. It installs seedpipe as a service that starts at boot and prints the console's address and token. Run it again to update.
@@ -150,8 +152,6 @@ opkg update && opkg install curl ca-bundle && curl -fsSL https://raw.githubuserc
 ```
 
 Settings, a library on a USB drive and removal: [OpenWrt](docs/install.md#openwrt), [Entware](docs/install.md#entware-keenetic-netcraze).
-
-[Install](docs/install.md) covers all of these in full, with building from source and the optional build features (SOCKS5 proxy, an IP blocklist, mDNS).
 
 ## Run the daemon
 
