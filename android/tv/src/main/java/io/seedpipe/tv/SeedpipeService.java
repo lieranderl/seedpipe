@@ -442,6 +442,8 @@ public final class SeedpipeService extends Service {
                     Log.w("Seedpipe", "Recent stops not passed to the engine", error);
                     // Only the web console's About row; Settings on the TV reads them itself.
                 }
+                // Set while another server was in use.
+                Updater.passDaily(this);
                 // A fresh start allows no burst until the next memory check sends it again.
                 sentAllowance = 0;
                 try {

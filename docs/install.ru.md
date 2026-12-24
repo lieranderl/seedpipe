@@ -9,6 +9,8 @@
 | macOS или Linux с Homebrew | [Homebrew](#homebrew-macos-и-linux) |
 | Windows | [Scoop](#scoop-windows) или [архив для Windows](#архив-для-windows) |
 | Сервер или NAS | [Docker](#docker) или [архив релиза](#архивы-релизов) |
+| Роутер с OpenWrt | [OpenWrt](#openwrt) |
+| Роутер Keenetic, Netcraze или другой с Entware | [Entware](#entware-keenetic-netcraze) |
 | Телевизор или приставка с Android TV | [Android TV](#android-tv) |
 | Termux или adb на Android | [Командная строка Android](#командная-строка-android-termux-adb) |
 | Браузер на компьютере, в котором нужно воспроизводить MKV | [Воспроизведение в браузере на компьютере через HLS](#воспроизведение-в-браузере-на-компьютере-через-hls) |
@@ -97,7 +99,7 @@ docker run -d --name seedpipe --restart unless-stopped \
   ghcr.io/lieranderl/seedpipe:latest serve --no-upnp --web-ui
 ```
 
-Затем откройте `http://<host>:7373/ui` и войдите с этим токеном. Чтобы остаться на одном релизе, укажите вместо `latest` его тег (например, `:1.5.1`) и добавьте `--no-update-check`, если консоль не должна сообщать о выходе новой версии.
+Затем откройте `http://<host>:7373/ui` и войдите с этим токеном. Чтобы остаться на одном релизе, укажите вместо `latest` его тег (например, `:1.5.2`) и добавьте `--no-update-check`, если консоль не должна сообщать о выходе новой версии.
 
 Для Docker Compose скопируйте [`packaging/docker/compose.yaml`](../packaging/docker/compose.yaml) в отдельный каталог, запишите `SEEDPIPE_TOKEN=...` в файл `.env` рядом с ним и выполните `docker compose up -d`. Образу нужен токен, потому что запросы извне контейнера считаются управлением из сети. Порты, хранение состояния, обновление и `make image` описаны в разделе [Docker](guide.ru.md#docker).
 
@@ -122,7 +124,8 @@ docker run -d --name seedpipe --restart unless-stopped \
 | HLS на компьютере (необязательно) | macOS (универсальный); Linux x86_64, aarch64; Windows x86_64, ARM64 | `seedpipe-X.Y.Z-NAME-hls.tar.gz` (Windows: `.zip`): `seedpipe` и `seedpipe-hls-worker` для [воспроизведения MKV в браузере](#воспроизведение-в-браузере-на-компьютере-через-hls); нужен GStreamer |
 | Android TV | arm64-v8a, armeabi-v7a | `seedpipe-tv-X.Y.Z.apk`: приложение для ТВ со встроенным движком, для обоих ABI; `seedpipe-tv-X.Y.Z-armeabi-v7a.apk`, `-arm64-v8a.apk`: меньше размером, для одного ABI; `seedpipe-tv-X.Y.Z-yaos.apk`: то же для Станций Яндекса |
 | Android (командная строка) | arm64-v8a, armeabi-v7a | `seedpipe-X.Y.Z-android-arm64-v8a.tar.gz`, `-android-armeabi-v7a.tar.gz`: отдельный исполняемый файл для Termux или adb |
-| Расширение для браузера | Chrome 140 или новее | `seedpipe-browser-X.Y.Z.zip`: [расширение для Chrome](browser-extension.ru.md), распаковать и загрузить; начиная с 1.4.0 |
+| OpenWrt | ARM64, x86_64 | `seedpipe-X.Y.Z-openwrt-ARCH.ipk` (24.10 и более старые) и `.apk` (25.12, не приложение для Android): [пакеты для роутеров](#openwrt); начиная с 1.5.2 |
+| Расширение для браузера | Chrome 140 или новее | `seedpipe-browser-X.Y.Z.zip`: [расширение для Chrome](browser-extension.ru.md), распаковать и загрузить; проще установить из [Интернет-магазина Chrome](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk); начиная с 1.4.0 |
 | Docker | amd64, arm64, arm/v7 | `ghcr.io/lieranderl/seedpipe:X.Y.Z` и `latest` для самого нового стабильного релиза |
 
 В каждом архиве один каталог, `seedpipe-X.Y.Z-NAME/`, с исполняемым файлом, README, LICENSE, NOTICE и THIRD-PARTY-LICENSES.txt; в архиве `-hls` есть ещё `seedpipe-hls-worker` и HLS.md. [Процесс выпуска релизов](release.md) собирает каждый файл, проверяет его размер, считает контрольную сумму и подписывает его там, где настроены ключи; все файлы описаны в разделе [Artefacts](release.md#artefacts) (на английском).
@@ -130,7 +133,7 @@ docker run -d --name seedpipe --restart unless-stopped \
 ### Архивы для Linux, FreeBSD и macOS
 
 ```bash
-v=1.5.1   # укажите нужную версию со страницы релизов
+v=1.5.2   # укажите нужную версию со страницы релизов
 base=https://github.com/lieranderl/seedpipe/releases/download/v$v
 curl -LO "$base/seedpipe-$v-linux-x86_64.tar.gz" -LO "$base/SHA256SUMS"
 sha256sum -c SHA256SUMS --ignore-missing
@@ -140,6 +143,92 @@ seedpipe --version
 ```
 
 Задайте в `v` последнюю версию и замените `linux-x86_64` на имя своей платформы из таблицы. В macOS, где `sha256sum` может не быть, сравните вывод `shasum -a 256 FILE` со строкой этого файла в `SHA256SUMS`. `gh attestation verify FILE --repo lieranderl/seedpipe` (GitHub CLI 2.49 или новее) проверяет ещё и то, что файл собран процессом выпуска релизов этого репозитория; см. [Checking a download](release.md#checking-a-download) (на английском).
+
+### OpenWrt
+
+Начиная с версии 1.5.2 в релизах есть пакеты для роутеров с процессором ARM64 (`aarch64`) или x86-64. На роутере с OpenWrt 24.10 или новее, от имени root:
+
+```bash
+wget -O- https://raw.githubusercontent.com/lieranderl/seedpipe/main/packaging/openwrt/install.sh | sh
+```
+
+Команда установит seedpipe как службу и выведет адрес консоли и токен. Чтобы обновить seedpipe, выполните её ещё раз. При обновлении прошивки настройки и библиотека сохраняются, а сам пакет — нет: после него снова выполните эту команду. Настройки, библиотека на USB-накопителе и установка без скрипта описаны в [руководстве по пакету](../packaging/openwrt/README.md) (на английском). Приложение для Android TV может [показывать и воспроизводить библиотеку роутера](android-tv.ru.md#другой-seedpipe-в-сети).
+
+Пакеты проверены на OpenWrt 24.10 и 25.12 в виртуальных машинах. На настоящем роутере один пользователь тестового пакета с ImmortalWrt 24.10 сообщил, что консоль и сопряжение с Lampa работают; если попробуете, [расскажите, что получилось](https://github.com/lieranderl/seedpipe/discussions).
+
+#### OpenWrt без пакета
+
+Для другого процессора возьмите статический исполняемый файл для Linux. Эти шаги проверены с версией 1.5.1 на OpenWrt 25.12 (aarch64) в виртуальной машине с 256 МБ памяти.
+
+| `uname -m` на роутере | Архив |
+|---|---|
+| `aarch64` | `linux-aarch64` |
+| `armv7l` | `linux-armv7`; нужен процессор с аппаратным FPU (VFP), который есть не во всех роутерах |
+| `x86_64` | `linux-x86_64` |
+| `i686` | `linux-i686` |
+| `riscv64` | `linux-riscv64` |
+| `mips`, `mips64` | нет: сборки для MIPS не выпускаются |
+
+Исполняемый файл занимает около 13 МБ. При этой проверке процесс с параметрами ниже использовал 10 МБ памяти в покое и до 52 МБ во время потока.
+
+Распакуйте архив на компьютере и скопируйте исполняемый файл на роутер (подставьте его адрес и имя своего архива):
+
+```bash
+ssh root@192.168.1.1 'cat > /usr/bin/seedpipe && chmod +x /usr/bin/seedpipe' < seedpipe-X.Y.Z-linux-aarch64/seedpipe
+```
+
+Команде `seedpipe service install` нужен systemd, которого в OpenWrt нет. Вместо неё создайте на роутере файл `/etc/init.d/seedpipe` со своим длинным токеном:
+
+```sh
+#!/bin/sh /etc/rc.common
+USE_PROCD=1
+START=95
+STOP=10
+
+start_service() {
+    procd_open_instance
+    procd_set_param command /usr/bin/seedpipe serve --web-ui \
+        --profile tv --cache-burst off \
+        --listen 0.0.0.0:7373 --lan-control \
+        --state-dir /etc/seedpipe
+    procd_set_param env SEEDPIPE_TOKEN="ваш-токен"
+    procd_set_param respawn
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_close_instance
+}
+```
+
+`STOP=10` даёт seedpipe закрыть библиотеку перед перезагрузкой. Затем запустите службу, сразу и при каждой загрузке:
+
+```bash
+chmod 700 /etc/init.d/seedpipe
+/etc/init.d/seedpipe enable
+/etc/init.d/seedpipe start
+logread -e seedpipe
+```
+
+Консоль откроется по адресу `http://192.168.1.1:7373/ui`. Она работает по обычному HTTP, поэтому не открывайте порт 7373 в WAN; стандартный межсетевой экран OpenWrt держит его закрытым.
+
+При обновлении прошивки сохраняются только указанные файлы. Чтобы сохранить seedpipe, его токен и библиотеку:
+
+```bash
+printf '/etc/init.d/seedpipe\n/etc/rc.d/S95seedpipe\n/etc/rc.d/K10seedpipe\n/etc/seedpipe/\n/usr/bin/seedpipe\n' >> /etc/sysupgrade.conf
+```
+
+Библиотека записывается во флеш-память роутера. Если подключён USB-накопитель, укажите в `--state-dir` каталог на нём. При обновлении прошивки накопитель сохраняет его сам, поэтому не вписывайте этот путь в `sysupgrade.conf`: иначе библиотека скопируется во флеш-память. Чтобы обновить seedpipe, выполните `/etc/init.d/seedpipe stop`, скопируйте новый исполняемый файл, как описано выше, и запустите службу снова.
+
+### Entware (Keenetic, Netcraze)
+
+Для роутеров с процессором ARM64 (`aarch64`) или x86-64, на которых в `/opt` установлен [Entware](https://github.com/Entware/Entware/wiki). Для MIPS, который стоит во многих моделях Keenetic, сборки нет; процессор покажет `uname -m`. В консоли Entware, от имени root:
+
+```bash
+opkg update && opkg install curl ca-bundle && curl -fsSL https://raw.githubusercontent.com/lieranderl/seedpipe/main/packaging/entware/install.sh | sh
+```
+
+Команда установит seedpipe, включит запуск при каждой загрузке и выведет адрес консоли и токен. Чтобы обновить seedpipe, выполните её ещё раз. Настройки, переход с ручной установки и удаление описаны в [руководстве для Entware](../packaging/entware/README.md) (на английском).
+
+Установщик проверен с набором Entware для Keenetic в виртуальной машине ARM64, но пока не на настоящем роутере; если попробуете, [расскажите, что получилось](https://github.com/lieranderl/seedpipe/discussions).
 
 ### Архив для Windows
 

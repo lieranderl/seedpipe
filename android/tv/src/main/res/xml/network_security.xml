@@ -1,6 +1,9 @@
+<!-- Plain HTTP: this device's engine and a server on the network (Settings > Server), whose
+     address Android cannot take as a range. Updates come over HTTPS only; posters too (PosterHosts). -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false" />
-    <domain-config cleartextTrafficPermitted="true">
-        <domain>127.0.0.1</domain>
+    <base-config cleartextTrafficPermitted="true" />
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">github.com</domain>
+        <domain includeSubdomains="true">githubusercontent.com</domain>
     </domain-config>
 </network-security-config>

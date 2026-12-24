@@ -16,19 +16,41 @@ date when cutting the release.
 
 ### Added
 
-- The Android app's Home has **Remove all** below the last row: it removes
-  every torrent shown there at once, after asking. On a category tab or with a
-  search it removes only the ones shown.
-- The web console's library has **Remove all** below the list: it removes
-  every torrent shown there at once, after asking. With a category or a
-  search it removes only the ones shown.
+- The Android app can play what other apps hand it without the **Add
+  torrent?** question: set **Settings > Library > Links from other apps** to
+  **Play at once**. It is off by default, and links a browser marks as
+  opened from a web page still ask.
+
+- The Android app can use another Seedpipe on the network, such as one on a
+  router, instead of its own engine: **Settings > Server > Another
+  Seedpipe…**. Enter its address and select **Allow** in that server's console;
+  the app then shows and plays its library, and **Streaming engine** changes
+  its settings. Servers stay in the list, next to **This device**. The other
+  server needs Seedpipe 1.5.0 or newer, a token and network control
+  (`--lan-control`), as the router packages have. See
+  [Another Seedpipe on the network](docs/android-tv.md#another-seedpipe-on-the-network).
 
 ### Changed
 
-- The web console keeps a browser signed in for 90 days after its last use
-  instead of an hour, so a phone is paired once and then just opens the
-  address. A new token, or **New sign-in code** in the Android app, still
-  signs every browser out.
+- After a video another app opened in the Android app, closing the player goes
+  back to that app instead of the library. **Up next** still comes first, and
+  after VLC, which does not report back, the library shows as before.
+
+- **Play** on a torrent with several videos from another app (and **Play at
+  once**) hands Vimu and MX Player all of them as a list, as **Play all** does,
+  without samples and extras. Other players still get the first file, and
+  **Up next** after it.
+
+- Torrents played without being kept (from Lampa with **Keep torrents in
+  Seedpipe** off, `--temporary` or the API) stand out: their cards and pages in
+  the Android app and the web console have an amber **Temporary** badge with a
+  clock.
+
+- **Play** on a torrent another app hands the Android app (and **Play at
+  once**) no longer keeps it: it is temporary, so it goes 5 minutes
+  after you stop and its place is not remembered. **Add**, or **Keep** on its
+  page, saves it. A torrent already in the library stays there.
+
 - Web console: **Settings > About** keeps **Recent stops**, **Recent
   warnings** and **Previous run** in a **Logs** dropdown, closed until you
   open it.
@@ -46,6 +68,33 @@ date when cutting the release.
   phones ("App blocked to protect your device"). It does so in some countries
   for any app that declares an accessibility service; the app no longer has
   one.
+
+## [1.5.2] - 2026-12-24
+
+### Added
+
+- OpenWrt packages for routers with an ARM64 or x86-64 CPU, and one command
+  that installs or updates seedpipe on the router. See
+  [OpenWrt](docs/install.md#openwrt).
+- One command that installs or updates seedpipe under Entware, on Keenetic,
+  Netcraze and other routers with an ARM64 or x86-64 CPU. See
+  [Entware](docs/install.md#entware-keenetic-netcraze).
+- The browser extension is in the
+  [Chrome Web Store](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk),
+  and Chrome keeps it up to date from there.
+- The Android app's Home has **Remove all** below the last row: it removes
+  every torrent shown there at once, after asking. On a category tab or with a
+  search it removes only the ones shown.
+- The web console's library has **Remove all** below the list: it removes
+  every torrent shown there at once, after asking. With a category or a
+  search it removes only the ones shown.
+
+### Changed
+
+- The web console keeps a browser signed in for 90 days after its last use
+  instead of an hour, so a phone is paired once and then just opens the
+  address. A new token, or **New sign-in code** in the Android app, still
+  signs every browser out.
 
 ## [1.5.1] - 2026-12-22
 

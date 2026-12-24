@@ -25,6 +25,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.speech.RecognizerIntent;
 import android.text.InputType;
@@ -234,10 +235,31 @@ public final class LibraryActivity extends Activity {
     private int playingLast = -1;
     /** Play all's list for the launch being prepared, read once by {@link #startPlayer}. */
     private PlayList pendingList;
+    /**
+     * What plays, or gets ready to, came from another app ({@link #openPending}): once the player
+     * closes with nothing to go on with, go back to that app ({@link #returnToSender}).
+     */
+    private boolean fromLink;
+    /** Counts what was set to play, so a late {@link #returnToSender} never acts for a newer playback. */
+    private int playId;
+    /** How long {@link #returnToSender} gives a new link that closed the player to arrive, and checks again. */
+    private static final long RETURN_MS = 300;
+    /** How long it waits for the window's focus; without it a dialog is open, and stays. */
+    private static final long RETURN_WAIT_MS = 1500;
     /** A torrent last opened in a player that reports nothing back (VLC): refresh its Detail on return. */
     private String playedWithoutResult;
     /** The file of {@link #playedWithoutResult}, to offer the next episode if it played to the end. */
     private int playedFileWithoutResult = -1;
+    /** The torrent a dialog is open for, "Up next" or "Play with", else null. */
+    private String asked;
+    /** How often {@link #holdTemporary} says a temporary torrent is in use: the server removes one 5 minutes after. */
+    private static final long HOLD_MS = 60_000;
+    /**
+     * It gives up after this many turns asleep in a row: 4 hours, the life of a playback link,
+     * for a player that says when it closes, and 10 minutes otherwise (VLC, an open dialog).
+     */
+    private static final int HOLD_PLAYER_MAX = 4 * 60, HOLD_ASLEEP_MAX = 10;
+    private int heldAsleep;
     /** A torrent playing all its files (Play all): as one plays to the end, the next starts. */
     private String playAll;
     /** The player title for {@link #playAll}. */
@@ -261,8 +283,12 @@ public final class LibraryActivity extends Activity {
     private final ArrayList<View> detailRows = new ArrayList<>();
     /** A player start that waits for the activity to come back (buffering is off). */
     private Runnable pendingLaunch;
+    /** The torrent {@link #pendingLaunch} plays. */
+    private String pendingHash;
     /** The files Detail shows, to redraw it after an edit, and its Edit button to focus then. */
     private JSONArray detailFiles;
+    /** Whether the page open now was drawn as a temporary torrent's. */
+    private boolean detailTemporary;
     private Button detailEdit;
     /** Whether an installed app plays audio streams: audio files are listed and Music shown only then. */
     private boolean audioPlayable;
@@ -273,6 +299,12 @@ public final class LibraryActivity extends Activity {
      * waiting for the library to load and for the request running now ({@link #openPending}).
      */
     private Intent pendingOpen;
+    /** Whether {@link #pendingOpen} may play without asking: {@link #playsLinks} was on as it came, and no web page sent it. */
+    private boolean pendingPlays;
+    /** When {@link #openPending} stops waiting for the window's focus and asks (uptime), or 0. */
+    private long focusBy;
+    /** How long a link waits for the focus of a window just opened; a dialog over it keeps that. */
+    private static final long FOCUS_WAIT_MS = 1500;
     /**
      * The ADD the viewer confirmed in {@link #confirmAdd}: only this very object adds (an extra
      * would not do, since other apps can send LibraryActivity an ADD of their own).
@@ -292,9 +324,11 @@ public final class LibraryActivity extends Activity {
     /** The library's own preferences, and the flag set once the viewer declines Nearby devices for good. */
     private static final String LIBRARY_PREFS = "library", LOCAL_NETWORK_DECLINED = "local_network_declined";
     static final String ASK_CATEGORY = "ask_category";
+    static final String PLAY_LINKS = "play_links";
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        RemoteServer.load(this);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) backDispatch = new BackDispatch(this, this::back);
         density = getResources().getDisplayMetrics().density;
         posters = new PosterLoader(main, getCacheDir());
@@ -302,6 +336,7 @@ public final class LibraryActivity extends Activity {
             filter = state.getString("filter", "");
             tab = Math.max(0, Math.min(tabNames.length - 1, state.getInt("tab")));
             playing = state.getString("playing");
+            fromLink = state.getBoolean("from_link");
             playingLast = state.getInt("playing_last", -1);
             playAll = state.getString("play_all");
             playAllTitle = state.getString("play_all_title");
@@ -313,7 +348,7 @@ public final class LibraryActivity extends Activity {
             restoreSettingsFocus = state.getString("settings_focus");
         } else {
             // A recreated activity gets its first intent again: act on it only once.
-            pendingOpen = opened(getIntent());
+            hold(opened(getIntent()));
         }
         audioPlayable = audioPlayerInstalled();
         if (!audioPlayable && tab == MUSIC_TAB) tab = 0;
@@ -325,6 +360,7 @@ public final class LibraryActivity extends Activity {
         updates = new UpdateFlow(this);
         if (state == null) askLocalNetwork();
         refresh();
+        holdWhilePlaying();
         // After the library's first request, which it waits for.
         if (state == null && updateAsked(getIntent())) updates.notified();
     }
@@ -337,7 +373,7 @@ public final class LibraryActivity extends Activity {
      * viewer declines it for good (Android stops showing the prompt after two refusals): then it
      * is no longer asked and the message about it is shown that once, not at every launch.
      */
-    private void askLocalNetwork() {
+    void askLocalNetwork() {
         if (Build.VERSION.SDK_INT < 37) return;
         var prefs = getSharedPreferences(LIBRARY_PREFS, MODE_PRIVATE);
         if (checkSelfPermission(android.Manifest.permission.ACCESS_LOCAL_NETWORK)
@@ -373,7 +409,11 @@ public final class LibraryActivity extends Activity {
         if (updateAsked(intent)) updates.notified();
         Intent open = opened(intent);
         if (open == null) return;
-        pendingOpen = open;
+        // Something new to show here: what played before no longer goes back to its sender.
+        if (!busy && buffering == null) endLink();
+        hold(open);
+        // What runs now may end in a dialog or a player, which this must not play over: ask.
+        if (loaded && busy) pendingPlays = false;
         if (!loaded && !busy) refresh();
         else openPending();
     }
@@ -392,6 +432,8 @@ public final class LibraryActivity extends Activity {
         super.onWindowFocusChanged(focused);
         // Before Android 11 a dialog or the keyboard brings the system bars back.
         if (focused && !tv) fullScreen();
+        // A link that waited for this ({@link #openPending}), before an offer takes the focus again.
+        if (focused && focusBy != 0) openPending();
         if (focused && updates != null) updates.maybeOffer();
     }
 
@@ -505,21 +547,54 @@ public final class LibraryActivity extends Activity {
                 || OpenActivity.RESUME.equals(action) ? intent : null;
     }
 
+    /** Keeps {@code intent} (or null) for {@link #openPending}. */
+    private void hold(Intent intent) {
+        pendingOpen = intent;
+        // Recents starts a closed library with its first intent again: never play that by itself.
+        pendingPlays = intent != null && playsLinks() && OpenActivity.ADD.equals(intent.getAction())
+                && intent.getBooleanExtra(OpenActivity.EXTRA_MAY_PLAY, false)
+                && (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0;
+        focusBy = 0;
+    }
+
+    /**
+     * Whether {@link #pendingOpen} plays without the question: the setting is on, no web page
+     * sent it, and it would not interrupt buffering or a panel, or drop unsaved settings.
+     */
+    private boolean playsPending() {
+        return pendingPlays && playsLinks() && overlay == null
+                && (settingsScreen == null || settingsScreen.edits().length() == 0);
+    }
+
     /**
      * Acts on {@link #pendingOpen} once the library is loaded and no request runs (else a later
-     * {@link #finish} tries again): an add not yet confirmed asks first ({@link #confirmAdd});
+     * {@link #finish} tries again): an add not yet confirmed asks first ({@link #confirmAdd}),
+     * unless it {@link #playsPending plays at once} and no dialog is open;
      * otherwise it closes what covers Home, then adds the link, searches, or resumes the Watch
      * Next file.
      */
     private void openPending() {
         Intent intent = pendingOpen;
         if (intent == null || !loaded || busy || isDestroyed()) return;
-        pendingOpen = null;
+        boolean plays = intent != confirmedAdd && playsPending();
+        if (plays && !hasWindowFocus()) {
+            // The library is still coming to the front, which plays; or a dialog is open, which asks.
+            long now = SystemClock.uptimeMillis();
+            if (focusBy == 0) {
+                focusBy = now + FOCUS_WAIT_MS;
+                main.postDelayed(this::openPending, FOCUS_WAIT_MS);
+            }
+            if (now < focusBy) return;
+            plays = false;
+        }
+        hold(null);
         String action = intent.getAction();
         if (OpenActivity.ADD.equals(action) && intent != confirmedAdd) {
-            confirmAdd(intent);
+            confirmAdd(intent, plays);
             return;
         }
+        // It may have waited for a link's player to start: that no longer goes back to its sender.
+        endLink();
         confirmedAdd = null;
         boolean watch = watchConfirmed;
         watchConfirmed = false;
@@ -551,9 +626,9 @@ public final class LibraryActivity extends Activity {
      * name it and ask before anything downloads (and is shared from this TV's address). Asks over
      * whatever is on screen; only Add or Play interrupts it, through {@link #openPending} again.
      * Play adds, then plays where the torrent's main button would: what catalog apps such as NUM
-     * hand over is meant to be watched.
+     * hand over is meant to be watched. With {@code plays} it does so without asking.
      */
-    private void confirmAdd(Intent intent) {
+    private void confirmAdd(Intent intent, boolean plays) {
         Uri uri = intent.getData();
         if (uri == null) return;
         boolean magnet = "magnet".equalsIgnoreCase(uri.getScheme());
@@ -568,10 +643,15 @@ public final class LibraryActivity extends Activity {
         } else {
             name = displayName(uri);
         }
+        // A magnet the server would refuse asks, so that it closes nothing by itself.
+        if (plays && (!magnet || Links.hasInfoHash(uri.toString()))) {
+            confirmed(intent, true);
+            return;
+        }
         String what = name != null ? I18n.f("“%s”", name) : I18n.t(magnet ? "a magnet link" : "a .torrent file");
         AlertDialog ask = new AlertDialog.Builder(this).setTitle(I18n.t("Add torrent?"))
                 .setMessage(I18n.f("Another app asked Seedpipe to add %s."
-                        + " Adding it starts downloading it and sharing it from this device.", what))
+                        + " Add and Play both start downloading it and sharing it from this device. Add saves it in the library; Play only plays it.", what))
                 .setNegativeButton(I18n.t("Cancel"), null)
                 .setNeutralButton(I18n.t("Add"), (ignored, which) -> confirmed(intent, false))
                 .setPositiveButton(I18n.t("Play"), (ignored, which) -> confirmed(intent, true))
@@ -582,10 +662,16 @@ public final class LibraryActivity extends Activity {
     }
 
     private void confirmed(Intent intent, boolean watch) {
+        Intent waiting = pendingOpen;
         confirmedAdd = intent;
         watchConfirmed = watch;
         pendingOpen = intent;
         openPending();
+        // Another link came while this one's question was open: it asks after this one.
+        if (waiting != null && pendingOpen == null) {
+            pendingOpen = waiting;
+            pendingPlays = false;
+        }
     }
 
     /** The file name a content URI's provider gives, else its last path segment; null if neither. */
@@ -624,6 +710,7 @@ public final class LibraryActivity extends Activity {
         state.putString("filter", filter);
         state.putInt("tab", tab);
         state.putString("playing", playing);
+        state.putBoolean("from_link", fromLink);
         state.putInt("playing_last", playingLast);
         state.putString("play_all", playAll);
         state.putString("play_all_title", playAllTitle);
@@ -677,7 +764,7 @@ public final class LibraryActivity extends Activity {
 
     /** Re-read a torrent's files (resume marks) if its Detail is still showing. */
     private void refreshDetailFiles(String hash) {
-        SeedpipeApi client = SeedpipeService.api;
+        SeedpipeApi client = RemoteServer.client();
         if (client == null || stopped || !hash.equals(detailHash) || detail.getVisibility() != View.VISIBLE) return;
         try {
             poller.execute(() -> {
@@ -704,6 +791,8 @@ public final class LibraryActivity extends Activity {
         main.removeCallbacks(autoRefresh);
         main.removeCallbacks(detailStats);
         if (buffering != null) buffering.pause();
+        // Left with nothing to play (Home over "Up next", say): opened again, the app stays.
+        if (playing == null && !busy && buffering == null && pendingLaunch == null) endLink();
         super.onStop();
     }
 
@@ -716,6 +805,7 @@ public final class LibraryActivity extends Activity {
         main.removeCallbacks(autoRefresh);
         main.removeCallbacks(detailStats);
         main.removeCallbacks(hideMessage);
+        main.removeCallbacks(holdTemporary);
         Buffering session = buffering;
         if (session != null) {
             session.close();
@@ -938,6 +1028,10 @@ public final class LibraryActivity extends Activity {
     // ---------------------------------------------------------------- Library data
 
     private void refresh() {
+        if (RemoteServer.inUse()) {
+            refreshRemote();
+            return;
+        }
         if (SeedpipeService.api == null) {
             try {
                 startForegroundService(new Intent(this, SeedpipeService.class));
@@ -988,6 +1082,37 @@ public final class LibraryActivity extends Activity {
             throw new IOException(I18n.t("Seedpipe is still starting. Select Retry to try again."));
         }, pair -> showLibrary(pair[0], newerResume(ticket, pair[1])), this::showFailure);
     }
+
+    /** {@link #refresh} from another server: this device's engine stays off, whatever that one answers. */
+    private void refreshRemote() {
+        int ticket = ++resumeTicket;
+        pollsFailed = 0;
+        request(I18n.t("Loading torrent library…"), () -> {
+            SeedpipeApi client = api();
+            long deadline = SystemClock.uptimeMillis() + START_WAIT_MS;
+            while (true) {
+                try {
+                    JSONArray list = client.torrents();
+                    JSONArray resume = null;
+                    try {
+                        resume = client.continueWatching();
+                    } catch (Exception missing) {
+                        // As in refresh(): the next poll brings it.
+                        Log.w(TAG, "Continue watching failed", missing);
+                    }
+                    return new JSONArray[]{list, resume};
+                } catch (ConnectException unreachable) {
+                    // Wi-Fi may take a few seconds to come back after standby.
+                    if (SystemClock.uptimeMillis() > deadline) throw unreachable;
+                }
+                Thread.sleep(500);
+            }
+        }, pair -> showLibrary(pair[0], newerResume(ticket, pair[1])), this::showFailure);
+    }
+
+    /** Library polls in a row another server did not answer; at {@link #POLLS_GONE} Home says so. */
+    private int pollsFailed;
+    private static final int POLLS_GONE = 3;
 
     /** {@code list} when fetch {@code ticket} is newer than the Continue watching list shown, else null. */
     private JSONArray newerResume(int ticket, JSONArray list) {
@@ -1070,7 +1195,7 @@ public final class LibraryActivity extends Activity {
         SeedpipeService.keepOpened(this);
         if (!busy && settingsScreen != null && settings.getVisibility() == View.VISIBLE) settingsScreen.resumed();
         if (busy || listing || buffering != null) return;
-        SeedpipeApi client = SeedpipeService.api;
+        SeedpipeApi client = RemoteServer.client();
         if (client == null) {
             if (loaded) showFailure(I18n.t("Seedpipe is stopped."));
             return;
@@ -1085,6 +1210,7 @@ public final class LibraryActivity extends Activity {
                 JSONArray result = null;
                 JSONArray resume = null;
                 boolean dead = false;
+                String problem = null;
                 try {
                     result = client.torrentsPoll();
                     if (ticket > 0) {
@@ -1100,19 +1226,28 @@ public final class LibraryActivity extends Activity {
                     // Keep the last listing; the next tick tries again, unless the
                     // engine gave up restarting: then only Retry (a service
                     // restart) brings it back, so show it.
-                    dead = "failed".equals(SeedpipeService.restartState().optString("state"));
+                    if (RemoteServer.inUse()) problem = failureText(error);
+                    else dead = "failed".equals(SeedpipeService.restartState().optString("state"));
                 }
                 JSONArray list = result;
                 JSONArray more = resume;
                 boolean gone = dead;
+                String unanswered = problem;
                 main.post(() -> {
                     listing = false;
                     if (isDestroyed()) return;
                     // A request (add, remove, edit, restart) that ran meanwhile has
                     // newer data: an older listing must not overwrite it.
                     if (generation != libraryGeneration) return;
-                    if (gone && !busy) showFailure(I18n.t("The engine stopped after a failed restart. Select Retry to start it again."));
-                    else if (list != null && !busy) showLibrary(list, newerResume(ticket, more));
+                    pollsFailed = unanswered == null ? 0 : pollsFailed + 1;
+                    if (loaded && !busy && pollsFailed >= POLLS_GONE) showFailure(unanswered);
+                    else if (gone && !busy) showFailure(I18n.t("The engine stopped after a failed restart. Select Retry to start it again."));
+                    else if (list != null && !busy) {
+                        boolean back = !loaded;
+                        showLibrary(list, newerResume(ticket, more));
+                        // A link the failed start left waiting, now rather than after some later request.
+                        if (back) openPending();
+                    }
                 });
             });
         } catch (RejectedExecutionException closing) {
@@ -1161,10 +1296,18 @@ public final class LibraryActivity extends Activity {
     private void showFailure(String text) {
         View focused = getCurrentFocus();
         loaded = false;
+        // A link waiting for the library asks once it is back: by then nobody may expect it to play.
+        pendingPlays = false;
         signature = "";
         statusDot.setColor(WARNING);
-        showStatus(I18n.t("Not running"));
         clearRows();
+        if (RemoteServer.inUse()) {
+            showStatus(I18n.t("Not connected"));
+            notice(I18n.f("No library from %s", RemoteServer.name()), text, I18n.t("Retry"), this::refresh, I18n.t("Change server"), () -> RemoteServer.choose(this));
+            keepFocus(focused);
+            return;
+        }
+        showStatus(I18n.t("Not running"));
         notice(I18n.t("Seedpipe isn't running"), text, I18n.t("Retry"), this::refresh, null, null);
         keepFocus(focused);
     }
@@ -1222,7 +1365,7 @@ public final class LibraryActivity extends Activity {
             // Only streaming or not moves a card (to or from the Streaming now row); other state
             // changes update its chip in place, so posters and focus stay.
             next.append('\n').append(torrent.optString("info_hash")).append(state(torrent) == STREAMING)
-                    .append(torrent.optString("category")).append(title(torrent)).append(str(torrent, "poster_url"));
+                    .append(temporary(torrent)).append(torrent.optString("category")).append(title(torrent)).append(str(torrent, "poster_url"));
         }
         // Continue watching shows on the whole library only (not a category tab or a search).
         List<JSONObject> resume = tab == 0 && filter.isEmpty() ? continueItems() : new ArrayList<>();
@@ -1450,8 +1593,15 @@ public final class LibraryActivity extends Activity {
         FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
         corner.setMargins(dp(6), dp(6), dp(6), 0);
         poster.addView(chip, corner);
+        String category = categoryNames[categoryIndex(torrent.optString("category"))];
+        if (temporary(torrent)) {
+            FrameLayout.LayoutParams below = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+            below.setMargins(dp(6), dp(32), dp(6), 0);
+            poster.addView(temporaryChip(11, 14), below);
+            category = I18n.t("Temporary") + ", " + category;
+        }
         FrameLayout card = posterFrame(poster);
-        Chip holder = new Chip(card, stateName, fill, name, categoryNames[categoryIndex(torrent.optString("category"))]);
+        Chip holder = new Chip(card, stateName, fill, name, category);
         holder.set(state);
         chips.put(hash, holder);
         card.setOnFocusChangeListener((view, focused) -> {
@@ -1471,6 +1621,24 @@ public final class LibraryActivity extends Activity {
             firstHash = hash;
         }
         return card;
+    }
+
+    /** The amber "Temporary" badge with a clock: this torrent is not kept in the library. */
+    private TextView temporaryChip(int smallest, int size) {
+        TextView chip = bold(label(I18n.t("Temporary"), size, 0xff1a1206));
+        chip.setBackground(round(WARNING, 999));
+        chip.setPadding(dp(6), dp(2), dp(8), dp(2));
+        chip.setGravity(Gravity.CENTER_VERTICAL);
+        Drawable clock = getDrawable(R.drawable.temporary);
+        clock.setBounds(0, 0, dp(size), dp(size));
+        chip.setCompoundDrawablesRelative(clock, null, null, null);
+        chip.setCompoundDrawablePadding(dp(4));
+        chip.setMaxLines(1);
+        // Android refuses a range of one size.
+        if (smallest < size) {
+            chip.setAutoSizeTextTypeUniformWithConfiguration(smallest, size, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        }
+        return chip;
     }
 
     private void showHero(String hash) {
@@ -1746,7 +1914,7 @@ public final class LibraryActivity extends Activity {
      * poller, dropped if a request or a newer listing came meanwhile.
      */
     private void refreshContinue() {
-        SeedpipeApi client = SeedpipeService.api;
+        SeedpipeApi client = RemoteServer.client();
         if (client == null || stopped || !loaded) return;
         int ticket = ++resumeTicket;
         try {
@@ -2112,14 +2280,14 @@ public final class LibraryActivity extends Activity {
     /**
      * Up next: after file {@code index} of a pack played to the end, offer the file after it in
      * episode order, for a series or files numbered like episodes (not an album or extras). It
-     * resumes where that file stopped, if it did.
+     * resumes where that file stopped, if it did. False when there is nothing to offer.
      */
-    private void offerNext(String hash, int index, JSONArray files) {
+    private boolean offerNext(String hash, int index, JSONArray files) {
         boolean chain = hash.equals(playAll);
         JSONObject torrent = byHash.get(hash);
         if ((torrent == null && !chain) || stopped || isDestroyed() || busy || overlay != null) {
             if (chain) playAll = null; // Cannot go on now: Play all ends.
-            return;
+            return false;
         }
         List<Video> videos = playable(files);
         var paths = new ArrayList<String>();
@@ -2133,19 +2301,104 @@ public final class LibraryActivity extends Activity {
             // Play all: straight on to the next file, whatever it is; done after the last.
             if (next < 0) playAll = null;
             else playAll(hash, videos.get(next), playAllTitle, videos.get(next).resumable(), videos);
-            return;
+            return next >= 0;
         }
-        if (next < 0) return;
+        if (next < 0) return false;
         Video after = videos.get(next);
         boolean episodes = "series".equals(torrent.optString("category"))
                 || (Episodes.seasonEpisode(paths.get(current)) != null && Episodes.seasonEpisode(after.path) != null);
-        if (!episodes) return;
+        if (!episodes) return false;
         String name = title(torrent);
+        int id = playId;
+        asked = hash;
+        holdWhilePlaying();
         new AlertDialog.Builder(this).setTitle(I18n.t("Up next"))
                 .setMessage(name + "\n" + after.name)
-                .setPositiveButton(I18n.f("Play %s", episode(after, videos)), (dialog, which) -> play(hash, after, name, after.resumable()))
-                .setNegativeButton(I18n.t("Not now"), null)
+                .setPositiveButton(I18n.f("Play %s", episode(after, videos)), (dialog, which) -> {
+                    boolean link = fromLink && id == playId;
+                    if (link) playLink(hash, after, name, after.resumable(), videos);
+                    else play(hash, after, name, after.resumable());
+                })
+                .setNegativeButton(I18n.t("Not now"), (dialog, which) -> returnToSender(id))
+                .setOnCancelListener(dialog -> returnToSender(id))
+                .setOnDismissListener(dialog -> asked = null)
                 .show();
+        return true;
+    }
+
+    /**
+     * After a link's video ({@link #fromLink}, {@link #playId} {@code id}): puts the library behind
+     * the app that sent it, unless something else came up meanwhile (another link, a request, a dialog).
+     */
+    private void returnToSender(int id) {
+        if (!fromLink || id != playId) return;
+        long until = SystemClock.uptimeMillis() + RETURN_WAIT_MS;
+        main.postDelayed(() -> returnToSender(id, until), RETURN_MS);
+    }
+
+    private void returnToSender(int id, long until) {
+        if (!fromLink || id != playId || isDestroyed()) return;
+        boolean clear = !stopped && playing == null && pendingOpen == null && overlay == null && !onSubScreen();
+        // Busy: the library loads again after Android recreated the activity behind the player.
+        if (clear && (busy || !hasWindowFocus()) && SystemClock.uptimeMillis() < until) {
+            main.postDelayed(() -> returnToSender(id, until), RETURN_MS);
+            return;
+        }
+        fromLink = false;
+        if (clear && !busy && hasWindowFocus()) moveTaskToBack(true);
+    }
+
+    /**
+     * Keeps a temporary torrent while it buffers, its player is open, or the player or its next
+     * episode is being chosen: a player paused for long can drop its connection, and the server
+     * removes the torrent soon after.
+     */
+    private void holdWhilePlaying() {
+        heldAsleep = 0;
+        main.removeCallbacks(holdTemporary);
+        if (heldHash() != null) main.postDelayed(holdTemporary, HOLD_MS);
+    }
+
+    /** The torrent {@link #holdWhilePlaying} keeps now; null for none. */
+    private String heldHash() {
+        if (playing != null) return playing.substring(0, playing.indexOf(':'));
+        if (buffering != null) return buffering.hash;
+        if (pendingLaunch != null) return pendingHash;
+        return playedWithoutResult != null ? playedWithoutResult : asked;
+    }
+
+    private final Runnable holdTemporary = this::holdOnce;
+
+    private void holdOnce() {
+        String hash = heldHash();
+        SeedpipeApi client = RemoteServer.client();
+        if (hash == null || isDestroyed()) return;
+        try {
+            poller.execute(() -> {
+                boolean asleep = true;
+                try {
+                    JSONObject torrent = client == null ? new JSONObject() : client.holdTemporary(hash);
+                    if (torrent == null) return;
+                    asleep = client == null || torrent.optBoolean("asleep");
+                } catch (Exception error) {
+                    Log.d(TAG, "Cannot hold the torrent", error);
+                }
+                boolean idle = asleep;
+                main.post(() -> {
+                    heldAsleep = idle ? heldAsleep + 1 : 0;
+                    main.removeCallbacks(holdTemporary);
+                    if (heldAsleep < (playing != null ? HOLD_PLAYER_MAX : HOLD_ASLEEP_MAX)) main.postDelayed(holdTemporary, HOLD_MS);
+                });
+            });
+        } catch (RejectedExecutionException closing) {
+            // Closing.
+        }
+    }
+
+    /** What played no longer returns to the app that sent it. */
+    private void endLink() {
+        fromLink = false;
+        playId++;
     }
 
     /** Whether the stop just reported for file {@code index} of a listing was at its end. */
@@ -2173,7 +2426,7 @@ public final class LibraryActivity extends Activity {
      * played to the end, offer the next episode.
      */
     private void offerNextIfFinished(String hash, int index) {
-        SeedpipeApi client = SeedpipeService.api;
+        SeedpipeApi client = RemoteServer.client();
         if (client == null || stopped || index < 0) return;
         try {
             poller.execute(() -> {
@@ -2241,9 +2494,11 @@ public final class LibraryActivity extends Activity {
         body.addView(heading, margins(-1, -2, 0, dp(6), 0, 0));
         String magnet = str(torrent, "magnet_uri");
         boolean temporary = temporary(torrent);
+        detailTemporary = temporary;
         if (temporary) {
             // As the console says it: not in the library until kept.
-            body.addView(label(I18n.t(TEMPORARY), 17, WARNING_SOFT), margins(-1, -2, 0, dp(6), 0, 0));
+            body.addView(temporaryChip(16, 16), margins(-2, -2, 0, dp(8), 0, 0));
+            body.addView(label(I18n.t(TEMPORARY_NOTE), 16, WARNING_SOFT), margins(-1, -2, 0, dp(6), 0, 0));
         }
 
         // A long Resume label or longer words can outgrow the column: the buttons then wrap.
@@ -2378,6 +2633,11 @@ public final class LibraryActivity extends Activity {
     private void updateDetail() {
         JSONObject torrent = detailHash == null ? null : byHash.get(detailHash);
         if (torrent == null || detailState == null) return;
+        // Kept meanwhile from a phone or another app: the badge and Keep go.
+        if (detailTemporary != temporary(torrent) && detailFiles != null && !busy && detail.getVisibility() == View.VISIBLE) {
+            rerenderDetail(torrent, detailFiles);
+            return;
+        }
         showSeedersAndState(torrent);
         // The stats poll stops on a stored torrent; another app or device may have loaded it since.
         if (state(torrent) != STORED && detailStatsBox.getVisibility() != View.VISIBLE) main.post(detailStats);
@@ -2629,7 +2889,7 @@ public final class LibraryActivity extends Activity {
     private void keep(String hash, String magnet) {
         request(I18n.t("Keeping torrent…"), () -> {
             SeedpipeApi client = api();
-            client.addLink(magnet);
+            client.addLink(magnet, false);
             return client.torrents();
         }, list -> {
             showLibrary(list);
@@ -2699,8 +2959,8 @@ public final class LibraryActivity extends Activity {
         return false;
     }
 
-    /** Shows a question whose OK deletes, starting on Cancel: a stray OK should never delete. */
-    private static void showOnCancel(AlertDialog dialog) {
+    /** Shows a question starting on Cancel: a stray OK should never delete, nor let other apps in. */
+    static void showOnCancel(AlertDialog dialog) {
         dialog.setOnShowListener(ignored -> {
             Button cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
             if (cancel != null) cancel.requestFocus();
@@ -2716,7 +2976,7 @@ public final class LibraryActivity extends Activity {
         final PlayerSubs subs;
         final SeedpipeApi.Prebuffer status;
         final String error;
-        /** Play all's list, or null. */
+        /** Play all's or a link's list, or null. */
         final PlayList list;
 
         Prepared(Uri uri, PlayerSubs subs, SeedpipeApi.Prebuffer status, String error) {
@@ -2732,7 +2992,7 @@ public final class LibraryActivity extends Activity {
         }
     }
 
-    /** Play all's files for a player that takes a list: links, titles and file indexes in order, and where it starts. */
+    /** Play all's or a link's files for a player that takes a list: links, titles and file indexes in order, and where it starts. */
     private static final class PlayList {
         final String hash;
         final ArrayList<Uri> uris = new ArrayList<>();
@@ -2818,6 +3078,16 @@ public final class LibraryActivity extends Activity {
     }
 
     /**
+     * What another app sent: {@code video}, with the torrent's other files ({@code videos}) for a
+     * player that takes a list. Others play the one file, and {@link #offerNext} asks for the next.
+     */
+    private void playLink(String hash, Video video, String title, boolean resume, List<Video> videos) {
+        playAll = null;
+        playAt(hash, video, title, resume ? video.startMs() : 0, resume ? video.resumeBytes() : 0, StartFile.list(videos, video));
+        fromLink = true;
+    }
+
+    /**
      * Play all: {@code video}, then each file after it in episode order. Vimu and MX Player get
      * the whole list ({@code videos}) and play it themselves, as Lampa hands it to them; players
      * without a list API (VLC, Just Player, others) get one file per launch, and the next starts
@@ -2835,8 +3105,10 @@ public final class LibraryActivity extends Activity {
         playAt(hash, video, title, startMs, startBytes, null);
     }
 
-    /** {@code all}: Play all's files in order, {@code video} among them, for a player that takes a list; or null. */
+    /** {@code all}: Play all's or a link's files in order, {@code video} among them, for a player that takes a list; or null. */
     private void playAt(String hash, Video video, String title, long startMs, long startBytes, List<Video> all) {
+        // A link's own playback sets it again after this ({@link #playLink}).
+        endLink();
         int index = video.index;
         String mime = video.mime;
         // Before buffering: without a player there is nothing to buffer for.
@@ -2862,8 +3134,13 @@ public final class LibraryActivity extends Activity {
             if (buffer == BufferChoice.OFF) {
                 // No buffering: start the player now, or once the activity is back.
                 Runnable launch = () -> launchPlayer(prepared.uri, prepared.subs, mime, title, hash, index, startMs);
-                if (stopped) pendingLaunch = launch;
-                else launch.run();
+                if (stopped) {
+                    pendingLaunch = launch;
+                    pendingHash = hash;
+                    holdWhilePlaying();
+                } else {
+                    launch.run();
+                }
                 return;
             }
             // From the background, show the overlay instead: it launches once the activity is back.
@@ -3007,7 +3284,10 @@ public final class LibraryActivity extends Activity {
                 // No player: drop the prebuffer lease rather than let it hold memory until it lapses.
                 .setNegativeButton(I18n.t("Cancel"), (ignored, which) -> cancelLease(hash, index))
                 .setOnCancelListener(ignored -> cancelLease(hash, index))
+                .setOnDismissListener(ignored -> asked = null)
                 .create();
+        asked = hash;
+        holdWhilePlaying();
         dialog.show();
     }
 
@@ -3015,7 +3295,7 @@ public final class LibraryActivity extends Activity {
     private void cancelLease(String hash, int index) {
         try {
             poller.execute(() -> {
-                SeedpipeApi client = SeedpipeService.api;
+                SeedpipeApi client = RemoteServer.client();
                 if (client == null) return;
                 try {
                     client.cancelPrebuffer(hash, index);
@@ -3090,6 +3370,8 @@ public final class LibraryActivity extends Activity {
         if (stopped) return;
         Intent launch = new Intent(view).setComponent(player.component);
         boolean vlc = VLC.equals(player.component.getPackageName());
+        // VLC does not say when it closes, and coming back from it looks like opening Seedpipe: stay.
+        if (vlc) fromLink = false;
         if (vlc) {
             // VLC's player is single-task: started for a result from another app, Android
             // answers at once, Seedpipe comes back over it and VLC stops. So start it
@@ -3126,6 +3408,7 @@ public final class LibraryActivity extends Activity {
             playedFileWithoutResult = vlc ? index : -1;
             if (vlc) startActivity(launch);
             else startActivityForResult(launch, PLAYER);
+            holdWhilePlaying();
             // The service tells, in its notification, when this stream is too slow.
             SeedpipeService.watchStreams();
         } catch (ActivityNotFoundException | SecurityException error) {
@@ -3195,6 +3478,7 @@ public final class LibraryActivity extends Activity {
         void show(Prepared prepared) {
             view = build();
             buffering = this;
+            holdWhilePlaying();
             // "Play when ready" takes focus, so a stray OK press never skips buffering.
             previous = openOverlay(view, whenReady);
             if (prepared.status != null) update(prepared.status);
@@ -3291,7 +3575,7 @@ public final class LibraryActivity extends Activity {
 
         private void poll() {
             if (done || inFlight || stopped || serviceGone) return;
-            SeedpipeApi client = SeedpipeService.api;
+            SeedpipeApi client = RemoteServer.client();
             if (client == null) {
                 stoppedService();
                 return;
@@ -3322,7 +3606,7 @@ public final class LibraryActivity extends Activity {
                         inFlight = false;
                         if (done || isDestroyed()) return;
                         if (live != null) stats.update(live, index);
-                        if (SeedpipeService.api == null) stoppedService();
+                        if (RemoteServer.client() == null) stoppedService();
                         else if (answer != null) update(answer);
                         else failed(problem);
                         schedule();
@@ -3417,7 +3701,7 @@ public final class LibraryActivity extends Activity {
 
         /** Best-effort DELETE of the lease, off the main thread. */
         void cancelOnServer() {
-            SeedpipeApi client = SeedpipeService.api;
+            SeedpipeApi client = RemoteServer.client();
             if (client == null) return;
             try {
                 client.cancelPrebuffer(hash, index);
@@ -3595,7 +3879,7 @@ public final class LibraryActivity extends Activity {
             main.postDelayed(detailStats, DETAIL_STATS_MS);
             return;
         }
-        SeedpipeApi client = SeedpipeService.api;
+        SeedpipeApi client = RemoteServer.client();
         if (client == null) return;
         detailPolling = true;
         try {
@@ -3899,7 +4183,7 @@ public final class LibraryActivity extends Activity {
     void showWebConsole() {
         // What an app allowed elsewhere turned on, before the addresses are read.
         SeedpipeService.keepOpened(this);
-        SeedpipeApi client = SeedpipeService.api;
+        SeedpipeApi client = RemoteServer.client();
         if (client == null) {
             showError(I18n.t("Seedpipe is stopped. Select Retry first."));
             return;
@@ -3967,6 +4251,8 @@ public final class LibraryActivity extends Activity {
      * for other apps with that or Web apps on.
      */
     private static void showLanApi(QrPanel screen, SeedpipeApi client) {
+        // Another server's console shows these to who may see them; its token stays off this screen.
+        if (RemoteServer.inUse()) return;
         String lan = client.lanOrigin();
         screen.value(I18n.t("Lampa plugin on this device"), client.localOrigin() + PLUGIN, 1);
         if (client.lanControl()) {
@@ -4013,6 +4299,8 @@ public final class LibraryActivity extends Activity {
     private static Bitmap qrBitmap(String text) {
         String encoded;
         try {
+            // This device's engine may never have started ({@link RemoteServer}).
+            System.loadLibrary("seedpipe");
             encoded = SeedpipeService.qrNative(text);
         } catch (RuntimeException | LinkageError error) {
             Log.w(TAG, "QR code failed", error);
@@ -4059,6 +4347,7 @@ public final class LibraryActivity extends Activity {
     /** As above, keeping the unsaved {@code edits} ({@link SettingsScreen#edits}; null: none). */
     void openSettings(String focusKey, JSONObject edits) {
         request(I18n.t("Loading settings…"), () -> {
+            if (RemoteServer.inUse()) return RemoteServer.settings();
             if (SeedpipeService.api == null) throw new IOException(I18n.t("Seedpipe is still starting. Try again in a moment."));
             String json = SeedpipeService.settingsNative();
             if (json == null) throw new IOException(I18n.t("Seedpipe is stopped. Go back to Home and select Retry."));
@@ -4118,11 +4407,11 @@ public final class LibraryActivity extends Activity {
         addLink(link, false);
     }
 
-    /** Adds {@code link}; with {@code watch}, then plays it ({@link #added}). */
+    /** Adds {@code link}; with {@code watch}, plays it instead of keeping it ({@link #added}). */
     private void addLink(String link, boolean watch) {
         request(I18n.t("Adding torrent…"), () -> {
             SeedpipeApi client = api();
-            JSONObject torrent = client.addLink(link);
+            JSONObject torrent = client.addLink(link, watch);
             return new Added(torrent, client.torrents(), watch ? client.files(torrent.optString("info_hash")) : null);
         }, this::added);
     }
@@ -4138,7 +4427,7 @@ public final class LibraryActivity extends Activity {
             JSONObject torrent;
             try (var input = getContentResolver().openInputStream(uri)) {
                 if (input == null) throw new IOException(I18n.t("Could not read the selected file"));
-                torrent = client.addFile(input);
+                torrent = client.addFile(input, watch);
             }
             return new Added(torrent, client.torrents(), watch ? client.files(torrent.optString("info_hash")) : null);
         }, this::added);
@@ -4211,6 +4500,18 @@ public final class LibraryActivity extends Activity {
     }
 
     /**
+     * Settings > Library > Links from other apps: whether a link or file another app hands over
+     * plays without the question ({@link #confirmAdd}). Off by default: any app can send one.
+     */
+    boolean playsLinks() {
+        return getSharedPreferences(LIBRARY_PREFS, MODE_PRIVATE).getBoolean(PLAY_LINKS, false);
+    }
+
+    void setPlaysLinks(boolean on) {
+        getSharedPreferences(LIBRARY_PREFS, MODE_PRIVATE).edit().putBoolean(PLAY_LINKS, on).apply();
+    }
+
+    /**
      * Show the new listing, then ask what an uncategorized torrent is, if Settings > Library >
      * Ask for a category is on. Otherwise it stays under "Uncategorized" until edited.
      */
@@ -4224,7 +4525,7 @@ public final class LibraryActivity extends Activity {
             if (torrent == null || videos.isEmpty()) openDetail(hash);
             else {
                 Start start = Start.of(videos);
-                play(hash, start.video, title(torrent), start.resume);
+                playLink(hash, start.video, title(torrent), start.resume, videos);
             }
             return;
         }
@@ -4246,6 +4547,7 @@ public final class LibraryActivity extends Activity {
         playing = null;
         playingLast = -1;
         if (file == null) return;
+        int id = playId;
         Bundle extras = result == null ? null : result.getExtras();
         long position = extras == null ? -1 : number(extras, "position", "extra_position");
         long duration = extras == null ? -1 : number(extras, "duration", "extra_duration");
@@ -4264,31 +4566,36 @@ public final class LibraryActivity extends Activity {
             // A player that says nothing: Play all goes on if the engine's mark says the file
             // played to the end, as after VLC (given a moment to note where the stream stopped).
             if (hash.equals(playAll)) main.postDelayed(() -> offerNextIfFinished(hash, index), 1500);
+            else returnToSender(id);
             return;
         }
-        SeedpipeApi client = SeedpipeService.api;
+        SeedpipeApi client = RemoteServer.client();
         if (client == null) return;
         try {
             worker.execute(() -> {
                 try {
-                    if (finished) client.setWatched(hash, index, true);
-                    else client.saveResume(hash, index, position, duration);
+                    // The server saves no place for a temporary torrent; its next episode is still offered.
+                    boolean kept = !temporary(client.summary(hash));
+                    if (kept && finished) client.setWatched(hash, index, true);
+                    else if (kept) client.saveResume(hash, index, position, duration);
                     JSONArray files = client.files(hash);
                     main.post(() -> {
                         refreshContinue();
                         // A reported time near the end counts as finished too: no place was saved.
-                        boolean ended = finished || endedIn(files, index);
-                        if (!ended) showError(I18n.f("Saved your place at %s.", clock(position)));
+                        boolean ended = finished || (kept ? endedIn(files, index) : Video.nearEnd(position, duration));
+                        if (kept && !ended) showError(I18n.f("Saved your place at %s.", clock(position)));
                         JSONObject torrent = byHash.get(hash);
                         if (torrent != null && hash.equals(detailHash) && detail.getVisibility() == View.VISIBLE && !busy) {
                             rerenderDetail(torrent, files);
                         }
-                        if (ended) offerNext(hash, index, files);
-                        else if (hash.equals(playAll)) playAll = null; // Stopped part-way: Play all ends.
+                        boolean next = ended && offerNext(hash, index, files);
+                        if (!ended && hash.equals(playAll)) playAll = null; // Stopped part-way: Play all ends.
+                        if (!next) returnToSender(id);
                     });
                 } catch (Exception error) {
                     Log.w(TAG, "Saving the resume position failed", error);
                     // The engine's own byte offset still marks the place.
+                    main.post(() -> returnToSender(id));
                 }
             });
         } catch (RejectedExecutionException closing) {
@@ -4341,7 +4648,7 @@ public final class LibraryActivity extends Activity {
     // ---------------------------------------------------------------- Requests
 
     static SeedpipeApi api() throws IOException {
-        SeedpipeApi client = SeedpipeService.api;
+        SeedpipeApi client = RemoteServer.client();
         if (client == null) throw new IOException(I18n.t("Seedpipe is stopped. Go back to Home and select Retry."));
         return client;
     }
@@ -4409,9 +4716,11 @@ public final class LibraryActivity extends Activity {
      * request otherwise holds the screen for up to its read timeout), and report "Cancelled."
      * the way that request reports failures. A call the server already got may still apply.
      */
-    private void cancelRequest() {
+    void cancelRequest() {
         generation++;
         busy = false;
+        // A link still waiting asks when its turn comes: Back must not lead to playback later.
+        pendingPlays = false;
         syncBack();
         main.post(this::refitWhenIdle);
         Future<?> job = running;
@@ -4620,6 +4929,8 @@ public final class LibraryActivity extends Activity {
 
     /** The marker of a temporary torrent, the same words as the web console's. */
     static final String TEMPORARY = "Temporary · removed when idle";
+    /** What the marker means, shown on the torrent's page beside Keep. */
+    static final String TEMPORARY_NOTE = "Not saved in the library, and your place in it is not remembered: removed soon after you stop. Keep saves it.";
 
     /** Added without keeping (Lampa with "Keep torrents in Seedpipe" off): removed when idle. */
     static boolean temporary(JSONObject torrent) {

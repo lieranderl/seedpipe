@@ -975,7 +975,8 @@ pub(super) fn detail(show_logout: bool, page: &Detail) -> String {
     let (temporary, keep) = if entry.is_temporary() {
         (
             format!(
-                r#"<p class="text-sm font-semibold text-warning">{TEMPORARY}</p><p class="text-sm text-base-content/75">{TEMPORARY_NOTE}</p>"#
+                r#"<p>{}</p><p class="text-sm text-base-content/75">{TEMPORARY_NOTE}</p>"#,
+                temporary_badge()
             ),
             format!(
                 r#"<form method="post" action="/ui/torrents/{hash}/keep"><button class="btn btn-sm btn-primary">Keep</button></form>"#
@@ -2142,9 +2143,13 @@ fn card_key(entry: &Entry, details: &TorrentDetails, file: Option<&SingleFile>, 
     hasher.finish()
 }
 
-/// The marker of a temporary torrent (added from Lampa with "Keep torrents in
-/// Seedpipe" off), in the same words as the TV app's.
-pub(super) const TEMPORARY: &str = "Temporary · removed when idle";
+/// The marker of a temporary torrent (played without being kept): a badge with a clock, as in the TV app, on its card and page.
+fn temporary_badge() -> String {
+    format!(
+        r#"<span class="badge badge-sm badge-warning" title="{TEMPORARY_NOTE}">{}Temporary</span>"#,
+        icons::icon(icons::CLOCK, 12, false)
+    )
+}
 /// What the marker means, and what Keep does about it.
 const TEMPORARY_NOTE: &str = "Not saved in the library and saves no positions: removed 5 minutes after nothing plays from it. Keep saves it.";
 
@@ -2305,7 +2310,7 @@ fn card_parts(
     let (temporary, marked) = if entry.is_temporary() {
         (
             " data-temporary",
-            format!(r#"<p class="sp-sub text-warning" title="{TEMPORARY_NOTE}">{TEMPORARY}</p>"#),
+            format!(r#"<p>{}</p>"#, temporary_badge()),
         )
     } else {
         ("", String::new())

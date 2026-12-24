@@ -612,10 +612,7 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Torrent chargé et connecté à l’essaim.",
     ),
     ("Not started", "Non démarré"),
-    (
-        "Temporary · removed when idle",
-        "Temporaire · supprimé après inactivité",
-    ),
+    ("Temporary", "Temporaire"),
     (
         "Not saved in the library and saves no positions: removed 5 minutes after nothing plays from it. Keep saves it.",
         "Ce torrent ne figure pas dans la bibliothèque et ne mémorise aucune position. Il sera supprimé après 5 minutes sans lecture. Sélectionnez « Conserver » pour l’enregistrer.",

@@ -1,6 +1,6 @@
 # Privacy policy
 
-Effective date: 2026-12-19
+Effective date: 2026-12-24
 
 This policy covers seedpipe: the `seedpipe` command line and daemon, its web console, the Seedpipe Android TV app, the Lampa plugin it serves and the Seedpipe browser extension.
 
@@ -69,7 +69,7 @@ If you do not want your IP address visible to the swarm, use a VPN. Builds with 
 | Poster image hosts (often TMDB or Lampa's image servers) | When a torrent has a poster address and the TV app, your browser or the TV's home screen shows it | The viewing device's IP address | Clear the torrent's poster address |
 | `imagetmdb.com`, a third-party mirror of TMDB's images that Lampa uses too | When a TMDB poster does not load from TMDB (where it is blocked), in the TV app, the web console or the TV's home screen; TMDB is tried again about once an hour | The viewing device's IP address and which poster it asks for | Clear the torrent's poster address |
 | GitHub (`api.github.com`) | The update check, on by default: `seedpipe serve` and the engine in the TV app ask `GET /repos/lieranderl/seedpipe/releases/latest` 3 minutes after start and then once a day (sooner, from an hour, after a failure). Only the latest version number is read; the daemon downloads and installs nothing | Your IP address and a User-Agent of `seedpipe/` and the version; GitHub's own [privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) applies | `--no-update-check`, `"no_update_check": true` in the config file, **Check for updates** in the console's **Network & cache** settings, `PUT /api/v1/settings` with `"update_check": false`, or **Settings > About > Check automatically** in the TV app |
-| GitHub (`api.github.com`, `github.com` and its download host), from the TV app | When you select **Settings > About > Check for updates**; when the update check found a newer release, to look up its APK before offering it; the download only when you select **Update** | The TV's IP address and a User-Agent of `seedpipe-tv/` and the installed version | Turn **Check automatically** off and do not select **Check for updates** |
+| GitHub (`api.github.com`, `github.com` and its download host), from the TV app | When you select **Settings > About > Check for updates**; when the update check found a newer release, to look up its APK before offering it; once a day while the app is open and uses another server (**Settings > Server**), as its own engine is stopped then; the download only when you select **Update** | The TV's IP address and a User-Agent of `seedpipe-tv/` and the installed version | Turn **Check automatically** off and do not select **Check for updates** |
 | Android (the system and the launcher) | In the TV app | See [Android TV app](#android-tv-app) | |
 
 seedpipe does not proxy poster images, so they are fetched directly by whatever shows them, outside any `--proxy` setting. The web console asks the browser not to send a referrer with them. Lampa can add its account's email address to the poster addresses it gives; seedpipe removes it when a torrent is added, and from torrents saved earlier when it starts. On the plugin's own page in Lampa, TMDB posters load the way Lampa loads its own.
@@ -81,6 +81,8 @@ The desktop daemon (`seedpipe serve`) listens on `127.0.0.1` only by default: no
 With `serve --dlna`, or **DLNA for smart TVs** in the TV app, the library is shared on the local network the way DLNA servers share it: without a password, every device there (TVs, phones, computers, a guest's laptop) can list the torrents' titles and file names and play them, and see **Continue watching**: which files you are in the middle of, most recent first. That is part of your viewing history. It is off unless you turn it on, and it answers only devices on the local network (not loopback nor the machine's own advertised address, so not through a reverse proxy or tunnel on the same machine). Its SSDP announcements carry the name `seedpipe on <hostname>` (`seedpipe on <device name or model>` in the TV app), the address and HTTP port, a fixed device ID (UUID), and the operating system family and seedpipe version (for example `linux/1.0 UPnP/1.0 seedpipe/0.1.0`; `android/…` in the TV app, `macos/…` on a Mac), to every device on the network.
 
 In the TV app, **Web console** is on by default, so the app listens on the local network for phones and browsers. Every request needs the management token or a one-time pairing code, which is valid for five minutes and burned after five wrong guesses. The one exception is an app asking for access, such as Lampa: it gets nothing until you allow it, and its name and address are kept in memory for at most five minutes, to show you who asks. **Control from network**, **Web apps** and HTTPS under **Network access** are off by default; a certificate's private key you import there stays in the app's private storage. Turn **Web console** off (and HTTPS, if you turned it on) under **Settings > Phone and service** to keep the app on the TV itself.
+
+The TV app can use another seedpipe on your network instead of its own engine (**Settings > Server**, off until you enter an address). It sends that server a request for access with the device's model name, and once allowed, everything you do in the app: the torrents you add, what you play and your position in each file. The library and viewing history are then kept on that server, for everyone who uses it, and peers and trackers see that server's IP address. The app keeps the server's address and its token in its private storage until you select **Remove…**. Unless the address starts with `https://`, the token and the video cross your network unencrypted.
 
 The web console sets two cookies, both strictly functional: `seedpipe_ui` keeps you signed in and `seedpipe_lang` remembers your language. There are no tracking cookies.
 
@@ -102,7 +104,7 @@ Permissions, and why the app asks for them:
 |---|---|
 | `INTERNET` | To talk to peers, trackers and the DHT, to serve the video to players and the web console, and to ask GitHub for the latest release. |
 | `CHANGE_WIFI_MULTICAST_STATE` | To hear Local Service Discovery announcements from other clients on Wi-Fi, and, with **DLNA for smart TVs** on (off by default), TVs searching for media servers. That switch shows the library and **Continue watching** to every device on the network; see [Local network access](#local-network-access). |
-| `ACCESS_LOCAL_NETWORK` | On Android 17 and later (Android shows it as **Nearby devices**), to let the phone console, the API, DLNA and other devices on your network reach the app, and to hear Local Service Discovery and reach peers on your network. The app asks at launch; refused, playback on the TV and peers on the internet still work. Older Android versions grant this with `INTERNET`. |
+| `ACCESS_LOCAL_NETWORK` | On Android 17 and later (Android shows it as **Nearby devices**), to let the phone console, the API, DLNA and other devices on your network reach the app, to hear Local Service Discovery and reach peers on your network, and to use another seedpipe there (**Settings > Server**). The app asks at launch; refused, playback of the TV's own library and peers on the internet still work. Older Android versions grant this with `INTERNET`. |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE` | To keep the streaming engine running while a player shows the video, and for the phone console, until you choose **Settings > Phone and service > Stop Seedpipe**. |
 | `RECEIVE_BOOT_COMPLETED` | To start when the TV boots, unless you turn off **Start with the device** (on by default). |
 | `WRITE_EPG_DATA` | To put up to 10 **Continue watching** items in the home screen's Watch Next row. |
@@ -113,7 +115,7 @@ The Watch Next row holds the titles, posters and positions of the files you are 
 
 Voice search uses the system's speech recognizer (usually Google's). seedpipe receives only the recognized text, and the audio is handled under the provider's own policy.
 
-When you choose an external player, the app hands it a link to the video on the TV itself (`127.0.0.1`). That player may keep the link and the title in its own history.
+When you choose an external player, the app hands it a link to the video on the TV itself (`127.0.0.1`) or, while another server is in use (**Settings > Server**), on that server, which the player then connects to directly. That player may keep the link and the title in its own history.
 
 ## Lampa plugin
 
@@ -124,7 +126,7 @@ The plugin talks only to the seedpipe address you enter in Lampa. It requests er
 - **One torrent:** remove it in the TV app, the web console or with `seedpipe rm`. This also deletes its resume marks and its saved peer addresses.
 - **One resume mark:** **Forget where it stopped** in the TV app or console, or `seedpipe resume clear TORRENT FILE`.
 - **Everything, desktop:** stop the daemon and delete the state directory, `config.json` and the log file listed above.
-- **Everything, TV:** **Settings > Apps > Seedpipe > Clear storage** on the TV, or uninstall the app. The system then also removes its Watch Next items.
+- **Everything, TV:** **Settings > Apps > Seedpipe > Clear storage** on the TV, or uninstall the app. The system then also removes its Watch Next items. What you added or played while the app used another server (**Settings > Server**) stays on that server; delete it there, as above.
 
 ## Children
 

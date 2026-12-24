@@ -89,9 +89,10 @@ The workflow then runs these jobs (the names are the job ids in
 | `windows` | x86_64 and ARM64 (on a native `windows-11-arm` runner) MSVC builds with the C runtime linked in (`+crt-static`); Authenticode signing when the secret exists |
 | `android` | The command-line binary for `arm64-v8a` and `armeabi-v7a` |
 | `tv` | Runs JVM tests and builds both ABIs without credentials. A separate step signs the aligned APKs (the plain one, the `-yaos` one for Yandex stations and one for each ABI) with the same key and verifies each one's certificate, version and assets |
+| `openwrt` | Wraps the `linux` archives' aarch64 and x86_64 binaries as OpenWrt packages (`.github/scripts/openwrt-release.sh`) |
 | `browser-extension` | Tests the Chrome extension and packs it with the release's version (`integrations/browser/pack.sh`) |
 | `gate` | Unpacks the archive it will publish, checks that it holds README, LICENSE, NOTICE and THIRD-PARTY-LICENSES.txt and that `--version` names the version, commit and date, then runs the [release gate](#the-release-gate) against it, on Linux x86_64, Linux aarch64, macOS (arm64, and the x86_64 slice under Rosetta when available), Windows x86_64 and Windows ARM64 |
-| `sums` | `SHA256SUMS` over every release file (the archives, the APKs, the browser extension and THIRD-PARTY-LICENSES.txt), and the Homebrew formula and Scoop manifest rendered from it (the `packages` artifact); when publishing from a public repository, a signed [build provenance attestation](#checking-a-download) for every file in it |
+| `sums` | `SHA256SUMS` over every release file (the archives, the APKs, the OpenWrt packages, the browser extension and THIRD-PARTY-LICENSES.txt), and the Homebrew formula and Scoop manifest rendered from it (the `packages` artifact); when publishing from a public repository, a signed [build provenance attestation](#checking-a-download) for every file in it |
 | `release` | Only when publishing, after `ci`, `gate`, `image-check` and `sums` pass. Creates the GitHub release as a draft with every file and `SHA256SUMS`, then publishes it (a prerelease for `-rc.N`), with the version's `CHANGELOG.md` section and GitHub's generated list of changes as notes. Refuses a tag whose release is already published. Runs in the `release` environment, so a required reviewer can hold it |
 | `packages` | Pushes the formula to the tap and the manifest to the bucket, for stable releases, each when its variable and token are set |
 | `image-check` | Builds all three OCI platforms and smoke-tests amd64 and arm64 on native runners without registry credentials |
@@ -135,6 +136,7 @@ the APK up when it offers the release, always finds it.
 | `seedpipe-tv-X.Y.Z.apk` | The TV app, release-signed. Named `seedpipe-tv-X.Y.Z-debug-signed.apk` when the keystore secret is missing, which warns in a release candidate or an unpublished build; a published stable release fails instead, and also fails without `TV_RELEASE_CERT_SHA256` |
 | `seedpipe-tv-X.Y.Z-yaos.apk` | The same app for Yandex stations, without `REQUEST_INSTALL_PACKAGES` (`android/tv/build.sh --yaos`): its updater names this file instead of installing it. Signed and checked like the other APK, with the same key, so the two install over each other; `-yaos-debug-signed.apk` likewise |
 | `seedpipe-tv-X.Y.Z-armeabi-v7a.apk`, `-arm64-v8a.apk` | The TV app with one ABI's library (`android/tv/build.sh --abi=ABI`), about half the download. Signed and checked like the others, with the same key and versionCode, so they install over each other; `-debug-signed.apk` likewise. The in-app updater prefers the one for the ABI the installed app runs as |
+| `seedpipe-X.Y.Z-openwrt-ARCH.ipk`, `.apk` | [OpenWrt packages](../packaging/openwrt/README.md) for 24.10 and older, and for 25.12, for four aarch64 architectures and x86_64. Not signed; the `.apk` is not an Android app |
 | `seedpipe-browser-X.Y.Z.zip` | The [Chrome extension](browser-extension.md) to load unpacked, with LICENSE and NOTICE. No binary in it |
 | `THIRD-PARTY-LICENSES.txt` | The same third-party notices every archive, the APK and the image carry |
 | `SHA256SUMS` | `sha256sum -c SHA256SUMS --ignore-missing` checks a download |
@@ -156,8 +158,9 @@ lists what seedpipe changed in it).
 
 THIRD-PARTY-LICENSES.txt holds the license texts and copyright lines of every
 crate linked into a release binary, then those of the web console's bundled
-assets (Datastar, daisyUI, Tailwind CSS, Lucide) and the TV app's Material
-Symbols icon. The release workflow's `licenses` job writes it once, from the
+assets (Datastar, daisyUI, Tailwind CSS, Lucide), the TV app's Material
+Symbols icon and musl, the C library in the static Linux binaries
+([`packaging/licenses`](../packaging/licenses/musl-COPYRIGHT.txt)). The release workflow's `licenses` job writes it once, from the
 tagged `Cargo.lock`, with
 [`.github/scripts/third-party-licenses.sh`](../.github/scripts/third-party-licenses.sh):
 [cargo-about](https://github.com/EmbarkStudios/cargo-about) 0.9.3 with

@@ -1,0 +1,17 @@
+# Runs after every install and upgrade: gives a config that needs a token and
+# has none a random one.
+case "$(uci -q get seedpipe.main.lan_control)" in
+0 | off | false | no | disabled) ;;
+*)
+	if [ -z "$(uci -q get seedpipe.main.token)" ]; then
+		token="$(head -c 16 /dev/urandom | hexdump -ve '1/1 "%02x"')"
+		# With sed where the line is there, as `uci commit` drops the comments.
+		if grep -q "^	option token ''\$" /etc/config/seedpipe; then
+			sed -i "s/^\toption token ''\$/\toption token '$token'/" /etc/config/seedpipe
+		else
+			uci -q set seedpipe.main.token="$token" && uci -q commit seedpipe
+		fi
+	fi
+	;;
+esac
+chmod 600 /etc/config/seedpipe

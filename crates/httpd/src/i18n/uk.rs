@@ -615,10 +615,7 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Торент завантажено й підключено до рою.",
     ),
     ("Not started", "Не запущено"),
-    (
-        "Temporary · removed when idle",
-        "Тимчасовий · видалиться в разі бездіяльності",
-    ),
+    ("Temporary", "Тимчасовий"),
     (
         "Not saved in the library and saves no positions: removed 5 minutes after nothing plays from it. Keep saves it.",
         "Торент не зберігається в бібліотеці й не запам’ятовує позицій відтворення. Через 5 хвилин без відтворення його буде видалено. Щоб зберегти торент, натисніть «Залишити».",

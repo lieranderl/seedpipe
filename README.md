@@ -102,8 +102,8 @@ The same speed for a fraction of the CPU and memory: seeks, sustained speed and 
 - **Stream health.** Before and during playback, seedpipe compares the bitrate the file needs with the rate the swarm delivers, and reports each stream as `ok`, `marginal` or `too slow`.
 - **A library that remembers.** Resume points, watched marks, Continue watching and next episode, shared across the CLI, the web console, the TV app and Lampa.
 - **A web console.** Add, sort and search torrents, watch live statistics, change settings and play in the browser: MP4 and WebM directly, MKV with the optional [HLS package](docs/install.md#desktop-browser-playback-with-hls).
-- **An Android TV app** with the engine built in: one APK, no separate server, updates from inside the app.
-- **Integrations.** A [Lampa plugin](docs/lampa.md) served by seedpipe itself, a [Chrome extension](docs/browser-extension.md), an opt-in [DLNA server](docs/guide.md#dlna-for-smart-tvs) for smart TVs, Kodi and VLC, and a REST API with an OpenAPI description.
+- **An Android TV app** with the engine built in: one APK, no separate server, updates from inside the app. It can also use [another Seedpipe on the network](docs/android-tv.md#another-seedpipe-on-the-network), such as one on a router.
+- **Integrations.** A [Lampa plugin](docs/lampa.md) served by seedpipe itself, a [Chrome extension](docs/browser-extension.md) from the [Chrome Web Store](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk), an opt-in [DLNA server](docs/guide.md#dlna-for-smart-tvs) for smart TVs, Kodi and VLC, and a REST API with an OpenAPI description.
 - **Safe to leave running.** Management is loopback-only by default; token auth, signed expiring links for players, one-time pairing codes and QR sign-in for phones, DNS-rebinding and cross-site guards, optional HTTPS.
 - **A full BitTorrent client underneath.** TCP and uTP, IPv4 and IPv6, DHT, trackers, PEX, local discovery, UPnP and NAT-PMP port mapping, rate limits, and smart-ban for peers that send corrupt data.
 - **Observable.** Prometheus `/metrics` on every platform including the TV, a ready-made [Grafana dashboard](monitoring/README.md), `seedpipe status --watch` and `seedpipe doctor`.
@@ -125,13 +125,33 @@ seedpipe is young: the first release was in December 2026, and it has one develo
 | macOS, Linux | `brew install lieranderl/seedpipe/seedpipe` |
 | Windows | `scoop bucket add seedpipe https://github.com/lieranderl/scoop-seedpipe`, then `scoop install seedpipe` |
 | Docker (amd64, arm64, arm/v7) | `ghcr.io/lieranderl/seedpipe`; see [Docker](docs/install.md#docker) |
+| Routers with OpenWrt or Entware (Keenetic, Netcraze) | One command; see [Routers](#routers) |
 | Android TV | `seedpipe-tv-X.Y.Z.apk` from the [latest release](https://github.com/lieranderl/seedpipe/releases/latest), sideloaded; see [Android TV](docs/install.md#android-tv) |
 | Yandex station (YaOS) | `seedpipe-tv-X.Y.Z-yaos.apk` from the [latest release](https://github.com/lieranderl/seedpipe/releases/latest), installed through Я.Диалоги; see [Yandex stations](docs/android-tv.md#yandex-stations) |
+| Chrome extension | [Chrome Web Store](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk); see [Browser extension](docs/browser-extension.md) |
 | Linux (x86_64, aarch64, armv7, i686, riscv64), FreeBSD, Windows ARM64, Android command line | [Release archives](docs/install.md#release-archives): static binaries with checksums and build attestations |
 
 To play MKV files in a desktop browser, install `seedpipe-hls` instead of `seedpipe` (same commands, other package name); see [Desktop browser playback with HLS](docs/install.md#desktop-browser-playback-with-hls). To run seedpipe in the background, `seedpipe service install -- --web-ui` sets up a systemd user unit or a launchd agent.
 
 [Install](docs/install.md) covers all of these in full, with building from source and the optional build features (SOCKS5 proxy, an IP blocklist, mDNS).
+
+### Routers
+
+For an ARM64 (`aarch64`) or x86-64 CPU (`uname -m` prints it); there is no MIPS build. Run the command on the router, as root. It installs seedpipe as a service that starts at boot and prints the console's address and token. Run it again to update.
+
+**OpenWrt 24.10 or newer:**
+
+```bash
+wget -O- https://raw.githubusercontent.com/lieranderl/seedpipe/main/packaging/openwrt/install.sh | sh
+```
+
+**Entware (Keenetic, Netcraze and others),** already installed in `/opt`:
+
+```bash
+opkg update && opkg install curl ca-bundle && curl -fsSL https://raw.githubusercontent.com/lieranderl/seedpipe/main/packaging/entware/install.sh | sh
+```
+
+Settings, a library on a USB drive and removal: [OpenWrt](docs/install.md#openwrt), [Entware](docs/install.md#entware-keenetic-netcraze).
 
 ## Run the daemon
 
@@ -151,6 +171,20 @@ Without a token nothing asks you to sign in, because only this computer can
 reach management. Set one (`SEEDPIPE_TOKEN` in the environment, or `--token`)
 before you open the daemon to the network; the console and the API then ask
 for it.
+
+The token and `--lan-control` are separate because they answer different
+questions: who may manage seedpipe, and from where over plain HTTP.
+
+| You set | Managing over HTTP, the console included | Streams |
+|---|---|---|
+| Neither | This computer only, no sign-in | This computer only |
+| A token | This computer only, with the token (other devices can use HTTPS) | Other devices play signed links, such as the ones the console copies |
+| A token and `--lan-control` | Any device on your network, with the token | Any device, with a signed link or the token |
+| `--lan-control` alone | `serve` refuses to start: anyone on the network could manage it | |
+
+Other devices also need an address they can reach: `--listen 0.0.0.0:7373`, or
+`--https-listen` for HTTPS. Plain HTTP sends the token unencrypted, so use
+`--lan-control` only on a network you trust.
 
 **Common `serve` options**
 
@@ -182,6 +216,26 @@ guide gives each one's flag, variable and config key. The client commands
 (`ls`, `add`, `play`, `status` and the rest) reach a daemon on another device
 with `--server URL --token TOKEN`, plus `--allow-http` to send the token over
 plain HTTP.
+
+### What is stored where
+
+The video itself lives in RAM. What seedpipe has to remember goes to disk, and
+it is small:
+
+| Data | Where |
+|---|---|
+| Video and other torrent data | RAM only, up to `--cache` (more during a cache burst or with very large pieces). Only `--web-hls` writes to disk: temporary segments of the MKV being converted, removed when its session ends |
+| Library: the torrents' metadata, resume points and watched marks, known peers | `seedpipe.redb` in the state directory |
+| Settings saved in the web console | `seedpipe.redb` too; an option given at launch or in the config file wins over them |
+| Recent events, for troubleshooting | `events.log` in the state directory |
+| Launch options | Not saved by `serve`: they come from the command line, the environment or your `config.json` |
+
+The state directory is `~/.local/state/seedpipe` on Linux,
+`~/Library/Application Support/seedpipe` on macOS and `%LOCALAPPDATA%\seedpipe`
+on Windows. `--state-dir` moves it. With `--no-state` the library, settings and
+events are kept in RAM only and are gone when the daemon stops; `--web-hls`
+still writes its temporary segments. `seedpipe config show` prints the paths in
+use.
 
 ## Connect Lampa
 

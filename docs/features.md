@@ -60,7 +60,7 @@ Everything seedpipe does, by area. The [README](../README.md) has the short list
 
 **Integrations**
 
-- An **Android TV app** with the engine built in: one APK, no separate server. It shows a notification when a newer release is out, and installs it from **Settings > About** once you confirm.
+- An **Android TV app** with the engine built in: one APK, no separate server. It shows a notification when a newer release is out, and installs it from **Settings > About** once you confirm. It can use [another Seedpipe on the network](android-tv.md#another-seedpipe-on-the-network), such as one on a router, instead of its own engine.
 - A **[Lampa](lampa.md) plugin** served by seedpipe itself, which plays Lampa's search results through seedpipe. It connects with one press, and on the same Android TV it starts a stopped engine.
 - A **[Chrome extension](browser-extension.md)** that adds and plays magnet links and `.torrent` files from any page.
 - A **[DLNA media server](guide.md#dlna-for-smart-tvs)**, off by default, that smart TVs (Samsung, LG, Sony and others), Kodi and VLC can browse and play from with nothing installed; so far it has been tried by hand on a Samsung Tizen TV and a Mi TV box. The TV app has it as a switch (**DLNA for smart TVs**); the command line has it as `serve --dlna`, in every release build.

@@ -98,6 +98,12 @@ final class UpdatesTest {
         check(Updates.due(5000, 1000), "the clock went back");
     }
 
+    static void testAFailedDailyLookUpRunsAgainInAnHour() {
+        long now = 5 * Updates.RETRY_INTERVAL_MS, hour = 60 * 60 * 1000L;
+        check(!Updates.due(Updates.failedTry(now), now + hour - 1), "within the hour");
+        check(Updates.due(Updates.failedTry(now), now + hour), "an hour later");
+    }
+
     static void testProgress() {
         eq("1.5 MiB of 40.0 MiB", Updates.progress(1536 * 1024, 40L * 1024 * 1024));
         eq("0.0 MiB", Updates.progress(0, -1));

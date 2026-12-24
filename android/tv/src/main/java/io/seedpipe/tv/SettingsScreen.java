@@ -22,7 +22,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.ConnectException;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.json.JSONObject;
 
 /**
@@ -66,6 +68,12 @@ final class SettingsScreen {
     final int btPortFailed;
     /** Whether the engine checks for updates now: {@link #UPDATE_CHECK} applies at once. */
     private boolean updateCheck;
+    /** Another server is in use: Streaming engine is that server's, and nothing else here is. */
+    private final boolean remote = RemoteServer.inUse();
+    /** Why the other server's settings cannot be shown or changed, or null. */
+    private final String unavailable;
+    /** The settings the other server's start options fix. */
+    private final Set<String> locked = new HashSet<>();
 
     SettingsScreen(LibraryActivity app, JSONObject state, JSONObject carried) {
         this.app = app;
@@ -74,8 +82,20 @@ final class SettingsScreen {
         running = LibraryActivity.orEmpty(state.optJSONObject("running"));
         limits = LibraryActivity.orEmpty(state.optJSONObject("limits"));
         btPortError = state.isNull("bt_port_error") ? null : state.optString("bt_port_error");
-        btPortFailed = state.optInt("bt_port_failed", 0);
-        updateCheck = running.optBoolean(UPDATE_CHECK, defaults.optBoolean(UPDATE_CHECK, true));
+        unavailable = state.has("unavailable") ? state.optString("unavailable")
+                : remote && !state.optBoolean("persisted", true) ? I18n.t("This server runs without a state folder, so it cannot save settings.") : null;
+        var fixed = state.optJSONArray("locked");
+        for (int i = 0; fixed != null && i < fixed.length(); i++) {
+            locked.add(fixed.optString(i));
+            // A value saved before does not apply.
+            saved.remove(fixed.optString(i));
+        }
+        // Another server does not say which port failed: what it is set to, unless that changed since.
+        btPortFailed = !remote ? state.optInt("bt_port_failed", 0)
+                : !locked.contains("bt_port") && state.optBoolean("restart_required") ? 0
+                : (saved.isNull("bt_port") ? defaults : saved).optInt("bt_port");
+        updateCheck = remote ? Updater.prefs(app).getBoolean(Updater.DAILY, true)
+                : running.optBoolean(UPDATE_CHECK, defaults.optBoolean(UPDATE_CHECK, true));
         draft = new JSONObject();
         for (String key : SETTING_KEYS) if (!saved.isNull(key)) LibraryActivity.copy(saved, draft, key);
         // Reopened after a restart that did not save these (Web console, Control from
@@ -124,9 +144,38 @@ final class SettingsScreen {
                     render(LibraryActivity.ASK_CATEGORY);
                 });
         page.addView(category, LibraryActivity.margins(-1, app.dp(76), 0, 0, 0, 0));
+        boolean playsLinks = app.playsLinks();
+        View links = actionRow(LibraryActivity.PLAY_LINKS, I18n.t("Links from other apps"),
+                I18n.t("Whether a torrent another app opens here plays without a question."),
+                I18n.t(playsLinks ? "Play at once" : "Ask first"), () -> setPlaysLinks(!playsLinks));
+        page.addView(links, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
+        page.addView(LibraryActivity.bold(app.label(I18n.t("Server"), 32, LibraryActivity.TEXT)), LibraryActivity.margins(-1, -2, 0, app.dp(28), 0, app.dp(14)));
+        page.addView(actionRow("server", I18n.t("Server"),
+                I18n.t("The Seedpipe whose library this app shows and plays."),
+                RemoteServer.name(), () -> RemoteServer.choose(app)), LibraryActivity.margins(-1, app.dp(76), 0, 0, 0, 0));
+        addEngine(page);
+        if (!remote) addService(page);
+        // Lampa on this device may still have started it.
+        else if (SeedpipeService.running()) addStop(page);
+        addAbout(page);
+
+        scroll.addView(page, new FrameLayout.LayoutParams(-1, -2));
+        app.settings.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        if (scrolled > 0) scroll.post(() -> scroll.scrollTo(0, scrolled));
+        View target = focusKey == null ? null : page.findViewWithTag(focusKey);
+        (target != null ? target : player).requestFocus();
+    }
+
+    private void addEngine(LinearLayout page) {
         page.addView(LibraryActivity.bold(app.label(I18n.t("Streaming engine"), 32, LibraryActivity.TEXT)), LibraryActivity.margins(-1, -2, 0, app.dp(28), 0, 0));
-        TextView intro = app.label(I18n.t("These apply when the engine restarts. Playback stops for a few seconds while it does."), 17, LibraryActivity.SOFT);
+        TextView intro = app.label(!remote ? I18n.t("These apply when the engine restarts. Playback stops for a few seconds while it does.")
+                : I18n.f("These are the settings of Seedpipe at %s, for everyone who uses it. The download and upload limits apply at once,"
+                        + " the others when it restarts. That stops playback for a few seconds.", RemoteServer.name()), 17, remote ? LibraryActivity.WARNING_SOFT : LibraryActivity.SOFT);
         page.addView(intro, LibraryActivity.margins(-1, -2, 0, app.dp(6), 0, app.dp(14)));
+        if (unavailable != null) {
+            page.addView(app.label(unavailable, 17, LibraryActivity.SOFT));
+            return;
+        }
 
         View last = null;
         for (String key : SETTING_KEYS) {
@@ -153,7 +202,9 @@ final class SettingsScreen {
         page.addView(actions, LibraryActivity.margins(-1, -2, 0, app.dp(18), 0, 0));
         // Down from the last row lands on the primary action, not the button nearest its centre.
         LibraryActivity.linkVertically(last, save, actions);
+    }
 
+    private void addService(LinearLayout page) {
         page.addView(LibraryActivity.bold(app.label(I18n.t("Phone and service"), 32, LibraryActivity.TEXT)), LibraryActivity.margins(-1, -2, 0, app.dp(28), 0, app.dp(14)));
         var engine = app.getSharedPreferences("engine", Context.MODE_PRIVATE);
         boolean webConsole = engine.getBoolean(SeedpipeService.WEB_CONSOLE, true);
@@ -197,11 +248,18 @@ final class SettingsScreen {
                 I18n.t("Replaces the management token. Phones and browsers signed in now must sign in again."),
                 "", this::confirmNewSignInCode);
         page.addView(code, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
+        addStop(page);
+    }
+
+    private void addStop(LinearLayout page) {
         View stop = actionRow("stop", I18n.t("Stop Seedpipe"),
                 I18n.t("Stops the engine and the phone console on this device and closes the app. Opening Seedpipe starts it again."),
                 "", this::confirmStop);
         page.addView(stop, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
 
+    }
+
+    private void addAbout(LinearLayout page) {
         page.addView(LibraryActivity.bold(app.label(I18n.t("About"), 32, LibraryActivity.TEXT)), LibraryActivity.margins(-1, -2, 0, app.dp(28), 0, app.dp(14)));
         // Focusable though it does nothing, so the D-pad reaches it and TalkBack reads it.
         page.addView(actionRow("version", I18n.t("Version"), I18n.t("Include it when you report a problem."), version(), () -> {}),
@@ -214,7 +272,8 @@ final class SettingsScreen {
                 available == null ? "" : I18n.f("%s available", available), app.updates::checkNow);
         page.addView(check, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
         View autoCheck = actionRow(UPDATE_CHECK, I18n.t("Check automatically"),
-                I18n.t("Once a day, ask GitHub for a newer Seedpipe and offer it here and in the phone console. On by default."),
+                remote ? I18n.t("Once a day, while this app is open, ask GitHub for a newer Seedpipe for this device and offer it here. On by default.")
+                        : I18n.t("Once a day, ask GitHub for a newer Seedpipe and offer it here and in the phone console. On by default."),
                 I18n.t(updateCheck ? "On" : "Off"), () -> saveUpdateCheck(!updateCheck));
         page.addView(autoCheck, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
         page.addView(actionRow("stops", I18n.t("Recent stops"), I18n.t("When and why Seedpipe last stopped. Include it when you report a problem."), "", this::showStops),
@@ -225,12 +284,6 @@ final class SettingsScreen {
                 LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
         page.addView(actionRow("donate", I18n.t("Donate"), I18n.t("Seedpipe is free. Donations pay for development time and test devices."), "", app::showDonate),
                 LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
-
-        scroll.addView(page, new FrameLayout.LayoutParams(-1, -2));
-        app.settings.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
-        if (scrolled > 0) scroll.post(() -> scroll.scrollTo(0, scrolled));
-        View target = focusKey == null ? null : page.findViewWithTag(focusKey);
-        (target != null ? target : player).requestFocus();
     }
 
     private View row(String key) {
@@ -289,6 +342,23 @@ final class SettingsScreen {
         return row;
     }
 
+    /** Links from other apps: turning Play at once on says first what it allows; asking again needs no question. */
+    private void setPlaysLinks(boolean on) {
+        Runnable set = () -> {
+            app.setPlaysLinks(on);
+            render(LibraryActivity.PLAY_LINKS);
+        };
+        if (!on) {
+            set.run();
+            return;
+        }
+        LibraryActivity.showOnCancel(new AlertDialog.Builder(app).setTitle(I18n.t("Play links without asking?"))
+                .setMessage(I18n.t("Any app on this device can then start a torrent, which downloads and is shared from this device. Links a browser marks as opened from a web page still ask."))
+                .setNegativeButton(I18n.t("Cancel"), null)
+                .setPositiveButton(I18n.t("Play at once"), (dialog, which) -> set.run())
+                .create());
+    }
+
     /** Auto, Off or seconds buffered before the player opens: applies to the next Play, no restart. */
     private void choosePrebuffer() {
         String[] items = new String[BufferChoice.CHOICES.length];
@@ -313,6 +383,10 @@ final class SettingsScreen {
      */
     private void saveUpdateCheck(boolean on) {
         app.request(I18n.t("Saving…"), () -> {
+            if (remote) {
+                Updater.setDaily(app, on);
+                return on;
+            }
             try {
                 SeedpipeService.saveSettingsNative(new JSONObject().put(UPDATE_CHECK, on).toString());
             } catch (IllegalStateException stopped) {
@@ -457,6 +531,7 @@ final class SettingsScreen {
      * Allowing an app ({@link AccessPrompt}) turns Web apps and Control from network on.
      */
     void resumed() {
+        if (remote) return;
         var engine = app.getSharedPreferences("engine", Context.MODE_PRIVATE);
         if (shownWebApps != engine.getBoolean(SeedpipeService.WEB_APPS, false)) render(SeedpipeService.WEB_APPS);
         else if (shownLanControl != engine.getBoolean(SeedpipeService.LAN_CONTROL, false)) render(SeedpipeService.LAN_CONTROL);
@@ -550,7 +625,9 @@ final class SettingsScreen {
                         + " Once a day Seedpipe asks GitHub for the newest version, which sees this device's address and"
                         + " Seedpipe's version; this is on by default, and Check automatically in About turns it off."
                         + " Check for updates asks the same when you select it."
-                        + " To delete everything, clear the app's storage in Android Settings."))
+                        + " To delete everything, clear the app's storage in Android Settings.")
+                        + (!remote ? "" : "\n\n" + I18n.f("While Seedpipe at %s is in use, the library and where you stopped are kept there, and its access token here."
+                                + " The connection is not encrypted, unless the address starts with https://.", RemoteServer.name())))
                 .setPositiveButton(I18n.t("Done"), null)
                 .show();
     }
@@ -576,6 +653,8 @@ final class SettingsScreen {
                 .setNegativeButton(I18n.t("Cancel"), null).show();
     }
 
+    private static final String LOCKED = "Fixed by the options that server was started with. Change it there.";
+
     private String title(String key) {
         return I18n.t(switch (key) {
             case "cache_mib" -> "Memory cache for video";
@@ -593,6 +672,8 @@ final class SettingsScreen {
     }
 
     private String hint(String key) {
+        if (locked.contains(key)) return I18n.t(LOCKED);
+        if (remote && key.equals("upnp")) return I18n.t("Ask the router to forward the BitTorrent port so more peers can reach that server.");
         return I18n.t(switch (key) {
             case "cache_mib" -> "How far ahead to buffer. Larger values smooth fast connections but can slow startup on slow ones.";
             case CACHE_BURST -> "Lets the cache grow while a video downloads at full speed, only while the device has plenty of free memory.";
@@ -620,7 +701,7 @@ final class SettingsScreen {
                 yield nextBursts() ? I18n.f("Up to %d MiB", burst) : I18n.t("Off: the memory cache is this large already");
             }
             case "peers" -> (set ? "" : I18n.t("Default") + " · ") + nextInt(key);
-            case "bt_port" -> !set || draft.optInt(key) == 0 ? I18n.t("Automatic") : String.valueOf(draft.optInt(key));
+            case "bt_port" -> source.optInt(key) == 0 ? I18n.t("Automatic") : String.valueOf(source.optInt(key));
             case "stall_timeout_secs" -> (set ? "" : I18n.t("Default") + " · ") + source.optInt(key) + " " + I18n.t("s");
             case DOWNLOAD_LIMIT, UPLOAD_LIMIT -> rate(source.optInt(key));
             default -> I18n.t(source.optBoolean(key) ? "On" : "Off");
@@ -630,6 +711,11 @@ final class SettingsScreen {
     /** Under the BitTorrent port row while the engine could not bind it: on a free port instead, or outbound only. */
     private String notListening() {
         int fallback = running.optInt("bt_port");
+        if (remote) {
+            return fallback != 0
+                    ? I18n.f("The server could not use its BitTorrent port (%1$s), so it listens on port %2$d until it restarts.", btPortError, fallback)
+                    : I18n.f("The server could not use its BitTorrent port (%s), nor any other, so peers cannot connect to it.", btPortError);
+        }
         if (fallback != 0) {
             return I18n.f("BitTorrent port %1$d could not be bound (%2$s),"
                     + " so this device listens on port %3$d until the engine restarts."
@@ -651,6 +737,8 @@ final class SettingsScreen {
 
     /** The value of `key` the next start uses: the draft's, or else the default, within the device's limit. */
     private int nextInt(String key) {
+        // Start options may go beyond the limits for saved values.
+        if (locked.contains(key)) return running.optInt(key);
         return Math.min((draft.has(key) ? draft : defaults).optInt(key), limits.optInt(key, Integer.MAX_VALUE));
     }
 
@@ -673,7 +761,9 @@ final class SettingsScreen {
                 String now = fallback != 0 ? I18n.f("Running on %d", fallback) : I18n.t("Not listening");
                 return port != 0 && port != btPortFailed ? now + restartNote : now;
             }
-            return port != 0 && port != running.optInt(key) ? I18n.f("Running on %d", running.optInt(key)) + restartNote : null;
+            // 0 without an error: another server behind a proxy, which never listens.
+            int now = running.optInt(key);
+            return port != 0 && now != 0 && port != now ? I18n.f("Running on %d", now) + restartNote : null;
         }
         if (key.equals("dht") || key.equals("public_trackers") || key.equals("upnp") || key.equals("natpmp")) {
             boolean now = running.optBoolean(key);
@@ -698,6 +788,10 @@ final class SettingsScreen {
     }
 
     private void edit(String key) {
+        if (locked.contains(key)) {
+            app.showError(I18n.t(LOCKED));
+            return;
+        }
         switch (key) {
             case "dht", "public_trackers", "upnp", "natpmp" -> {
                 put(key, !(draft.has(key) ? draft : defaults).optBoolean(key));
@@ -709,7 +803,9 @@ final class SettingsScreen {
                 else draft.remove(key);
                 render(key);
             }
-            case "cache_mib" -> choose(key, I18n.t("Memory cache for video"), "MiB", new int[]{32, 48, 64, 96, 128, 192, 256}, I18n.t("Auto"));
+            case "cache_mib" -> choose(key, I18n.t("Memory cache for video"), "MiB",
+                    // Another server may have far more memory than a TV; its limit still applies.
+                    remote ? new int[]{32, 48, 64, 96, 128, 192, 256, 512, 1024} : new int[]{32, 48, 64, 96, 128, 192, 256}, I18n.t("Auto"));
             case "peers" -> choose(key, I18n.t("Peers per torrent"), "", new int[]{20, 30, 40, 60, 80, 120}, I18n.t("Default"));
             case "stall_timeout_secs" -> choose(key, I18n.t("Stall timeout"), I18n.t("s"), new int[]{15, 20, 30, 45, 60, 120}, I18n.t("Default"));
             case DOWNLOAD_LIMIT -> chooseRate(key, DOWNLOAD_CHOICES);
@@ -764,8 +860,13 @@ final class SettingsScreen {
     /** Save one rate limit alone (not the unsaved edits), null for the default; the engine applies it at once. */
     private void saveRate(String key, Integer kib) {
         app.request(I18n.t("Saving…"), () -> {
+            JSONObject edit = new JSONObject().put(key, kib == null ? JSONObject.NULL : kib);
+            if (remote) {
+                LibraryActivity.api().saveSettings(edit);
+                return key;
+            }
             try {
-                SeedpipeService.saveSettingsNative(new JSONObject().put(key, kib == null ? JSONObject.NULL : kib).toString());
+                SeedpipeService.saveSettingsNative(edit.toString());
             } catch (IllegalStateException stopped) {
                 throw new IOException(I18n.t("Seedpipe is stopped. Go back to Home and select Retry."));
             } catch (IllegalArgumentException error) {
@@ -871,6 +972,10 @@ final class SettingsScreen {
         }
         JSONObject edits = edits();
         app.request(I18n.t("Checking for playback…"), () -> LibraryActivity.api().activeStreams(), streams -> {
+            if (remote) {
+                confirmRemote(edits, streams);
+                return;
+            }
             if (streams == 0) {
                 restart(edits);
                 return;
@@ -882,6 +987,33 @@ final class SettingsScreen {
                     .setNegativeButton(I18n.t("Cancel"), null)
                     .setPositiveButton(I18n.t("Restart"), (dialog, which) -> restart(edits))
                     .show();
+        });
+    }
+
+    /** Always asks: others may use that server too. */
+    private void confirmRemote(JSONObject edits, int streams) {
+        String playing = streams == 0 ? I18n.t("Nothing is playing from it now.")
+                : I18n.plural(streams, "%d video is playing from it now, and stops for a few seconds.", "%d videos are playing from it now, and stop for a few seconds.");
+        new AlertDialog.Builder(app).setTitle(I18n.t("Change the other Seedpipe?"))
+                .setMessage(I18n.f("Seedpipe at %s restarts with these settings, for everyone who uses it.", RemoteServer.name()) + " " + playing)
+                .setNegativeButton(I18n.t("Cancel"), null)
+                .setPositiveButton(I18n.t("Save and restart"), (dialog, which) -> restartRemote(edits))
+                .show();
+    }
+
+    /** {@link #restart} for another server. */
+    private void restartRemote(JSONObject edits) {
+        String name = RemoteServer.name();
+        app.request(I18n.f("Restarting Seedpipe at %s…", name), () -> {
+            if (edits.length() > 0) LibraryActivity.api().saveSettings(edits);
+            // As in restart(): saved now, whatever becomes of the wait.
+            app.runOnUiThread(() -> apply(edits, saved));
+            return RemoteServer.restart();
+        }, state -> {
+            app.showHome();
+            app.showError(I18n.f(state.optBoolean("restart_required")
+                    ? "Seedpipe at %s restarted, but does not use all of these settings. See Settings."
+                    : "Settings saved. Seedpipe at %s restarted with them.", name));
         });
     }
 

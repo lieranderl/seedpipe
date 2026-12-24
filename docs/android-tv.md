@@ -2,7 +2,7 @@
 
 **English** · [Русский](android-tv.ru.md)
 
-The Seedpipe TV app runs the Seedpipe engine on an Android TV or Google TV device and plays torrents in a player installed on it. It keeps the torrent library in the app's private storage and serves playback on `127.0.0.1:7373`. A phone or browser on the same network can manage the library through the web console, other apps such as [Lampa](lampa.md) can use it through the API, and smart TVs elsewhere in the home can play from it over DLNA.
+The Seedpipe TV app runs the Seedpipe engine on an Android TV or Google TV device and plays torrents in a player installed on it. It keeps the torrent library in the app's private storage and serves playback on `127.0.0.1:7373`. A phone or browser on the same network can manage the library through the web console, other apps such as [Lampa](lampa.md) can use it through the API, and smart TVs elsewhere in the home can play from it over DLNA. It can also show and play the library of [another Seedpipe on the network](#another-seedpipe-on-the-network), such as one on a router, instead of its own.
 
 The app needs Android 8.0 (API 26) or later. Fire OS 6 devices (API 25) are not supported. The app follows the TV’s language and supports English, Russian, Ukrainian, Belarusian, French and Simplified Chinese. It falls back to English for other languages.
 
@@ -42,7 +42,7 @@ Opening the app starts the engine as an Android foreground service. If another a
 
 ### Adding torrents
 
-**Add** takes a magnet link or info hash, or opens a `.torrent` file through the system document picker where the TV has one. Other apps can hand Seedpipe a `magnet:` link or a `.torrent` file (Open with Seedpipe); it names the torrent and asks before adding it, since any app or web page can send one. **Add** adds it to the library; **Play** adds it and starts playing at once, from the file the torrent's main button would choose, as catalog apps such as NUM expect. Torrents can also be added from a phone through the web console (see [Phone and web console](#phone-and-web-console)).
+**Add** takes a magnet link or info hash, or opens a `.torrent` file through the system document picker where the TV has one. Other apps can hand Seedpipe a `magnet:` link or a `.torrent` file (Open with Seedpipe); it names the torrent and asks before adding it, since any app or web page can send one. **Add** saves it in the library; **Play** starts playing it at once without keeping it (as a temporary torrent, see below, unless the library has it already), from the file the torrent's main button would choose, as catalog apps such as NUM expect. When the player closes, Seedpipe goes back to the app that sent the link, after offering the next episode if there is one; after VLC, which does not report back, the library shows instead. To play without the question, set **Settings > Library > Links from other apps** to **Play at once**. Torrents can also be added from a phone through the web console (see [Phone and web console](#phone-and-web-console)).
 
 A torrent added on the TV goes in without a category, under **Uncategorized**; set one later with **Edit** on its detail screen. To be asked each time instead, turn on **Settings > Library > Ask for a category**.
 
@@ -52,7 +52,7 @@ A torrent's detail screen has **Edit** for its category and display title; Back 
 
 **Remove all**, below the last row on Home, removes every torrent shown there at once, after asking: the whole library, or on a category tab or with a search only the ones shown. The number on the button says how many. To remove a single torrent, use **Remove** on its detail screen.
 
-A torrent added from [Lampa](lampa.md) with **Keep torrents in Seedpipe** off is temporary: Home's line above the rows and its detail screen say **Temporary · removed when idle**. It is not saved in the library, saves no positions, and is removed 5 minutes after nothing plays from it. **Keep** on its detail screen saves it as an ordinary torrent and the marker goes, as **Keep** does in the web console.
+A torrent played from another app, or added from [Lampa](lampa.md) with **Keep torrents in Seedpipe** off, is temporary: its card and its detail screen have an amber **Temporary** badge with a clock, and Home's line above the rows says **Temporary · removed when idle**. It is not saved in the library, saves no positions, and is removed 5 minutes after nothing plays from it. A long pause in the player keeps it (after VLC, which does not report back, up to about 15 minutes). **Keep** on its detail screen saves it as an ordinary torrent and the marker goes, as **Keep** does in the web console.
 
 ### Playing
 
@@ -66,7 +66,7 @@ While a video buffers, and on a torrent's detail screen, the app shows live stre
 
 Players that report where they stopped (MX Player, Just Player, Vimu) save a resume time per file. The detail screen's main button then reads like `Resume E02 · 30:04`, and selecting a file that stopped part-way offers **Resume from**, **Play from the start** and **Forget where it stopped**. VLC opens in its own task and reports no position, so for MKV/WebM and MP4/MOV files the time is estimated from the byte offset and the container's duration (`Resume E02 · ~30:04`); VLC then starts 10 seconds before it, and the buffer starts there too.
 
-A pack lists its files in episode order (`S01E02` before `S01E10`, Season 1 before Season 2), and once a file is watched to the end the main button reads like `Play next · E04`. With nothing watched it starts the first episode, or the film rather than its sample or extras. When a player reports reaching the end or stopping in the credits (the last minute or 5%; under 10 minutes, the last tenth), or VLC's stream ends, an **Up next** prompt offers the next episode. With more than one file, **Play all** starts where the main button would and plays the files one after another. Vimu and MX Player get the whole list, as Lampa sends it, and switch episodes themselves; VLC, Just Player and others take one file at a time, so the app starts the next as each one plays to the end, and stopping part-way ends it. Files watched to the end show `Watched` and are not offered for resume; they stay watched when you go back to an earlier scene, until **Forget where it stopped** or **Mark as unwatched**. Sidecar subtitles go to the player: MX Player and Just Player list them all (up to 8), VLC gets one (the TV's language, else the one named like the video, else the first).
+A pack lists its files in episode order (`S01E02` before `S01E10`, Season 1 before Season 2), and once a file is watched to the end the main button reads like `Play next · E04`. With nothing watched it starts the first episode, or the film rather than its sample or extras. When a player reports reaching the end or stopping in the credits (the last minute or 5%; under 10 minutes, the last tenth), or VLC's stream ends, an **Up next** prompt offers the next episode (after VLC not for a temporary torrent, whose stops are not noted; **Play all** then ends after one file too). With more than one file, **Play all** starts where the main button would and plays the files one after another. Vimu and MX Player get the whole list, as Lampa sends it, and switch episodes themselves (also when you **Play** a link from another app, then without samples and extras); VLC, Just Player and others take one file at a time, so the app starts the next as each one plays to the end, and stopping part-way ends it. Files watched to the end show `Watched` and are not offered for resume; they stay watched when you go back to an earlier scene, until **Forget where it stopped** or **Mark as unwatched**. Sidecar subtitles go to the player: MX Player and Just Player list them all (up to 8), VLC gets one (the TV's language, else the one named like the video, else the first).
 
 Home opens with a **Continue watching** row, newest first. Select a card to resume at once; hold OK or press Menu (as the row's hint says) for **Play from the start**, **Open details** and **Forget where it stopped**. The same files appear in the TV home screen's **Watch Next** row, where a card resumes the file in Seedpipe.
 
@@ -88,7 +88,7 @@ The app's **Phone** button shows the console's network address, a one-time pairi
 
 The **Phone** screen also shows the [Lampa plugin](lampa.md) addresses: **Lampa plugin on this device**, and, while other devices can reach the TV, **Lampa plugin on another device**.
 
-On Android 17 and later, Android asks at launch to allow Seedpipe **Nearby devices** (local network access). Allow it: without it no phone or other device on the network reaches the console, the API, DLNA or LSD, and peers on the LAN are unreachable; playback on the TV and peers on the internet still work. If you declined, allow it in Android's **Settings > Apps > Seedpipe > Permissions**.
+On Android 17 and later, Android asks at launch to allow Seedpipe **Nearby devices** (local network access). Allow it: without it no phone or other device on the network reaches the console, the API, DLNA or LSD, and peers on the LAN and [another Seedpipe on the network](#another-seedpipe-on-the-network) are unreachable; playback of the TV's own library and peers on the internet still work. If you declined, allow it in Android's **Settings > Apps > Seedpipe > Permissions**.
 
 The console uses plain HTTP, so use it only on a network you trust. To guard against DNS rebinding, it accepts only requests addressed to an IP literal, so over a VPN such as Tailscale use the shown address with the TV's VPN IP (`<tv-ip>`) rather than its DNS name. Rejected sign-ins are limited to about one per second.
 
@@ -96,11 +96,13 @@ The management token (also of the form `XXXX-XXXX`) is the API credential. The *
 
 ## Settings
 
-**Settings** (the gear button on Home) has five sections.
+**Settings** (the gear button on Home) has six sections.
 
 **Playback.** **Video player** and **Buffer before play**, as described in [Playing](#playing). They apply at once.
 
-**Library.** **Ask for a category** (off by default) asks what a torrent is after you add it on the TV. It applies at once.
+**Library.** **Ask for a category** (off by default) asks what a torrent is after you add it on the TV. **Links from other apps** says what happens when another app opens a magnet link or a `.torrent` file here: **Ask first** (the default) shows the **Add torrent?** question, and **Play at once** plays it as **Play** there does, without keeping it. Any app on the device can then start a torrent, which downloads and is shared from it, so turning it on asks you to confirm. The question still shows for links a browser marks as opened from a web page, when playing would interrupt another request, buffering, an open dialog or panel, or unsaved settings, and when Seedpipe was slow or failed to start. Both apply at once.
+
+**Server.** The Seedpipe whose library the app shows and plays: **This device** (the default) or another one; see [Another Seedpipe on the network](#another-seedpipe-on-the-network). With another one in use, **Streaming engine** below holds that server's settings and **Phone and service** is not shown.
 
 **Streaming engine.** The same engine settings as the web console: **Memory cache for video**, **Grow the cache while downloading**, **Peers per torrent**, **BitTorrent port**, **Stall timeout**, **DHT peer discovery**, **Public trackers**, **UPnP port mapping**, **NAT-PMP and PCP port mapping**, **Download limit** and **Upload limit**. The TV profile's default cache is 32 MiB. **Grow the cache while downloading** (on by default, the setting `cache_burst_mib`) lets it grow up to 128 MiB while a video downloads at full speed, so slower peers can help, and while a video plays with the peers sending faster than it plays, to keep about 20 s of it ahead; the app allows that only on a TV with at least 2 GiB of RAM that Android does not call low-RAM, only while more than 1 GiB is free above Android's low-memory threshold, and gives the memory back at once when Android asks for some, then waits a minute before growing again. When the BitTorrent port could not be bound, its row reads **Running on** the free port used instead, with the reason below it, or **Not listening** when no port could be bound ([outbound-only mode](guide.md#outbound-only-mode)). Changes apply with **Save and restart**, which restarts the engine in place and interrupts playback for a few seconds; it does nothing when no setting changed (a port that just failed to bind does not count), and asks first while a video plays on the TV or another device. **Reset to defaults** clears the edits back to the defaults, to be saved the same way. The download and upload limits (Off, or a fixed rate) are the exception: one is saved and applied as soon as you choose it, with no restart.
 
@@ -120,6 +122,29 @@ With **Web console**, **Control from network** and **DLNA for smart TVs** all of
 **About.** **Version** (include it when you report a problem), **Check for updates** and **Check automatically** (see [Updating and uninstalling](#updating-and-uninstalling)), **Recent stops** (since when the app runs, and when and why Android says it last stopped: low memory, a crash, an update, which Android 11 and later record; then the engine's warnings and the app's notes from this run and the previous one, which says whether that run stopped cleanly; photograph it for a problem report), **Open-source licenses** (Seedpipe's license and the third-party notices), **Privacy** (what stays on the TV and what others can see; see also [PRIVACY.md](../PRIVACY.md)) and **Donate** (a QR code that opens the [ways to support the project](../README.md#support-the-project) on your phone).
 
 The TV app has no setting for fetching `.torrent` links from private addresses: it fetches them only from public addresses, so a Jackett or Prowlarr on the LAN cannot serve it `.torrent` links; magnet links work either way (see `--fetch-private` in the [guide](guide.md#configuration-and-lifecycle)).
+
+## Another Seedpipe on the network
+
+The app can use the Seedpipe on a router, a computer or another Android device in place of the one built in: its library, its downloads and its connection to peers, with only the player running on this device.
+
+The other Seedpipe must be 1.5.0 or newer, have a token and accept management from the network. The [OpenWrt and Entware packages](install.md#openwrt) are set up so. For `seedpipe serve` it takes `--web-ui --lan-control --listen 0.0.0.0:7373` and a token (see [Remote access](guide.md#remote-access)); in the Seedpipe app on another Android device, turn on **Settings > Phone and service > Control from network**.
+
+1. Select **Settings > Server > Another Seedpipe…** and enter its address, such as `192.168.1.1:7373`. Without a port, 7373 is used, or 443 if the address starts with `https://`.
+2. The app shows a two-digit number. On a phone or computer, open that server's console (`http://192.168.1.1:7373/ui`), check that it asks about this device with the same number, and select **Allow**. On that server, `seedpipe access NUMBER` with its token does the same (the commands for [OpenWrt](../packaging/openwrt/README.md#settings) and [Entware](../packaging/entware/README.md#settings)), and so does the question in the Seedpipe app when the other server is an Android device.
+
+The library then opens from that server. Adding, playing, **Continue watching**, categories and links from other apps all go to it. The server stays in the list under **Settings > Server** with its access, so changing between it, **This device** and other saved servers takes one press and no number. If a server no longer accepts the saved access (its token changed), Home shows its error: select **Change server** there and pick the same server to ask for access again. **Remove…** in the list forgets a server.
+
+While another server is in use:
+
+- Seedpipe on this device is stopped and does not start with the device. Its library stays on the device and is back when you choose **This device**. Lampa on this device can still start it when you select a torrent there; **Stop Seedpipe** then shows in **Settings**. The two libraries are separate and are not merged.
+- **Settings > Streaming engine** shows and changes that server's settings, for everyone who uses it. **Save and restart** always asks first, says how many videos are playing from it, and restarts it. Settings fixed by its start options are shown and cannot be changed here, and a server running without a state directory cannot save any.
+- **Phone and service** is not shown: those settings belong to this device. **Phone** on Home opens the other server's console.
+- **Check automatically** still concerns the app on this device, never the other server. The app itself then asks GitHub once a day while it is open, and offers a newer release on the screen, without a notification.
+- If the server cannot be reached, Home says so, with **Retry** and **Change server**, and shows the library by itself once the server answers.
+
+The address is plain HTTP unless it starts with `https://`, so the token and the video cross the network unencrypted: use it only on a network you trust. An `https://` address needs a certificate Android trusts, so a self-signed one does not work. The token is kept in the app's private storage and is not shown.
+
+A temporary torrent paused for a long time may be removed by the other server, because Android can suspend the app while a player is on screen. **Keep** on its page avoids that.
 
 ## Network access
 
@@ -158,7 +183,7 @@ Some TVs close apps that work in the background, even while their service runs: 
 - The TV shows a notification, once per version. Selecting it opens Seedpipe, which looks up that release's APK on GitHub and offers it. On Android 13 and later, Seedpipe asks to post notifications once, when there is first a release to tell of, never at the first launch; without that permission the offer below still comes.
 - When the app is in front with nothing playing, it looks up the release's APK the same way and offers it, once per release, as **Check for updates** would. The check row shows the version available, and the phone console shows a notice.
 
-The offer's **Update** then downloads and installs as above; nothing is downloaded until you select it. Each check tells GitHub the TV's IP address and Seedpipe's version (see [PRIVACY.md](../PRIVACY.md)). Turn **Check automatically** off to stop the daily check and the notification; **Check for updates** still works when you select it.
+The offer's **Update** then downloads and installs as above; nothing is downloaded until you select it. Each check tells GitHub the TV's IP address and Seedpipe's version (see [PRIVACY.md](../PRIVACY.md)). Turn **Check automatically** off to stop the daily check and the notification; **Check for updates** still works when you select it. With [another server](#another-seedpipe-on-the-network) in use, the engine that checks is stopped, so the app does it while open.
 
 The `-yaos` APK for [Yandex stations](#yandex-stations) downloads and installs nothing: its check and notification name the release's `seedpipe-tv-X.Y.Z-yaos.apk` for you to install yourself.
 

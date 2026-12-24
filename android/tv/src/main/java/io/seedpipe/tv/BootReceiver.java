@@ -22,6 +22,7 @@ public final class BootReceiver extends BroadcastReceiver {
             updated = updates.getBoolean(Updater.RESTART_AFTER, false);
             if (updated) updates.edit().remove(Updater.RESTART_AFTER).apply();
         }
+        if (RemoteServer.chosen(context)) return;
         if (!updated && !SeedpipeService.startsOnBoot(context.getSharedPreferences("engine", Context.MODE_PRIVATE))) {
             return;
         }
