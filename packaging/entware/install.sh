@@ -230,6 +230,20 @@ give_up() {
 	exit 1
 }
 
+# Whether seedpipe itself listens on port $1: another server there could answer
+# in its place.
+listens() {
+	port_hex="$(printf ':%04X' "$1")"
+	inodes="$(awk -v port="$port_hex" '$4 == "0A" && $2 ~ port "$" { print $10 }' /proc/net/tcp /proc/net/tcp6 2>/dev/null)"
+	for inode in $inodes; do
+		for pid in $(pidof seedpipe); do
+			# shellcheck disable=SC2010 # links to sockets, not file names
+			ls -l "/proc/$pid/fd" 2>/dev/null | grep -qF "socket:[$inode]" && return 0
+		done
+	done
+	return 1
+}
+
 # Say where the console is, once the daemon answers.
 report() {
 	listen="$(setting listen)"
@@ -244,7 +258,7 @@ report() {
 		;;
 	esac
 	tries=0
-	until fetch "http://$host:$port/healthz" /dev/null 2>/dev/null; do
+	until listens "$port" && fetch "http://$host:$port/healthz" /dev/null 2>/dev/null; do
 		tries=$((tries + 1))
 		if [ "$tries" -gt 20 ]; then
 			if [ -n "$(pidof seedpipe)" ]; then
