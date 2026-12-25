@@ -19,7 +19,7 @@ unpacked** and pick `integrations/browser/extension`.
 | `background.js` | Menus, magnet clicks, and the work: download, add, play |
 | `api.js` | The server's API, and what each failure means to the user |
 | `torrent.js` | What a link or file is; no browser API, tested in Node |
-| `page.js` | Runs in a page after the user acts: details, downloads, the notice |
+| `page.js` | Runs in a page after the user acts: details, downloads, the notice. `background.js` and `updates.js` download with it too: it stops at a size limit |
 | `catch.js` | Registered on every site only while a profile catches magnet clicks |
 | `popup.*`, `options.*`, `updates.*` | The extension's own pages |
 

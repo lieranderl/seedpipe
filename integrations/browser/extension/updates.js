@@ -7,6 +7,8 @@ import { cleanDetails, magnetHash, sitePattern } from './torrent.js';
 const $ = (id) => document.getElementById(id);
 /** Pages asked at once, over all sites. Trackers answer bursts with errors. */
 const AT_ONCE = 3;
+/** Far more than a release's page has. */
+const MAX_PAGE = 8 * 1024 * 1024;
 await loadLanguage();
 translate();
 
@@ -22,7 +24,8 @@ function setRow(row, text, kind = 'dim') {
 async function pageOf(url) {
   const response = await fetch(url, { credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(20_000) });
   if (!response.ok) throw new Error(t('errorStatus', response.status));
-  const bytes = await response.arrayBuffer();
+  const bytes = await globalThis.seedpipePage.read(response, MAX_PAGE);
+  if (!bytes) throw new Error(t('pageLarge'));
   const named = /charset=["']?([\w-]+)/i;
   const charset = named.exec(response.headers.get('content-type'))?.[1] ?? named.exec(new TextDecoder('latin1').decode(bytes.slice(0, 2048)))?.[1];
   let decoder;

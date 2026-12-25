@@ -1,6 +1,7 @@
-// Runs in a web page (isolated world) only after the user acts on it, and in
-// updates.html on a fetched page. Everything here treats the page as hostile:
-// it reads text and addresses, and writes only text.
+// Runs in a web page (isolated world) only after the user acts on it, in
+// updates.html on a fetched page, and in background.js for its downloads.
+// Everything here treats the page as hostile: it reads text and addresses, and
+// writes only text.
 (() => {
   if (globalThis.seedpipePage) return;
 
@@ -60,25 +61,34 @@
     return { title: pageTitle(doc), poster_url: poster(doc, base), description_url: address };
   }
 
+  /** The body of `response`, or null if it is over `limit` bytes: the rest is then not downloaded, whatever size it said it has. */
+  async function read(response, limit) {
+    if (Number(response.headers.get('content-length')) > limit) {
+      await response.body?.cancel();
+      return null;
+    }
+    // One buffer that grows: a site can send its bytes one by one, and each kept as a chunk of its own takes hundreds.
+    const buffer = new ArrayBuffer(0, { maxByteLength: limit });
+    const bytes = new Uint8Array(buffer);
+    for await (const chunk of response.body ?? []) {
+      const at = bytes.length;
+      if (at + chunk.length > limit) return null; // Leaving the loop cancels the download.
+      buffer.resize(at + chunk.length);
+      bytes.set(chunk, at);
+    }
+    return new Uint8Array(buffer.transferToFixedLength()); // TextDecoder takes no other.
+  }
+
   /** Download a file with the page's own session, which the server and the extension do not have. Base64, or why not. */
   async function download(url, limit) {
-    let response;
     try {
-      response = await fetch(url, { credentials: 'include', signal: AbortSignal.timeout(25_000) });
+      const response = await fetch(url, { credentials: 'include', signal: AbortSignal.timeout(25_000) });
+      if (!response.ok) return { error: 'status' };
+      const bytes = await read(response, limit);
+      return bytes ? { base64: bytes.toBase64() } : { error: 'large' };
     } catch {
       return { error: 'blocked' };
     }
-    if (!response.ok) return { error: 'status' };
-    const size = Number(response.headers.get('content-length'));
-    if (size > limit) return { error: 'large' };
-    const blob = await response.blob();
-    if (blob.size > limit) return { error: 'large' };
-    const data = await new Promise((done) => {
-      const reader = new FileReader();
-      reader.onload = () => done(reader.result);
-      reader.readAsDataURL(blob);
-    });
-    return { base64: data.slice(data.indexOf(',') + 1) };
   }
 
   /** Every torrent link on the page, once each. */
@@ -135,5 +145,5 @@
     if (state !== 'busy') timer = setTimeout(() => host.remove(), state === 'failed' ? 12_000 : 5_000);
   }
 
-  globalThis.seedpipePage = { details, download, links, toast, magnets: (doc) => magnets(doc) };
+  globalThis.seedpipePage = { details, download, links, read, toast, magnets: (doc) => magnets(doc) };
 })();

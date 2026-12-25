@@ -251,6 +251,9 @@
  "pageFailed": {
   "message": "Impossible d’ouvrir la page. $1"
  },
+ "pageLarge": {
+  "message": "Elle dépasse 8 MiB."
+ },
  "updating": {
   "message": "Mise à jour…"
  },

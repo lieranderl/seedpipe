@@ -251,6 +251,9 @@
  "pageFailed": {
   "message": "Не ўдалося адкрыць старонку. $1"
  },
+ "pageLarge": {
+  "message": "Яна перавышае 8 MiB."
+ },
  "updating": {
   "message": "Абнаўленне…"
  },

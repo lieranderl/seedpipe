@@ -186,6 +186,112 @@ try {
   delete globalThis.chrome;
 }
 
+// Downloads stop at their limit, whatever size the server says they have.
+Uint8Array.prototype.toBase64 ??= function toBase64() { return Buffer.from(this).toString('base64'); }; // Node before 25.
+Uint8Array.fromBase64 ??= (text) => new Uint8Array(Buffer.from(text, 'base64'));
+await import('./extension/page.js?test');
+const { download, read: readUpTo } = globalThis.seedpipePage;
+const TORRENT = 'd8:announce3:abc4:infod6:lengthi1eee';
+/** An answer in parts, and how far it was read; without `parts` it never ends. */
+function answer(parts, headers = {}, status = 200) {
+  const seen = { bytes: 0, cancelled: false };
+  const queue = parts?.map(bytes);
+  const body = new ReadableStream({
+    pull(stream) {
+      const part = queue ? queue.shift() : new Uint8Array(64 * 1024);
+      if (!part) return stream.close();
+      seen.bytes += part.length;
+      return stream.enqueue(part);
+    },
+    cancel() { seen.cancelled = true; },
+  }, { highWaterMark: 0 });
+  return { seen, response: new Response(body, { status, headers }) };
+}
+{
+  const LIMIT = 1024 * 1024;
+  const downloaded = (response) => {
+    globalThis.fetch = async (_, { credentials, signal }) => {
+      assert.ok(credentials === 'include' && signal);
+      return response;
+    };
+    return download('https://a.example/f.torrent', LIMIT);
+  };
+  try {
+    assert.deepEqual(await downloaded(answer([TORRENT.slice(0, 9), TORRENT.slice(9)]).response), { base64: btoa(TORRENT) });
+    assert.deepEqual(await downloaded(new Response(null, { status: 204 })), { base64: '' });
+    assert.deepEqual(await downloaded(answer(['no'], {}, 404).response), { error: 'status' });
+    assert.equal((await readUpTo(answer(['a'.repeat(LIMIT - 1), 'b']).response, LIMIT)).length, LIMIT, 'the limit itself fits');
+    assert.equal(await readUpTo(answer(['a'.repeat(LIMIT), 'b']).response, LIMIT), null);
+    for (const said of [{}, { 'content-length': '10' }]) {
+      const { seen, response } = answer(null, said);
+      assert.deepEqual(await downloaded(response), { error: 'large' });
+      assert.ok(seen.cancelled && seen.bytes <= LIMIT + 64 * 1024, `read ${seen.bytes} bytes`);
+    }
+    const { seen, response } = answer(null, { 'content-length': String(LIMIT + 1) });
+    assert.deepEqual(await downloaded(response), { error: 'large' });
+    assert.ok(seen.cancelled && seen.bytes === 0, 'its size is enough to refuse it');
+    const cut = new ReadableStream({ pull(stream) { stream.error(new Error('gone')); } });
+    assert.deepEqual(await downloaded(new Response(cut)), { error: 'blocked' });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+// The worker sends a file it could download, says when one is too large, and leaves the rest to the server.
+{
+  const on = {};
+  const event = (name) => ({ addListener: (listener) => { on[name] = listener; } });
+  let inTab;
+  let allowed;
+  let tracker;
+  let sent;
+  globalThis.chrome = {
+    storage: {
+      local: { setAccessLevel() {}, get: async () => ({ profiles: [{ id: 'p', name: 'tv', server: 'http://tv', token: '', category: 'none' }], active: 'p' }) },
+      session: { set: async () => {} },
+      onChanged: event('changed'),
+    },
+    runtime: { id: 'seedpipe', getURL: (name) => `chrome://seedpipe/${name}`, onInstalled: event('installed'), onStartup: event('startup'), onMessage: event('message') },
+    permissions: { contains: async ({ origins }) => allowed || origins[0] === 'http://tv/*', onAdded: event('added'), onRemoved: event('removed') },
+    contextMenus: { onClicked: event('menu') },
+    i18n: { getUILanguage: () => 'en', getMessage: (key) => key },
+    scripting: { executeScript: async ({ args }) => [{ result: args?.[0] === 'download' ? inTab : undefined }] },
+  };
+  globalThis.fetch = async (url, { body } = {}) => {
+    if (url.startsWith('https://tracker.example/')) return tracker.response;
+    sent = body;
+    return Response.json({ info_hash: HASH, name: 'one' }, { status: 201 });
+  };
+  delete globalThis.seedpipePage;
+  try {
+    await import('./extension/background.js');
+    const add = async (more) => {
+      sent = undefined;
+      tracker = answer(more.parts);
+      ({ inTab, allowed } = { allowed: true, ...more });
+      const job = { action: 'add', link: 'https://tracker.example/f.torrent', tabId: 1 };
+      const { text } = await new Promise((done) => on.message({ type: 'run', job }, { id: 'seedpipe', url: 'chrome://seedpipe/popup.html' }, done));
+      return { text, read: tracker.seen.bytes };
+    };
+    assert.deepEqual(await add({ inTab: { error: 'large' } }), { text: 'errorLarge', read: 0 }, 'not asked for twice');
+    assert.equal(sent, undefined);
+    const { text, read: got } = await add({ inTab: { error: 'blocked' } });
+    assert.equal(text, 'errorLarge');
+    assert.ok(tracker.seen.cancelled && got <= 16 * 1024 * 1024 + 64 * 1024 && sent === undefined, `read ${got} bytes`);
+    assert.equal((await add({ inTab: { base64: btoa(TORRENT) } })).text, 'added');
+    assert.equal(await sent.get('torrent').text(), TORRENT);
+    assert.equal((await add({ parts: [TORRENT] })).text, 'added');
+    assert.equal(await sent.get('torrent').text(), TORRENT);
+    assert.equal((await add({ parts: [TORRENT, 'x'.repeat(15 * 1024 * 1024)] })).text, 'added', 'a large one below the limit');
+    assert.equal((await add({ parts: ['<p>Sign in'] })).text, 'errorNotTorrent');
+    assert.equal((await add({ allowed: false })).text, 'added');
+    assert.equal(JSON.parse(sent).link, 'https://tracker.example/f.torrent', 'the server downloads it');
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete globalThis.chrome;
+  }
+}
+
 // The page that updates a torrent, against a server that keeps what it is told: the old release goes only
 // once the new one has its details and progress and is on disk.
 {
@@ -194,22 +300,23 @@ try {
   const made = [];
   const node = () => ({ append() {}, setAttribute() {} });
   let server;
+  let tracker;
   let clock = 0;
   const globals = {
     chrome: {
       storage: { local: { get: async () => ({ profiles: [{ id: 'p', name: '', server: 'http://tv', token: '', category: 'none' }], active: 'p' }) } },
-      i18n: { getUILanguage: () => 'en', getMessage: (key) => key },
+      i18n: { getUILanguage: () => 'en', getMessage: (key, values) => (key === 'pageFailed' ? `${key}: ${values}` : key) },
       runtime: { getURL: (name) => name },
       permissions: { contains: async () => true, request: async () => true },
     },
     document: { documentElement: {}, querySelectorAll: () => [], getElementById: (id) => (nodes[id] ??= node()), createElement: (tag) => made[made.push(Object.assign(node(), { tag })) - 1] },
     DOMParser: class { parseFromString() {} },
-    seedpipePage: { magnets: () => [`magnet:?xt=urn:btih:${NEW}`], details: () => ({ title: 'New title' }) },
+    seedpipePage: { read: readUpTo, magnets: () => [`magnet:?xt=urn:btih:${NEW}`], details: () => ({ title: 'New title' }) },
     confirm: () => true,
     setTimeout: (done, ms) => { clock += ms; done(); },
     fetch: async (url, { method = 'GET', body } = {}) => {
       const answer = (data, status = 200) => new Response(status === 204 ? null : JSON.stringify(data), { status });
-      if (url.startsWith('https://tracker.example/')) return new Response('<p>');
+      if (url.startsWith('https://tracker.example/')) return tracker?.response ?? new Response('<p>');
       const [, hash, at, action] = /^http:\/\/tv\/api\/v1\/torrents(?:\?.*|\/(\w+)(?:\/files(?:\/(\d+)\/(\w+))?)?)?$/.exec(url);
       if (method !== 'GET') server.log.push(`${method} ${action ?? (hash === NEW ? 'new' : hash ? 'old' : '')}`.trim());
       if (server.fail === server.log.at(-1) && method !== 'GET') {
@@ -280,6 +387,15 @@ try {
     page = await open([file(0, 'S/e1.mkv')], { persisted: undefined });
     await page.button.onclick();
     assert.equal(page.said(), 'updated');
+
+    // A long page is read. One without an end is given up at its limit, and offers nothing.
+    tracker = answer(['a'.repeat(7 * 1024 * 1024)]);
+    page = await open([file(0, 'S/e1.mkv')]);
+    assert.equal(page.said(), 'updateFound');
+    tracker = answer();
+    page = await open([file(0, 'S/e1.mkv')]);
+    assert.equal(page.said(), 'pageFailed: pageLarge');
+    assert.ok(tracker.seen.cancelled && tracker.seen.bytes <= 8 * 1024 * 1024 + 64 * 1024 && page.button.hidden, `read ${tracker.seen.bytes} bytes`);
   } finally {
     Object.assign(globalThis, real);
   }

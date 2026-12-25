@@ -2,6 +2,7 @@
 // Chrome stops this worker whenever it is idle.
 import { Failure, addTorrent, call, hasAccess, play, playlist, prebuffered } from './api.js';
 import { loadLanguage, t } from './i18n.js';
+import './page.js';
 import { ACTIONS, EVERY_SITE, label, load, newProfile, profile as profileOf } from './settings.js';
 import { cleanDetails, isTorrentFile, linkIn, magnetHash, normalHash, sitePattern } from './torrent.js';
 
@@ -204,20 +205,13 @@ async function work(profile, job, say) {
 async function fetched(job) {
   if (magnetHash(job.link) || normalHash(job.link)) return { link: job.link };
   if (!/^https?:/i.test(job.link)) throw new Failure(t('errorNotTorrent'));
-  let file = await inPage(job, 'download', [job.link, MAX_FILE], true);
+  const wanted = [job.link, MAX_FILE];
+  let file = await inPage(job, 'download', wanted, true);
+  if (file?.base64 === undefined && file?.error !== 'large' && (await hasAccess(job.link))) file = await globalThis.seedpipePage.download(...wanted);
   if (file?.error === 'large') throw new Failure(t('errorLarge'));
-  if (file?.base64 === undefined && (await hasAccess(job.link))) {
-    try {
-      const response = await fetch(job.link, { credentials: 'include', signal: AbortSignal.timeout(25_000) });
-      if (response.ok) file = { bytes: new Uint8Array(await response.arrayBuffer()) };
-    } catch {
-      // The server tries next.
-    }
-  }
-  const bytes = file?.bytes ?? (file?.base64 !== undefined ? Uint8Array.from(atob(file.base64), (char) => char.charCodeAt(0)) : null);
   // No page could fetch it (another site's file): the server tries, as a visitor without the user's session.
-  if (!bytes) return { link: job.link, site: sitePattern(job.link) };
-  if (bytes.length > MAX_FILE) throw new Failure(t('errorLarge'));
+  if (file?.base64 === undefined) return { link: job.link, site: sitePattern(job.link) };
+  const bytes = Uint8Array.fromBase64(file.base64);
   if (!isTorrentFile(bytes)) throw new Failure(t('errorNotTorrent'));
   return { file: bytes };
 }
