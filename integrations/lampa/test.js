@@ -602,11 +602,13 @@ check('played again from the same list: where Lampa stopped, by the server\'s by
         var round = 0;
         [
             [taken, exact, undefined], [taken, Object.assign({ resume_estimated: true }, exact), undefined], [taken, { duration_ms: 7200000 }, undefined],
-            [{ status: 409, problem: {} }, exact, 333333]
+            [{ status: 409, problem: {} }, exact, 333333],
+            // Nothing known before: the length comes from the player.
+            [{ status: 409, problem: {} }, {}, 333333, { time: 0, percent: 0, duration: 0 }]
         ].forEach(function (step) {
             routes[resume] = step[0];
             var hash = 'played' + (++round);
-            var row = open([step[1]], [{ hash: hash, time: 600, percent: 8, duration: 7200 }])[0];
+            var row = open([step[1]], [Object.assign({ hash: hash, time: 600, percent: 8, duration: 7200 }, step[3])])[0];
             row.handlers['hover:enter']();
             // The player moves on; an external one leaves the timeline it was given as it was.
             moved({ data: { hash: hash, road: { time: 2400, percent: 33, duration: 7200 } } });
@@ -629,6 +631,32 @@ check('played again from the same list: where Lampa stopped, by the server\'s by
         assert.strictEqual(calls[0][2].start_bytes, undefined);
         assert.strictEqual(player.data.timeline.time, 600);
         delete store.seedpipe_movie_positions;
+    });
+});
+
+check('a position from elsewhere: not the player\'s own, nor one the server knows the byte of', function () {
+    withTorrent(function (open, calls) {
+        routes['PUT /api/v1/torrents/aa/files/0/resume'] = routes['PUT /api/v1/torrents/aa/files/1/resume'] = { json: null };
+        var row = open([{ resume_in_progress: true, resume_position_ms: 2400000, duration_ms: 7200000 }, {}], [{ hash: 'here', time: 2400, percent: 33, duration: 7200 }])[0];
+        row.handlers['hover:enter']();
+        // Paused at an hour: Lampa saves what this object holds when it closes.
+        var held = player.data.timeline;
+        held.time = 3600;
+        assert.strictEqual(player.playlist[0].timeline, held, 'back to this episode from the next loses its place');
+        moved({ data: { hash: 'here', road: { time: 120, percent: 2, duration: 7200 } } });
+        assert.strictEqual(held.time, 3600);
+        var next = player.playlist[1].timeline;
+        moved({ data: { hash: next.hash, road: { time: 120, percent: 2, duration: 7200 } } });
+        assert.strictEqual(next.time, 0);
+
+        // Closed, then watched further from another source: the server's byte is still the old one.
+        playerEvents.destroy({});
+        row = open([{ resume_in_progress: true, resume_position_ms: 2400000, duration_ms: 7200000 }], [{ hash: 'there', time: 2400, percent: 33, duration: 7200 }])[0];
+        moved({ data: { hash: 'there', road: { time: 4800, percent: 67, duration: 7200 } } });
+        calls.length = 0;
+        row.handlers['hover:enter']();
+        assert.strictEqual(calls[0][2].start_bytes, 666666);
+        assert.strictEqual(player.data.timeline.time, 4800);
     });
 });
 
@@ -702,6 +730,19 @@ check('marks: one request each, and a notice when the server did not take it', f
             list();
             assert.strictEqual(notices(watch), 1);
         });
+        // Nor once the player closed, when an episode is marked on its card; the player's last position counts.
+        answer({ json: null });
+        list();
+        watch();
+        watch();
+        answer(full);
+        assert.strictEqual(notices(function () { playerEvents.destroy({}); }), 1);
+        answer({ json: null });
+        list();
+        watch();
+        answer(full);
+        list();
+        assert.strictEqual(notices(watch), 0);
         markup.push('');
     });
 });
@@ -756,7 +797,7 @@ check('a start given up on leaves its buffer to who asked for the file since', f
         routes['POST /api/v1/play'] = { json: { url: 'http://tv:7373/stream/aa/0?k=v', playlist: 'http://tv:7373/playlist/aa?k=v', prebuffer: { ready: true } } };
         routes['DELETE /api/v1/torrents/aa/files/0/prebuffer'] = { json: null };
         var cancelled = function (then) {
-            var row = open([{}], [])[0];
+            var row = open([{}, {}], [])[0];
             var ajax = $.ajax;
             var late = null;
             $.ajax = function (options) { late = function () { ajax(options); }; };
@@ -771,15 +812,30 @@ check('a start given up on leaves its buffer to who asked for the file since', f
         assert.strictEqual(cancelled(function () {}), 1);
         assert.strictEqual(cancelled(function (row) { choose(row, 'prepare'); }), 0);
         assert.strictEqual(cancelled(function (row) { choose(row, 'prepare'); leave(); }), 1);
-        assert.strictEqual(cancelled(function (row) {
-            var ajax = $.ajax;
-            $.ajax = function () {};
-            row.handlers['hover:enter']();
-            $.ajax = ajax;
-        }), 0);
+        [0, 1].forEach(function (other) {
+            assert.strictEqual(cancelled(function () {
+                var ajax = $.ajax;
+                $.ajax = function () {};
+                rows[other].handlers['hover:enter']();
+                $.ajax = ajax;
+            }), other);
+        });
         Lampa.Loading.start = loading;
         Lampa.Modal.open = modal;
         markup.push('');
+    });
+});
+
+check('media details load the header of a Matroska file, by any of its names', function () {
+    withTorrent(function (open, calls) {
+        var asked = ['mkv', 'mk3d', 'webm', 'mp4'].map(function (ext) {
+            routes['GET /api/v1/torrents/aa/files/0/info'] = { json: { tracks: null } };
+            routes['POST /api/v1/torrents/aa/files/0/prebuffer'] = { json: { session_id: 's1' } };
+            var row = open([{ path: ['Film.' + ext] }], [])[0];
+            choose(row, 'details');
+            return calls.length;
+        });
+        assert.deepStrictEqual(asked, [1, 1, 1, 0]);
     });
 });
 

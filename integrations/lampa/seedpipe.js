@@ -785,6 +785,8 @@
         var ours = playing;
         api('PUT', '/api/v1/torrents/' + target.hash + '/files/' + file.index + '/resume', body, function () {
             resumeFailed = false;
+            // From another source, the server does not know the byte of this position.
+            if (!ours) return;
             // The listed file follows: the server resumes here now (see startBytes).
             file.resume_in_progress = true;
             file.resume_estimated = false;
@@ -800,7 +802,7 @@
             var target = tracked[hash];
             var road = e.data && e.data.road;
             if (echoing || !target || !road) return;
-            // The listed file's view follows: not every player changes the one it was given.
+            // The listed file's view follows, for the next start from this list.
             target.view.time = road.time || 0;
             target.view.duration = road.duration || 0;
             if (road.percent !== undefined) target.view.percent = road.percent;
@@ -812,7 +814,10 @@
         };
         var started = function (data) { playing = !!(data && data.seedpipe); };
         Lampa.Player.listener.follow('start', started);
-        Lampa.Player.listener.follow('destroy', flush);
+        Lampa.Player.listener.follow('destroy', function () {
+            flush();
+            playing = false;
+        });
         Lampa.Player.listener.follow('external', function (data) {
             started(data);
             setTimeout(flush, 1000);
@@ -1242,7 +1247,7 @@
             api('GET', path + '/info', undefined, function (info) {
                 if (stopped) return;
                 var ext = extension(baseName(item.file));
-                if (info.tracks || (ext !== 'mkv' && ext !== 'webm') || Date.now() >= deadline) {
+                if (info.tracks || !/^(mkv|mk3d|webm)$/.test(ext) || Date.now() >= deadline) {
                     return finish(info, true);
                 }
                 if (probe) {
@@ -1506,14 +1511,19 @@
 
     function launch(ctx, item, play, resume) {
         if (ctx.cancelled) return;
-        var selectedTimeline = item.view;
+        // The player saves what its timeline holds when it closes: a copy, which a
+        // position from another device does not change (see followTimeline).
+        var copy = function (view) {
+            var own = {};
+            Object.keys(view).forEach(function (key) { own[key] = view[key]; });
+            return own;
+        };
+        var selectedTimeline = copy(item.view);
         if (resume || releaseResume(ctx, item)) {
             // Lampa shares the movie timeline across releases. Use this file's
             // position unless the user confirmed carrying over the other one.
             var time = resume ? resume.time : play.resume_position_ms / 1000 || 0;
             var duration = resume ? resume.duration : (item.file.duration_ms || item.file.resume_duration_ms || 0) / 1000;
-            selectedTimeline = {};
-            Object.keys(item.view).forEach(function (key) { selectedTimeline[key] = item.view[key]; });
             selectedTimeline.time = time;
             selectedTimeline.duration = duration;
             selectedTimeline.percent = duration ? Math.min(100, Math.round(time / duration * 100)) : 0;
@@ -1527,7 +1537,7 @@
                 url: url,
                 title: plainText(it.title),
                 card: ctx.movie,
-                timeline: it === item ? selectedTimeline : it.view,
+                timeline: it === item ? selectedTimeline : copy(it.view),
                 torrent_hash: ctx.hash,
                 seedpipe: true,
                 subtitles: subtitlesFor(it.file, origin, query)
