@@ -3125,21 +3125,32 @@ mod tests {
         use seedpipe_engine::{MetaStore, Resume, TorrentRecord};
         use seedpipe_types::FileIdx;
         use tower::ServiceExt;
-        // A one-file torrent: 1 MiB in four 256 KiB pieces.
-        let mut bytes =
-            b"d4:infod6:lengthi1048576e4:name5:a.mkv12:piece lengthi262144e6:pieces80:".to_vec();
-        bytes.extend_from_slice(&[7; 80]);
+        // Two files of 1 MiB in 256 KiB pieces.
+        let mut bytes = b"d4:infod5:filesld6:lengthi1048576e4:pathl5:a.mkveed6:lengthi1048576e\
+            4:pathl5:b.mp4eee4:name4:Show12:piece lengthi262144e6:pieces160:"
+            .to_vec();
+        bytes.extend_from_slice(&[7; 160]);
         bytes.extend_from_slice(b"ee");
         let meta = seedpipe_engine::Meta::from_torrent(&bytes).expect("valid torrent");
         let mut record = TorrentRecord::from_meta(&meta, 1);
-        // Stopped at 30:00 of 1:30:00, a third of the way in.
-        record.resume = vec![Resume {
-            file: 0,
-            at: 2,
-            position_ms: Some(1_800_000),
-            duration_ms: Some(5_400_000),
-            ..Resume::default()
-        }];
+        record.resume = vec![
+            // Stopped at 30:00 of 1:30:00, a third of the way in.
+            Resume {
+                file: 0,
+                at: 2,
+                position_ms: Some(1_800_000),
+                duration_ms: Some(5_400_000),
+                ..Resume::default()
+            },
+            // VLC reports nothing: half-way in by its bytes, so about 45:00.
+            Resume {
+                file: 1,
+                offset: 1 << 19,
+                at: 3,
+                container_duration_ms: Some(5_400_000),
+                ..Resume::default()
+            },
+        ];
         let store = Arc::new(seedpipe_engine::MemStore::default());
         store.save_meta(&record, &meta.info_bytes).expect("saved");
         let engine = Engine::start_with_store(
@@ -3184,7 +3195,8 @@ mod tests {
             }
         };
         let third = 1_048_576 / 3;
-        let start = || torrent.prebuffer_peek(FileIdx(0)).map(|p| p.start);
+        let start_of = |file| torrent.prebuffer_peek(FileIdx(file)).map(|p| p.start);
+        let start = || start_of(0);
 
         // Resume from the card, then reopen from the panel: same start and time.
         let resumed = open("file=0&start_ms=1800000").await;
@@ -3207,6 +3219,34 @@ mod tests {
         let reopened = open("file=0&reopen=true").await;
         assert!(reopened.contains("#t=1800"), "{reopened}");
         assert_eq!(start(), Some(third));
+
+        // A session from elsewhere in the file does not start at the mark.
+        torrent
+            .prebuffer(FileIdx(0), 262_144, 5.0)
+            .expect("started");
+        let reopened = open("file=0&reopen=true").await;
+        assert!(!reopened.contains("#t="), "{reopened}");
+        assert_eq!(start(), Some(262_144));
+
+        // An estimate starts 10 s earlier, and so does what is buffered.
+        let earlier = 1_048_576 * 2_690 / 5_400;
+        for query in ["file=1&start_ms=2690000", "file=1&reopen=true"] {
+            let resumed = open(query).await;
+            assert!(resumed.contains("#t=2690"), "{query}: {resumed}");
+            assert_eq!(start_of(1), Some(earlier), "{query}");
+        }
+        // Play all links to the player without a time: the same start.
+        let request = axum::http::Request::builder()
+            .uri(format!("/ui/torrents/{hash}/watch?file=1&all=1"))
+            .header(header::HOST, "127.0.0.1:7373")
+            .body(axum::body::Body::empty())
+            .unwrap_or_default();
+        let response = app.oneshot(request).await.expect("answered");
+        let player = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap_or_default();
+        let player = String::from_utf8_lossy(&player);
+        assert!(player.contains(r#"data-start-ms="2690000""#), "{player}");
         engine.shutdown().await;
     }
 

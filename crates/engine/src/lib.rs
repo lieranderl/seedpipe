@@ -112,7 +112,7 @@ pub use settings::{
 };
 pub use store::{
     FINISHED_OFFSET_PERCENT, FINISHED_TIME_PERCENT, MemStore, MetaStore, NoStore, Restored, Resume,
-    StoreError, StoredFile, TorrentCategory, TorrentDetails, TorrentRecord, Watched,
+    ResumeStart, StoreError, StoredFile, TorrentCategory, TorrentDetails, TorrentRecord, Watched,
 };
 pub use telemetry::{StreamTelemetry, TorrentTelemetry};
 

@@ -371,12 +371,8 @@ pub(super) async fn watch(
         })
         .collect();
     let start_ms = input.start_ms.or_else(|| {
-        let len = entry.file(input.file).map_or(0, |file| file.len);
-        let mark = ui
-            .engine
-            .record(&hash)
-            .and_then(|record| record.resume_of(input.file));
-        views::stopped(mark, len).and_then(|stopped| stopped.start_ms())
+        let (mark, len) = resume_mark(&ui, hash, input.file)?;
+        Some(mark.start(len)?.ms)
     });
     let html = views::watch(
         show_logout,
@@ -772,25 +768,18 @@ pub(super) async fn stop_prebuffer(
     patches(panel, None)
 }
 
-/// Where to buffer for a resume at `start_ms`: the byte offset noted with the
-/// mark, else the time scaled by the known duration; 0 to start at the top.
+/// The mark `file` stopped at, with the file's length.
+fn resume_mark(ui: &Ui, hash: Id20, file: u32) -> Option<(seedpipe_engine::Resume, u64)> {
+    let record = ui.engine.record(&hash)?;
+    let len = record.files.get(file as usize)?.len;
+    Some((record.resume_of(file)?, len))
+}
+
+/// Where to buffer for a resume at `start_ms`; 0 to start at the top.
 fn resume_start_bytes(ui: &Ui, hash: Id20, file: u32, start_ms: Option<u64>) -> u64 {
-    if start_ms.is_none() {
-        return 0;
-    }
-    ui.engine
-        .record(&hash)
-        .and_then(|r| {
-            let mark = r.resume_of(file)?;
-            let len = r.files.get(file as usize)?.len;
-            Some(match (mark.offset, mark.position_ms, mark.duration_ms) {
-                (0, Some(at), Some(total)) if total > 0 => {
-                    (u128::from(len) * u128::from(at) / u128::from(total)) as u64
-                }
-                (offset, ..) => offset,
-            })
-        })
-        .unwrap_or(0)
+    start_ms
+        .zip(resume_mark(ui, hash, file))
+        .map_or(0, |(ms, (mark, len))| mark.byte_at(ms, len))
 }
 
 /// Where a file reopened from "Now streaming" buffers from and the time its
@@ -798,14 +787,7 @@ fn resume_start_bytes(ui: &Ui, hash: Id20, file: u32, start_ms: Option<u64>) -> 
 /// the resume time when that is where it started; without one, the saved
 /// mark, as Resume would.
 fn reopen_start(ui: &Ui, entry: &seedpipe_engine::Entry, file: u32) -> (Option<u64>, u64) {
-    let hash = entry.info_hash();
-    let len = entry.file(file).map_or(0, |f| f.len);
-    let mark = ui
-        .engine
-        .record(&hash)
-        .and_then(|record| record.resume_of(file));
-    let mark_ms = views::stopped(mark, len).and_then(|stopped| stopped.start_ms());
-    let mark_bytes = mark_ms.map(|ms| resume_start_bytes(ui, hash, file, Some(ms)));
+    let resume = resume_mark(ui, entry.info_hash(), file).and_then(|(mark, len)| mark.start(len));
     let session = match entry {
         seedpipe_engine::Entry::Active(torrent) => torrent
             .prebuffer_peek(seedpipe_types::FileIdx(file))
@@ -814,10 +796,12 @@ fn reopen_start(ui: &Ui, entry: &seedpipe_engine::Entry, file: u32) -> (Option<u
     };
     match session {
         Some(start) => (
-            mark_ms.filter(|_| start > 0 && mark_bytes == Some(start)),
+            resume
+                .filter(|resume| start > 0 && resume.bytes == start)
+                .map(|resume| resume.ms),
             start,
         ),
-        None => (mark_ms, mark_bytes.unwrap_or(0)),
+        None => resume.map_or((None, 0), |resume| (Some(resume.ms), resume.bytes)),
     }
 }
 
@@ -853,7 +837,7 @@ async fn warm(
 fn prebuffer_problem(problem: &Problem) -> Option<&'static str> {
     match problem.code() {
         "torrent-unavailable" => None,
-        // The dialog always warms from the start, so only an empty file is out of range.
+        // Where to start is always inside the file, so only an empty one is out of range.
         "invalid-prebuffer-request" => Some("This file is empty."),
         "file-not-found" => Some("This file is no longer in the torrent."),
         "torrent-not-found" => Some("This torrent was removed."),

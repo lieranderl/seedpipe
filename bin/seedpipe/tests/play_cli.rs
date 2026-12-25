@@ -86,7 +86,10 @@ fn series(request: &str) -> (u16, String) {
                 {"index":1,"path":["Show","E02.mkv"],"bytes":1000,"stream":"/s","resume_offset":500,
                  "resume_position_ms":1800000,"resume_estimated":false,"resume_at":20,
                  "resume_finished":false,"resume_in_progress":true},
-                {"index":2,"path":["Show","E03.mkv"],"bytes":1000,"stream":"/s"}
+                {"index":2,"path":["Show","E03.mkv"],"bytes":1000,"stream":"/s"},
+                {"index":3,"path":["Show","E04.mkv"],"bytes":1000,"stream":"/s","resume_offset":500,
+                 "resume_position_ms":1800000,"resume_estimated":true,"resume_at":5,
+                 "duration_ms":3600000,"resume_finished":false,"resume_in_progress":true}
             ]"#
             .to_owned(),
         ),
@@ -157,6 +160,36 @@ async fn play_resumes_the_file_that_stopped_part_way() {
         body.contains(r#""start_bytes":500"#),
         "buffers from the mark: {body}"
     );
+}
+
+/// VLC reports no time: the player starts 10 s before the estimate, and that
+/// is what gets buffered.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn play_buffers_from_where_an_estimate_starts() {
+    let (server, seen) = fake_daemon(series).await;
+    let out = seedpipe(&[
+        "play",
+        HASH,
+        "E04",
+        "--server",
+        &server,
+        "--exec",
+        "echo {start}",
+    ])
+    .await;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).starts_with("1790 "),
+        "{out:?}"
+    );
+    let seen = seen.lock().unwrap().clone();
+    let (_, body) = seen
+        .iter()
+        .find(|(r, _)| r.ends_with("/files/3/prebuffer"))
+        .expect("buffered");
+    assert!(body.contains(r#""start_bytes":497"#), "{body}");
 }
 
 #[cfg(unix)]

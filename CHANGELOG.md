@@ -70,6 +70,13 @@ date when cutting the release.
 
 ### Changed
 
+- `POST /api/v1/play` answers with where to start the player: for an estimated
+  position, `resume_position_ms` is already 10 seconds earlier, so do not move
+  it back again. Without `start_bytes` the file is buffered from there, or from
+  its beginning when no time is known (`resume_offset` in the file list still
+  has the byte). For such a file `seedpipe play` now says **from the start**,
+  which is where the player opened it all along.
+
 - One package for everything on the desktop: `seedpipe` from Homebrew and
   Scoop, and the archives for macOS, Windows, and Linux on x86_64 and aarch64,
   now include the worker that plays MKV files in a browser. Install GStreamer
@@ -128,6 +135,16 @@ date when cutting the release.
 
 - The Lampa plugin's file list no longer shows an empty dark mark beside each
   file's size.
+
+- Resuming buffers the part the player opens first. After a player that
+  reports no position, such as VLC, the web console and `seedpipe play` start
+  about 10 seconds before the estimated place, but buffered from that place.
+  `POST /api/v1/play` buffered the start of the file when the position was sent
+  for a file this server had not streamed. All three now follow one rule, and
+  the Lampa plugin also starts 10 seconds before an estimate.
+
+- `POST /api/v1/play` no longer refuses with `400` a file stopped part-way
+  whose end the player had already read.
 
 ## [1.5.2] - 2026-12-24
 
