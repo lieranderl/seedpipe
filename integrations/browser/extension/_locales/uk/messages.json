@@ -251,6 +251,9 @@
  "pageFailed": {
   "message": "Не вдалося відкрити сторінку. $1"
  },
+ "pageLarge": {
+  "message": "Вона перевищує 8 MiB."
+ },
  "updating": {
   "message": "Оновлення…"
  },

@@ -251,6 +251,9 @@
  "pageFailed": {
   "message": "无法打开页面。$1"
  },
+ "pageLarge": {
+  "message": "页面超过 8 MiB。"
+ },
  "updating": {
   "message": "更新中…"
  },

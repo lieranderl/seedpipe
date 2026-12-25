@@ -131,6 +131,11 @@ date when cutting the release.
   release that was already in the library gets the title, poster, category and
   page it lacks. The old torrent stays until the new one is saved.
 
+- The Chrome extension stops a download as soon as it passes the limit: 16 MiB
+  for a `.torrent` file, 8 MiB for a page that **Check for new releases**
+  opens. Before, it could read a whole file into memory before refusing it,
+  however large, and pages had no limit.
+
 - The Android app's top bar fits a tablet held upright and a split screen in
   every language. Before, longer words, as in Russian, pushed **Settings** off
   the screen. When room is short, **Phone** becomes an icon, and in a narrower
