@@ -133,9 +133,14 @@ date when cutting the release.
 - **Play all** in the web console no longer plays samples, trailers, extras,
   specials and separate sound tracks between the episodes or after the last
   one. They still play for a film with extras. When you stopped part-way in one
-  of them, Play all goes on with it and then with the episodes after it. A
-  watched episode that the browser cannot play now counts: the one after it
-  comes next.
+  of them, Play all goes on from it up to the next episode, and from there plays
+  only the episodes. A watched episode that the browser cannot play now counts:
+  the one after it comes next.
+
+- An album no longer starts with a trailer, a sample or a making-of that sorts
+  before its songs: with **Play** in the Android app and the Chrome extension,
+  `seedpipe play` and the API. What another app opens in the Android app leaves
+  them out of the player's list too.
 
 - `.tp` and `.trp` recordings are videos on the server and in the Android app,
   as they were in the Lampa plugin. Before, they were listed as other files.

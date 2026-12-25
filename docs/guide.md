@@ -168,11 +168,11 @@ does not move it back), else the first episode, or the film. Files named
 as samples or extras, specials numbered like S00E01 and separate sound
 tracks are left out, unless fewer than two files would be left, as for a
 film with extras. If you stopped part-way in one of them, Play all goes
-on with it, then with the episodes after it. When a file ends, the player
-says the next one starts in 5 seconds, with **Cancel**; the page also
-links the next file (**Next:**), and the player's next button or Shift+N
-goes on at once. A watched file plays from the start, one stopped
-part-way from there.
+on from it in order up to the next episode, and from there plays only
+the episodes. When a file ends, the player says the next one starts in 5
+seconds, with **Cancel**; the page also links the next file (**Next:**),
+and the player's next button or Shift+N goes on at once. A watched file
+plays from the start, one stopped part-way from there.
 
 [Install GStreamer](install.md#desktop-browser-playback-with-hls) and start
 `seedpipe serve --web-ui --web-hls` to watch supported MKVs. The desktop
