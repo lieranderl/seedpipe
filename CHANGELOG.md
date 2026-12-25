@@ -203,6 +203,15 @@ date when cutting the release.
 - `POST /api/v1/play` no longer refuses with `400` a file stopped part-way
   whose end the player had already read.
 
+- Resuming at a position from another device or source buffers the part the
+  player opens. When you had stopped the film in Seedpipe before and watched on
+  elsewhere, as in Lampa from another source, it buffered the old place, or
+  one that was being buffered when the position came.
+
+- `.mk3d` files are treated like `.mkv`: the Android app's **Media details**
+  loads their tracks, `GET /api/v1/torrents/{ih}/files/{file}/tracks` lists
+  them, and the browser plays them with `--web-hls`.
+
 - An episode you stop in one player and finish in VLC, or another player that
   reports no position, counts as watched, and **Play all** and **Up next** go
   on from it. Before, unless its stream ran very fast, it kept the time the

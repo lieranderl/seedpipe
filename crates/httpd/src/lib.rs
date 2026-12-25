@@ -165,7 +165,7 @@ fn playback_routes(auth: std::sync::Arc<dyn Authenticator>) -> Router<Engine> {
 #[cfg(all(feature = "hls", any(feature = "web-ui", not(target_os = "android"))))]
 pub(crate) fn hls_candidate(name: &str) -> bool {
     name.rsplit_once('.')
-        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("mkv"))
+        .is_some_and(|(_, ext)| matches!(&*ext.to_ascii_lowercase(), "mkv" | "mk3d"))
 }
 
 /// Media and playlists are data, never a page: no type sniffing, and a

@@ -1940,6 +1940,43 @@ async fn a_proxy_leaves_nothing_pending_and_status_reports_what_runs() {
     engine.shutdown().await;
 }
 
+/// The tracks of every Matroska file are asked for, 3D films (`.mk3d`) too. A
+/// stored torrent's header is not in memory: pending.
+#[tokio::test]
+async fn tracks_are_read_from_every_matroska_file() {
+    use seedpipe_engine::{MemStore, MetaStore, TorrentRecord};
+    let states = [
+        ("a.mkv", "pending"),
+        ("b.MK3D", "pending"),
+        ("c.webm", "pending"),
+        ("d.mp4", "unavailable"),
+    ];
+    let files = states.map(|(name, _)| (name.to_owned(), 4096));
+    let fx = Fixture::named(16 * 1024, &files, 94);
+    let store = std::sync::Arc::new(MemStore::default());
+    let record = TorrentRecord::from_meta(&fx.meta(), 1);
+    store.save_meta(&record, &fx.meta_info).unwrap();
+    let cfg = EngineConfig {
+        dht: false,
+        upnp: false,
+        ..EngineConfig::default()
+    };
+    let eng = Engine::start_with_store(cfg, store).await;
+    assert_eq!(eng.restore().await.unwrap(), 1);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let served = seedpipe_httpd::serve(eng.clone(), listener, std::future::pending());
+    tokio::spawn(served);
+    for (file, (name, state)) in states.iter().enumerate() {
+        let hash = fx.info_hash.as_string();
+        let path = format!("/api/v1/torrents/{hash}/files/{file}/tracks");
+        let tracks = request(addr, "GET", &path, &[]).await;
+        let tracks: serde_json::Value = serde_json::from_slice(&tracks.body).unwrap();
+        assert_eq!(tracks["state"], *state, "{name}");
+    }
+    eng.shutdown().await;
+}
+
 /// A mark with only a byte offset (VLC reports nothing) and a duration read from
 /// the container header lists an estimated resume time; a player's report is not
 /// an estimate; an offset without any duration lists no time.

@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     AddOptions, Engine, EngineError, EngineInner, Link, Meta, MetaStore, StoreError, StoredFile,
-    TorrentDetails, TorrentHandle, TorrentRecord, TorrentStatus, lock, store::Resume,
+    StreamStatus, TorrentDetails, TorrentHandle, TorrentRecord, TorrentStatus, lock, store::Resume,
 };
 
 /// Sampling period of resume positions (in memory only).
@@ -620,8 +620,13 @@ impl Engine {
         let now = unix_now();
         let open = self.open_streams(&info_hash, file);
         // Note where the stream is now, so its last samples (a player draining its
-        // connection) read as "not moved" and keep the reported time.
-        let live = open.iter().map(|&(_, pos)| pos).max();
+        // connection) read as "not moved" and keep the reported time. A prebuffer
+        // is no player.
+        let live = open
+            .iter()
+            .filter(|st| !st.prebuffer)
+            .map(|st| st.pos)
+            .max();
         let (quiet, reporting) = if finished {
             (open, Vec::new())
         } else {
@@ -637,16 +642,16 @@ impl Engine {
             if repeated && rec.resume_of(file).is_some() {
                 return false;
             }
-            for (id, _) in reporting {
-                if !state.reporting.contains(&id) {
-                    state.reporting.push(id);
+            for st in reporting {
+                if !state.reporting.contains(&st.id) {
+                    state.reporting.push(st.id);
                 }
             }
             let changed = rec.set_resume_time(file, position_ms, duration_ms, now);
             match (live, rec.resume.iter_mut().find(|r| r.file == file)) {
-                (Some(pos), Some(mark)) if mark.offset != pos => {
-                    mark.offset = pos;
-                    true
+                (Some(pos), Some(mark)) => {
+                    mark.seen = now;
+                    std::mem::replace(&mut mark.offset, pos) != pos || changed
                 }
                 _ => changed,
             }
@@ -708,22 +713,20 @@ impl Engine {
         }
     }
 
-    /// The open streams of `file` and where each is, file-relative.
-    fn open_streams(&self, info_hash: &Id20, file: u32) -> Vec<(ReaderId, u64)> {
-        self.get(info_hash).map_or_else(Vec::new, |t| {
-            t.stream_statuses()
-                .into_iter()
-                .filter(|st| st.file.0 == file)
-                .map(|st| (st.id, st.pos))
-                .collect()
-        })
+    /// The open streams of `file`.
+    fn open_streams(&self, info_hash: &Id20, file: u32) -> Vec<StreamStatus> {
+        let mut open = self
+            .get(info_hash)
+            .map_or_else(Vec::new, |t| t.stream_statuses());
+        open.retain(|st| st.file.0 == file);
+        open
     }
 
     async fn update_resume(
         &self,
         info_hash: Id20,
         file: u32,
-        quiet: Vec<(ReaderId, u64)>,
+        quiet: Vec<StreamStatus>,
         change: impl FnOnce(&mut RecState) -> bool,
     ) -> Result<(), EngineError> {
         if !self.inner.persistent {
@@ -749,7 +752,7 @@ impl Engine {
                 return Err(EngineError::NoSuchFile);
             }
             // Even when there was no mark to clear: a sample could add one.
-            state.cleared.extend(quiet.into_iter().map(|(id, _)| id));
+            state.cleared.extend(quiet.into_iter().map(|st| st.id));
             // Unchanged but dirty (an earlier write failed): still write, so a
             // retry answers only once the value is durable.
             if !change(state) && !state.dirty {
@@ -828,6 +831,7 @@ impl Engine {
                         offset: st.pos,
                         at: now,
                         reported: s.reporting.contains(&st.id).then_some(st.pos),
+                        seen: now,
                         ..Resume::default()
                     })
                 {
