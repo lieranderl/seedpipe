@@ -71,7 +71,7 @@ fn queue(
     from: Option<usize>,
 ) -> Vec<usize> {
     let series = series(ordered);
-    let main = main_files(ordered, &series);
+    let main = main_files(ordered, &series, &plays);
     let all: Vec<usize> = (0..ordered.len()).filter(|&i| plays(i)).collect();
     let mut queue: Vec<usize> = main.iter().copied().filter(|&i| plays(i)).collect();
     let start = from.or_else(|| {
@@ -126,7 +126,7 @@ pub fn start_file(files: &[TorrentFile<'_>]) -> Option<usize> {
     }
     let (media, ordered) = media(files);
     let series = series(&ordered);
-    let main = main_files(&ordered, &series);
+    let main = main_files(&ordered, &series, |_| true);
     if let Some(at) =
         next_up(&ordered, &main, |_| true).or_else(|| first_file(&ordered, &series, &main))
     {
@@ -235,13 +235,22 @@ fn view<'a>(
 /// menus of a DVD; season 0 beside other seasons; and videos named as a sample
 /// or an extra. By name and not by size: a lecture, or a season in lower
 /// quality, can be a fraction of another file. All files when none is left.
-fn main_files(ordered: &[Playable<'_>], series: &[Series]) -> Vec<usize> {
+/// Only the sizes of files that `plays` admits count: a DVD the browser cannot
+/// play does not make songs the soundtrack of a clip beside them.
+fn main_files(
+    ordered: &[Playable<'_>],
+    series: &[Series],
+    plays: impl Fn(usize) -> bool,
+) -> Vec<usize> {
     let all = || (0..ordered.len()).collect::<Vec<_>>();
     if !ordered.iter().any(|f| is_video(f.path)) {
         return all();
     }
     let (mut audio, mut video, mut listened) = (0u64, 0u64, false);
-    for file in ordered.iter().filter(|f| !is_track(f.path)) {
+    for (i, file) in ordered.iter().enumerate() {
+        if is_track(file.path) || !plays(i) {
+            continue;
+        }
         if is_video(file.path) {
             video = video.saturating_add(file.len);
         } else {
@@ -569,7 +578,7 @@ mod tests {
                         .collect();
                     let path = |at: Option<usize>| at.map(|i| ordered[i].path);
                     let series = series(&ordered);
-                    let main = main_files(&ordered, &series);
+                    let main = main_files(&ordered, &series, |_| true);
                     let next = path(next_up(&ordered, &main, |_| true));
                     if word == "next" {
                         assert_eq!(next, Some(rest), "{name}");
@@ -642,6 +651,17 @@ mod tests {
                 &[(1, "Extras/A.mp4"), (9, "Film.mp4"), (1, "Trailers/B.mp4")],
                 None,
                 &["Film.mp4", "Trailers/B.mp4"],
+            ),
+            // An album, though its DVD, which does not play, is far larger.
+            (
+                &[
+                    (3, "CD/01 - One.mp3"),
+                    (3, "CD/02 - Two.mp3"),
+                    (99, "DVD/VTS_01_1.VOB"),
+                    (5, "Video/Clip.mp4"),
+                ],
+                None,
+                &["CD/01 - One.mp3", "CD/02 - Two.mp3", "Video/Clip.mp4"],
             ),
             // Only the extras play here.
             (
@@ -730,7 +750,7 @@ mod tests {
                 })
                 .collect();
             let from = from.and_then(|from| ordered.iter().position(|f| f.path == from));
-            let plays = |i: usize| ordered[i].path.ends_with(".mp4");
+            let plays = |i: usize| ordered[i].path.ends_with(['3', '4']);
             let queued = queue(&ordered, plays, from);
             let paths: Vec<&str> = queued.iter().map(|&i| ordered[i].path).collect();
             assert_eq!(&paths, expected, "{files:?}");
