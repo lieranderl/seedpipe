@@ -638,8 +638,8 @@ impl ReadLoop<'_> {
     async fn run(&mut self, mut rd: Reader) -> Result<(), SessionError> {
         let n = self.ctx.geom.num_pieces() as usize;
         loop {
-            // Cancellation is only taken here, between frames, so a block that was
-            // committed is always reported.
+            // Cancellation is taken here, or before a block is claimed: one that was
+            // committed is always reported (`store_block`).
             let frame = tokio::select! {
                 biased;
                 () = self.stop.cancelled() => return Ok(()),
@@ -934,10 +934,27 @@ impl ReadLoop<'_> {
             () = self.stop.cancelled() => return Ok(false),
             r = rd.read_piece_into(buf) => r?,
         }
+        let report = self.ctx.tx.reserve().await;
+        let report = report.map_err(|_| SessionError::ActorGone)?;
+        self.store_block(report, key, generation, len);
+        Ok(true)
+    }
+
+    /// Claim the block, copy it in from scratch and report it. Not async, and with
+    /// room for the report already held: a task is aborted only at an await, and a
+    /// block committed without a report would be asked for again for ever, each copy
+    /// refused as a duplicate.
+    fn store_block(
+        &self,
+        report: mpsc::Permit<'_, ActorMsg>,
+        key: BlockKey,
+        generation: Gen,
+        len: u32,
+    ) {
         let partial = self
             .ctx
             .shared
-            .partial(PieceIdx(index))
+            .partial(key.piece)
             .filter(|p| p.generation() == generation);
         let claim = match &partial {
             Some(p) => PartialPiece::claim(p, key.block, generation),
@@ -945,7 +962,7 @@ impl ReadLoop<'_> {
         };
         let ev = match claim {
             Ok(mut claim) => {
-                claim.buf().copy_from_slice(buf);
+                claim.buf().copy_from_slice(&self.scratch[..len as usize]);
                 claim.commit(self.ctx.slot);
                 PeerEv::Block {
                     key,
@@ -960,8 +977,11 @@ impl ReadLoop<'_> {
                 dup: true,
             },
         };
-        emit(self.ctx, ev).await?;
-        Ok(true)
+        report.send(ActorMsg::Peer {
+            slot: self.ctx.slot,
+            epoch: self.ctx.epoch,
+            ev,
+        });
     }
 }
 

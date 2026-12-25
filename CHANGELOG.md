@@ -121,6 +121,12 @@ date when cutting the release.
   address changed, it could miss every seeder on the LAN until seedpipe was
   restarted.
 
+- A stream no longer freezes when the network changes during a fast download,
+  as when Wi-Fi reconnects or the computer's IPv6 address changes. Before, a
+  part that arrived just as seedpipe reconnected its peers could be lost: it
+  was then fetched over and over and never used, and the stream stopped there,
+  also when you pressed play again right away.
+
 - Saving works again by itself once a full disk has room or a drive is back.
   Before, one failed write stopped all saving until seedpipe was restarted:
   torrents, positions and watched marks added since then were lost, and
