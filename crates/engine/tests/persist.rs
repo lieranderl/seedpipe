@@ -289,6 +289,65 @@ async fn it_records_where_a_long_stream_was() {
     );
 }
 
+/// A player's own stream keeps the time it reported however far it reads on
+/// (Lampa reports every 2 minutes, and nothing once the TV is off). Another
+/// player's, which reports nothing, takes the mark over and finishes the file.
+#[tokio::test]
+async fn only_another_players_stream_ends_a_reported_time() {
+    const MIB: u64 = 1024 * 1024;
+    let fx = Fixture::new(256 * 1024, &[12 * MIB], 15);
+    let link = Link::Torrent(swarm(&fx).await);
+    let eng = Engine::start_with_store(cfg(), Arc::new(MemStore::default())).await;
+    let (t, _) = eng
+        .add_link_with_outcome(&link, Default::default())
+        .await
+        .unwrap();
+    let read = async |reader: &mut FileReader, bytes: u64| {
+        let mut read = 0;
+        while read < bytes {
+            read += reader.next().await.unwrap().unwrap().len() as u64;
+        }
+    };
+    // Past the minimum age of a stream, on the paused clock: it is sampled.
+    let sampled = async || {
+        tokio::time::pause();
+        tokio::time::sleep(Duration::from_secs(13)).await;
+        tokio::time::resume();
+        eng.record(&fx.info_hash).unwrap()
+    };
+    let mut first = t.open(FileIdx(0), 0).unwrap();
+    read(&mut first, 3 * MIB).await;
+    eng.set_resume_time(fx.info_hash, 0, 150_000, Some(600_000))
+        .await
+        .unwrap();
+    read(&mut first, 6 * MIB).await;
+    let mark = sampled().await.resume_of(0).unwrap();
+    assert_eq!(mark.position_ms, Some(150_000));
+    assert!(mark.offset >= 9 * MIB, "at {}", mark.offset);
+    drop(first);
+
+    let mut second = t.open(FileIdx(0), 3 * MIB).unwrap();
+    read(&mut second, 2 * MIB).await;
+    // The first player, left paused, repeats its time: no news.
+    eng.set_resume_time(fx.info_hash, 0, 150_000, Some(600_000))
+        .await
+        .unwrap();
+    read(&mut second, 7 * MIB).await;
+    let record = sampled().await;
+    let mark = record.resume_of(0).unwrap();
+    assert_eq!((mark.position_ms, mark.offset), (None, 12 * MIB));
+    assert!(record.watched_at(0).is_some());
+    // Once forgotten, the same time counts again.
+    eng.clear_resume(fx.info_hash, 0).await.unwrap();
+    eng.set_resume_time(fx.info_hash, 0, 150_000, Some(600_000))
+        .await
+        .unwrap();
+    let mark = eng.record(&fx.info_hash).unwrap().resume_of(0).unwrap();
+    assert_eq!(mark.position_ms, Some(150_000));
+    drop(second);
+    eng.shutdown().await;
+}
+
 #[tokio::test]
 async fn conversion_reads_do_not_replace_the_browser_resume_position() {
     let len = 12 * 1024 * 1024;

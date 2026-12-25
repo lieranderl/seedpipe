@@ -296,6 +296,7 @@ fn container_durations_round_trip_in_record_v5() {
         position_ms: Some(1_000),
         duration_ms: Some(60_000),
         container_duration_ms: Some(0),
+        ..Resume::default()
     });
     let bytes = encode(&r);
     assert_eq!(bytes[0], RECORD_V5);
