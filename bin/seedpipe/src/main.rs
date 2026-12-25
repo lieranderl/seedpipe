@@ -1623,18 +1623,20 @@ async fn choose_file(
     }
 }
 
-/// [`seedpipe_httpd::first_file`] over `media`: the first episode or the main
-/// feature. Index into `media`.
+/// [`seedpipe_httpd::start_file`] over `media`, none of it watched: the first
+/// episode or the main feature. Index into `media`.
 fn default_pick(meta: &Meta, media: &[(FileIdx, String)]) -> usize {
-    let ordered: Vec<seedpipe_httpd::Playable<'_>> = media
+    let files: Vec<seedpipe_httpd::TorrentFile<'_>> = media
         .iter()
-        .map(|(f, path)| seedpipe_httpd::Playable {
+        .map(|(f, path)| seedpipe_httpd::TorrentFile {
             path,
             len: meta.file(*f).map_or(0, |x| x.len),
+            padding: false,
             watched: false,
+            stopped_at: None,
         })
         .collect();
-    seedpipe_httpd::first_file(&ordered).unwrap_or(0)
+    seedpipe_httpd::start_file(&files).unwrap_or(0)
 }
 
 /// `--file`: an index, or a case-insensitive part of the name (media files first).

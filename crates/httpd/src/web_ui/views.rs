@@ -814,64 +814,31 @@ pub(super) fn can_watch_in_browser(name: &str, hls: bool) -> bool {
     browser_playable(name) || (hls && hls_candidate(name))
 }
 
-/// What "Play all" plays, in the order the file lists show it: the media
-/// files the browser plays, in episode order, as `(index, path)`.
-pub(super) fn watch_queue(files: &[seedpipe_engine::StoredFile], hls: bool) -> Vec<(u32, String)> {
-    crate::media_files_of(files)
-        .into_iter()
-        .filter(|(_, path)| can_watch_in_browser(path, hls))
-        .map(|(index, path)| (index.0, path))
-        .collect()
-}
-
 /// The file "Play all" moves on to after `file`, if any: `(index, path)`.
 pub(super) fn next_in_queue(
     files: &[seedpipe_engine::StoredFile],
+    record: Option<&seedpipe_engine::TorrentRecord>,
     hls: bool,
     file: u32,
 ) -> Option<(u32, String)> {
-    let mut queue = watch_queue(files, hls);
-    let at = queue.iter().position(|(index, _)| *index == file)?;
-    (at + 1 < queue.len()).then(|| queue.swap_remove(at + 1))
+    let plays = |path: &str| can_watch_in_browser(path, hls);
+    let next = *crate::start_file::play_all(files, record, plays, Some(file)).get(1)?;
+    Some((next, files.get(next as usize)?.path.join("/")))
 }
 
-/// "Play all", where the browser plays two files or more, starting by the rule
-/// of the TV app's main button, among those files: the file stopped part-way
-/// most recently, else the one after the last file watched
-/// ([`crate::next_up`]), else the first episode or the main feature
-/// ([`crate::first_file`]).
+/// "Play all", where the browser plays two files or more: a link to the first
+/// of them ([`crate::start_file::play_all`]).
 fn play_all(
     hash: &str,
     files: &[seedpipe_engine::StoredFile],
     record: Option<&seedpipe_engine::TorrentRecord>,
     hls: bool,
 ) -> String {
-    let queue = watch_queue(files, hls);
-    if queue.len() < 2 {
+    let plays = |path: &str| can_watch_in_browser(path, hls);
+    let queue = crate::start_file::play_all(files, record, plays, None);
+    let Some(start) = queue.first() else {
         return String::new();
-    }
-    let len = |index: u32| files.get(index as usize).map_or(0, |file| file.len);
-    let mark = |index: u32| record.and_then(|r| r.resume_of(index));
-    let stopped = queue
-        .iter()
-        .filter_map(|&(i, _)| mark(i).filter(|m| m.in_progress(len(i))).map(|m| (m.at, i)))
-        .max();
-    let start = stopped.map_or_else(
-        || {
-            let ordered: Vec<crate::Playable<'_>> = queue
-                .iter()
-                .map(|(i, path)| crate::Playable {
-                    path,
-                    len: len(*i),
-                    watched: record.is_some_and(|r| r.watched_at(*i).is_some())
-                        || mark(*i).is_some_and(|m| m.is_finished(len(*i))),
-                })
-                .collect();
-            let at = crate::next_up(&ordered).or_else(|| crate::first_file(&ordered));
-            queue[at.unwrap_or(0)].0
-        },
-        |(_, i)| i,
-    );
+    };
     format!(
         r#"<a class="btn btn-sm btn-primary" href="/ui/torrents/{hash}/watch?file={start}&amp;all=1">{}Play all</a>"#,
         icons::glyph("play", 20)
@@ -2941,7 +2908,7 @@ mod tests {
     fn play_all_starts_where_the_viewer_left_off() {
         let id = Id20::new([0x06; 20]);
         let hash = id.as_string();
-        let names = ["E10.mp4", "notes.txt", "E2.mp4", "E1.mp4", "extra.mkv"];
+        let names = ["E10.mp4", "notes.txt", "E2.mp4", "E1.mp4", "E11.mkv"];
         let Entry::Stored(mut record) = stored(id, &names, Vec::new()) else {
             unreachable!()
         };
@@ -2994,15 +2961,18 @@ mod tests {
         record.watched = vec![seedpipe_engine::Watched { file: 2, at: 20 }];
         record.resume = vec![mark(3, 990_000, 50)];
         assert_eq!(start(&record), "0");
+        // So too after a stop in a file the browser does not play.
+        record.resume.push(mark(4, 300_000, 60));
+        assert_eq!(start(&record), "0");
         // The queue follows the lists; the last file has no next.
         assert_eq!(
-            next_in_queue(&record.files, false, 2),
+            next_in_queue(&record.files, None, false, 2),
             Some((0, "E10.mp4".to_owned()))
         );
-        assert_eq!(next_in_queue(&record.files, false, 0), None);
+        assert_eq!(next_in_queue(&record.files, None, false, 0), None);
         assert_eq!(
-            next_in_queue(&record.files, true, 0),
-            Some((4, "extra.mkv".to_owned()))
+            next_in_queue(&record.files, None, true, 0),
+            Some((4, "E11.mkv".to_owned()))
         );
         // One file the browser plays: no Play all.
         let one = stored(id, &["a.mp4", "b.mkv", "a.txt"], Vec::new());

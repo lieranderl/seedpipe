@@ -37,7 +37,7 @@ final class FormatTest {
         eq("mkv", MediaTypes.extension("Film.2020.MKV"));
         eq(null, MediaTypes.extension("README"));
         eq("video/x-matroska", MediaTypes.byExtension("mkv", false));
-        eq("video/*", MediaTypes.byExtension("m2ts", false));
+        for (String recorded : new String[]{"m2ts", "tp", "trp"}) eq("video/*", MediaTypes.byExtension(recorded, false));
         eq(null, MediaTypes.byExtension("flac", false));
         eq("audio/*", MediaTypes.byExtension("flac", true));
         eq(null, MediaTypes.byExtension("nfo", true));

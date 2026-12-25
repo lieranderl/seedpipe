@@ -2925,9 +2925,10 @@ mod tests {
         let store: Arc<dyn MetaStore> = Arc::new(seedpipe_engine::MemStore::default());
         let engine =
             Engine::start_with_store(seedpipe_engine::EngineConfig::default(), store).await;
-        // E10.mp4, E2.mp4 and a subtitle, 1 MiB each: E2 (file 1) plays first.
-        let mut torrent = b"d4:infod5:filesld6:lengthi1048576e4:pathl7:E10.mp4eed6:lengthi1048576e4:pathl6:E2.mp4eed6:lengthi1048576e4:pathl6:E2.srteee4:name4:show12:piece lengthi262144e6:pieces240:".to_vec();
-        torrent.extend_from_slice(&[9; 240]);
+        // E10.mp4, E2.mp4, a subtitle and a sample, 1 MiB each: E2 (file 1)
+        // plays first, and the sample not at all.
+        let mut torrent = b"d4:infod5:filesld6:lengthi1048576e4:pathl7:E10.mp4eed6:lengthi1048576e4:pathl6:E2.mp4eed6:lengthi1048576e4:pathl6:E2.srteed6:lengthi1048576e4:pathl10:sample.mp4eee4:name4:show12:piece lengthi262144e6:pieces320:".to_vec();
+        torrent.extend_from_slice(&[9; 320]);
         torrent.extend_from_slice(b"ee");
         // Through the store, so a resume mark can be kept.
         let (torrent, _) = engine
@@ -3008,6 +3009,30 @@ mod tests {
             !single.contains("data-next=") && !single.contains("data-play-all"),
             "{single}"
         );
+
+        // What was watched counts there too: with a song played to the end,
+        // this is an album with clips, so the clip goes on to the next song.
+        let mut album = b"d4:infod5:filesld6:lengthi1048576e4:pathl5:1.mp3eed6:lengthi4194304e4:pathl5:2.mp4eed6:lengthi1048576e4:pathl5:3.mp3eed6:lengthi4194304e4:pathl5:4.mp4eee4:name5:album12:piece lengthi262144e6:pieces800:".to_vec();
+        album.extend_from_slice(&[8; 800]);
+        album.extend_from_slice(b"ee");
+        let (album, _) = engine
+            .add_link_with_details(
+                &seedpipe_engine::Link::Torrent(album),
+                seedpipe_engine::AddOptions::default(),
+                seedpipe_engine::TorrentDetails::default(),
+            )
+            .await
+            .expect("added");
+        let id = album.info_hash();
+        let clip = format!("/ui/torrents/{}/watch?file=1&all=1", id.as_string());
+        let (_, page) = get(clip.clone()).await;
+        assert!(page.contains(">4.mp4</a></p>"), "{page}");
+        engine
+            .set_resume_time(id, 0, 990_000, Some(1_000_000))
+            .await
+            .expect("marked");
+        let (_, page) = get(clip).await;
+        assert!(page.contains(">3.mp3</a></p>"), "{page}");
         engine.shutdown().await;
     }
 

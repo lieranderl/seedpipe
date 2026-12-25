@@ -3,40 +3,40 @@
 //! The CLI, the web console, the API (`POST /api/v1/play`, `GET /stream?link=`)
 //! and, with its own copy (`StartFile.java`), the TV app follow this one rule;
 //! `testdata/start_file.txt` holds the cases both copies must pass.
-//! [`start_file`] puts the whole choice together.
+//! [`start_file`] puts the whole choice together; [`play_all`] goes on from it.
 
 use std::collections::HashMap;
 
 use crate::content_type;
 
-/// A media file as [`next_up`] and [`first_file`] see it.
+/// A media file as the rule sees it.
 #[derive(Clone, Copy, Debug)]
-pub struct Playable<'a> {
+struct Playable<'a> {
     /// Its path in the torrent, folders joined with `/`.
-    pub path: &'a str,
-    pub len: u64,
+    path: &'a str,
+    len: u64,
     /// Watched to the end: marked so, or its resume mark is at the end.
-    pub watched: bool,
+    watched: bool,
 }
 
-/// Of media files in play order, the position of the one after the last one
-/// watched to the end: by order, not by time, so watching an early episode
-/// again does not move it back. `None` when none is watched or the last one
-/// is. Samples and extras (see [`main_files`]) neither count nor come next.
-pub fn next_up(ordered: &[Playable<'_>]) -> Option<usize> {
-    let main = main_files(ordered, &series(ordered));
+/// Of `main` (positions in `ordered`, in play order), the one to play after the
+/// last one watched to the end: by order, not by time, so watching an early
+/// episode again does not move it back. What `plays` refuses counts as watched
+/// but does not come next. `None` when none is watched or none is left.
+fn next_up(
+    ordered: &[Playable<'_>],
+    main: &[usize],
+    plays: impl Fn(usize) -> bool,
+) -> Option<usize> {
     let last = main.iter().rposition(|&i| ordered[i].watched)?;
-    main.get(last + 1).copied()
+    main[last + 1..].iter().copied().find(|&i| plays(i))
 }
 
-/// Of media files in play order, the position of the one to start with: the
-/// first numbered episode (`S01E01`); else the film, a video over twice the
+/// Of `main` (positions in `ordered`, in play order), the one to start with:
+/// the first numbered episode (`S01E01`); else the film, a video over twice the
 /// size of every other, unless it is one of a series or beside one; else the
-/// first file. Samples and extras (see [`main_files`]) are passed over. `None`
-/// only without files.
-pub fn first_file(ordered: &[Playable<'_>]) -> Option<usize> {
-    let series = series(ordered);
-    let main = main_files(ordered, &series);
+/// first file. `None` only without files.
+fn first_file(ordered: &[Playable<'_>], series: &[Series], main: &[usize]) -> Option<usize> {
     let first = main.first().copied();
     let numbered = main
         .iter()
@@ -58,6 +58,37 @@ pub fn first_file(ordered: &[Playable<'_>]) -> Option<usize> {
     if film { Some(largest) } else { first }
 }
 
+/// What "Play all" plays of media files in play order, from `from` on, as
+/// positions in `ordered`: the files the torrent is about ([`main_files`]) that
+/// `plays` admits, or all it admits when that leaves fewer than two (a film with
+/// extras) or `from` is not among them (an extra). Without `from` it starts by
+/// the rule above. Empty when there are not two files to play.
+fn queue(
+    ordered: &[Playable<'_>],
+    plays: impl Fn(usize) -> bool,
+    from: Option<usize>,
+) -> Vec<usize> {
+    let series = series(ordered);
+    let main = main_files(ordered, &series);
+    let all: Vec<usize> = (0..ordered.len()).filter(|&i| plays(i)).collect();
+    let mut queue: Vec<usize> = main.iter().copied().filter(|&i| plays(i)).collect();
+    let start = from.or_else(|| {
+        let (main, able) = if queue.is_empty() {
+            (&all, &all)
+        } else {
+            (&main, &queue)
+        };
+        next_up(ordered, main, &plays).or_else(|| first_file(ordered, &series, able))
+    });
+    if queue.len() < 2 || from.is_some_and(|i| !queue.contains(&i)) {
+        queue = all;
+    }
+    match queue.iter().position(|&i| Some(i) == start) {
+        Some(at) if queue.len() > 1 => queue.split_off(at),
+        _ => Vec::new(),
+    }
+}
+
 /// A file of a torrent as [`start_file`] sees it.
 #[derive(Clone, Copy, Debug)]
 pub struct TorrentFile<'a> {
@@ -74,28 +105,45 @@ pub struct TorrentFile<'a> {
 
 /// Which of `files` (a position in it) to play when none is named: the file
 /// stopped part-way most recently; else, among media files in natural order of
-/// their paths, the one after the last watched ([`next_up`]), else the first
-/// episode or the film ([`first_file`]); else, without media, the largest file.
-/// `None` only without a file that is not padding.
+/// their paths, the one after the last watched, else the first episode or the
+/// film, passing over samples and extras; else, without media, the largest
+/// file. `None` only without a file that is not padding.
 pub fn start_file(files: &[TorrentFile<'_>]) -> Option<usize> {
     let real = || (0..files.len()).filter(|&i| !files[i].padding);
-    if let Some((_, i)) = real()
-        .filter_map(|i| files[i].stopped_at.map(|at| (at, i)))
-        .max_by_key(|&(at, _)| at)
-    {
+    if let Some(i) = last_stopped(files, real()) {
         return Some(i);
     }
-    let mut media: Vec<usize> = real()
+    let (media, ordered) = media(files);
+    let series = series(&ordered);
+    let main = main_files(&ordered, &series);
+    if let Some(at) =
+        next_up(&ordered, &main, |_| true).or_else(|| first_file(&ordered, &series, &main))
+    {
+        return Some(media[at]);
+    }
+    // The first of equal sizes, so the choice is stable.
+    real().max_by(|&i, &j| files[i].len.cmp(&files[j].len).then(j.cmp(&i)))
+}
+
+/// Of `among` (positions in `files`), the file stopped part-way most recently.
+fn last_stopped(files: &[TorrentFile<'_>], among: impl Iterator<Item = usize>) -> Option<usize> {
+    among
+        .filter_map(|i| Some((files[i].stopped_at?, i)))
+        .max_by_key(|&(at, _)| at)
+        .map(|(_, i)| i)
+}
+
+/// The media files among `files` in play order (natural order of their paths),
+/// with the position of each in `files`.
+fn media<'a>(files: &[TorrentFile<'a>]) -> (Vec<usize>, Vec<Playable<'a>>) {
+    let mut media: Vec<usize> = (0..files.len())
         .filter(|&i| {
-            files[i]
-                .path
-                .rsplit('/')
-                .next()
-                .is_some_and(crate::is_media)
+            let name = files[i].path.rsplit('/').next();
+            !files[i].padding && name.is_some_and(crate::is_media)
         })
         .collect();
     media.sort_by(|&a, &b| crate::natural_cmp(files[a].path, files[b].path));
-    let ordered: Vec<Playable<'_>> = media
+    let ordered = media
         .iter()
         .map(|&i| Playable {
             path: files[i].path,
@@ -103,11 +151,7 @@ pub fn start_file(files: &[TorrentFile<'_>]) -> Option<usize> {
             watched: files[i].watched,
         })
         .collect();
-    if let Some(at) = next_up(&ordered).or_else(|| first_file(&ordered)) {
-        return Some(media[at]);
-    }
-    // The first of equal sizes, so the choice is stable.
-    real().max_by(|&i, &j| files[i].len.cmp(&files[j].len).then(j.cmp(&i)))
+    (media, ordered)
 }
 
 /// [`start_file`] over a torrent's stored files and its watch record: the
@@ -116,10 +160,47 @@ pub(crate) fn start_file_of(
     files: &[seedpipe_engine::StoredFile],
     record: Option<&seedpipe_engine::TorrentRecord>,
 ) -> Option<u32> {
-    let paths: Vec<String> = files.iter().map(|f| f.path.join("/")).collect();
-    let view: Vec<TorrentFile<'_>> = files
+    let paths = paths(files);
+    start_file(&view(files, &paths, record)).map(|i| i as u32)
+}
+
+/// The indexes of the files "Play all" plays, where `plays` tells by its path
+/// whether the client can play a file: from `from` (one it can play) on, else
+/// from the one stopped part-way most recently, else as [`queue`] starts. The
+/// second one is what plays after the first. Empty when there are not two files
+/// to play.
+pub(crate) fn play_all(
+    files: &[seedpipe_engine::StoredFile],
+    record: Option<&seedpipe_engine::TorrentRecord>,
+    plays: impl Fn(&str) -> bool,
+    from: Option<u32>,
+) -> Vec<u32> {
+    let paths = paths(files);
+    let files = view(files, &paths, record);
+    let (media, ordered) = media(&files);
+    let able = media.iter().copied().filter(|&i| plays(files[i].path));
+    let from = from
+        .map(|i| i as usize)
+        .or_else(|| last_stopped(&files, able));
+    let from = from.and_then(|i| media.iter().position(|&m| m == i));
+    queue(&ordered, |i| plays(ordered[i].path), from)
+        .into_iter()
+        .map(|i| media[i] as u32)
+        .collect()
+}
+
+fn paths(files: &[seedpipe_engine::StoredFile]) -> Vec<String> {
+    files.iter().map(|f| f.path.join("/")).collect()
+}
+
+fn view<'a>(
+    files: &[seedpipe_engine::StoredFile],
+    paths: &'a [String],
+    record: Option<&seedpipe_engine::TorrentRecord>,
+) -> Vec<TorrentFile<'a>> {
+    files
         .iter()
-        .zip(&paths)
+        .zip(paths)
         .enumerate()
         .map(|(i, (f, path))| {
             let mark = record.and_then(|r| r.resume_of(i as u32));
@@ -132,8 +213,7 @@ pub(crate) fn start_file_of(
                 stopped_at: mark.filter(|m| m.in_progress(f.len)).map(|m| m.at),
             }
         })
-        .collect();
-    start_file(&view).map(|i| i as u32)
+        .collect()
 }
 
 /// The positions of the files a torrent is about, in order. Beside videos,
@@ -466,6 +546,8 @@ mod tests {
         let mut cases = 0;
         let mut name = "";
         let mut listed: Vec<(u64, bool, &str)> = Vec::new();
+        let mut queued: Vec<&str> = Vec::new();
+        let mut lists = 0;
         for line in include_str!("../testdata/start_file.txt").lines() {
             let Some((word, rest)) = line.split_once(' ').filter(|(w, _)| *w != "#") else {
                 continue;
@@ -479,14 +561,28 @@ mod tests {
                         .map(|&(len, watched, path)| Playable { path, len, watched })
                         .collect();
                     let path = |at: Option<usize>| at.map(|i| ordered[i].path);
-                    let next = path(next_up(&ordered));
+                    let series = series(&ordered);
+                    let main = main_files(&ordered, &series);
+                    let next = path(next_up(&ordered, &main, |_| true));
                     if word == "next" {
                         assert_eq!(next, Some(rest), "{name}");
                     } else {
                         assert_eq!(next, None, "{name}: nothing to go on from");
-                        assert_eq!(path(first_file(&ordered)), Some(rest), "{name}");
+                        let first = path(first_file(&ordered, &series, &main));
+                        assert_eq!(first, Some(rest), "{name}");
+                    }
+                    queued = queue(&ordered, |_| true, None)
+                        .into_iter()
+                        .map(|i| ordered[i].path)
+                        .collect();
+                    if !queued.is_empty() {
+                        assert_eq!(queued.remove(0), rest, "{name}: Play all starts there too");
                     }
                     cases += 1;
+                }
+                "then" => {
+                    assert_eq!(queued.join(" | "), rest, "{name}");
+                    lists += 1;
                 }
                 size => {
                     let path = rest.trim_start_matches('*');
@@ -496,7 +592,107 @@ mod tests {
             }
         }
         assert!(cases > 20, "{cases} cases read");
-        assert_eq!((next_up(&[]), first_file(&[])), (None, None));
+        assert!(lists > 10, "{lists} lists read");
+        assert_eq!(start_file(&[]), None);
+    }
+
+    /// Where the client cannot play every file: here only MP4.
+    #[test]
+    fn play_all_keeps_the_order_among_the_files_that_play() {
+        // Each file with its size, `*` watched; where it starts from, if said;
+        // and what it plays.
+        type Case<'a> = (&'a [(u64, &'a str)], Option<&'a str>, &'a [&'a str]);
+        let cases: &[Case<'_>] = &[
+            // An episode watched in another player counts, and is passed over.
+            (
+                &[(9, "S01E01.mp4"), (9, "*S01E02.mkv"), (9, "S01E03.mp4")],
+                None,
+                &["S01E03.mp4"],
+            ),
+            (
+                &[(9, "S01E01.mkv"), (9, "S01E02.mp4"), (9, "S01E03.mp4")],
+                None,
+                &["S01E02.mp4", "S01E03.mp4"],
+            ),
+            // Nothing left to play after the last one watched: from the start.
+            (
+                &[(9, "S01E01.mp4"), (9, "*S01E02.mp4"), (9, "S01E03.mkv")],
+                None,
+                &["S01E01.mp4", "S01E02.mp4"],
+            ),
+            // Still an episode, not the film beside it, with its neighbour gone.
+            (
+                &[
+                    (1, "Show - 01.mkv"),
+                    (1, "Show - 02.mp4"),
+                    (9, "Show Movie.mp4"),
+                ],
+                None,
+                &["Show - 02.mp4", "Show Movie.mp4"],
+            ),
+            // A film with extras: they follow it, as nothing else would.
+            (
+                &[(1, "Extras/A.mp4"), (9, "Film.mp4"), (1, "Trailers/B.mp4")],
+                None,
+                &["Film.mp4", "Trailers/B.mp4"],
+            ),
+            // Only the extras play here.
+            (
+                &[
+                    (1, "Extras/A.mp4"),
+                    (1, "Extras/B.mp4"),
+                    (9, "S01E01.mkv"),
+                    (9, "S01E02.mkv"),
+                ],
+                None,
+                &["Extras/A.mp4", "Extras/B.mp4"],
+            ),
+            (
+                &[(1, "*Extras/A.mp4"), (1, "Extras/B.mp4"), (9, "S01E01.mkv")],
+                None,
+                &["Extras/B.mp4"],
+            ),
+            // From an extra on: everything; from an episode on, the episodes.
+            (
+                &[
+                    (1, "Extras/A.mp4"),
+                    (9, "S01E01.mp4"),
+                    (9, "S01E02.mp4"),
+                    (1, "Trailers/B.mp4"),
+                ],
+                Some("Extras/A.mp4"),
+                &["Extras/A.mp4", "S01E01.mp4", "S01E02.mp4", "Trailers/B.mp4"],
+            ),
+            (
+                &[
+                    (1, "Extras/A.mp4"),
+                    (9, "S01E01.mp4"),
+                    (9, "S01E02.mp4"),
+                    (1, "Trailers/B.mp4"),
+                ],
+                Some("S01E02.mp4"),
+                &["S01E02.mp4"],
+            ),
+            (&[(9, "S01E01.mp4"), (9, "S01E02.mkv")], None, &[]),
+            (&[(9, "S01E01.mp4")], Some("S01E01.mp4"), &[]),
+            (&[], None, &[]),
+        ];
+        for (files, from, expected) in cases {
+            let ordered: Vec<Playable<'_>> = files
+                .iter()
+                .map(|&(len, path)| Playable {
+                    path: path.trim_start_matches('*'),
+                    len: len * 100,
+                    watched: path.starts_with('*'),
+                })
+                .collect();
+            let from = from.and_then(|from| ordered.iter().position(|f| f.path == from));
+            let queued: Vec<&str> = queue(&ordered, |i| ordered[i].path.ends_with(".mp4"), from)
+                .into_iter()
+                .map(|i| ordered[i].path)
+                .collect();
+            assert_eq!(&queued, expected, "{files:?}");
+        }
     }
 
     /// As `EpisodesTest.java` has it.

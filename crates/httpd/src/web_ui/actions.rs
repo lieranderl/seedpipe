@@ -386,7 +386,10 @@ pub(super) async fn watch(
             start_ms,
             play_all: input.all != 0,
             next: (input.all != 0)
-                .then(|| views::next_in_queue(&all, ui.has_hls(), input.file))
+                .then(|| {
+                    let record = ui.engine.record(&hash);
+                    views::next_in_queue(&all, record.as_ref(), ui.has_hls(), input.file)
+                })
                 .flatten(),
         },
     );

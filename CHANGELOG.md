@@ -130,6 +130,15 @@ date when cutting the release.
   updated app again with an old link, and when a closed Seedpipe was opened
   from the recent apps, which also opened a Watch Next video or a search again.
 
+- **Play all** in the web console no longer plays samples, trailers, extras,
+  specials and separate sound tracks between the episodes or after the last
+  one. They still play for a film with extras, and when you go on with one you
+  stopped part-way. A watched episode that the browser cannot play now counts:
+  the one after it comes next.
+
+- `.tp` and `.trp` recordings are videos on the server and in the Android app,
+  as they were in the Lampa plugin. Before, they were listed as other files.
+
 - After saving only settings that apply at once, such as the rate limits, the
   web console says **Saved and applied.** instead of asking for a restart.
 

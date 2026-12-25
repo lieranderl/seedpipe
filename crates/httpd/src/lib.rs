@@ -91,7 +91,7 @@ pub use self_signed::{
 pub use settings_api::{
     Limits, Restart, SaveError, SettingsPatch, SettingsService, SettingsView, with_settings_api,
 };
-pub use start_file::{Playable, TorrentFile, first_file, next_up, start_file};
+pub use start_file::{TorrentFile, start_file};
 pub use subtitles::{
     Subtitle, decode as decode_subtitle, preferred as preferred_subtitle, srt_to_vtt,
     subtitle_path, subtitles_of, vtt_path,
@@ -830,7 +830,7 @@ pub fn content_type(name: &str) -> &'static str {
         "webm" => "video/webm",
         "avi" | "divx" => "video/x-msvideo",
         "mov" => "video/quicktime",
-        "ts" | "m2ts" | "mts" | "m2t" => "video/mp2t",
+        "ts" | "m2ts" | "mts" | "m2t" | "tp" | "trp" => "video/mp2t",
         "mpg" | "mpeg" | "m2v" | "vob" => "video/mpeg",
         "wmv" => "video/x-ms-wmv",
         "asf" => "video/x-ms-asf",

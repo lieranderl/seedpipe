@@ -419,7 +419,8 @@ mod tests {
     #[test]
     fn media_detection() {
         for name in [
-            "a.wmv", "a.VOB", "a.mts", "a.m4b", "a.aac", "a.ogv", "a.flv", "a.wma", "a.3gp",
+            "a.wmv", "a.VOB", "a.mts", "a.tp", "a.trp", "a.m4b", "a.aac", "a.ogv", "a.flv",
+            "a.wma", "a.3gp",
         ] {
             assert!(is_media(name), "{name}");
         }
