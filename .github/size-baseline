@@ -63,9 +63,16 @@
 # On 2026-12-20 the armv7 executable was at +9.99% on main (9148424 bytes), and
 # GET /stream's temporary=true (4720 bytes) took it to +10.04%. The limit went
 # from 10% to 15% for every artefact; the lines stay.
-seedpipe/aarch64-linux-android 11565472
+#
+# The Android executables' lines were raised on 2026-12-25 (from 11565472 and
+# 8317660) to the sizes CI measured with the poster search (#147). main was at
+# +14.34% on aarch64 and +14.58% on armv7 (13224456 and 9529968 bytes), and the
+# search adds 116496 and 92608 bytes, about 17 KB of it its five translations:
+# +15.35% and +15.69%. It added 171632 and 128936 before it was slimmed down.
+# The .so lines stay.
+seedpipe/aarch64-linux-android 13340952
 libseedpipe.so/aarch64-linux-android 10960480
-seedpipe/armv7-linux-androideabi 8317660
+seedpipe/armv7-linux-androideabi 9622576
 libseedpipe.so/armv7-linux-androideabi 7662384
 seedpipe/x86_64-unknown-linux-musl 13903424
 seedpipe/aarch64-unknown-linux-musl 12244656
