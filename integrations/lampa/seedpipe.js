@@ -20,8 +20,8 @@
     var VERSION = '@SEEDPIPE_VERSION@';
     if (VERSION.charAt(0) === '@') VERSION = 'dev';
     /** Containers Lampa's players are asked to open. */
-    var VIDEO = ['mkv', 'mp4', 'm4v', 'avi', 'mov', 'webm', 'ts', 'm2ts', 'mts', 'trp', 'tp', 'wmv', 'asf',
-        'mpg', 'mpeg', 'vob', '3gp', '3g2', 'divx', 'flv', 'rm', 'rmvb', 'dat'];
+    var VIDEO = ['mkv', 'mk3d', 'mp4', 'm4v', 'avi', 'mov', 'webm', 'ts', 'm2ts', 'mts', 'm2t', 'trp', 'tp', 'wmv', 'asf',
+        'mpg', 'mpeg', 'm2v', 'vob', 'ogv', '3gp', '3g2', 'divx', 'flv', 'rm', 'rmvb', 'dat'];
     /** Playback links live this long (the server's maximum), so a long film never outlives its URL. */
     var LINK_TTL = 43200;
     /** How long a magnet may take to resolve before the plugin gives up. */
@@ -681,7 +681,7 @@
             ? Lampa.Timeline.link(movie, ep ? ep.season : undefined, ep ? ep.episode : undefined)
             : null;
         var view = Lampa.Timeline.view(hash, link);
-        tracked[view.hash] = { hash: ctx.hash, file: file.index, movieKey: movieResumeKey(ctx, ep) };
+        tracked[view.hash] = { hash: ctx.hash, file: file, view: view, unkept: ctx.unkept, movieKey: movieResumeKey(ctx, ep) };
         return view;
     }
 
@@ -757,6 +757,20 @@
 
     var pending = {};
     var lastSent = {};
+    /** Whether the player runs a file of this plugin: other sources share the timeline of a film. */
+    var playing = false;
+    /** Set once a failed position was shown, until the server takes one again. */
+    var resumeFailed = false;
+
+    /**
+     * Show that the server did not take a mark. It keeps none for a temporary
+     * torrent or without persistence (409): nothing to tell. Returns whether it told.
+     */
+    function markFailed(unkept, problem) {
+        if (unkept || problem.status === 409) return false;
+        notify(problem);
+        return true;
+    }
 
     function sendResume(timelineHash) {
         var entry = pending[timelineHash];
@@ -767,26 +781,42 @@
         rememberMoviePosition(target, entry);
         var body = { position_ms: Math.max(0, Math.round(entry.time * 1000)) };
         if (entry.duration > 0) body.duration_ms = Math.round(entry.duration * 1000);
-        // 409 without persistence: nothing to keep, nothing to tell.
-        api('PUT', '/api/v1/torrents/' + target.hash + '/files/' + target.file + '/resume', body);
+        var file = target.file;
+        var ours = playing;
+        api('PUT', '/api/v1/torrents/' + target.hash + '/files/' + file.index + '/resume', body, function () {
+            resumeFailed = false;
+            // The listed file follows: the server resumes here now (see startBytes).
+            file.resume_in_progress = true;
+            file.resume_estimated = false;
+            file.resume_position_ms = body.position_ms;
+        }, function (problem) {
+            if (ours && !resumeFailed) resumeFailed = markFailed(target.unkept, problem);
+        });
     }
 
     function followTimeline() {
         Lampa.Timeline.listener.follow('update', function (e) {
             var hash = e.data && e.data.hash;
-            if (echoing || !tracked[hash] || !e.data.road) return;
-            pending[hash] = {
-                time: e.data.road.time || 0,
-                duration: e.data.road.duration || 0,
-                target: tracked[hash]
-            };
+            var target = tracked[hash];
+            var road = e.data && e.data.road;
+            if (echoing || !target || !road) return;
+            // The listed file's view follows: not every player changes the one it was given.
+            target.view.time = road.time || 0;
+            target.view.duration = road.duration || 0;
+            if (road.percent !== undefined) target.view.percent = road.percent;
+            pending[hash] = { time: target.view.time, duration: target.view.duration, target: target };
             if (Date.now() - (lastSent[hash] || 0) >= RESUME_EVERY_MS) sendResume(hash);
         });
         var flush = function () {
             for (var hash in pending) if (pending.hasOwnProperty(hash)) sendResume(hash);
         };
+        var started = function (data) { playing = !!(data && data.seedpipe); };
+        Lampa.Player.listener.follow('start', started);
         Lampa.Player.listener.follow('destroy', flush);
-        Lampa.Player.listener.follow('external', function () { setTimeout(flush, 1000); });
+        Lampa.Player.listener.follow('external', function (data) {
+            started(data);
+            setTimeout(flush, 1000);
+        });
     }
 
     // ------------------------------------------------------------- playback
@@ -843,6 +873,8 @@
         var attempt = function () {
             if (ctx.cancelled) return;
             api('POST', '/api/v1/torrents', body, function (json) {
+                // One the library already has stays kept, also with "Keep torrents" off.
+                ctx.unkept = !!json.temporary;
                 if (!ctx.cancelled) done(json.info_hash);
             }, function (problem) {
                 if (ctx.cancelled) return;
@@ -1117,18 +1149,19 @@
             onSelect: function (choice) {
                 var path = '/api/v1/torrents/' + ctx.hash + '/files/' + item.file.index;
                 var view = item.view;
+                var failed = function (problem) { markFailed(ctx.unkept, problem); };
                 if (choice.watched) {
                     view.percent = 100;
                     view.time = view.duration || 0;
                     localUpdate(view);
-                    api('PUT', path + '/watched', undefined);
+                    api('PUT', path + '/watched', undefined, null, failed);
                 }
                 if (choice.reset) {
                     view.percent = 0;
                     view.time = 0;
                     localUpdate(view);
-                    api('DELETE', path + '/watched', undefined);
-                    api('DELETE', path + '/resume', undefined);
+                    // The watched mark goes with the position.
+                    api('DELETE', path + '/resume', undefined, null, failed);
                 }
                 Lampa.Controller.toggle(enabled);
                 if (choice.resumeRelease) confirmReleaseResume(ctx, item, mark, enabled);
@@ -1238,7 +1271,7 @@
         if (ctx.cancelled || ctx.starting || item.preparation) return;
         var path = '/api/v1/torrents/' + ctx.hash + '/files/' + item.file.index + '/prebuffer';
         var preparation = {};
-        var deadline = Date.now() + 30000;
+        var deadline = 0;
         item.preparation = preparation;
         prepareState(item, t('seedpipe_preparing'));
         var active = function () { return !ctx.cancelled && item.preparation === preparation; };
@@ -1271,25 +1304,84 @@
             prepareState(item, '');
             notify(problem);
         };
-        var file = item.file;
-        var offset = file.resume_in_progress ? file.resume_offset || 0 : 0;
-        if (offset && file.resume_estimated) offset = Math.floor(file.bytes * startMs(file) / file.duration_ms);
-        api('POST', path, { start_bytes: offset, seconds: prebufferSeconds() || 'auto' }, show, failed);
+        // Asked for as Play does, so that Play finds this buffer.
+        var ask = function () {
+            askPlay(ctx, item, null, prebufferSeconds() || 'auto', function () { return !active(); }, function (play) {
+                deadline = Date.now() + 30000;
+                show(play.prebuffer);
+            }, failed);
+        };
+        if (ctx.temporary) return ask();
+        // /play would add a torrent the user removed meanwhile, and keep it.
+        api('GET', '/api/v1/torrents/' + ctx.hash, undefined, ask, failed);
     }
 
-    /** Ask seedpipe for a signed URL, wait for the buffer, then hand it to Lampa's player. */
     /** Stop the server warming a file the user no longer waits for. */
     function cancelWarm(ctx, item) {
         api('DELETE', '/api/v1/torrents/' + ctx.hash + '/files/' + item.file.index + '/prebuffer', undefined);
     }
 
+    /**
+     * The byte to buffer from when Lampa opens `item` elsewhere than the server
+     * resumes it: at another release's position (`resume`), or at one that only
+     * Lampa has, as for a temporary torrent. Undefined leaves it to the server,
+     * which knows the byte its own position was at.
+     */
+    function startBytes(ctx, item, resume) {
+        var file = item.file;
+        var view = item.view;
+        var time = resume ? resume.time : view.time;
+        var duration = resume ? resume.duration : file.duration_ms / 1000 || view.duration;
+        if (!resume) {
+            // From 90% on Lampa's own player starts over but an external one opens at the
+            // time: the server decides. With another release's position in the view, launch
+            // goes by the server's. What stopped in the first 10 s starts over.
+            if (view.percent >= 90 || releaseResume(ctx, item)) return undefined;
+            if (!(time > 10)) time = 0;
+            var known = file.resume_in_progress ? startMs(file) / 1000 || 0 : 0;
+            if (Math.abs(time - known) <= 5) return undefined;
+        }
+        if (!file.bytes || !(duration > 0)) return undefined;
+        return Math.min(file.bytes - 1, Math.floor(file.bytes * time / duration));
+    }
+
+    /**
+     * Ask seedpipe for `item`'s signed URLs and to buffer `seconds` of it from
+     * where Lampa will open it. `gone()` tells whether nobody waits any more.
+     */
+    function askPlay(ctx, item, resume, seconds, gone, done, failed) {
+        var body = { link: ctx.hash, file: item.file.index, prebuffer_seconds: seconds, ttl_seconds: LINK_TTL };
+        body.start_bytes = startBytes(ctx, item, resume);
+        var source = String(ctx.link || '');
+        if (ctx.temporary) {
+            // Removed after a long stop at the file list: added again, still
+            // not kept, from the magnet with its trackers when there is one.
+            body.temporary = true;
+            if (/^magnet:/i.test(source)) body.link = source;
+        }
+        var send = function () {
+            if (!gone()) api('POST', '/api/v1/play', body, done, failed, 90000);
+        };
+        if (!ctx.temporary || !/^https?:/i.test(source)) return send();
+        // A .torrent URL is fetched again only when the temporary torrent
+        // was removed: its hash alone would lose the file's trackers.
+        api('GET', '/api/v1/torrents/' + ctx.hash, undefined, send, function (problem) {
+            if (problem.status !== 404) return send();
+            if (gone()) return;
+            var add = addBody(source, ctx.movie);
+            add.temporary = true;
+            api('POST', '/api/v1/torrents', add, send, failed, 60000);
+        });
+    }
+
+    /** Get a signed URL, wait for the buffer, then hand it to Lampa's player. */
     function playItem(ctx, item, resume) {
         if (ctx.cancelled) return;
         // One start at a time: a second OK while this one runs does nothing.
         if (ctx.starting) return;
         item.preparation = null;
         prepareState(item, '');
-        var attempt = {};
+        var attempt = { item: item };
         ctx.starting = attempt;
         var release = function () {
             if (ctx.starting === attempt) ctx.starting = null;
@@ -1299,56 +1391,28 @@
             release();
             Lampa.Loading.stop();
         });
-        var body = { link: ctx.hash, file: item.file.index, prebuffer_seconds: prebufferSeconds(), ttl_seconds: LINK_TTL };
-        var source = String(ctx.link || '');
-        if (ctx.temporary) {
-            // Removed after a long stop at the file list: added again, still
-            // not kept, from the magnet with its trackers when there is one.
-            body.temporary = true;
-            if (/^magnet:/i.test(source)) body.link = source;
-        }
-        if (resume && item.file.bytes > 0) {
-            body.start_bytes = Math.min(item.file.bytes - 1, Math.floor(item.file.bytes * resume.time / resume.duration));
-        }
         var failed = function (problem) {
             if (attempt.aborted) return;
             Lampa.Loading.stop();
             release();
             notify(problem);
         };
-        var send = function () {
-            api('POST', '/api/v1/play', body, function (play) {
-                if (attempt.aborted) {
-                    if (play && play.prebuffer) cancelWarm(ctx, item);
-                    return;
-                }
-                Lampa.Loading.stop();
-                if (ctx.cancelled) return release();
-                var start = function () {
-                    release();
-                    launch(ctx, item, play, resume);
-                };
-                if (play.prebuffer && !play.prebuffer.ready) buffer(ctx, item, play, start, release);
-                else start();
-            }, failed, 90000);
-        };
-        // A .torrent URL is fetched again only when the temporary torrent
-        // was removed: its hash alone would lose the file's trackers.
-        if (ctx.temporary && /^https?:/i.test(source)) {
-            api('GET', '/api/v1/torrents/' + ctx.hash, undefined, function () {
-                if (!attempt.aborted) send();
-            }, function (problem) {
-                if (attempt.aborted) return;
-                if (problem.status !== 404) return send();
-                var add = addBody(source, ctx.movie);
-                add.temporary = true;
-                api('POST', '/api/v1/torrents', add, function () {
-                    if (!attempt.aborted) send();
-                }, failed, 60000);
-            });
-        } else {
-            send();
-        }
+        askPlay(ctx, item, resume, prebufferSeconds(), function () { return attempt.aborted; }, function (play) {
+            if (attempt.aborted) {
+                // Not when the file is asked for again by now: that shares this buffer.
+                var again = !ctx.cancelled && (item.preparation || ctx.starting && ctx.starting.item === item);
+                if (play && play.prebuffer && !again) cancelWarm(ctx, item);
+                return;
+            }
+            Lampa.Loading.stop();
+            if (ctx.cancelled) return release();
+            var start = function () {
+                release();
+                launch(ctx, item, play, resume);
+            };
+            if (play.prebuffer && !play.prebuffer.ready) buffer(ctx, item, play, start, release);
+            else start();
+        }, failed);
     }
 
     function buffer(ctx, item, play, done, release) {
@@ -1465,6 +1529,7 @@
                 card: ctx.movie,
                 timeline: it === item ? selectedTimeline : it.view,
                 torrent_hash: ctx.hash,
+                seedpipe: true,
                 subtitles: subtitlesFor(it.file, origin, query)
             };
             if (it.ep) {

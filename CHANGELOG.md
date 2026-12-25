@@ -146,6 +146,20 @@ date when cutting the release.
 - `POST /api/v1/play` no longer refuses with `400` a file stopped part-way
   whose end the player had already read.
 
+- With **Keep torrents in Seedpipe** off, the Lampa plugin buffers from where
+  Lampa resumes. Before, Seedpipe filled the buffer from the beginning of the
+  file, and the player then opened in the middle and waited.
+
+- **Prepare for playback** in the Lampa plugin fills the buffer that playing the
+  file uses, also when another device had sent the position. With **Keep
+  torrents in Seedpipe** off, it works again after the torrent was removed
+  behind an open file list.
+
+- The Lampa plugin shows a notice when Seedpipe could not save a position,
+  **Mark as watched** or **Clear progress**.
+
+- The Lampa plugin's file list shows MK3D, M2T, M2V and OGV videos too.
+
 ## [1.5.2] - 2026-12-24
 
 ### Added
