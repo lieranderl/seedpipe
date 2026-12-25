@@ -38,6 +38,9 @@ var text = [];
 /** The file list's rows, to select one. */
 var rows = [];
 var player = {};
+/** The plugin's listeners: for a new position in Lampa's timeline, and by event of Lampa's player. */
+var moved = null;
+var playerEvents = {};
 var menuOpen = null;
 var testButton = null;
 var testField = null;
@@ -162,15 +165,19 @@ var Lampa = {
         render: function () { return element(); }
     },
     Timeline: {
-        listener: { follow: function () {} },
+        listener: { follow: function (event, fn) { moved = fn; } },
         view: function (hash) { return { hash: hash, time: 0, percent: 0, duration: 0 }; },
         link: function () { return null; },
         update: function () {},
         render: function () { return element(); }
     },
     Player: {
-        listener: { follow: function () {} },
-        play: function (data) { player.data = data; text.push(data.title); },
+        listener: { follow: function (event, fn) { playerEvents[event] = fn; } },
+        play: function (data) {
+            player.data = data;
+            text.push(data.title);
+            playerEvents.start(data);
+        },
         playlist: function (list) { player.playlist = list; },
         callback: function () {},
         runas: function () {}
@@ -256,6 +263,7 @@ function check(name, steps) {
 routes['GET /api/v1/torrents?sort=added&order=desc&limit=200'] = {
     json: [{ info_hash: 'aa', title: HOSTILE, size_bytes: 1 }]
 };
+routes['GET /api/v1/torrents/aa'] = { json: { info_hash: 'aa' } };
 routes['GET /api/v1/torrents/aa/files'] = {
     json: [
         {
@@ -307,27 +315,24 @@ check('media details escape embedded track names', function () {
 });
 
 check('preparing a selected file does not start the player', function () {
-    routes['POST /api/v1/torrents/aa/files/0/prebuffer'] = { json: { ready: true } };
+    var playRoute = routes['POST /api/v1/play'];
+    routes['POST /api/v1/play'] = { json: Object.assign({}, playRoute.json, { prebuffer: { ready: false, percent: 0 } }) };
+    routes['GET /api/v1/torrents/aa/files/0/prebuffer'] = { json: { ready: true } };
     var previous = player.data;
-    var ajax = $.ajax;
-    var sent;
-    $.ajax = function (options) {
-        if (options.url.indexOf('/prebuffer') >= 0) sent = JSON.parse(options.data);
-        ajax(options);
-    };
     var timer = sandbox.setTimeout;
-    sandbox.setTimeout = function () {};
+    var next = null;
+    sandbox.setTimeout = function (fn, ms) { if (ms === 1000) next = fn; };
     rows[0].handlers['hover:long']();
     select.last.onSelect(select.last.items.find(function (item) { return item.prepare; }));
+    next();
     assert.strictEqual(player.data, previous);
-    assert.deepStrictEqual(sent, { start_bytes: 0, seconds: 'auto' });
     // Only the row being prepared shows its label: an empty one is a dark stub.
     var labels = made.filter(function (el) { return el.shown !== undefined; });
     assert.ok(labels.length >= 2, 'labels not found');
     labels.forEach(function (label) { assert.strictEqual(label.shown, !!label.shows); });
     assert.deepStrictEqual(labels.filter(function (label) { return label.shown; }).map(function (label) { return label.shows; }), ['Ready to play']);
     sandbox.setTimeout = timer;
-    $.ajax = ajax;
+    routes['POST /api/v1/play'] = playRoute;
 });
 
 (function () {
@@ -346,12 +351,18 @@ check('preparing a selected file does not start the player', function () {
     assert.strictEqual(play(undefined), 'auto');
     assert.strictEqual(play('20s'), 20);
     assert.strictEqual(play('off'), 0);
-    // Prepare with Off still warms a buffer: Auto's, as the other apps do.
+    // Prepare asks as Play does, so that Play finds its buffer. With Off it
+    // still warms one: Auto's, as the other apps do.
+    var playRoute = routes['POST /api/v1/play'];
+    routes['POST /api/v1/play'] = { json: Object.assign({}, playRoute.json, { prebuffer: { ready: true } }) };
     var timer = sandbox.setTimeout;
     sandbox.setTimeout = function () {};
+    var played = sent['/api/v1/play'];
     rows[0].handlers['hover:long']();
     select.last.onSelect(select.last.items.find(function (item) { return item.prepare; }));
-    assert.strictEqual(sent['/api/v1/torrents/aa/files/0/prebuffer'].seconds, 'auto');
+    assert.notStrictEqual(sent['/api/v1/play'], played, 'nothing prepared');
+    assert.deepStrictEqual(sent['/api/v1/play'], Object.assign({}, played, { prebuffer_seconds: 'auto' }));
+    routes['POST /api/v1/play'] = playRoute;
     sandbox.setTimeout = timer;
     delete store.seedpipe_prebuffer;
     $.ajax = ajax;
@@ -476,20 +487,13 @@ check('an estimated position starts 10 s earlier, where the server buffers', fun
     var shown = open();
     var sent = [];
     var ajax = $.ajax;
-    var timer = sandbox.setTimeout;
-    sandbox.setTimeout = function () {};
     $.ajax = function (options) {
-        if (/prebuffer$/.test(options.url)) {
-            sent.push(JSON.parse(options.data).start_bytes);
-            options.success(JSON.stringify({ ready: true }), 'success', {});
-        } else ajax(options);
+        if (/play$/.test(options.url)) sent.push(JSON.parse(options.data).start_bytes);
+        ajax(options);
     };
-    shown.forEach(function (row) {
-        row.handlers['hover:long']();
-        select.last.onSelect(select.last.items.find(function (item) { return item.prepare; }));
-    });
-    assert.deepStrictEqual(sent, [497222, 400000, 0, 0, 1712121]);
     assert.deepStrictEqual(shown.map(timeline), [[1790, 50], [1200, 33], [0, 0], [0, 0], [5, 1]]);
+    // Lampa opens where the server resumes, which knows the byte.
+    assert.deepStrictEqual(sent, [undefined, undefined, undefined, undefined, undefined]);
 
     // Lampa already has the time as an older plugin stored it, then as this one does.
     [[1800, 1790, 1], [1790, 1790, 0], [2000, 2000, 0]].forEach(function (step) {
@@ -503,10 +507,348 @@ check('an estimated position starts 10 s earlier, where the server buffers', fun
     });
     Lampa.Timeline.view = view;
     Lampa.Timeline.update = stored;
-    sandbox.setTimeout = timer;
     $.ajax = ajax;
     routes['GET /api/v1/torrents/aa/files'] = files;
     routes['POST /api/v1/torrents'] = add;
+});
+
+/** Run `steps(open, calls)` on torrent aa: `open(files, views)` lists it, `calls` are the requests with a body or a verb of their own. */
+function withTorrent(steps) {
+    var kept = Object.assign({}, routes);
+    var view = Lampa.Timeline.view;
+    var ajax = $.ajax;
+    var timer = sandbox.setTimeout;
+    var calls = [];
+    routes['POST /api/v1/torrents'] = { json: { info_hash: 'aa' } };
+    sandbox.setTimeout = function () {};
+    $.ajax = function (options) {
+        if (options.type !== 'GET') calls.push([options.type, options.url.replace(store.seedpipe_url + '/api/v1', ''), options.data && JSON.parse(options.data)]);
+        ajax(options);
+    };
+    steps(function (files, views, movie) {
+        routes['GET /api/v1/torrents/aa/files'] = { json: files.map(function (file, index) {
+            return Object.assign({ index: index, path: ['Show.S01E0' + (index + 1) + '.mkv'], bytes: 1000000, stream: '/stream/aa/' + index }, file);
+        }) };
+        var made = 0;
+        Lampa.Timeline.view = function (hash) { return Object.assign({ hash: hash, time: 0, percent: 0, duration: 0 }, views[made++]); };
+        rows = [];
+        Lampa.Torrent.start({ InfoHash: 'aa' }, movie || { id: 43, title: 'Show' });
+        calls.length = 0;
+        return rows;
+    }, calls);
+    routes = kept;
+    Lampa.Timeline.view = view;
+    $.ajax = ajax;
+    sandbox.setTimeout = timer;
+}
+
+function choose(row, wanted) {
+    row.handlers['hover:long']();
+    select.last.onSelect(select.last.items.find(function (item) { return item[wanted]; }));
+}
+
+check('a position only Lampa has: the server buffers from there', function () {
+    withTorrent(function (open, calls) {
+        var startOf = function (row) {
+            calls.length = 0;
+            row.handlers['hover:enter']();
+            return calls[0][2].start_bytes;
+        };
+        var at = function (time, percent, duration) { return { time: time, percent: percent, duration: duration }; };
+        var mark = function (ms, more) { return Object.assign({ resume_in_progress: true, resume_position_ms: ms, duration_ms: 7200000 }, more); };
+        var starts = open([
+            {}, mark(600000), mark(2400000), mark(2397000), { duration_ms: 6000000 },
+            {}, {}, mark(8000), {}, mark(undefined, { duration_ms: undefined }), mark(2400000, { resume_in_progress: false }),
+            mark(2394000)
+        ], [
+            // Nothing on the server, as for a temporary torrent; or an earlier place.
+            at(2400, 33, 7200), at(2400, 33, 7200),
+            // The same place, or nearly: the server knows the byte.
+            at(2400, 33, 7200), at(2400, 33, 7200),
+            // This file's own length, not that of the release Lampa saw.
+            at(2400, 33, 7200),
+            // Left to the server from 90% on; the first 10 s start over.
+            at(6400, 89, 7200), at(6480, 90, 7200), at(8, 0, 7200),
+            // No length known: no byte to ask for.
+            at(2400, 33, 0),
+            // A mark without a time, one that is over, and one just too far behind.
+            at(2400, 33, 7200), at(2400, 33, 7200), at(2400, 33, 7200)
+        ]).map(startOf);
+        assert.deepStrictEqual(starts, [
+            333333, 333333, undefined, undefined, 400000,
+            888888, undefined, 0, undefined, 333333, 333333, 333333
+        ]);
+
+        // Prepare warms the same place.
+        routes['POST /api/v1/play'] = { json: Object.assign({}, routes['POST /api/v1/play'].json, { prebuffer: { ready: true } }) };
+        calls.length = 0;
+        choose(rows[0], 'prepare');
+        assert.strictEqual(calls[0][1], '/play');
+        assert.strictEqual(calls[0][2].start_bytes, 333333);
+
+        // Another release's position counts only once confirmed: this one starts where the server says.
+        store.seedpipe_movie_positions = [{ key: 'http://tv:7373|tmdb|42', hash: 'bb', time: 2400, duration: 7200 }];
+        assert.strictEqual(startOf(open([{ path: ['Film.mkv'] }], [at(2400, 33, 7200)], { id: 42, title: 'Film' })[0]), undefined);
+        assert.strictEqual(player.data.timeline.time, 0);
+        delete store.seedpipe_movie_positions;
+    });
+});
+
+check('played again from the same list: where Lampa stopped, by the server\'s byte once it took the position', function () {
+    withTorrent(function (open, calls) {
+        var resume = 'PUT /api/v1/torrents/aa/files/0/resume';
+        var exact = { resume_in_progress: true, resume_position_ms: 600000, duration_ms: 7200000 };
+        var taken = { json: null };
+        var round = 0;
+        [
+            [taken, exact, undefined], [taken, Object.assign({ resume_estimated: true }, exact), undefined], [taken, { duration_ms: 7200000 }, undefined],
+            [{ status: 409, problem: {} }, exact, 333333],
+            // Nothing known before: the length comes from the player.
+            [{ status: 409, problem: {} }, {}, 333333, { time: 0, percent: 0, duration: 0 }]
+        ].forEach(function (step) {
+            routes[resume] = step[0];
+            var hash = 'played' + (++round);
+            var row = open([step[1]], [Object.assign({ hash: hash, time: 600, percent: 8, duration: 7200 }, step[3])])[0];
+            row.handlers['hover:enter']();
+            // The player moves on; an external one leaves the timeline it was given as it was.
+            moved({ data: { hash: hash, road: { time: 2400, percent: 33, duration: 7200 } } });
+            assert.deepStrictEqual(calls[calls.length - 1], ['PUT', '/torrents/aa/files/0/resume', { position_ms: 2400000, duration_ms: 7200000 }]);
+            calls.length = 0;
+            row.handlers['hover:enter']();
+            assert.strictEqual(calls[0][2].start_bytes, step[2]);
+            assert.deepStrictEqual([player.data.timeline.time, player.data.timeline.percent], [2400, 33]);
+        });
+
+        // Also after another release's position: that play had a timeline of its own.
+        routes[resume] = taken;
+        store.seedpipe_movie_positions = [{ key: 'http://tv:7373|tmdb|42', hash: 'bb', time: 3000, duration: 7200 }];
+        var film = open([{ path: ['Film.mkv'], duration_ms: 7200000 }], [{ hash: 'film', time: 3000, percent: 42, duration: 7200 }], { id: 42, title: 'Film' })[0];
+        film.handlers['hover:enter']();
+        assert.strictEqual(player.data.timeline.time, 0);
+        moved({ data: { hash: 'film', road: { time: 600, percent: 8, duration: 7200 } } });
+        calls.length = 0;
+        film.handlers['hover:enter']();
+        assert.strictEqual(calls[0][2].start_bytes, undefined);
+        assert.strictEqual(player.data.timeline.time, 600);
+        delete store.seedpipe_movie_positions;
+    });
+});
+
+check('a position from elsewhere: not the player\'s own, nor one the server knows the byte of', function () {
+    withTorrent(function (open, calls) {
+        routes['PUT /api/v1/torrents/aa/files/0/resume'] = routes['PUT /api/v1/torrents/aa/files/1/resume'] = { json: null };
+        var row = open([{ resume_in_progress: true, resume_position_ms: 2400000, duration_ms: 7200000 }, {}], [{ hash: 'here', time: 2400, percent: 33, duration: 7200 }])[0];
+        row.handlers['hover:enter']();
+        // Paused at an hour: Lampa saves what this object holds when it closes.
+        var held = player.data.timeline;
+        held.time = 3600;
+        assert.strictEqual(player.playlist[0].timeline, held, 'back to this episode from the next loses its place');
+        moved({ data: { hash: 'here', road: { time: 120, percent: 2, duration: 7200 } } });
+        assert.strictEqual(held.time, 3600);
+        var next = player.playlist[1].timeline;
+        moved({ data: { hash: next.hash, road: { time: 120, percent: 2, duration: 7200 } } });
+        assert.strictEqual(next.time, 0);
+
+        // Closed, then watched further from another source: the server's byte is still the old one.
+        playerEvents.destroy({});
+        row = open([{ resume_in_progress: true, resume_position_ms: 2400000, duration_ms: 7200000 }], [{ hash: 'there', time: 2400, percent: 33, duration: 7200 }])[0];
+        moved({ data: { hash: 'there', road: { time: 4800, percent: 67, duration: 7200 } } });
+        calls.length = 0;
+        row.handlers['hover:enter']();
+        assert.strictEqual(calls[0][2].start_bytes, 666666);
+        assert.strictEqual(player.data.timeline.time, 4800);
+    });
+});
+
+check('marks: one request each, and a notice when the server did not take it', function () {
+    withTorrent(function (open, calls) {
+        var file = '/api/v1/torrents/aa/files/0';
+        var full = { status: 503, problem: { type: 'urn:seedpipe:problem:resume-not-saved', detail: 'not saved' } };
+        var notices = function (steps) {
+            markup = [];
+            steps();
+            return markup.filter(function (html) { return html === 'not saved'; }).length;
+        };
+        var answer = function (route) { routes['PUT ' + file + '/watched'] = routes['DELETE ' + file + '/resume'] = routes['PUT ' + file + '/resume'] = route; };
+        var play = 0;
+        var mark = function () {
+            choose(rows[0], 'watched');
+            choose(rows[0], 'reset');
+        };
+        var watch = function () {
+            moved({ data: { hash: 'marks' + play, road: { time: 60, duration: 7200 } } });
+        };
+        var list = function (temporary) {
+            routes['POST /api/v1/torrents'] = { json: { info_hash: 'aa', temporary: temporary } };
+            open([{}], [{ hash: 'marks' + (++play) }]);
+        };
+        list();
+        rows[0].handlers['hover:enter']();
+        var ours = { start: player.data, external: player.playlist[0] };
+
+        list();
+        answer({ json: null });
+        assert.strictEqual(notices(mark), 0);
+        assert.deepStrictEqual(calls.map(function (call) { return call[0] + ' ' + call[1]; }), ['PUT /torrents/aa/files/0/watched', 'DELETE /torrents/aa/files/0/resume']);
+        answer(full);
+        assert.strictEqual(notices(mark), 2);
+        // Positions go every 15 s: one notice until the server takes one again.
+        assert.strictEqual(notices(watch), 1);
+        list();
+        assert.strictEqual(notices(watch), 0);
+        answer({ json: null });
+        list();
+        watch();
+        answer(full);
+        list();
+        assert.strictEqual(notices(watch), 1);
+        // Without persistence, and for a temporary torrent, the server keeps none.
+        answer({ status: 409, problem: full.problem });
+        assert.strictEqual(notices(function () { mark(); list(); watch(); }), 0);
+        answer({ json: null });
+        list();
+        watch();
+        store.seedpipe_keep = false;
+        list(true);
+        answer({ status: 404, problem: full.problem });
+        assert.strictEqual(notices(function () { mark(); watch(); }), 0);
+        // One the library has stays kept with "Keep torrents" off, and so do its marks.
+        answer(full);
+        list();
+        assert.strictEqual(notices(function () { mark(); watch(); }), 3);
+        delete store.seedpipe_keep;
+        // The same film from another source: its positions come along, but no notice over it.
+        ['start', 'external'].forEach(function (event) {
+            answer({ json: null });
+            list();
+            watch();
+            answer(full);
+            playerEvents[event]({ url: 'http://online/film', torrent_hash: 'aa' });
+            list();
+            assert.strictEqual(notices(watch), 0);
+            playerEvents[event](ours[event]);
+            list();
+            assert.strictEqual(notices(watch), 1);
+        });
+        // Nor once the player closed, when an episode is marked on its card; the player's last position counts.
+        answer({ json: null });
+        list();
+        watch();
+        watch();
+        answer(full);
+        assert.strictEqual(notices(function () { playerEvents.destroy({}); }), 1);
+        answer({ json: null });
+        list();
+        watch();
+        answer(full);
+        list();
+        assert.strictEqual(notices(watch), 0);
+        markup.push('');
+    });
+});
+
+check('preparing: a torrent removed meanwhile, a closed list, a failure', function () {
+    withTorrent(function (open, calls) {
+        var asked = 'GET /api/v1/torrents/aa';
+        var gone = { status: 404, problem: { detail: 'torrent not found' } };
+        var notices = function () { return markup.filter(function (html) { return html === 'torrent not found'; }).length; };
+        var play = routes['POST /api/v1/play'];
+        // A kept one the user removed is not added again, for good, by preparing.
+        routes[asked] = gone;
+        choose(open([{}], [])[0], 'prepare');
+        assert.deepStrictEqual([calls.length, notices()], [0, 1]);
+        routes[asked] = { json: {} };
+        routes['POST /api/v1/play'] = gone;
+        choose(open([{}], [])[0], 'prepare');
+        assert.deepStrictEqual([calls.length, notices()], [1, 2]);
+        routes['POST /api/v1/play'] = play;
+
+        // Closed while the server is asked for a temporary one: nothing more is sent.
+        var ajax = $.ajax;
+        var held = null;
+        var leave = null;
+        var modal = Lampa.Modal.open;
+        Lampa.Modal.open = function (params) { leave = params.onBack; };
+        store.seedpipe_keep = false;
+        [gone, { json: {} }].forEach(function (route) {
+            Lampa.Torrent.start({ Link: 'http://indexer/dl/1' }, { id: 43, title: 'Show' });
+            routes[asked] = route;
+            $.ajax = function (options) { held = function () { ajax(options); }; };
+            choose(rows[rows.length - 1], 'prepare');
+            leave();
+            $.ajax = ajax;
+            calls.length = 0;
+            held();
+            assert.deepStrictEqual(calls, []);
+        });
+        delete store.seedpipe_keep;
+        Lampa.Modal.open = modal;
+    });
+});
+
+check('a start given up on leaves its buffer to who asked for the file since', function () {
+    withTorrent(function (open, calls) {
+        var back = null;
+        var loading = Lampa.Loading.start;
+        var modal = Lampa.Modal.open;
+        var leave = null;
+        Lampa.Loading.start = function (onBack) { back = onBack; };
+        Lampa.Modal.open = function (params) { leave = params.onBack; };
+        routes['POST /api/v1/play'] = { json: { url: 'http://tv:7373/stream/aa/0?k=v', playlist: 'http://tv:7373/playlist/aa?k=v', prebuffer: { ready: true } } };
+        routes['DELETE /api/v1/torrents/aa/files/0/prebuffer'] = { json: null };
+        var cancelled = function (then) {
+            var row = open([{}, {}], [])[0];
+            var ajax = $.ajax;
+            var late = null;
+            $.ajax = function (options) { late = function () { ajax(options); }; };
+            row.handlers['hover:enter']();
+            $.ajax = ajax;
+            back();
+            then(row);
+            calls.length = 0;
+            late();
+            return calls.filter(function (call) { return call[0] === 'DELETE'; }).length;
+        };
+        assert.strictEqual(cancelled(function () {}), 1);
+        assert.strictEqual(cancelled(function (row) { choose(row, 'prepare'); }), 0);
+        assert.strictEqual(cancelled(function (row) { choose(row, 'prepare'); leave(); }), 1);
+        [0, 1].forEach(function (other) {
+            assert.strictEqual(cancelled(function () {
+                var ajax = $.ajax;
+                $.ajax = function () {};
+                rows[other].handlers['hover:enter']();
+                $.ajax = ajax;
+            }), other);
+        });
+        Lampa.Loading.start = loading;
+        Lampa.Modal.open = modal;
+        markup.push('');
+    });
+});
+
+check('media details load the header of a Matroska file, by any of its names', function () {
+    withTorrent(function (open, calls) {
+        var asked = ['mkv', 'mk3d', 'webm', 'mp4'].map(function (ext) {
+            routes['GET /api/v1/torrents/aa/files/0/info'] = { json: { tracks: null } };
+            routes['POST /api/v1/torrents/aa/files/0/prebuffer'] = { json: { session_id: 's1' } };
+            var row = open([{ path: ['Film.' + ext] }], [])[0];
+            choose(row, 'details');
+            return calls.length;
+        });
+        assert.deepStrictEqual(asked, [1, 1, 1, 0]);
+    });
+});
+
+check('every video the server knows is listed', function () {
+    withTorrent(function (open) {
+        var known = fs.readFileSync(path.join(__dirname, '../../crates/httpd/src/lib.rs'), 'utf8')
+            .split('pub fn content_type')[1].split('_ =>')[0].split('\n')
+            .filter(function (line) { return /=> "video\//.test(line); })
+            .join('').match(/"\w+"/g).map(function (name) { return name.slice(1, -1); });
+        assert.ok(known.length > 20, 'no list in lib.rs');
+        open(known.map(function (ext) { return { path: ['a.' + ext] }; }), []);
+        assert.strictEqual(rows.length, known.length);
+    });
 });
 
 check('continue a manually selected release after confirming its cut', function () {
@@ -584,8 +926,18 @@ check('continue a manually selected release after confirming its cut', function 
     assert.strictEqual(sent['/api/v1/torrents'].link, 'http://indexer/dl/1');
     assert.strictEqual(sent['/api/v1/torrents'].temporary, true);
     assert.strictEqual(sent['/api/v1/play'].link, 'aa');
+    // Prepare brings it back the same way.
+    var playRoute = routes['POST /api/v1/play'];
+    routes['POST /api/v1/play'] = { json: { prebuffer: { ready: true } } };
+    var timer = sandbox.setTimeout;
+    sandbox.setTimeout = function () {};
+    calls = [];
+    choose(rows[rows.length - 1], 'prepare');
+    assert.deepStrictEqual(calls, ['GET /api/v1/torrents/aa', 'POST /api/v1/torrents', 'POST /api/v1/play']);
+    sandbox.setTimeout = timer;
+    routes['POST /api/v1/play'] = playRoute;
     $.ajax = record;
-    delete routes['GET /api/v1/torrents/aa'];
+    routes['GET /api/v1/torrents/aa'] = { json: { info_hash: 'aa' } };
     delete store.seedpipe_keep;
     $.ajax = ajax;
     routes['GET /api/v1/torrents/aa/files'] = files;
@@ -701,7 +1053,9 @@ function topLevel(list, separator) {
     });
 
     check('an episode\'s row shows how its preparation goes', function () {
-        routes['POST /api/v1/torrents/cc/files/0/prebuffer'] = { json: { ready: true } };
+        var playRoute = routes['POST /api/v1/play'];
+        routes['POST /api/v1/play'] = { json: { prebuffer: { ready: true } } };
+        routes['GET /api/v1/torrents/cc'] = { json: { info_hash: 'cc' } };
         var timer = sandbox.setTimeout;
         sandbox.setTimeout = function () {};
         var labels = function () {
@@ -713,6 +1067,7 @@ function topLevel(list, separator) {
         select.last.onSelect(select.last.items.find(function (item) { return item.prepare; }));
         assert.deepStrictEqual(labels(), ['Ready to play']);
         sandbox.setTimeout = timer;
+        routes['POST /api/v1/play'] = playRoute;
     });
 
     answer = null;
