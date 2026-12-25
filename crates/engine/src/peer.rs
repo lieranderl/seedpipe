@@ -1,7 +1,7 @@
-//! One connection, two loops (DESIGN §5, §7): a reader that moves piece payloads
-//! straight from the socket into claimed slab memory, and a writer that drains the
-//! outbox. Writing uploads never blocks reading. Everything the scheduler needs goes
-//! to the actor as events.
+//! One connection, two loops (DESIGN §5, §7): a reader that takes piece payloads
+//! into scratch and copies each complete block into its slab, and a writer that
+//! drains the outbox. Writing uploads never blocks reading. Everything the scheduler
+//! needs goes to the actor as events.
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},

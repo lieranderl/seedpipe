@@ -284,7 +284,7 @@ seedpipe is a Rust workspace of small crates: `wire` (peer protocol), `discovery
 - **Seek handling.** A seek is handled before the response headers are sent. Requests that no reader wants are retracted or cancelled, and critical blocks go to the peer with the lowest estimated arrival time. Late blocks are duplicated to a second holder within a 5 % traffic budget.
 - **Per-peer pipelining.** Request depth follows each peer's bandwidth-delay product, with slow start and the `reqq` the peer advertises. Peers that ignore `Cancel` get shallower pipelines, and useless peers are replaced while a stream plays.
 - **A memory pool with a hard cap.** Pieces live in 64 KiB slabs carved from lazily mapped 4 MiB arenas. Payload never exceeds the cap plus one piece. Eviction protects each reader's window and the media's index, and works across torrents. Free slabs are decommitted after 5 s (`madvise` on Unix, `VirtualFree` on Windows), so idle memory returns to the system.
-- **Zero-copy hot path.** A peer's block is read from the socket straight into its slab. Verified pieces are served to players and peers as `Bytes` slices, with no copy. A cache hit takes no locks.
+- **Zero-copy serving.** A peer's block is read into a scratch buffer and copied into its slab once it is complete, so a slow peer never holds it up for the others. Verified pieces are served to players and peers as `Bytes` slices, with no copy. A cache hit takes no locks.
 - **Bounded everything.** Channels, queues, connections and per-peer memory all have fixed limits. Backpressure flows from a slow actor into TCP.
 - **Safety by generation counters.** Every claim, request and hash result carries a piece generation, so a late write can never land in reused memory.
 

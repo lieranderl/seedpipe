@@ -316,7 +316,8 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
         }
     }
 
-    /// Drain buffered payload once, then read the remainder directly into the claim.
+    /// Copy what is buffered of the payload into `output`, then read the rest into it
+    /// directly.
     pub async fn read_piece_into(&mut self, output: &mut [u8]) -> Result<(), WireError> {
         let (header, deadline) = match self.state {
             State::Ready => return Err(WireError::NoPendingPiece),
@@ -330,7 +331,8 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
                 actual: output.len(),
             });
         }
-        // A cancelled payload read leaves a partial claim and an unknown stream position.
+        // A cancelled payload read leaves `output` half filled and an unknown stream
+        // position.
         self.state = State::Poisoned;
         if Instant::now() >= deadline {
             return Err(WireError::MessageTimeout);
