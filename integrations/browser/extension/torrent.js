@@ -116,10 +116,16 @@ export function playlistFrom(text, infoHash, index, resumeMs = 0) {
   return [...head, ...(start > 0 ? [`#EXTVLCOPT:start-time=${start}`] : []), ...lines.slice(at)].join('\n');
 }
 
+/** Clients start this long before a position the server only estimated from bytes; a carried one counts as exact. */
+const ESTIMATE_REWIND_MS = 10_000;
+
 /**
  * Watched marks and positions to carry from an old release's files to a new
- * one's, by path, else by a name only one file has. A new file's own progress
- * stays. `lost` names the files whose progress has nowhere to go.
+ * one's, by path, else by a name only one file has. What a new file has in
+ * progress stays, and a peek at an old one is no progress. `lost` names the
+ * files whose progress has nowhere to go. Send `marks` in order: watched ones
+ * first, as they clear a file's position, then the latest position last, as
+ * the server dates each when it arrives.
  */
 export function carriedMarks(before, after) {
   const base = (file) => file.path[file.path.length - 1];
@@ -128,16 +134,28 @@ export function carriedMarks(before, after) {
     const same = files.filter((file) => base(file) === name);
     return same.length === 1 ? same[0] : null;
   };
-  const marks = [];
+  const seen = (file) => file.watched || file.resume_finished;
+  const watched = [];
+  const positions = [];
   const lost = [];
   for (const file of before) {
-    const stopped = file.resume_offset !== undefined || file.resume_position_ms !== undefined;
-    if (!file.watched && !stopped) continue;
+    if (!seen(file) && !file.resume_in_progress) continue;
     const target = byPath.get(pathOf(file)) ?? (only(before, base(file)) && only(after, base(file)));
-    if (target && (target.watched || (!file.watched && target.resume_offset !== undefined))) continue;
-    if (!target || (!file.watched && file.resume_position_ms === undefined)) lost.push(base(file));
-    else if (file.watched) marks.push({ index: target.index, watched: true });
-    else marks.push({ index: target.index, position_ms: file.resume_position_ms, duration_ms: file.resume_duration_ms ?? file.duration_ms });
+    if (!target) {
+      lost.push(base(file));
+      continue;
+    }
+    if (target.resume_in_progress || (seen(target) && !seen(file))) continue;
+    if (seen(file) && !target.watched) watched.push({ index: target.index, watched: true });
+    if (!file.resume_in_progress) continue;
+    if (file.resume_position_ms === undefined) lost.push(base(file));
+    else positions.push({ file, index: target.index });
   }
-  return { marks, lost };
+  positions.sort((a, b) => a.file.resume_at - b.file.resume_at);
+  const marks = positions.map(({ file, index }) => ({
+    index,
+    position_ms: file.resume_estimated ? Math.max(1, file.resume_position_ms - ESTIMATE_REWIND_MS) : file.resume_position_ms,
+    duration_ms: file.resume_duration_ms ?? file.duration_ms,
+  }));
+  return { marks: [...watched, ...marks], lost };
 }

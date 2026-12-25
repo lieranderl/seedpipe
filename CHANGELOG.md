@@ -102,6 +102,12 @@ date when cutting the release.
 
 ### Fixed
 
+- The Chrome extension's **Update** keeps your progress. It no longer erases
+  a position the new release already has, nor the one from watching an episode
+  again, and **Play** still starts at the episode you stopped last. A new
+  release that was already in the library gets the title, poster, category and
+  page it lacks. The old torrent stays until the new one is saved.
+
 - The Android app's top bar fits a tablet held upright and a split screen in
   every language. Before, longer words, as in Russian, pushed **Settings** off
   the screen. When room is short, **Phone** becomes an icon, and in a narrower
