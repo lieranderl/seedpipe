@@ -44,30 +44,49 @@ assert.ok(long.startsWith('a bя') && bytes(long).length <= 512 && !long.include
 assert.deepEqual(cleanDetails({ title: ' ', poster_url: 'data:image/png,x', description_url: 'https://u:p@a.example/' }), {});
 assert.deepEqual(cleanDetails({ description_url: 'https://a.example/t?id=1#c' }), { description_url: 'https://a.example/t?id=1' });
 
-// Marks follow a file by path, then by a name only it has. Progress that cannot move is named, and newer progress stays.
+// Marks follow a file by path, then by a name only it has. Progress that cannot move is named.
 const file = (index, path, more = {}) => ({ index, path: path.split('/'), bytes: 900, watched: false, ...more });
+const stopped = (ms, at, more = {}) => ({ resume_offset: 40, resume_position_ms: ms, resume_at: at, resume_estimated: false, resume_finished: false, resume_in_progress: true, ...more });
 assert.deepEqual(
   carriedMarks(
     [
       file(0, 'Old/e1.mkv', { watched: true }),
-      file(1, 'Old/e2.mkv', { resume_offset: 4, resume_position_ms: 5, resume_duration_ms: 9 }),
-      file(2, 'Old/e3.mkv', { resume_offset: 4, resume_position_ms: 5, resume_estimated: true, duration_ms: 8 }),
+      file(1, 'Old/e2.mkv', stopped(5, 2, { resume_duration_ms: 9 })),
+      file(2, 'Old/e3.mkv', stopped(25_000, 1, { resume_estimated: true, duration_ms: 80_000 })),
       file(3, 'a/x.mkv', { watched: true }),
       file(4, 'b/x.mkv'),
-      file(5, 'Old/e4.mkv', { resume_offset: 4 }),
-      file(6, 'Old/e5.mkv', { resume_offset: 4, resume_position_ms: 5 }),
+      file(5, 'Old/e4.mkv', stopped(undefined, 3)),
     ],
-    [file(1, 'Old/e1.mkv'), file(2, 'New/e2.mkv'), file(3, 'New/e3.mkv'), file(4, 'c/x.mkv'), file(5, 'Old/e4.mkv'), file(6, 'Old/e5.mkv', { resume_offset: 40 })],
+    [file(1, 'Old/e1.mkv'), file(2, 'New/e2.mkv'), file(3, 'New/e3.mkv'), file(4, 'c/x.mkv'), file(5, 'Old/e4.mkv')],
   ),
   {
+    // The latest position goes last, and an estimate starts where clients would have started it.
     marks: [
       { index: 1, watched: true },
+      { index: 3, position_ms: 15_000, duration_ms: 80_000 },
       { index: 2, position_ms: 5, duration_ms: 9 },
-      { index: 3, position_ms: 5, duration_ms: 8 },
     ],
     lost: ['x.mkv', 'e4.mkv'],
   },
 );
+// One episode, before and after.
+const carried = (before, after = {}) => carriedMarks([file(0, 'S/e.mkv', before)], [file(0, 'S/e.mkv', after)]);
+const nothing = { marks: [], lost: [] };
+const peek = stopped(3, 1, { resume_in_progress: false });
+const atEnd = stopped(99, 1, { resume_finished: true, resume_in_progress: false });
+const position = (ms) => ({ index: 0, position_ms: ms, duration_ms: undefined });
+assert.deepEqual(carried({ watched: true }, stopped(7, 1)), nothing, 'the new release is being watched');
+assert.deepEqual(carried(stopped(5, 2), stopped(7, 1)), nothing, 'the new release has its own position');
+assert.deepEqual(carried(stopped(5, 1), { watched: true }), nothing, 'the new release was watched to the end');
+assert.deepEqual(carried(stopped(5, 1), atEnd), nothing, 'the new release was played to the end');
+assert.deepEqual(carried(stopped(5, 1), peek), { marks: [position(5)], lost: [] }, 'a peek at the new release is no progress');
+assert.deepEqual(carried(peek), nothing, 'a peek at the old one neither');
+assert.deepEqual(carried({ watched: true, ...stopped(5, 1) }), { marks: [{ index: 0, watched: true }, position(5)], lost: [] }, 'a second viewing');
+assert.deepEqual(carried({ watched: true, ...stopped(5, 1) }, { watched: true }), { marks: [position(5)], lost: [] }, 'its position is still to come');
+assert.deepEqual(carried({ watched: true, ...stopped(undefined, 1) }), { marks: [{ index: 0, watched: true }], lost: ['e.mkv'] });
+assert.deepEqual(carried({ watched: true, ...atEnd }), { marks: [{ index: 0, watched: true }], lost: [] }, 'a mark at the end is no second viewing');
+assert.deepEqual(carried(atEnd), { marks: [{ index: 0, watched: true }], lost: [] });
+assert.deepEqual(carried(stopped(4000, 1, { resume_estimated: true })), { marks: [position(1)], lost: [] }, 'still a position');
 
 const m3u = `#EXTM3U\n#EXTINF:-1,one\nhttp://h/stream/${HASH}/1?p=1\n#EXTINF:-1,two\n#EXTVLCOPT:x\nhttp://h/stream/${HASH}/11?p=1\n`;
 assert.equal(playlistFrom(m3u, HASH, 11), `#EXTM3U\n#EXTINF:-1,two\n#EXTVLCOPT:x\nhttp://h/stream/${HASH}/11?p=1\n`);
@@ -165,6 +184,105 @@ try {
 } finally {
   globalThis.fetch = originalFetch;
   delete globalThis.chrome;
+}
+
+// The page that updates a torrent, against a server that keeps what it is told: the old release goes only
+// once the new one has its details and progress and is on disk.
+{
+  const NEW = 'f'.repeat(40);
+  const nodes = {};
+  const made = [];
+  const node = () => ({ append() {}, setAttribute() {} });
+  let server;
+  let clock = 0;
+  const globals = {
+    chrome: {
+      storage: { local: { get: async () => ({ profiles: [{ id: 'p', name: '', server: 'http://tv', token: '', category: 'none' }], active: 'p' }) } },
+      i18n: { getUILanguage: () => 'en', getMessage: (key) => key },
+      runtime: { getURL: (name) => name },
+      permissions: { contains: async () => true, request: async () => true },
+    },
+    document: { documentElement: {}, querySelectorAll: () => [], getElementById: (id) => (nodes[id] ??= node()), createElement: (tag) => made[made.push(Object.assign(node(), { tag })) - 1] },
+    DOMParser: class { parseFromString() {} },
+    seedpipePage: { magnets: () => [`magnet:?xt=urn:btih:${NEW}`], details: () => ({ title: 'New title' }) },
+    confirm: () => true,
+    setTimeout: (done, ms) => { clock += ms; done(); },
+    fetch: async (url, { method = 'GET', body } = {}) => {
+      const answer = (data, status = 200) => new Response(status === 204 ? null : JSON.stringify(data), { status });
+      if (url.startsWith('https://tracker.example/')) return new Response('<p>');
+      const [, hash, at, action] = /^http:\/\/tv\/api\/v1\/torrents(?:\?.*|\/(\w+)(?:\/files(?:\/(\d+)\/(\w+))?)?)?$/.exec(url);
+      if (method !== 'GET') server.log.push(`${method} ${action ?? (hash === NEW ? 'new' : hash ? 'old' : '')}`.trim());
+      if (server.fail === server.log.at(-1) && method !== 'GET') {
+        server.fail = null;
+        return answer({ type: 'urn:seedpipe:problem:resume-not-saved', detail: 'no' }, 503);
+      }
+      const torrent = server.torrents[hash ?? NEW];
+      const sent = method === 'GET' || !body ? {} : JSON.parse(body);
+      if (method === 'DELETE') delete server.torrents[hash];
+      if (method === 'PATCH') Object.assign(torrent, sent);
+      if (action === 'watched') torrent.files[at] = file(Number(at), torrent.files[at].path.join('/'), { watched: true });
+      if (action === 'resume') Object.assign(torrent.files[at], stopped(sent.position_ms, Math.floor(clock / 1000)));
+      if (action || method === 'DELETE') return answer(null, 204);
+      if (/\/files$/.test(url)) return answer(torrent.files);
+      const { files: _, ...summary } = torrent;
+      return answer(!hash && method === 'GET' ? [server.torrents[HASH]] : summary);
+    },
+  };
+  const real = Object.fromEntries(Object.keys(globals).map((name) => [name, globalThis[name]]));
+  Object.assign(globalThis, globals);
+  try {
+    const old = { info_hash: HASH, name: 'old', title: 'Old title', category: 'series', poster_url: 'https://a.example/p.jpg', description_url: 'https://tracker.example/1', persisted: true };
+    const open = async (files, more = {}) => {
+      made.length = 0;
+      server = { log: [], fail: null, torrents: { [HASH]: { ...old, files }, [NEW]: { info_hash: NEW, name: 'new', category: 'none', persisted: true, files: files.map(({ index, path }) => file(index, path.join('/'))), ...more } } };
+      await import(`./extension/updates.js?${Math.random()}`);
+      await nodes.check.onclick();
+      const button = made.find(({ tag }) => tag === 'button');
+      return { button, said: () => made.filter(({ tag }) => tag === 'div')[1].textContent };
+    };
+    const files = () => [file(0, 'S/e1.mkv', { watched: true, ...stopped(5, 30) }), file(1, 'S/e2.mkv', stopped(6, 10)), file(2, 'S/e3.mkv', stopped(7, 20))];
+
+    // Everything arrives, in an order that keeps the episode stopped last the newest, and only then the old one goes.
+    let page = await open(files());
+    await page.button.onclick();
+    assert.equal(page.said(), 'updated');
+    assert.deepEqual(server.log, ['POST', 'PATCH new', 'PUT watched', 'PUT resume', 'PUT resume', 'PUT resume', 'DELETE old']);
+    let { files: got, ...summary } = server.torrents[NEW];
+    assert.deepEqual(summary, { info_hash: NEW, name: 'new', title: 'New title', category: 'series', poster_url: old.poster_url, description_url: old.description_url, persisted: true });
+    assert.deepEqual(got.map((one) => [one.watched, one.resume_position_ms]), [[true, 5], [false, 6], [false, 7]]);
+    assert.ok(got[0].resume_at > got[1].resume_at && got[0].resume_at > got[2].resume_at, 'Play starts at the newest position');
+
+    // Details of its own stay.
+    page = await open([file(0, 'S/e1.mkv')], { title: 'Mine', category: 'movie', poster_url: 'https://a.example/q.jpg', description_url: 'https://tracker.example/2' });
+    await page.button.onclick();
+    assert.deepEqual(server.log, ['POST', 'DELETE old']);
+    assert.equal(server.torrents[NEW].title, 'Mine');
+
+    // Cut off half-way both stay, and Update again finishes.
+    page = await open(files());
+    server.fail = 'PUT resume';
+    await page.button.onclick();
+    assert.equal(page.said(), 'updateFailed');
+    assert.ok(server.torrents[HASH] && server.torrents[NEW] && !page.button.hidden && !page.button.disabled);
+    await page.button.onclick();
+    assert.equal(page.said(), 'updated');
+    assert.deepEqual(server.torrents[NEW].files.map((one) => [one.watched, one.resume_position_ms]), [[true, 5], [false, 6], [false, 7]]);
+    assert.equal(server.torrents[HASH], undefined);
+
+    // A new torrent the server could not save does not cost the old one; one without a state folder never says.
+    page = await open([file(0, 'S/e1.mkv')], { persisted: false });
+    await page.button.onclick();
+    assert.equal(page.said(), 'updatedBoth');
+    assert.ok(server.torrents[HASH] && !page.button.hidden && !page.button.disabled);
+    server.torrents[NEW].persisted = true;
+    await page.button.onclick();
+    assert.equal(server.torrents[HASH], undefined);
+    page = await open([file(0, 'S/e1.mkv')], { persisted: undefined });
+    await page.button.onclick();
+    assert.equal(page.said(), 'updated');
+  } finally {
+    Object.assign(globalThis, real);
+  }
 }
 
 console.log('browser extension: ok');

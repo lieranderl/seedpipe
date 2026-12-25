@@ -1,8 +1,8 @@
 // Torrents whose page now offers another release: a series that got an episode.
-import { addTorrent, call } from './api.js';
+import { addTorrent, call, carryOver } from './api.js';
 import { loadLanguage, t, translate } from './i18n.js';
 import { label, profile as profileOf } from './settings.js';
-import { carriedMarks, cleanDetails, magnetHash, sitePattern } from './torrent.js';
+import { cleanDetails, magnetHash, sitePattern } from './torrent.js';
 
 const $ = (id) => document.getElementById(id);
 /** Pages asked at once, over all sites. Trackers answer bursts with errors. */
@@ -58,17 +58,13 @@ async function update(row) {
   const { torrent } = row;
   row.update.disabled = true;
   setRow(row, t('updating'));
-  const filesOf = async (hash) => (await call(profile, `/api/v1/torrents/${hash}/files`)).data;
   try {
     const { title, original_title, poster_url, description_url, category } = torrent;
     const details = Object.fromEntries(Object.entries({ title: row.title ?? title, original_title, poster_url, description_url }).filter(([, value]) => value));
-    const added = await addTorrent({ ...profile, category }, { link: row.magnet, details }, (peers) => setRow(row, `${t('findingDetails')} ${t('peersFound', peers)}`));
-    const { marks, lost } = carriedMarks(await filesOf(torrent.info_hash), await filesOf(added.info_hash));
-    for (const mark of marks) {
-      const file = `/api/v1/torrents/${added.info_hash}/files/${mark.index}`;
-      if (mark.watched) await call(profile, `${file}/watched`, { method: 'PUT' });
-      else await call(profile, `${file}/resume`, { method: 'PUT', json: { position_ms: mark.position_ms, duration_ms: mark.duration_ms } });
-    }
+    const fresh = await addTorrent({ ...profile, category }, { link: row.magnet, details }, (peers) => setRow(row, `${t('findingDetails')} ${t('peersFound', peers)}`));
+    const { torrent: added, lost } = await carryOver(profile, torrent, fresh, { ...details, category });
+    // Not on disk yet: after a restart the old torrent could be the only one. The button stays, to finish later.
+    if (added.persisted === false) return setRow(row, t('updatedBoth'), 'bad');
     if (lost.length && !confirm(t('updateLoses', added.title || added.name, lost.join(', ')))) {
       row.update.hidden = true;
       row.magnet = null;

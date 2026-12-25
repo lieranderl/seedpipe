@@ -1,6 +1,6 @@
 // The Seedpipe server's REST API (docs/http-api.md).
 import { language, t } from './i18n.js';
-import { magnetHash, normalHash, playlistFrom, sitePattern } from './torrent.js';
+import { carriedMarks, magnetHash, normalHash, playlistFrom, sitePattern } from './torrent.js';
 
 /** Chrome stops a service worker whose fetch has no answer after 30 s. */
 const TIMEOUT_MS = 28_000;
@@ -92,6 +92,29 @@ async function addFile(profile, file, fields, temporary) {
     if (error.code !== 'invalid-torrent') throw error;
     return send({});
   }
+}
+
+/**
+ * Give `added`, the release that replaces `torrent`, what it lacks of
+ * `details` and of the old one's progress; repeating it is safe. Returns the
+ * new torrent as the server now has it, and the files whose progress has
+ * nowhere to go.
+ */
+export async function carryOver(profile, torrent, added, details) {
+  const path = `/api/v1/torrents/${added.info_hash}`;
+  const filesOf = async (hash) => (await call(profile, `/api/v1/torrents/${hash}/files`)).data;
+  // An add ignores the details when the torrent is already there.
+  const lacking = Object.entries(details).filter(([name, value]) => value !== 'none' && (added[name] ?? 'none') === 'none');
+  if (lacking.length) await call(profile, path, { method: 'PATCH', json: Object.fromEntries(lacking) });
+  const { marks, lost } = carriedMarks(await filesOf(torrent.info_hash), await filesOf(added.info_hash));
+  const positions = marks.filter((mark) => !mark.watched).length;
+  for (const [at, { index, watched, ...position }] of marks.entries()) {
+    // The server dates positions in whole seconds, and Play starts at the newest.
+    if (positions > 1 && at === marks.length - 1) await new Promise((done) => setTimeout(done, 1100));
+    if (watched) await call(profile, `${path}/files/${index}/watched`, { method: 'PUT' });
+    else await call(profile, `${path}/files/${index}/resume`, { method: 'PUT', json: position });
+  }
+  return { torrent: (await call(profile, path)).data, lost };
 }
 
 /**
