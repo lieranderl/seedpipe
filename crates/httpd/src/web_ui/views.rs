@@ -2939,7 +2939,7 @@ mod tests {
             at,
             position_ms: Some(position_ms),
             duration_ms: Some(1_000_000),
-            container_duration_ms: None,
+            ..Default::default()
         };
         // E1 finished: E2 next.
         record.resume = vec![mark(3, 990_000, 10)];
@@ -3075,7 +3075,7 @@ mod tests {
             at: 0,
             position_ms,
             duration_ms: position_ms.map(|_| 5_400_000),
-            container_duration_ms: None,
+            ..Default::default()
         };
         // Under 1% without a time: the card opens the picker without a resume action.
         record.resume = vec![mark(1000, None)];

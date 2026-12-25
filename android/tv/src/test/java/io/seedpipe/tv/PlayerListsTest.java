@@ -34,12 +34,16 @@ final class PlayerListsTest {
         Video first = played(1, 100);
         Video second = played(2, 160);
         Video unplayed = played(3, 0);
-        eq(second, PlayerLists.lastPlayed(List.of(before, first, second, unplayed), 95));
-        eq(second, PlayerLists.lastPlayed(List.of(second, first, before), 95));
-        eq(null, PlayerLists.lastPlayed(List.of(before, unplayed), 95));
-        eq(null, PlayerLists.lastPlayed(List.of(unplayed), 0));
+        int[] all = {0, 1, 2, 3, 4};
+        eq(second, PlayerLists.lastPlayed(List.of(before, first, second, unplayed), all, 95));
+        eq(second, PlayerLists.lastPlayed(List.of(second, first, before), all, 95));
+        eq(null, PlayerLists.lastPlayed(List.of(before, unplayed), all, 95));
+        eq(null, PlayerLists.lastPlayed(List.of(unplayed), all, 0));
         Video tie = played(4, 160);
-        eq(tie, PlayerLists.lastPlayed(List.of(first, second, tie), 95));
+        eq(tie, PlayerLists.lastPlayed(List.of(first, second, tie), all, 95));
+        // Only a file VLC was given: another viewer may play the others meanwhile.
+        eq(first, PlayerLists.lastPlayed(List.of(before, first, second, tie), new int[]{1, 3}, 95));
+        eq(null, PlayerLists.lastPlayed(List.of(first, second), new int[]{}, 95));
     }
 
     private static Video played(int index, long at) {

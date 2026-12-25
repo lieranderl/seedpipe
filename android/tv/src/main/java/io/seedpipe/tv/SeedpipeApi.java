@@ -1,6 +1,7 @@
 package io.seedpipe.tv;
 
 import android.net.Uri;
+import android.os.SystemClock;
 import android.util.Log;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -51,6 +52,8 @@ final class SeedpipeApi {
     private final boolean webApps;
     /** Another server ({@link RemoteServer}), not this device's engine. */
     private final boolean remote;
+    /** Another server's clock at its last answer (Unix ms) and this device's uptime then, for {@link #now}. */
+    private volatile long[] answered;
 
     /** Another server; an empty {@code token} only asks for access. */
     SeedpipeApi(String origin, String token) {
@@ -561,6 +564,12 @@ final class SeedpipeApi {
         return TORRENTS + "/" + hash;
     }
 
+    /** The time by the server's clock, which its marks go by, in Unix seconds: another server's may differ from this device's. */
+    long now() {
+        long[] last = answered;
+        return (last == null ? System.currentTimeMillis() : last[0] + SystemClock.elapsedRealtime() - last[1]) / 1000;
+    }
+
     private String request(String path, byte[] body, String mediaType) throws Exception {
         return request(body == null ? "GET" : "POST", path, body, mediaType, DEFAULT_TIMEOUT);
     }
@@ -592,6 +601,8 @@ final class SeedpipeApi {
                 }
             }
             int status = connection.getResponseCode();
+            long date = connection.getDate();
+            if (remote && date > 0) answered = new long[]{date, SystemClock.elapsedRealtime()};
             boolean success = status >= 200 && status < 300;
             String response;
             try (InputStream input = success ? connection.getInputStream() : connection.getErrorStream()) {

@@ -10,10 +10,11 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Where playback of a torrent starts when no file stopped part-way: after the last file watched,
- * else at the first episode or the film. The server's Rust has the same rule for the CLI and the
- * web console (crates/httpd/src/start_file.rs); crates/httpd/testdata/start_file.txt holds the
- * cases both must pass. Plain Java, so the JVM tests cover it.
+ * Where playback of a torrent starts when no file is named, and what follows it: the file stopped
+ * part-way last, else the one after the last file watched, else the first episode or the film. The
+ * server's Rust has the same rule for the CLI and the web console
+ * (crates/httpd/src/start_file.rs); crates/httpd/testdata/start_file.txt holds the cases both must
+ * pass. Plain Java, so the JVM tests cover it.
  */
 final class StartFile {
     /** Words that name a sample or an extra, as whole words of a name in lower case. */
@@ -49,6 +50,16 @@ final class StartFile {
         main = findMain();
     }
 
+    /** The position in {@code ordered} of the file stopped part-way last, the later one of a tie; or -1. */
+    static int stopped(List<Video> ordered) {
+        int last = -1;
+        for (int i = 0; i < ordered.size(); i++) {
+            Video file = ordered.get(i);
+            if (file.stopped() && (last < 0 || file.resumeAt >= ordered.get(last).resumeAt)) last = i;
+        }
+        return last;
+    }
+
     /**
      * In {@code ordered} (episode order), the position of the file after the last one watched to
      * the end, or -1 when none is watched or the last one is. Samples and extras neither count nor
@@ -66,9 +77,42 @@ final class StartFile {
     }
 
     /**
-     * What a player gets as a list when {@code start} plays: the files of {@code ordered} without
-     * samples, extras and separate sound tracks. Null when that is no list, or {@code start} is
-     * not in it.
+     * What Play all plays, {@code start} among it: the files of {@code ordered} without samples,
+     * extras and separate sound tracks, or all of them when that leaves fewer than two (a film with
+     * extras). From an extra on, also the extras up to the next episode.
+     */
+    static List<Video> queue(List<Video> ordered, Video start) {
+        List<Integer> main = new StartFile(ordered).main;
+        var queue = new ArrayList<Video>();
+        int next = 0;
+        boolean extras = main.size() < 2;
+        for (int i = 0; i < ordered.size(); i++) {
+            boolean in = next < main.size() && main.get(next) == i;
+            if (in) next++;
+            if (main.size() > 1) extras = !in && (extras || ordered.get(i) == start);
+            if (in || extras) queue.add(ordered.get(i));
+        }
+        return queue;
+    }
+
+    /** The file Play all goes on to after {@code current}, or null after the last. */
+    static Video next(List<Video> ordered, Video current) {
+        List<Video> queue = queue(ordered, current);
+        int next = queue.indexOf(current) + 1;
+        return next > 0 && next < queue.size() ? queue.get(next) : null;
+    }
+
+    /** The file to offer after {@code current}: as {@link #next}, but after an episode only an episode. */
+    static Video upNext(List<Video> ordered, Video current) {
+        Video next = next(ordered, current);
+        List<Integer> main = new StartFile(ordered).main;
+        return next == null || main.contains(ordered.indexOf(next)) || !main.contains(ordered.indexOf(current)) ? next : null;
+    }
+
+    /**
+     * What a player gets as a list when a link plays {@code start}: the files of {@code ordered}
+     * without samples, extras and separate sound tracks. Null when that is no list, or
+     * {@code start} is not in it.
      */
     static List<Video> list(List<Video> ordered, Video start) {
         var list = new ArrayList<Video>();

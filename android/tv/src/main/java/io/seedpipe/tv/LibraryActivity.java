@@ -257,8 +257,13 @@ public final class LibraryActivity extends Activity {
     private String playedWithoutResult;
     /** The file of {@link #playedWithoutResult}, to offer the next episode if it played to the end. */
     private int playedFileWithoutResult = -1;
-    /** When {@link #playedWithoutResult} got a list (Unix seconds), as any of its files may have played last; else 0. */
-    private long playedListSince;
+    /** The files of the list {@link #playedWithoutResult} got, as any of them may have played last; else null. */
+    private int[] playedList;
+    /**
+     * When the player started, by the server's clock (Unix seconds): after one that reports
+     * nothing, only a mark the engine noted since then counts, not one left from an earlier viewing.
+     */
+    private long playedSince;
     /** The torrent a dialog is open for, "Up next" or "Play with", else null. */
     private String asked;
     /** How often {@link #holdTemporary} says a temporary torrent is in use: the server removes one 5 minutes after. */
@@ -273,12 +278,6 @@ public final class LibraryActivity extends Activity {
     private String playAll;
     /** The player title for {@link #playAll}. */
     private String playAllTitle;
-    /**
-     * When Play all launched its current file (Unix seconds): after a player that reports
-     * nothing, only an end-of-file mark the engine noted since then moves on, not one left from
-     * an earlier viewing.
-     */
-    private long playAllSince;
     /** Live stats on Detail while a torrent streams. */
     private final Runnable detailStats = this::pollDetailStats;
     private String detailHash;
@@ -349,10 +348,10 @@ public final class LibraryActivity extends Activity {
             playingLast = state.getInt("playing_last", -1);
             playAll = state.getString("play_all");
             playAllTitle = state.getString("play_all_title");
-            playAllSince = state.getLong("play_all_since");
             playedWithoutResult = state.getString("played_without_result");
             playedFileWithoutResult = state.getInt("played_file_without_result", -1);
-            playedListSince = state.getLong("played_list_since");
+            playedList = state.getIntArray("played_list");
+            playedSince = state.getLong("played_since");
             restoreDetail = state.getString("detail");
             restoreSettings = state.getString("settings_draft");
             restoreSettingsFocus = state.getString("settings_focus");
@@ -728,10 +727,10 @@ public final class LibraryActivity extends Activity {
         state.putInt("playing_last", playingLast);
         state.putString("play_all", playAll);
         state.putString("play_all_title", playAllTitle);
-        state.putLong("play_all_since", playAllSince);
         state.putString("played_without_result", playedWithoutResult);
         state.putInt("played_file_without_result", playedFileWithoutResult);
-        state.putLong("played_list_since", playedListSince);
+        state.putIntArray("played_list", playedList);
+        state.putLong("played_since", playedSince);
         if (detailHash != null && detail.getVisibility() == View.VISIBLE) state.putString("detail", detailHash);
         if (settingsScreen != null && settings.getVisibility() == View.VISIBLE) {
             state.putString("settings_draft", settingsScreen.edits().toString());
@@ -764,16 +763,18 @@ public final class LibraryActivity extends Activity {
         main.post(detailStats);
         String played = playedWithoutResult;
         int playedFile = playedFileWithoutResult;
-        long listSince = playedListSince;
+        int[] list = playedList;
+        long since = playedSince;
+        int id = playId;
         playedWithoutResult = null;
         playedFileWithoutResult = -1;
-        playedListSince = 0;
+        playedList = null;
         // The engine notes where the stream stopped; give it a moment, then show it.
         if (played != null) {
             main.postDelayed(() -> {
                 refreshDetailFiles(played);
                 refreshContinue();
-                offerNextIfFinished(played, playedFile, listSince);
+                offerNextIfFinished(played, playedFile, list, since, id);
             }, 1500);
         }
         updates.started();
@@ -2322,8 +2323,9 @@ public final class LibraryActivity extends Activity {
     }
 
     /**
-     * Where Play and Play all start: the file stopped part-way last (resumed), else the one after
-     * the last watched to the end, else the first episode or the film (not its sample).
+     * Where Play and Play all start: the file stopped part-way last (resumed where a time is
+     * known), else the one after the last watched to the end, else the first episode or the film
+     * (not its sample).
      */
     static final class Start {
         final Video video;
@@ -2335,9 +2337,8 @@ public final class LibraryActivity extends Activity {
         }
 
         static Start of(List<Video> videos) {
-            Video latest = null;
-            for (Video video : videos) if (video.resumable() && (latest == null || video.resumeAt > latest.resumeAt)) latest = video;
-            if (latest != null) return new Start(latest, true);
+            int stopped = StartFile.stopped(videos);
+            if (stopped >= 0) return new Start(videos.get(stopped), videos.get(stopped).resumable());
             int next = StartFile.nextUp(videos);
             return new Start(videos.get(next >= 0 ? next : StartFile.first(videos)), false);
         }
@@ -2361,9 +2362,9 @@ public final class LibraryActivity extends Activity {
     }
 
     /**
-     * Up next: after file {@code index} of a pack played to the end, offer the file after it in
-     * episode order, for a series or files numbered like episodes (not an album or extras). It
-     * resumes where that file stopped, if it did. False when there is nothing to offer.
+     * Up next: after file {@code index} of a pack played to the end, offer the file after it
+     * ({@link StartFile#upNext}), for a series or files numbered like episodes (not an album or
+     * extras). It resumes where that file stopped, if it did. False when there is nothing to offer.
      */
     private boolean offerNext(String hash, int index, JSONArray files) {
         boolean chain = hash.equals(playAll);
@@ -2373,23 +2374,18 @@ public final class LibraryActivity extends Activity {
             return false;
         }
         List<Video> videos = playable(files);
-        var paths = new ArrayList<String>();
-        int current = -1;
-        for (int i = 0; i < videos.size(); i++) {
-            paths.add(videos.get(i).path);
-            if (videos.get(i).index == index) current = i;
-        }
-        int next = Episodes.next(paths, current);
+        Video current = null;
+        for (Video video : videos) if (video.index == index) current = video;
+        Video after = current == null ? null : chain ? StartFile.next(videos, current) : StartFile.upNext(videos, current);
         if (chain) {
             // Play all: straight on to the next file, whatever it is; done after the last.
-            if (next < 0) playAll = null;
-            else playAll(hash, videos.get(next), playAllTitle, videos.get(next).resumable(), videos);
-            return next >= 0;
+            if (after == null) playAll = null;
+            else playAll(hash, after, playAllTitle, after.resumable(), videos);
+            return after != null;
         }
-        if (next < 0) return false;
-        Video after = videos.get(next);
+        if (after == null) return false;
         boolean episodes = "series".equals(torrent.optString("category"))
-                || (Episodes.seasonEpisode(paths.get(current)) != null && Episodes.seasonEpisode(after.path) != null);
+                || (Episodes.seasonEpisode(current.path) != null && Episodes.seasonEpisode(after.path) != null);
         if (!episodes) return false;
         String name = title(torrent);
         int id = playId;
@@ -2505,11 +2501,12 @@ public final class LibraryActivity extends Activity {
     }
 
     /**
-     * After a player that reports nothing (VLC): if the engine's mark says file {@code index}
-     * played to the end, offer the next episode. After a list started at {@code listSince} (else 0),
-     * that is the file it played last.
+     * After a player that reports nothing (VLC): if the engine's mark since its start
+     * ({@code since}) says file {@code index} played to the end, offer the next episode. After a
+     * {@code list} (file indexes, else null), that is the file of it that played last. Nothing once
+     * something else was set to play since then ({@link #playId} is no longer {@code id}).
      */
-    private void offerNextIfFinished(String hash, int index, long listSince) {
+    private void offerNextIfFinished(String hash, int index, int[] list, long since, int id) {
         SeedpipeApi client = RemoteServer.client();
         if (client == null || stopped || index < 0) return;
         try {
@@ -2517,11 +2514,11 @@ public final class LibraryActivity extends Activity {
                 try {
                     JSONArray files = client.files(hash);
                     main.post(() -> {
-                        boolean chain = hash.equals(playAll);
-                        Video last = listSince > 0 ? PlayerLists.lastPlayed(playable(files), listSince) : null;
+                        if (id != playId) return;
+                        Video last = list == null ? null : PlayerLists.lastPlayed(playable(files), list, since);
                         int ended = last != null ? last.index : index;
-                        if (finishedIn(files, ended, chain ? playAllSince : listSince)) offerNext(hash, ended, files);
-                        else if (chain) playAll = null; // Stopped part-way: Play all ends.
+                        if (finishedIn(files, ended, since)) offerNext(hash, ended, files);
+                        else if (hash.equals(playAll)) playAll = null; // Stopped part-way: Play all ends.
                     });
                 } catch (Exception error) {
                     Log.d(TAG, "File list for the next episode failed", error);
@@ -2600,7 +2597,10 @@ public final class LibraryActivity extends Activity {
                 String which = videos.size() > 1 ? " " + episode(start, videos) : "";
                 play = button(I18n.t("Resume") + which + " · " + start.resumeClock(), PRIMARY,
                         () -> play(hash, start, name, true));
-            } else if (StartFile.nextUp(videos) >= 0) {
+            } else if (start.stopped() && videos.size() > 1) {
+                // Part-way, but at no known time: from its start.
+                play = button(I18n.f("Play %s", episode(start, videos)), PRIMARY, () -> play(hash, start, name, false));
+            } else if (StartFile.nextUp(videos) >= 0 && !start.stopped()) {
                 play = button(I18n.t("Play next") + " · " + episode(start, videos), PRIMARY, () -> play(hash, start, name, false));
             } else {
                 String label = videos.size() > 1 && "series".equals(torrent.optString("category")) ? I18n.t("Play episode 1") : I18n.t("Play");
@@ -3182,12 +3182,13 @@ public final class LibraryActivity extends Activity {
     private static final int LIST_TTL_SECONDS = 43200;
 
     /**
-     * Play all's list, starting at file {@code index}: one playback credential for the whole
-     * torrent signs every file's stream path from the listing (two requests, however many files).
+     * Play all's list of the files in {@code queue}, starting at file {@code index}: one playback
+     * credential for the whole torrent signs every file's stream path from the listing (two
+     * requests, however many files). Each is named by its place in {@code all}, as Detail shows it.
      * With {@code playlist}, also the link VLC plays (one more).
      */
-    private static PlayList playList(SeedpipeApi client, String hash, String title, List<Video> all, int index, boolean playlist)
-            throws Exception {
+    private static PlayList playList(SeedpipeApi client, String hash, String title, List<Video> queue, List<Video> all, int index,
+            boolean playlist) throws Exception {
         JSONArray files = client.files(hash);
         var streams = new HashMap<Integer, JSONObject>();
         for (int i = 0; i < files.length(); i++) {
@@ -3197,8 +3198,8 @@ public final class LibraryActivity extends Activity {
         String credential = client.torrentCredential(hash, LIST_TTL_SECONDS);
         PlayList list = new PlayList(hash);
         int first = 0;
-        for (int i = 0; i < all.size(); i++) if (all.get(i).index == index) first = PlayerLists.from(all.size(), i);
-        for (Video video : all.subList(first, Math.min(all.size(), first + PlayerLists.MAX))) {
+        for (int i = 0; i < queue.size(); i++) if (queue.get(i).index == index) first = PlayerLists.from(queue.size(), i);
+        for (Video video : queue.subList(first, Math.min(queue.size(), first + PlayerLists.MAX))) {
             JSONObject file = streams.get(video.index);
             if (file == null) continue;
             if (video.index == index) list.start = list.uris.size();
@@ -3242,14 +3243,17 @@ public final class LibraryActivity extends Activity {
         }
         labels.add(I18n.t("Play from the start"));
         actions.add(() -> play(hash, video, title, false));
-        labels.add(I18n.t("Forget where it stopped"));
-        actions.add(() -> request(I18n.t("Forgetting…"), () -> {
-            api().clearResume(hash, video.index);
-            return api().files(hash);
-        }, files -> {
-            JSONObject torrent = byHash.get(hash);
-            if (torrent != null) rerenderDetail(torrent, files);
-        }));
+        // Without a place part-way, Mark as unwatched does the same.
+        if (!video.watched || video.stopped()) {
+            labels.add(I18n.t("Forget where it stopped"));
+            actions.add(() -> request(I18n.t("Forgetting…"), () -> {
+                api().clearResume(hash, video.index);
+                return api().files(hash);
+            }, files -> {
+                JSONObject torrent = byHash.get(hash);
+                if (torrent != null) rerenderDetail(torrent, files);
+            }));
+        }
         if (video.watched) {
             labels.add(I18n.t("Mark as unwatched"));
             actions.add(() -> request(I18n.t("Saving…"), () -> {
@@ -3277,30 +3281,34 @@ public final class LibraryActivity extends Activity {
      */
     private void playLink(String hash, Video video, String title, boolean resume, List<Video> videos) {
         playAll = null;
-        playAt(hash, video, title, resume ? video.startMs() : 0, resume ? video.resumeBytes() : 0, StartFile.list(videos, video));
+        playAt(hash, video, title, resume ? video.startMs() : 0, resume ? video.resumeBytes() : 0,
+                StartFile.list(videos, video), videos);
         fromLink = true;
     }
 
     /**
-     * Play all: {@code video}, then each file after it in episode order. Players that take a list
-     * ({@link #listed}) get all of {@code videos} and play them themselves; others (Just Player)
-     * get one file per launch, and the next starts as the one before plays to the end (see
-     * {@link #offerNext}); stopping part-way ends it.
+     * Play all: {@code video}, then the files of {@code videos} after it that belong to it
+     * ({@link StartFile#queue}). Players that take a list ({@link #listed}) get it whole and play
+     * it themselves; others (Just Player) get one file per launch, and the next starts as the one
+     * before plays to the end (see {@link #offerNext}); stopping part-way ends it.
      */
     private void playAll(String hash, Video video, String title, boolean resume, List<Video> videos) {
         playAll = hash;
         playAllTitle = title;
-        // A few seconds back, for a clock step between here and the engine's mark.
-        playAllSince = System.currentTimeMillis() / 1000 - 5;
-        playAt(hash, video, title, resume ? video.startMs() : 0, resume ? video.resumeBytes() : 0, videos);
+        playAt(hash, video, title, resume ? video.startMs() : 0, resume ? video.resumeBytes() : 0,
+                StartFile.queue(videos, video), videos);
     }
 
     private void playAt(String hash, Video video, String title, long startMs, long startBytes) {
-        playAt(hash, video, title, startMs, startBytes, null);
+        playAt(hash, video, title, startMs, startBytes, null, null);
     }
 
-    /** {@code all}: Play all's or a link's files in order, {@code video} among them, for a player that takes a list; or null. */
-    private void playAt(String hash, Video video, String title, long startMs, long startBytes, List<Video> all) {
+    /**
+     * {@code queue}: Play all's or a link's files in order, {@code video} among them, for a player
+     * that takes a list, or null; {@code all}: the torrent's, which it is from.
+     */
+    private void playAt(String hash, Video video, String title, long startMs, long startBytes, List<Video> queue,
+            List<Video> all) {
         // A link's own playback sets it again after this ({@link #playLink}).
         endLink();
         int index = video.index;
@@ -3317,7 +3325,7 @@ public final class LibraryActivity extends Activity {
         int buffer = prebufferSetting();
         request(startMs > 0 ? I18n.f("Preparing to resume at %s…", clock(startMs)) : I18n.t("Preparing stream…"), () -> {
             SeedpipeApi client = api();
-            PlayList list = all == null ? null : playList(client, hash, title, all, index, playlist);
+            PlayList list = queue == null ? null : playList(client, hash, title, queue, all, index, playlist);
             Uri uri = list != null ? list.uris.get(list.start) : client.playback(hash, index);
             PlayerSubs subs = playerSubs(client, hash, video);
             if (buffer == BufferChoice.OFF) return new Prepared(uri, subs, null, null, list);
@@ -3686,8 +3694,11 @@ public final class LibraryActivity extends Activity {
             playing = vlc ? null : hash + ":" + index;
             playedWithoutResult = vlc ? hash : null;
             playedFileWithoutResult = vlc ? index : -1;
-            // A few seconds back, for a clock step between here and the engine's mark.
-            playedListSince = vlc && listed != null ? System.currentTimeMillis() / 1000 - 5 : 0;
+            playedList = vlc && listed != null
+                    ? list.indexes.subList(list.start, list.indexes.size()).stream().mapToInt(Integer::intValue).toArray() : null;
+            SeedpipeApi client = RemoteServer.client();
+            // A few seconds back, for a step of the server's clock before the engine's mark.
+            playedSince = client == null ? 0 : client.now() - 5;
             if (vlc) startActivity(launch);
             else startActivityForResult(launch, PLAYER);
             holdWhilePlaying();
@@ -3697,7 +3708,7 @@ public final class LibraryActivity extends Activity {
             playing = null;
             playingLast = -1;
             playedWithoutResult = null;
-            playedListSince = 0;
+            playedList = null;
             cancelLease(hash, index);
             // A default that disappeared or refuses: forget it and ask next time.
             if (player.component.flattenToString().equals(preferredPlayer())) setPreferredPlayer(null);
@@ -4848,7 +4859,8 @@ public final class LibraryActivity extends Activity {
         if (position <= 0 && !finished) {
             // A player that says nothing: Play all goes on if the engine's mark says the file
             // played to the end, as after VLC (given a moment to note where the stream stopped).
-            if (hash.equals(playAll)) main.postDelayed(() -> offerNextIfFinished(hash, index, 0), 1500);
+            long since = playedSince;
+            if (hash.equals(playAll)) main.postDelayed(() -> offerNextIfFinished(hash, index, null, since, id), 1500);
             else returnToSender(id);
             return;
         }

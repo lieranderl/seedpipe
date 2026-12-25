@@ -17,8 +17,9 @@ pub struct StoredFile {
     pub padding: bool,
 }
 
-/// How far a stream may move after a player reported its time before that
-/// time is dropped as stale.
+/// How far from where the reporting player's stream was last seen another
+/// stream may be before the reported time is dropped as stale: this much, or a
+/// fortieth of a smaller file, whose last minutes are less.
 const RESUME_KEEP_BYTES: u64 = 32 << 20;
 
 /// Playback starts this much before an estimated time: a byte offset runs
@@ -41,9 +42,13 @@ pub struct Resume {
     pub offset: u64,
     /// Unix seconds.
     pub at: u64,
-    /// Playback time the player reported when it stopped. Cleared once the
-    /// stream moves on, since it no longer matches `offset`.
+    /// Playback time the player reported when it stopped. Cleared once another
+    /// stream moves on, since it no longer tells where the viewer is.
     pub position_ms: Option<u64>,
+    /// Where the stream of the player that reported `position_ms` was last seen
+    /// (`None`: at `offset`), which tells another player's from it. In a sample:
+    /// set for that player's own stream. Not stored.
+    pub reported: Option<u64>,
     /// The file's playback duration, as a player reported it.
     pub duration_ms: Option<u64>,
     /// The duration read from the file's container header (MKV/WebM, MP4/MOV),
@@ -328,29 +333,30 @@ impl TorrentRecord {
     }
 
     /// Record where a stream is in `file`. Returns whether anything changed. A
-    /// known duration is kept; a reported position is dropped once the stream
-    /// has moved, as it no longer describes where the viewer is. A mark that
-    /// reaches the end marks the file watched.
+    /// known duration is kept; a reported position is dropped once a stream
+    /// other than the reporting player's has moved on, as it no longer describes
+    /// where the viewer is. A mark that reaches the end marks the file watched.
     pub fn set_resume(&mut self, r: Resume) -> bool {
         let changed = self.put_resume(r);
         self.watch_if_finished(r.file, r.at) || changed
     }
 
     fn put_resume(&mut self, r: Resume) -> bool {
+        let len = self.files.get(r.file as usize).map_or(u64::MAX, |f| f.len);
         match self.resume.iter_mut().find(|x| x.file == r.file) {
             Some(x) if x.offset == r.offset => false,
             Some(x) => {
                 // A reported time survives small moves (a player draining its
-                // connection after it stopped); real playback moves further.
-                let moved = x.offset.abs_diff(r.offset) > RESUME_KEEP_BYTES;
+                // connection after it stopped); real playback adds up to more,
+                // however short each step.
+                let reported = r.reported.or(x.reported).unwrap_or(x.offset);
+                let moved = reported.abs_diff(r.offset) > RESUME_KEEP_BYTES.min(len / 40);
+                let position_ms = r.position_ms.or(x.position_ms.filter(|_| !moved));
                 *x = Resume {
                     duration_ms: r.duration_ms.or(x.duration_ms),
                     container_duration_ms: r.container_duration_ms.or(x.container_duration_ms),
-                    position_ms: if moved {
-                        r.position_ms
-                    } else {
-                        r.position_ms.or(x.position_ms)
-                    },
+                    position_ms,
+                    reported: position_ms.map(|_| reported),
                     ..r
                 };
                 true
@@ -386,6 +392,7 @@ impl TorrentRecord {
             Some(x) => {
                 let next = Resume {
                     position_ms: Some(position_ms),
+                    reported: None,
                     duration_ms: duration_ms.or(x.duration_ms),
                     at,
                     ..*x
@@ -402,7 +409,7 @@ impl TorrentRecord {
                     at,
                     position_ms: Some(position_ms),
                     duration_ms,
-                    container_duration_ms: None,
+                    ..Resume::default()
                 });
                 true
             }
@@ -684,6 +691,71 @@ mod resume_tests {
         assert_eq!(mark.time_ms(3_600 << 20), Some(300_000));
         assert!(r.clear_resume(0));
         assert!(!r.clear_resume(0));
+    }
+
+    /// A player reported its time; the viewer goes on in one that reports
+    /// nothing. The engine notes the stream every 2 s, in steps of any size.
+    #[test]
+    fn a_reported_time_goes_stale_however_slowly_the_stream_moves() {
+        const MIB: u64 = 1 << 20;
+        const HOUR: u64 = 3_600_000;
+        // (file, step, share of the file played, all in MiB or percent)
+        for (len, step, played) in [
+            (4000, 1, 10),
+            (4000, 8, 10),
+            (4000, 30, 10),
+            (4000, 200, 10),
+            (175, 1, 85),
+            (175, 1, 94),
+            (30, 1, 50),
+        ] {
+            let what = format!("{len} MiB in steps of {step} from {played}%");
+            let len = len * MIB;
+            let mut r = record();
+            r.files.push(StoredFile {
+                path: vec!["e01.mkv".into()],
+                len,
+                padding: false,
+            });
+            let mut offset = len / 100 * played;
+            r.set_resume(sample(offset));
+            r.set_resume_time(0, HOUR / 100 * played, Some(HOUR), 9);
+            assert!(r.resume_of(0).unwrap().in_progress(len), "{what}");
+            while offset < len {
+                offset = (offset + step * MIB).min(len);
+                r.set_resume(sample(offset));
+            }
+            let mark = r.resume_of(0).unwrap();
+            assert_eq!((mark.position_ms, mark.offset), (None, len), "{what}");
+            assert!(mark.is_finished(len) && r.watched_at(0).is_some(), "{what}");
+        }
+    }
+
+    /// A player that reports while it plays (Lampa, every 2 minutes) keeps its
+    /// exact time in between, however far its own stream goes.
+    #[test]
+    fn the_reporting_player_keeps_its_time() {
+        let mut r = record();
+        let position = |r: &TorrentRecord| r.resume_of(0).unwrap().position_ms;
+        r.set_resume(sample(100 << 20));
+        r.set_resume_time(0, 60_000, Some(3_600_000), 5);
+        for mib in (150..=1000).step_by(50) {
+            assert!(r.set_resume(Resume {
+                reported: Some(mib << 20),
+                ..sample(mib << 20)
+            }));
+            assert_eq!(position(&r), Some(60_000));
+        }
+        // Another stream is measured from there: 32 MiB on, and no further.
+        assert!(r.set_resume(sample(1032 << 20)));
+        assert!(!r.set_resume(sample(1032 << 20)));
+        assert_eq!(position(&r), Some(60_000));
+        assert!(r.set_resume(sample((1032 << 20) + 1)));
+        assert_eq!(position(&r), None);
+        // A new report counts from its own place.
+        r.set_resume_time(0, 70_000, None, 5);
+        r.set_resume(sample(1060 << 20));
+        assert_eq!(position(&r), Some(70_000));
     }
 
     #[test]
