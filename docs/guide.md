@@ -155,7 +155,7 @@ The default binary includes the console assets and the API docs page. Use `cargo
 
 #### Titles
 
-A film or series without a title of its own is shown by what its torrent name says: `Sintel.2010.1080p.BluRay.x264-GRP.mkv` as **Sintel (2010)**, `Some.Show.S01E02.720p` as **Some Show S01E02**, a daily show with its date. Of `Синтел / Sintel [2010, BDRip]`, the first title is taken. The console, the TV app, smart TVs (DLNA), the Lampa plugin and `seedpipe ls` all show the same title, and the list sorts by it. The torrent's own name, with its format, is on the torrent's page, and a search finds both.
+A film or series without a title of its own is shown by what its torrent name says: `Sintel.2010.1080p.BluRay.x264-GRP.mkv` as **Sintel (2010)**, `Some.Show.S01E02.720p` as **Some Show S01E02**, a daily show with its date, a match with its teams. Of `Синтел / Sintel [2010, BDRip]`, the first title is taken. The console, the TV app, smart TVs (DLNA), the Lampa plugin and `seedpipe ls` all show the same title, and the list sorts by it. The torrent's own name, with its format, is on the torrent's page, and a search finds both.
 
 This applies to torrents in **Movie** and **Series**, and to those without a category whose name is clearly a video's (a resolution, `BDRip`, `S01`, `.mkv`). **Music** and **Other** keep their names. Where the name says it wrong, enter a title under **Edit**: that one is always shown as it is.
 

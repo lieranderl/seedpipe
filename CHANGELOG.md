@@ -59,9 +59,9 @@ date when cutting the release.
 - Search TMDB for a poster and a title: **Find poster and title** in the web
   console's Add and Edit dialogs, in the Android app under **Edit**, and
   `GET /api/v1/torrents/{ih}/posters` in the API. Choosing a poster also offers
-  the film's title in your language. It is off until you add your own TMDB key in the console under
-  **Settings > Posters**, or start with `serve --tmdb-key`, `SEEDPIPE_TMDB_KEY`
-  or `tmdb_key` in the config file. See
+  the film's title in your language. It is off until you add your own TMDB key
+  in the console under **Settings > Posters**, or start with
+  `serve --tmdb-key`, `SEEDPIPE_TMDB_KEY` or `tmdb_key` in the config file. See
   [Posters from TMDB](docs/guide.md#posters-from-tmdb).
 
 - The Lampa plugin's file list shows each episode's picture, name and date for
