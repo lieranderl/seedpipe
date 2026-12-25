@@ -39,7 +39,9 @@ const RESUME_MIN_AGE: Duration = Duration::from_secs(10);
 const RESUME_MIN_SERVED: u64 = 4 << 20;
 
 pub(crate) struct RecState {
-    pub rec: TorrentRecord,
+    /// Shared with whoever lists or saves it, file list and all. A change
+    /// (`Arc::make_mut`) copies it only while someone else still holds it.
+    pub rec: Arc<TorrentRecord>,
     /// The store confirmed `save_meta`.
     pub persisted: bool,
     /// Resume positions changed since the last write.
@@ -79,23 +81,11 @@ impl ResumeItem {
     }
 }
 
-/// A torrent of the library without its file list ([`Engine::summaries`]).
-#[derive(Clone, Debug)]
-pub struct Summary {
-    pub info_hash: Id20,
-    /// When it was added, as [`Engine::added_at`].
-    pub added_at: u64,
-    /// The torrent's own name.
-    pub name: String,
-}
-
 /// A torrent the engine knows: running, or stored and not loaded yet.
 #[derive(Clone)]
-// Short-lived (one per lookup): boxing the record would only add an allocation.
-#[allow(clippy::large_enum_variant)]
 pub enum Entry {
     Active(TorrentHandle),
-    Stored(TorrentRecord),
+    Stored(Arc<TorrentRecord>),
 }
 
 impl Entry {
@@ -226,7 +216,7 @@ impl Engine {
             // flush writes the clean record.
             let dirty = rec.details.remove_poster_email();
             records.entry(rec.info_hash).or_insert(RecState {
-                rec,
+                rec: Arc::new(rec),
                 persisted: true,
                 dirty,
                 cleared: Vec::new(),
@@ -248,7 +238,8 @@ impl Engine {
             .map(|s| Entry::Stored(s.rec.clone()))
     }
 
-    /// Every running and stored torrent, without loading any.
+    /// Every running and stored torrent, without loading any or copying their
+    /// file lists.
     pub fn entries(&self) -> Vec<Entry> {
         let active = self.list();
         let ids: std::collections::HashSet<Id20> =
@@ -259,36 +250,6 @@ impl Engine {
                 .values()
                 .filter(|s| !ids.contains(&s.rec.info_hash))
                 .map(|s| Entry::Stored(s.rec.clone())),
-        );
-        out
-    }
-
-    /// Every running and stored torrent as a [`Summary`]: like [`Self::entries`]
-    /// without copying file lists, for listings of the whole library.
-    pub fn summaries(&self) -> Vec<Summary> {
-        let active = self.list();
-        let records = lock(&self.inner.records);
-        let ids: std::collections::HashSet<Id20> =
-            active.iter().map(TorrentHandle::info_hash).collect();
-        let mut out: Vec<Summary> = active
-            .iter()
-            .map(|t| Summary {
-                info_hash: t.info_hash(),
-                added_at: records
-                    .get(&t.info_hash())
-                    .map_or(t.inner.added_at, |s| s.rec.added_at),
-                name: t.meta().name.clone(),
-            })
-            .collect();
-        out.extend(
-            records
-                .values()
-                .filter(|s| !ids.contains(&s.rec.info_hash))
-                .map(|s| Summary {
-                    info_hash: s.rec.info_hash,
-                    added_at: s.rec.added_at,
-                    name: s.rec.name.clone(),
-                }),
         );
         out
     }
@@ -335,7 +296,7 @@ impl Engine {
     }
 
     /// The stored record of a torrent (resume positions), if persisted.
-    pub fn record(&self, info_hash: &Id20) -> Option<TorrentRecord> {
+    pub fn record(&self, info_hash: &Id20) -> Option<Arc<TorrentRecord>> {
         lock(&self.inner.records)
             .get(info_hash)
             .map(|s| s.rec.clone())
@@ -482,7 +443,7 @@ impl Engine {
                 tracing::warn!(info_hash = %ih.as_string(), %why, "stored metadata unusable; fetching it from peers");
                 let link = Link::Magnet {
                     info_hash: ih,
-                    trackers: rec.trackers,
+                    trackers: rec.trackers.clone(),
                 };
                 let meta = self.resolve_meta(&link, &AddOptions::default()).await?;
                 let lifecycle = self.inner.wake.clone().lock_owned().await;
@@ -536,6 +497,7 @@ impl Engine {
         let ih = t.info_hash();
         let mut rec = TorrentRecord::from_meta(t.meta(), unix_now());
         rec.details = lock(&t.inner.details).clone();
+        let rec = Arc::new(rec);
         lock(&self.inner.records).insert(
             ih,
             RecState {
@@ -600,10 +562,10 @@ impl Engine {
                 let t = active.as_ref().ok_or(EngineError::NotFound)?;
                 let mut record = TorrentRecord::from_meta(t.meta(), unix_now());
                 record.details = lock(&t.inner.details).clone();
-                (record, false)
+                (Arc::new(record), false)
             }
         };
-        edit(&mut record.details);
+        edit(&mut Arc::make_mut(&mut record).details);
         let metadata = if persisted {
             None
         } else {
@@ -630,7 +592,7 @@ impl Engine {
                 last_report: None,
             });
             state.dirty = !state.rec.same_marks(&record);
-            state.rec.details = record.details;
+            Arc::make_mut(&mut state.rec).details = record.details.clone();
             state.persisted = true;
             match active {
                 Some(t) => {
@@ -666,7 +628,7 @@ impl Engine {
             (Vec::new(), open)
         };
         self.update_resume(info_hash, file, quiet, move |state| {
-            let rec = &mut state.rec;
+            let rec = Arc::make_mut(&mut state.rec);
             if finished {
                 return finish(rec, file, now);
             }
@@ -696,8 +658,10 @@ impl Engine {
     /// returns.
     pub async fn clear_resume(&self, info_hash: Id20, file: u32) -> Result<(), EngineError> {
         let open = self.open_streams(&info_hash, file);
-        self.update_resume(info_hash, file, open, move |state| state.rec.forget(file))
-            .await
+        self.update_resume(info_hash, file, open, move |state| {
+            Arc::make_mut(&mut state.rec).forget(file)
+        })
+        .await
     }
 
     /// Mark `file` watched, as when a player finishes it (its resume mark is
@@ -714,9 +678,9 @@ impl Engine {
         let open = self.open_streams(&info_hash, file);
         self.update_resume(info_hash, file, open, move |state| {
             if watched {
-                finish(&mut state.rec, file, now)
+                finish(Arc::make_mut(&mut state.rec), file, now)
             } else {
-                state.rec.clear_watched(file)
+                Arc::make_mut(&mut state.rec).clear_watched(file)
             }
         })
         .await
@@ -859,7 +823,7 @@ impl Engine {
                 if st.age >= RESUME_MIN_AGE
                     && !s.cleared.contains(&st.id)
                     && st.served >= RESUME_MIN_SERVED
-                    && s.rec.set_resume(Resume {
+                    && Arc::make_mut(&mut s.rec).set_resume(Resume {
                         file: st.file.0,
                         offset: st.pos,
                         at: now,
@@ -919,7 +883,10 @@ impl Engine {
         let mut records = lock(&self.inner.records);
         for (ih, file, ms) in found {
             if let Some(s) = records.get_mut(&ih)
-                && let Some(mark) = s.rec.resume.iter_mut().find(|m| m.file == file)
+                && let Some(mark) = Arc::make_mut(&mut s.rec)
+                    .resume
+                    .iter_mut()
+                    .find(|m| m.file == file)
                 && mark.container_duration_ms.is_none()
             {
                 mark.container_duration_ms = Some(ms);
@@ -1117,8 +1084,8 @@ fn finish(rec: &mut TorrentRecord, file: u32, now: u64) -> bool {
 
 #[derive(Default)]
 struct Outcome {
-    saved: Vec<TorrentRecord>,
-    updated: Vec<TorrentRecord>,
+    saved: Vec<Arc<TorrentRecord>>,
+    updated: Vec<Arc<TorrentRecord>>,
     error: Option<StoreError>,
     /// Failed writes (each record, and the flush).
     failures: u64,
@@ -1294,7 +1261,7 @@ mod tests {
             len: 10,
             padding,
         };
-        let entry = Entry::Stored(TorrentRecord {
+        let entry = Entry::Stored(Arc::new(TorrentRecord {
             info_hash: Id20::new([7; 20]),
             name: "pack".into(),
             details: TorrentDetails::default(),
@@ -1309,7 +1276,7 @@ mod tests {
             ],
             resume: Vec::new(),
             watched: Vec::new(),
-        });
+        }));
         assert_eq!(entry.file_count(), 2);
     }
 }

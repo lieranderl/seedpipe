@@ -100,7 +100,7 @@ pub use meta::{FileInfo, Meta, MetaError};
 pub use metrics::{
     CounterVec, DialResult, EngineMetrics, Histogram, HistogramSnapshot, HotCounter,
 };
-pub use persist::{Entry, ResumeItem, Summary};
+pub use persist::{Entry, ResumeItem};
 pub use prebuffer::{DEFAULT_PREBUFFER_SECS, PrebufferStatus};
 pub use rate::MIN_RATE as MIN_RATE_LIMIT;
 pub use reader::{FileReader, ReadError};

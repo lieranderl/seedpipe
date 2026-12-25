@@ -425,10 +425,10 @@ async fn cds_control(ctx: &Ctx, headers: &HeaderMap, body: &[u8], base: String) 
 /// something newly in progress) and when media URLs are signed anew (each
 /// day), so TVs re-read cached folders and never keep an expired link.
 fn update_id(engine: &Engine, expires: u64) -> u32 {
-    let torrents = engine.summaries();
+    let torrents = engine.entries();
     let mut id = torrents.len() as u32;
-    for summary in &torrents {
-        let hash = summary.info_hash.0;
+    for torrent in &torrents {
+        let hash = torrent.info_hash().0;
         id = id.wrapping_add(u32::from_be_bytes([hash[0], hash[1], hash[2], hash[3]]));
     }
     let latest = engine
@@ -591,19 +591,18 @@ impl Library<'_> {
     fn children(&self, of: Object) -> Option<Vec<Object>> {
         match of {
             Object::Root => {
-                // Names and times only: no file lists.
-                let mut torrents = self.engine.summaries();
-                torrents.sort_by(|a, b| {
-                    b.added_at
-                        .cmp(&a.added_at)
-                        .then_with(|| crate::natural_cmp(&a.name, &b.name))
+                let added = |t: Entry| (self.engine.added_at(&t), t);
+                let mut torrents: Vec<_> = self.engine.entries().into_iter().map(added).collect();
+                torrents.sort_by(|(a, x), (b, y)| {
+                    b.cmp(a)
+                        .then_with(|| crate::natural_cmp(x.name(), y.name()))
                 });
                 let resuming = !self.resuming().is_empty();
                 Some(
                     resuming
                         .then_some(Object::Continue)
                         .into_iter()
-                        .chain(torrents.iter().map(|t| Object::Torrent(t.info_hash)))
+                        .chain(torrents.iter().map(|(_, t)| Object::Torrent(t.info_hash())))
                         .collect(),
                 )
             }
