@@ -115,7 +115,7 @@ The management token (also of the form `XXXX-XXXX`) is the API credential. The *
 - **Network access** sets up HTTPS and the web origins allowed to use it; see [Network access](#network-access). It applies without a restart.
 - **Start with the device** (on by default); see [Start with the device](#start-with-the-device).
 - **Keep running in the background** (off by default); see [Keep running in the background](#keep-running-in-the-background).
-- **New sign-in code** replaces the management token and restarts the engine, which signs out every phone and browser; they must scan the new code or type it.
+- **New sign-in code** replaces the management token and restarts the engine, which signs out every phone and browser; they must scan the new code or type it. Lampa and other devices that use this Seedpipe must ask for access again. It is also the way to remove one device, as all of them share the token.
 - **Stop Seedpipe** stops the engine and the phone console and closes the app.
 
 With **Web console**, **Control from network** and **DLNA for smart TVs** all off and no HTTPS under **Network access**, the app listens on `127.0.0.1` only, so nothing on the network (`/metrics` included) can reach it.
@@ -133,7 +133,7 @@ The other Seedpipe must be 1.5.0 or newer, have a token and accept management fr
 1. Select **Settings > Server > Another Seedpipe…** and enter its address, such as `192.168.1.1:7373`. Without a port, 7373 is used, or 443 if the address starts with `https://`.
 2. The app shows a two-digit number. On a phone or computer, open that server's console (`http://192.168.1.1:7373/ui`), check that it asks about this device with the same number, and select **Allow**. On that server, `seedpipe access NUMBER` with its token does the same (the commands for [OpenWrt](../packaging/openwrt/README.md#settings) and [Entware](../packaging/entware/README.md#settings)), and so does the question in the Seedpipe app when the other server is an Android device.
 
-The library then opens from that server. Adding, playing, **Continue watching**, categories and links from other apps all go to it. The server stays in the list under **Settings > Server** with its access, so changing between it, **This device** and other saved servers takes one press and no number. If a server no longer accepts the saved access (its token changed), Home shows its error: select **Change server** there and pick the same server to ask for access again. **Remove…** in the list forgets a server.
+The library then opens from that server, and Home shows its address at the top right. Adding, playing, **Continue watching**, categories and links from other apps all go to it. The server stays in the list under **Settings > Server** with its access, so changing between it, **This device** and other saved servers takes one press and no number. If a server no longer accepts the saved access (its token changed), Home shows its error: select **Change server** there and pick the same server to ask for access again. **Remove…** in the list forgets a server.
 
 While another server is in use:
 

@@ -60,6 +60,32 @@ the router instead of the console, use the two-digit number it shows:
 seedpipe access NUMBER --config /opt/etc/seedpipe/config.json
 ```
 
+[Lampa](../../docs/lampa.md#setup) needs one more setting, the first time.
+
+### A new token
+
+All browsers, apps and TVs share the token. To take access from one of them,
+make a new token:
+
+```bash
+head -c 16 /dev/urandom | hexdump -ve '1/1 "%02x"'; echo
+```
+
+Put it in `config.json` in place of the old `token` and restart the service as
+above. Then sign in, pair or allow the others again.
+
+### Memory
+
+seedpipe keeps up to 32 MiB of a video in memory. On a router with more than
+2 GB of RAM, that can grow to 128 MiB while a stream downloads flat out and more
+than 1 GB is free. The rest of the process comes on top. `cache` sets the first
+size and `cache_burst` the second.
+
+A torrent with very large pieces needs more than that, whatever these settings
+say: seedpipe makes room for four pieces, so 64 MiB for 16 MiB pieces and
+128 MiB for 32 MiB pieces, up to 256 MiB. Such pieces are usual in torrents of
+many tens of gigabytes. On a router with little memory, pick a smaller release.
+
 ## Moving from a setup by hand
 
 The installer stops when it finds a seedpipe it did not install. To move that

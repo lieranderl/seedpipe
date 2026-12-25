@@ -101,6 +101,32 @@ the router instead of the console, use the two-digit number it shows:
 SEEDPIPE_TOKEN="$(uci get seedpipe.main.token)" seedpipe access NUMBER
 ```
 
+[Lampa](../../docs/lampa.md#setup) needs one more setting, the first time.
+
+### A new token
+
+All browsers, apps and TVs share the token. To take access from one of them,
+make a new token, then sign in, pair or allow the others again:
+
+```bash
+uci set seedpipe.main.token="$(head -c 16 /dev/urandom | hexdump -ve '1/1 "%02x"')"
+uci commit seedpipe
+/etc/init.d/seedpipe reload
+uci get seedpipe.main.token
+```
+
+### Memory
+
+seedpipe keeps up to 32 MiB of a video in memory. On a router with more than
+2 GB of RAM, that can grow to 128 MiB while a stream downloads flat out and more
+than 1 GB is free. The rest of the process comes on top. `cache` sets the first
+size and `cache_burst` the second.
+
+A torrent with very large pieces needs more than that, whatever these settings
+say: seedpipe makes room for four pieces, so 64 MiB for 16 MiB pieces and
+128 MiB for 32 MiB pieces, up to 256 MiB. Such pieces are usual in torrents of
+many tens of gigabytes. On a router with little memory, pick a smaller release.
+
 ### The library on a USB drive
 
 Create an empty directory on the mounted drive and name it. The drive needs a

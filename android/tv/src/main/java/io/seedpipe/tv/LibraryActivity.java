@@ -864,6 +864,14 @@ public final class LibraryActivity extends Activity {
         home.setClipToPadding(false);
         screens.addView(home, new FrameLayout.LayoutParams(-1, -1));
         home.addView(topBar(), new LinearLayout.LayoutParams(-1, dp(44)));
+        if (RemoteServer.inUse()) {
+            // Whose library this is. It lies over the hero's empty top, so the rows keep their place.
+            TextView server = label(I18n.t("Server") + "  ·  " + RemoteServer.name(), 15, SOFT);
+            server.setSingleLine(true);
+            server.setEllipsize(TextUtils.TruncateAt.END);
+            server.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+            home.addView(server, margins(-1, dp(22), 0, dp(4), 0, -dp(26)));
+        }
 
         FrameLayout heroBox = new FrameLayout(this);
         LinearLayout heroText = column();
