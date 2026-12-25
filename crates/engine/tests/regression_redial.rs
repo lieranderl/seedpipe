@@ -223,11 +223,9 @@ async fn late_dials_make_room_for_others() {
     assert_eq!(dialled.iter().filter(|&&d| d).count(), 4);
 }
 
-/// A UDP relay in front of `target` that drops the dialler's first packet (its
-/// uTP SYN, on a lossy link). Returns the relay's address.
-async fn lossy_relay(target: SocketAddr) -> SocketAddr {
-    let relay = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let addr = relay.local_addr().unwrap();
+/// Make `relay` a UDP relay in front of `target` that drops the dialler's first
+/// packet (its uTP SYN, on a lossy link).
+fn lossy_relay(relay: tokio::net::UdpSocket, target: SocketAddr) {
     tokio::spawn(async move {
         let (mut dialler, mut dropped) = (None, false);
         let mut buf = vec![0; 65536];
@@ -244,7 +242,6 @@ async fn lossy_relay(target: SocketAddr) -> SocketAddr {
             }
         }
     });
-    addr
 }
 
 /// With a single address nothing else waits for the dial slot: the first dial
@@ -272,8 +269,11 @@ async fn a_lone_address_is_reached_past_a_lost_syn() {
             });
         }
     });
-    // Only uTP answers there: TCP is refused.
-    let relay = lossy_relay(server.local_addr()).await;
+    // Only uTP answers there. `_tcp` keeps the port number from the listeners of
+    // other tests, which would take the dial.
+    let (_tcp, udp) = support::held_port().await;
+    let relay = udp.local_addr().unwrap();
+    lossy_relay(udp, server.local_addr());
     let eng = Engine::start(EngineConfig {
         cache_bytes: 16 << 20,
         hash_threads: Some(1),
@@ -284,6 +284,7 @@ async fn a_lone_address_is_reached_past_a_lost_syn() {
         ..EngineConfig::default()
     })
     .await;
+    assert_eq!(eng.listen_error(), None, "no uTP socket to dial from");
     let start = Instant::now();
     let torrent = eng
         .add(
@@ -298,7 +299,12 @@ async fn a_lone_address_is_reached_past_a_lost_syn() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     let took = start.elapsed();
+    let peers = torrent.counters().peers.load(Ordering::Relaxed);
+    let dials: Vec<_> = eng.metrics().peer_dials.iter().collect();
     eng.shutdown().await;
+    // No reader is open, so the torrent sleeps after 3 s and dials no more: a
+    // first dial that fails to connect leaves it without peers for good.
+    assert!(peers > 0, "never connected; finished dials: {dials:?}");
     // The long dial's second SYN, a second in, gets through. A 1.5 s probe
     // sends one SYN only, and its address backs off a second after it gives
     // up, so without the long dial nothing could connect before 2.5 s.

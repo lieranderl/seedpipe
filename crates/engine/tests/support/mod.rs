@@ -8,7 +8,7 @@ use seedpipe_engine::Meta;
 use seedpipe_wire::{
     Capabilities, Control, FastMessage, Frame, Handshake, Id20, Message, PeerConnection, Role,
 };
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpSocket, UdpSocket};
 
 /// Append `metric<TAB>value` to the file named by `SEEDPIPE_BENCH_OUT`, if set,
 /// for the nightly perf gate (`.github/scripts/perf-gate.py`). Every metric is
@@ -23,6 +23,27 @@ pub fn bench_record(metric: &str, value: u64) {
             .unwrap();
         writeln!(file, "{metric}\t{value}").unwrap();
     }
+}
+
+/// A loopback port held for TCP and UDP both. The TCP side does not listen, so
+/// while it is held nobody can connect there: the dial is refused, or gets no
+/// answer (macOS).
+///
+/// A port free for one of them may be taken for the other, or refused: Windows
+/// reserves blocks of ports for TCP and UDP apart, and hands out ports one after
+/// another, so the next few can all be in such a block. The ports that failed
+/// stay held, so that each try gets a new one.
+pub async fn held_port() -> (TcpSocket, UdpSocket) {
+    let mut failed = Vec::new();
+    for _ in 0..1000 {
+        let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let tcp = TcpSocket::new_v4().unwrap();
+        match tcp.bind(udp.local_addr().unwrap()) {
+            Ok(()) => return (tcp, udp),
+            Err(error) => failed.push((udp, error)),
+        }
+    }
+    panic!("no port is free for TCP and UDP both: {:?}", failed.last());
 }
 
 pub fn sha1(data: &[u8]) -> [u8; 20] {

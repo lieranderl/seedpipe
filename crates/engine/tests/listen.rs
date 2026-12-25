@@ -2,6 +2,8 @@
 //! one is taken, and the automatic port kept across restarts.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod support;
+
 use std::{
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::Arc,
@@ -122,8 +124,9 @@ async fn a_fixed_port_is_never_replaced_by_the_saved_one() {
     store.put_value("bt_port_auto_v1", b"1").unwrap();
     let mut tries = 0;
     let (engine, fixed) = loop {
-        let probe = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let fixed = probe.local_addr().unwrap();
+        // The engine needs the port for TCP and UDP both.
+        let probe = support::held_port().await;
+        let fixed = probe.1.local_addr().unwrap();
         drop(probe);
         let engine = Engine::start_with_store(config(fixed), store.clone()).await;
         // Anything else on this host may take the port before the engine does,
@@ -134,7 +137,12 @@ async fn a_fixed_port_is_never_replaced_by_the_saved_one() {
         }
         engine.shutdown().await;
     };
-    assert_eq!(engine.peer_port(), fixed.port());
+    assert_eq!(
+        engine.peer_port(),
+        fixed.port(),
+        "try {tries}, listen error: {:?}",
+        engine.listen_error()
+    );
     engine.shutdown().await;
     assert_eq!(
         store.get_value("bt_port_auto_v1").unwrap(),
