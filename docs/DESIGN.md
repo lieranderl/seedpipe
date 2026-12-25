@@ -247,7 +247,7 @@ impl Stream for FileReader { type Item = Result<Bytes, StreamError>; }
 
 **Rules.** CI enforces the clippy rule and the grep tests (§1.1).
 
-- No `block_in_place`, and no `spawn_blocking` outside an allowlist (grep test over crates, modules and the binary, `testkit/tests/source_rules.rs`). The engine and httpd call `spawn_blocking` for store reads and writes, the CLI for its stdin prompt; each such file is listed with its call count and reason.
+- No `block_in_place`, and no `spawn_blocking` outside an allowlist (grep test over crates, modules and the binary, `testkit/tests/source_rules.rs`). The engine and httpd call `spawn_blocking` for store reads and writes, the engine and LSD to list the network interfaces, the CLI for its stdin prompt; each such file is listed with its call count and reason.
 - No unbounded channels in production code (same grep test).
 - clippy denies `await_holding_lock`, `unwrap_used`, `expect_used` and `large_futures` in core crates. *Partial:* the first three are denied workspace-wide and CI runs clippy with `-D warnings` (tests may unwrap, `clippy.toml`); `large_futures` is not enabled.
 - Every spawned task belongs to its parent's `JoinSet` and `CancellationToken`. *Partial:* a convention, not checked; some tasks are plain `tokio::spawn` that watch a `CancellationToken`.

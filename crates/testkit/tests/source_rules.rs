@@ -40,6 +40,11 @@ const SPAWN_BLOCKING_ALLOWED: &[(&str, usize, &str)] = &[
         "listing interface addresses (getifaddrs, GetAdaptersAddresses on Windows)",
     ),
     (
+        "crates/discovery/src/lsd.rs",
+        1,
+        "listing interface addresses after a network change, as in engine/src/network.rs",
+    ),
+    (
         "crates/httpd/src/dlna/mod.rs",
         1,
         "DLNA Browse: sorting a library or a large torrent's file list, two at a time",
