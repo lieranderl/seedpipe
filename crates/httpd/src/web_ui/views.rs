@@ -610,32 +610,20 @@ pub(super) fn clock(ms: u64) -> String {
     }
 }
 
-/// How far before an estimated resume time playback starts: a byte offset runs
-/// ahead of the picture by the player's buffer.
-const ESTIMATE_REWIND_MS: u64 = 10_000;
-
 /// Where playback of a file stopped, as the console shows it.
 pub(super) struct Stopped {
     /// The resume time, when the player reported one or the duration is known.
     pub at: Option<u64>,
     /// Whether `at` is estimated from the byte offset (shown with `~`).
     pub estimated: bool,
+    /// Where Resume starts: `at`, a little earlier when it is an estimate.
+    pub start_ms: Option<u64>,
     /// `Stopped at 30:04 of 45:12` (`~30:04` when estimated), or `Watched to
     /// about 40%` from the offset.
     pub text: String,
 }
 
 impl Stopped {
-    /// Where Resume starts: `at`, a little earlier when it is an estimate.
-    pub fn start_ms(&self) -> Option<u64> {
-        let at = self.at?;
-        Some(if self.estimated {
-            at.saturating_sub(ESTIMATE_REWIND_MS)
-        } else {
-            at
-        })
-    }
-
     /// `at` as the console shows it.
     fn clock(&self) -> Option<String> {
         let at = clock(self.at?);
@@ -653,6 +641,7 @@ pub(super) fn stopped(mark: Option<seedpipe_engine::Resume>, len: u64) -> Option
         return Some(Stopped {
             at: None,
             estimated: false,
+            start_ms: None,
             text: "Watched".to_owned(),
         });
     }
@@ -674,6 +663,7 @@ pub(super) fn stopped(mark: Option<seedpipe_engine::Resume>, len: u64) -> Option
     Some(Stopped {
         at,
         estimated,
+        start_ms: mark.start(len).map(|start| start.ms),
         text,
     })
 }
@@ -725,7 +715,7 @@ pub(super) fn files(
         let name = escape(&path);
         let size = bytes(file.len);
         let stopped = stopped(record.and_then(|r| r.resume_of(index as u32)), file.len);
-        let at = stopped.as_ref().and_then(Stopped::start_ms);
+        let at = stopped.as_ref().and_then(|s| s.start_ms);
         let shown = stopped.as_ref().and_then(Stopped::clock);
         // Watched sticks: shown beside a rewatch in progress, and Forget clears it.
         let watched = record.is_some_and(|r| r.watched_at(index as u32).is_some());
@@ -3256,7 +3246,7 @@ mod tests {
         let stopped_vlc = stopped(Some(vlc), 1 << 20).unwrap();
         assert_eq!(stopped_vlc.text, "Stopped at ~45:00 of 1:30:00");
         assert_eq!(
-            (stopped_vlc.at, stopped_vlc.start_ms()),
+            (stopped_vlc.at, stopped_vlc.start_ms),
             (Some(2_700_000), Some(2_690_000))
         );
         let list = files(

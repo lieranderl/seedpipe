@@ -185,11 +185,16 @@ var Lampa = {
         open: function (params) { text.push(params.title); },
         update: function () {},
         close: function () {},
+        scroll: function () { return { render: function () { return element(); } }; },
         title: function (title) { text.push(title); }
     },
     Select: { show: select },
     Noty: { show: function (message) { markup.push(message); } },
-    Controller: { enabled: function () { return { name: 'content' }; }, toggle: function () {} },
+    Controller: {
+        enabled: function () { return { name: 'content' }; },
+        toggle: function () {},
+        collectionFocus: function () {}
+    },
     Platform: { is: function () { return false; } },
     Loading: {
         start: function (onBack, message, params) {
@@ -439,6 +444,70 @@ check('preparing a selected file does not start the player', function () {
     checks++;
     console.log('ok - buffering with Auto shows its choice, or that it is measuring');
 }());
+
+check('an estimated position starts 10 s earlier, where the server buffers', function () {
+    var files = routes['GET /api/v1/torrents/aa/files'];
+    var add = routes['POST /api/v1/torrents'];
+    var view = Lampa.Timeline.view;
+    var stored = Lampa.Timeline.update;
+    var updates = 0;
+    var file = function (index, bytes, offset, position, duration, more) {
+        return Object.assign({
+            index: index, path: ['Show.S01E0' + (index + 1) + '.mkv'], bytes: bytes, stream: '/stream/aa/' + index,
+            resume_in_progress: true, resume_offset: offset, resume_position_ms: position, duration_ms: duration, resume_estimated: true
+        }, more);
+    };
+    routes['POST /api/v1/torrents'] = { json: { info_hash: 'aa' } };
+    routes['GET /api/v1/torrents/aa/files'] = { json: [
+        file(0, 1000000, 500000, 1800000, 3600000),
+        file(1, 1000000, 400000, 1200000, 3600000, { resume_estimated: false }),
+        file(2, 1000000, 100000, 6000, 60000),
+        file(3, 1000000, 990000, 3564000, 3600000, { resume_in_progress: false }),
+        file(4, 500000000, 5500000, 14520, 1320000)
+    ] };
+    var open = function () {
+        Lampa.Torrent.start({ InfoHash: 'aa' }, { id: 43, title: 'Show' });
+        return rows.slice(-5);
+    };
+    var timeline = function (row) {
+        row.handlers['hover:enter']();
+        return [player.data.timeline.time, player.data.timeline.percent];
+    };
+    var shown = open();
+    var sent = [];
+    var ajax = $.ajax;
+    var timer = sandbox.setTimeout;
+    sandbox.setTimeout = function () {};
+    $.ajax = function (options) {
+        if (/prebuffer$/.test(options.url)) {
+            sent.push(JSON.parse(options.data).start_bytes);
+            options.success(JSON.stringify({ ready: true }), 'success', {});
+        } else ajax(options);
+    };
+    shown.forEach(function (row) {
+        row.handlers['hover:long']();
+        select.last.onSelect(select.last.items.find(function (item) { return item.prepare; }));
+    });
+    assert.deepStrictEqual(sent, [497222, 400000, 0, 0, 1712121]);
+    assert.deepStrictEqual(shown.map(timeline), [[1790, 50], [1200, 33], [0, 0], [0, 0], [5, 1]]);
+
+    // Lampa already has the time as an older plugin stored it, then as this one does.
+    [[1800, 1790, 1], [1790, 1790, 0], [2000, 2000, 0]].forEach(function (step) {
+        updates = 0;
+        Lampa.Timeline.view = function (hash) { return { hash: hash, time: step[0], percent: 50, duration: 3600 }; };
+        Lampa.Timeline.update = function () { updates += 1; };
+        shown = open();
+        assert.strictEqual(updates, step[2]);
+        assert.deepStrictEqual(timeline(shown[0]), [step[1], 50]);
+        assert.deepStrictEqual(timeline(shown[1]), [step[0], 50]);
+    });
+    Lampa.Timeline.view = view;
+    Lampa.Timeline.update = stored;
+    sandbox.setTimeout = timer;
+    $.ajax = ajax;
+    routes['GET /api/v1/torrents/aa/files'] = files;
+    routes['POST /api/v1/torrents'] = add;
+});
 
 check('continue a manually selected release after confirming its cut', function () {
     var files = routes['GET /api/v1/torrents/aa/files'];

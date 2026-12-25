@@ -21,6 +21,18 @@ pub struct StoredFile {
 /// time is dropped as stale.
 const RESUME_KEEP_BYTES: u64 = 32 << 20;
 
+/// Playback starts this much before an estimated time: a byte offset runs
+/// ahead of the picture by the player's buffer.
+const ESTIMATE_REWIND_MS: u64 = 10_000;
+
+/// Where playback goes on: the time to open the file at, and the byte a player
+/// reads from then, which is what to buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResumeStart {
+    pub ms: u64,
+    pub bytes: u64,
+}
+
 /// Where a player last was in one file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Resume {
@@ -58,6 +70,47 @@ impl Resume {
     /// than a time a player reported.
     pub fn time_is_estimated(&self, file_len: u64) -> bool {
         self.position_ms.is_none() && self.time_ms(file_len).is_some()
+    }
+
+    /// Where Resume starts, the one rule for `POST /play`, the web console and
+    /// the CLI. `None` is the beginning: the mark is not worth resuming
+    /// ([`Resume::in_progress`]), no time is known to give a player, or an
+    /// estimate is within its first 10 s.
+    pub fn start(&self, file_len: u64) -> Option<ResumeStart> {
+        if !self.in_progress(file_len) {
+            return None;
+        }
+        let ms = match self.position_ms {
+            Some(at) => at,
+            None => self.time_ms(file_len)?.saturating_sub(ESTIMATE_REWIND_MS),
+        };
+        (ms > 0).then(|| ResumeStart {
+            ms,
+            bytes: self.byte_at(ms, file_len),
+        })
+    }
+
+    /// The byte a player reads from when it opens the file at `ms`: the offset
+    /// noted with a reported time, else `ms` scaled by a known duration. An
+    /// offset not worth resuming by itself is not where that time is: a peek at
+    /// the file before another client sent the time, or a look at its index.
+    /// It is still the answer when no duration is known to scale by.
+    pub fn byte_at(&self, ms: u64, file_len: u64) -> u64 {
+        if ms == 0 {
+            return 0;
+        }
+        let by_offset = Self {
+            position_ms: None,
+            ..*self
+        };
+        let noted = self.position_ms == Some(ms) && by_offset.in_progress(file_len);
+        let byte = match self.duration() {
+            Some(total) if !noted => {
+                (u128::from(file_len) * u128::from(ms.min(total)) / u128::from(total)) as u64
+            }
+            _ => self.offset,
+        };
+        byte.min(file_len.saturating_sub(1))
     }
 
     /// The file's playback duration: the player's report, else the container's.
@@ -660,6 +713,100 @@ mod resume_tests {
             ..sample(5)
         };
         assert_eq!((none.duration(), none.time_ms(10)), (None, None));
+    }
+
+    #[test]
+    fn resume_starts_at_a_time_and_the_byte_to_buffer() {
+        const HOUR: u64 = 3_600_000;
+        let len = 1_000_000;
+        let mark = |offset, position_ms, duration_ms, container_duration_ms| Resume {
+            position_ms,
+            duration_ms,
+            container_duration_ms,
+            ..sample(offset)
+        };
+        let at = |ms, bytes| Some(ResumeStart { ms, bytes });
+        for (mark, start, what) in [
+            (
+                mark(400_000, Some(1_200_000), Some(HOUR), None),
+                at(1_200_000, 400_000),
+                "reported",
+            ),
+            (
+                mark(500_000, None, None, Some(HOUR)),
+                at(1_790_000, 497_222),
+                "estimated",
+            ),
+            (
+                mark(500_000, None, Some(HOUR), None),
+                at(1_790_000, 497_222),
+                "a stale report",
+            ),
+            (mark(500_000, None, None, None), None, "no time"),
+            (
+                mark(500_000, None, None, Some(0)),
+                None,
+                "none in the header",
+            ),
+            (
+                mark(0, Some(900_000), Some(HOUR), None),
+                at(900_000, 250_000),
+                "only a time",
+            ),
+            (
+                mark(0, Some(900_000), None, None),
+                at(900_000, 0),
+                "nothing to scale it by",
+            ),
+            (
+                mark(5_000, Some(900_000), None, Some(HOUR)),
+                at(900_000, 250_000),
+                "a peek before",
+            ),
+            (
+                mark(5_000, Some(20_000), None, None),
+                at(20_000, 5_000),
+                "its first seconds",
+            ),
+            (
+                mark(len, Some(900_000), Some(HOUR), None),
+                at(900_000, 250_000),
+                "at its index",
+            ),
+            (
+                mark(len, Some(900_000), None, None),
+                None,
+                "read to its end",
+            ),
+            (
+                mark(500_000, Some(0), Some(HOUR), None),
+                None,
+                "reported at 0",
+            ),
+            (
+                mark(500_000, None, None, Some(15_000)),
+                None,
+                "a clip, 10 s earlier",
+            ),
+            (mark(5_000, None, None, Some(HOUR)), None, "barely started"),
+            (mark(990_000, None, None, Some(HOUR)), None, "finished"),
+        ] {
+            assert_eq!(mark.start(len), start, "{what}");
+        }
+        // A click on a page drawn before the mark moved on.
+        let moved = mark(400_000, Some(1_200_000), Some(HOUR), None);
+        assert_eq!(moved.byte_at(900_000, len), 250_000);
+        assert_eq!(
+            (
+                mark(500_000, None, None, None).byte_at(0, len),
+                moved.byte_at(u64::MAX, len)
+            ),
+            (0, len - 1)
+        );
+        assert_eq!(
+            (moved.byte_at(900_000, 0), moved.start(0)),
+            (0, at(1_200_000, 0))
+        );
     }
 
     #[test]

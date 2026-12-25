@@ -1,13 +1,9 @@
 //! `seedpipe play`: pick a registered torrent and file, resume where it
 //! stopped, and hand a playback URL to a player.
 
-use seedpipe_engine::Id20;
+use seedpipe_engine::{Id20, Resume, ResumeStart};
 
 use crate::daemon::{Failure, FileRow, Remote, Warm, clock};
-
-/// An estimated resume time starts this much earlier, as the web console's
-/// Resume does: the byte offset only says roughly where the player was.
-const ESTIMATE_REWIND_MS: u64 = 10_000;
 
 /// What `seedpipe play` was asked for.
 pub(crate) struct Play {
@@ -22,35 +18,18 @@ pub(crate) struct Play {
     pub(crate) prebuffer: seedpipe_engine::BufferAsk,
 }
 
-/// Where playback starts: a time for the player and a byte offset to buffer from.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Start {
-    pub(crate) ms: Option<u64>,
-    pub(crate) bytes: u64,
-}
-
-/// Where `f` resumes: the reported or estimated time (an estimate a little
-/// earlier), and the byte offset noted with the mark (else the time scaled by
-/// the duration). The start when the file did not stop part-way.
-pub(crate) fn resume_start(f: &FileRow) -> Start {
+/// Where `f` resumes, by the server's own rule; `None` is the beginning.
+pub(crate) fn resume_start(f: &FileRow) -> Option<ResumeStart> {
     if !f.in_progress() {
-        return Start::default();
+        return None;
     }
-    let ms = f.resume_position_ms.filter(|&ms| ms > 0).map(|ms| {
-        if f.resume_estimated {
-            ms.saturating_sub(ESTIMATE_REWIND_MS)
-        } else {
-            ms
-        }
-    });
-    let bytes = match (f.resume_offset, ms, f.duration_ms) {
-        (Some(offset), ..) if offset > 0 => offset,
-        (_, Some(at), Some(total)) if total > 0 => {
-            (u128::from(f.bytes) * u128::from(at.min(total)) / u128::from(total)) as u64
-        }
-        _ => 0,
+    let mark = Resume {
+        offset: f.resume_offset.unwrap_or(0),
+        position_ms: f.resume_position_ms.filter(|_| !f.resume_estimated),
+        duration_ms: f.duration_ms,
+        ..Resume::default()
     };
-    Start { ms, bytes }
+    mark.start(f.bytes)
 }
 
 /// Which of `files` to play (see [`crate::select::pick_file`]) and where:
@@ -60,10 +39,10 @@ fn choose(
     files: &[FileRow],
     sel: Option<&str>,
     start_over: bool,
-) -> Result<(usize, Start), String> {
+) -> Result<(usize, Option<ResumeStart>), String> {
     let at = crate::select::pick_file(files, sel)?;
     let start = if start_over {
-        Start::default()
+        None
     } else {
         resume_start(&files[at])
     };
@@ -164,14 +143,10 @@ impl Remote {
         let file = &files[at];
         let path = file.path.join("/");
         if !self.quiet() {
-            let from = match start {
-                Start { ms: Some(ms), .. } => format!("resuming at {}", clock(ms)),
-                Start { bytes, .. } if bytes > 0 && file.bytes > 0 => format!(
-                    "resuming about {}% in",
-                    u128::from(bytes) * 100 / u128::from(file.bytes)
-                ),
-                _ => "from the start".to_owned(),
-            };
+            let from = start.map_or_else(
+                || "from the start".to_owned(),
+                |start| format!("resuming at {}", clock(start.ms)),
+            );
             eprintln!(
                 "file {} ({path}, {}); {from}",
                 file.index,
@@ -180,7 +155,7 @@ impl Remote {
         }
         let warm = Warm {
             ask: play.prebuffer,
-            start_bytes: start.bytes,
+            start_bytes: start.map_or(0, |start| start.bytes),
             progress: !self.quiet(),
             fallback: "playing without it",
         };
@@ -188,7 +163,7 @@ impl Remote {
         let url = self
             .playback_url(hash, Some(index), play.ttl, play.base_url.as_ref(), warm)
             .await?;
-        let secs = start.ms.map_or(0, |ms| ms / 1000);
+        let secs = start.map_or(0, |start| start.ms / 1000);
         let Some(cmd) = play.exec else {
             println!("{url}");
             if secs > 0 && !self.quiet() {
@@ -244,44 +219,23 @@ mod tests {
     }
 
     #[test]
-    fn resumes_at_the_mark_rewinding_an_estimate() {
-        assert_eq!(resume_start(&file(1000)), Start::default(), "no mark");
+    fn resumes_where_the_server_would() {
+        let at = |ms, bytes| Some(ResumeStart { ms, bytes });
+        assert_eq!(resume_start(&file(1000)), None, "no mark");
         let mut f = file(1000);
         f.resume_offset = Some(400);
         f.resume_position_ms = Some(1_800_000);
         f.resume_in_progress = Some(true);
-        assert_eq!(
-            resume_start(&f),
-            Start {
-                ms: Some(1_800_000),
-                bytes: 400
-            }
-        );
+        assert_eq!(resume_start(&f), at(1_800_000, 400), "a reported time");
+        f.resume_offset = Some(500);
         f.resume_estimated = true;
-        assert_eq!(resume_start(&f).ms, Some(1_790_000));
-        f.resume_offset = Some(0);
         f.duration_ms = Some(3_600_000);
-        assert_eq!(
-            resume_start(&f).bytes,
-            497,
-            "the time scaled by the duration"
-        );
+        assert_eq!(resume_start(&f), at(1_790_000, 497), "an estimate");
         f.resume_in_progress = Some(false);
-        assert_eq!(
-            resume_start(&f),
-            Start::default(),
-            "finished or barely started"
-        );
+        assert_eq!(resume_start(&f), None, "finished or barely started");
         let mut bytes_only = file(1000);
         bytes_only.resume_offset = Some(300);
-        assert_eq!(
-            resume_start(&bytes_only),
-            Start {
-                ms: None,
-                bytes: 300
-            },
-            "an older server"
-        );
+        assert_eq!(resume_start(&bytes_only), None, "no time to give a player");
     }
 
     #[test]
@@ -299,19 +253,15 @@ mod tests {
         files[0].resume_at = Some(100);
         files[2].resume_in_progress = Some(true);
         files[2].resume_offset = Some(400);
+        files[2].resume_position_ms = Some(60_000);
         files[2].resume_at = Some(50);
-        assert_eq!(
-            choose(&files, None, false),
-            Ok((
-                2,
-                Start {
-                    ms: None,
-                    bytes: 400
-                }
-            ))
-        );
-        assert_eq!(choose(&files, None, true), Ok((2, Start::default())));
-        assert_eq!(choose(&files, Some("E01"), true), Ok((0, Start::default())));
+        let start = ResumeStart {
+            ms: 60_000,
+            bytes: 400,
+        };
+        assert_eq!(choose(&files, None, false), Ok((2, Some(start))));
+        assert_eq!(choose(&files, None, true), Ok((2, None)));
+        assert_eq!(choose(&files, Some("E01"), true), Ok((0, None)));
     }
 
     #[test]

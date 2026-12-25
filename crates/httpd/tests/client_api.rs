@@ -1041,6 +1041,119 @@ async fn play_returns_a_signed_url_for_the_main_file() {
     engine.shutdown().await;
 }
 
+/// A play returns where the player should start and the byte it will read from
+/// then, and warms that byte. The file list keeps the mark itself.
+#[tokio::test]
+async fn play_warms_where_the_player_starts() {
+    use seedpipe_engine::Resume;
+    const LEN: u64 = 1_000_000;
+    let hour = Some(3_600_000);
+    let mark = |offset, position_ms, duration_ms, container_duration_ms| Resume {
+        offset,
+        at: 2,
+        position_ms,
+        duration_ms,
+        container_duration_ms,
+        ..Resume::default()
+    };
+    // Per file: its mark, then the start_bytes and resume_position_ms of a play.
+    let cases = [
+        (
+            "reported",
+            mark(400_000, Some(1_200_000), hour, None),
+            400_000,
+            Some(1_200_000),
+        ),
+        // Half-way by its bytes: 10 s earlier, and the byte of that time.
+        (
+            "estimated",
+            mark(500_000, None, None, hour),
+            497_222,
+            Some(1_790_000),
+        ),
+        // Only PUT .../resume made this one.
+        (
+            "time only",
+            mark(0, Some(900_000), hour, None),
+            250_000,
+            Some(900_000),
+        ),
+        (
+            "time only, container",
+            mark(0, Some(900_000), None, hour),
+            250_000,
+            Some(900_000),
+        ),
+        (
+            "time, no duration",
+            mark(0, Some(900_000), None, None),
+            0,
+            Some(900_000),
+        ),
+        (
+            // Another client's time on a file only looked into here.
+            "time after a peek",
+            mark(5_000, Some(900_000), hour, None),
+            250_000,
+            Some(900_000),
+        ),
+        // No player can be told where to go, so it opens at the start.
+        ("no time", mark(500_000, None, None, None), 0, None),
+        (
+            // Refused with 400 before.
+            "at its index",
+            mark(LEN, Some(1_200_000), hour, None),
+            333_333,
+            Some(1_200_000),
+        ),
+        ("barely started", mark(5_000, None, None, hour), 0, None),
+        ("finished", mark(990_000, None, None, hour), 0, None),
+    ];
+    let named: Vec<(String, u64)> = (0..cases.len())
+        .map(|i| (format!("Show.S01E{i:02}.mkv"), LEN))
+        .collect();
+    let fx = Fixture::named(64 * 1024, &named, 22);
+    let store = Arc::new(MemStore::default());
+    let mut record = TorrentRecord::from_meta(&fx.meta(), 1);
+    record.resume = (0..)
+        .zip(&cases)
+        .map(|(file, case)| Resume { file, ..case.1 })
+        .collect();
+    store.save_meta(&record, &fx.meta_info).unwrap();
+    let engine = Engine::start_with_store(config(), store).await;
+    assert_eq!(engine.restore().await.unwrap(), 1);
+    let addr = serve(seedpipe_httpd::router(engine.clone())).await;
+    let hash = fx.info_hash.as_string();
+    let play = async |file: usize, more: &str| {
+        let body = format!(r#"{{"link":"{hash}","file":{file},{more}}}"#);
+        let json = ("Content-Type", "application/json");
+        let played = request(addr, "POST", "/api/v1/play", &[json], body.as_bytes()).await;
+        assert_eq!(played.status, 200, "{body}");
+        played.json()
+    };
+    for (file, (name, _, bytes, ms)) in cases.iter().enumerate() {
+        let play = play(file, r#""prebuffer_seconds":0"#).await;
+        assert_eq!(play["start_bytes"], *bytes, "{name}");
+        assert_eq!(play["resume_position_ms"].as_u64(), *ms, "{name}");
+    }
+    let warmed = play(1, r#""prebuffer_seconds":1"#).await;
+    assert_eq!(warmed["prebuffer"]["start_bytes"], 497_222);
+    // A byte in the request wins; the time is still the mark's.
+    let asked = play(1, r#""prebuffer_seconds":0,"start_bytes":1000"#).await;
+    assert_eq!(asked["start_bytes"], 1000);
+    assert_eq!(asked["resume_position_ms"], 1_790_000);
+    let files = get(addr, &format!("/api/v1/torrents/{hash}/files"))
+        .await
+        .json();
+    assert_eq!(
+        files[1]["resume_position_ms"], 1_800_000,
+        "not rewound here"
+    );
+    assert_eq!(files[1]["resume_estimated"], true);
+    assert_eq!(files[1]["resume_offset"], 500_000);
+    engine.shutdown().await;
+}
+
 /// Served requests are counted and timed by route family and status class.
 #[tokio::test]
 async fn http_requests_are_counted_by_family() {

@@ -721,19 +721,28 @@
         }
     }
 
+    /** Where a file resumes: an estimate 10 s earlier, which is where /play buffers from. */
+    function startMs(file) {
+        return Math.max(0, file.resume_position_ms - (file.resume_estimated ? 10000 : 0));
+    }
+
     /**
      * Bring the server's resume mark or watched flag into Lampa when it is
      * ahead. An in-progress mark wins over watched: a file stays watched while
-     * it is watched again, and that rewatch is where to resume.
+     * it is watched again, and that rewatch is where to resume. An estimate is
+     * compared as it is and stored 10 s earlier, also over one an older plugin
+     * stored as it was.
      */
     function seedTimeline(view, file) {
         if (file.resume_position_ms && file.resume_in_progress) {
-            var time = Math.round(file.resume_position_ms / 1000);
+            var stopped = Math.round(file.resume_position_ms / 1000);
+            var time = Math.round(startMs(file) / 1000);
+            var known = view.time || 0;
             var duration = Math.round((file.duration_ms || file.resume_duration_ms || 0) / 1000);
-            if (time > (view.time || 0) + 5) {
+            if (file.resume_estimated ? stopped >= known && time !== known : time > known + 5) {
                 view.time = time;
                 if (duration) view.duration = duration;
-                if (view.duration) view.percent = Math.min(100, Math.round(time / view.duration * 100));
+                if (view.duration) view.percent = Math.min(100, Math.round(stopped / view.duration * 100));
                 localUpdate(view);
             }
             return;
@@ -1262,7 +1271,9 @@
             prepareState(item, '');
             notify(problem);
         };
-        var offset = item.file.resume_in_progress ? item.file.resume_offset || 0 : 0;
+        var file = item.file;
+        var offset = file.resume_in_progress ? file.resume_offset || 0 : 0;
+        if (offset && file.resume_estimated) offset = Math.floor(file.bytes * startMs(file) / file.duration_ms);
         api('POST', path, { start_bytes: offset, seconds: prebufferSeconds() || 'auto' }, show, failed);
     }
 

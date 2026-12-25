@@ -65,9 +65,9 @@ struct Play {
     /// The signed playlist of the torrent's media files.
     playlist: String,
     expires_in_seconds: Option<u64>,
-    /// Where warming starts: `start_bytes`, else the file's resume offset.
+    /// Where warming starts: `start_bytes`, else where Resume does.
     start_bytes: u64,
-    /// The player-facing resume time, when the file has an in-progress mark.
+    /// Where the player should start ([`seedpipe_engine::Resume::start`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     resume_position_ms: Option<u64>,
     /// The warming session; absent with `prebuffer_seconds: 0`. Missing
@@ -153,13 +153,12 @@ pub(crate) async fn play(
         .filter(|&i| files.get(i as usize).is_some_and(|f| !f.padding))
         .ok_or_else(|| api::FILE_NOT_FOUND.into_response())?;
     let file = &files[index as usize];
-    let mark = record
+    let resume = record
         .as_ref()
-        .and_then(|record| record.resume_of(index))
-        .filter(|mark| mark.in_progress(file.len));
+        .and_then(|record| record.resume_of(index)?.start(file.len));
     let start = input
         .start_bytes
-        .or(mark.map(|mark| mark.offset))
+        .or(resume.map(|resume| resume.bytes))
         .unwrap_or(0);
     if start >= file.len.max(1) {
         return Err(BAD_PLAY.into_response());
@@ -194,7 +193,7 @@ pub(crate) async fn play(
         playlist: format!("{base}{}", playlist.path),
         expires_in_seconds: stream.expires_in_seconds,
         start_bytes: start,
-        resume_position_ms: mark.and_then(|mark| mark.time_ms(file.len)),
+        resume_position_ms: resume.map(|resume| resume.ms),
         prebuffer,
     };
     let status = if created {

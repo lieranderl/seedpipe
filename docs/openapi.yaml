@@ -809,8 +809,8 @@ paths:
         after the last watched in episode order, else the first episode or
         the film, as the CLI, web console and TV app start; without media,
         the largest file), starts warming it from
-        start_bytes (default: the file's resume offset when it has an
-        in-progress mark, else 0) and returns signed URLs for the file and
+        start_bytes (default: where a player that starts at the returned
+        resume_position_ms reads from, else 0) and returns signed URLs for the file and
         the torrent's playlist. Poll the prebuffer session at
         /api/v1/torrents/{ih}/files/{file}/prebuffer, or just open url.
         Content-Type must be application/json (415 otherwise), so a
@@ -2057,7 +2057,7 @@ components:
       properties:
         link: {type: string, description: 'BitTorrent v1 magnet, hexadecimal info hash, or http(s) URL of a .torrent file, which the server fetches (16 MiB, 20 s, 5 redirects; a redirect to a magnet is followed; only public addresses, on every hop, unless the daemon runs with serve --fetch-private).'}
         file: {type: integer, minimum: 0, maximum: 4294967295, description: 'Zero-based file index. Default: the file stopped part-way most recently, else the one after the last watched, else the first episode or the film; without media, the largest file.'}
-        start_bytes: {$ref: '#/components/schemas/Count', description: 'File-relative offset to warm from. Default: the resume offset of an in-progress mark, else 0.'}
+        start_bytes: {$ref: '#/components/schemas/Count', description: 'File-relative offset to warm from. Default: where a player that starts at the returned resume_position_ms reads from (for a reported time in a file of unknown duration, the offset streamed last, or 0 if it was not streamed here); 0 without resume_position_ms.'}
         prebuffer_seconds: {$ref: '#/components/schemas/BufferSeconds', description: 'Seconds of media to warm (values above 600 are capped), or auto; 0 starts no session. Default auto.'}
         ttl_seconds: {type: integer, minimum: 1, maximum: 43200, default: 14400, description: Lifetime of the signed URLs.}
         temporary: {type: boolean, default: false, description: 'Register a torrent this call adds as temporary (see AddTorrentJson). A torrent already registered is left as it is, kept or temporary, with or without the flag.'}
@@ -2075,7 +2075,7 @@ components:
         playlist: {type: string, format: uri-reference, description: The torrent's M3U playlist with a signed credential, absolute like url.}
         expires_in_seconds: {type: [integer, 'null'], minimum: 1, description: Null when token auth is disabled.}
         start_bytes: {$ref: '#/components/schemas/Count', description: Where warming starts.}
-        resume_position_ms: {$ref: '#/components/schemas/Count', description: 'Present when the file has an in-progress resume mark: where to seek.'}
+        resume_position_ms: {$ref: '#/components/schemas/Count', description: 'Where to start the player. Absent when that is the beginning: the file did not stop part-way, no time is known, or an estimate is within the first 10 s. An estimate is already 10 s earlier here, unlike in the file list: do not rewind it again.'}
         prebuffer: {$ref: '#/components/schemas/Prebuffer', description: The warming session; absent with prebuffer_seconds 0.}
     PlaybackLink:
       type: object
