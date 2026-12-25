@@ -1,10 +1,11 @@
 //! Local service discovery (BEP 14): torrents announce their info hash and
 //! peer port by multicast on the LAN, and peers of the same torrent there
-//! answer the same way. One socket serves every torrent.
+//! answer the same way. One socket serves every torrent; when the network
+//! interfaces change, another one, on those there are then, replaces it.
 
 use std::{
-    collections::HashMap,
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
+    collections::{BTreeSet, HashMap},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
     str::FromStr,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -15,8 +16,12 @@ use futures::{
     stream::{self, BoxStream},
 };
 use librqbit_dualstack_sockets::{MulticastOpts, MulticastUdpSocket};
+use network_interface::{NetworkInterface, NetworkInterfaceConfig};
 use seedpipe_wire::Id20;
-use tokio::{sync::broadcast, task::JoinHandle};
+use tokio::{
+    sync::{Notify, broadcast, watch},
+    task::JoinHandle,
+};
 
 use crate::{PeerSource, SourceCtx};
 
@@ -38,26 +43,29 @@ const BACKLOG: usize = 64;
 /// from announcing again within [`INTERVAL`]); older entries are pruned.
 const REMEMBERED: usize = 256;
 
-/// Peers on the LAN, from BEP 14 announces. Never used for private torrents.
-pub struct LsdSource {
-    socket: Arc<MulticastUdpSocket>,
-    found: broadcast::Sender<(Id20, SocketAddr)>,
-    /// Ours, to skip our own announces when multicast loops back.
-    cookie: String,
-    announced: Arc<Mutex<HashMap<Id20, Instant>>>,
-    reader: JoinHandle<()>,
+/// The interfaces' addresses, each with its interface's index.
+type Addresses = BTreeSet<(u32, IpAddr)>;
+
+fn addresses(interfaces: &[NetworkInterface]) -> Addresses {
+    interfaces
+        .iter()
+        .flat_map(|nic| nic.addr.iter().map(|addr| (nic.index, addr.ip())))
+        .collect()
 }
 
-impl Drop for LsdSource {
-    fn drop(&mut self) {
-        self.reader.abort();
-    }
+/// A socket in the LSD groups of the interfaces there were when it was made
+/// (it hears and announces on no other), and what was announced on it: a new
+/// socket announces every torrent afresh.
+struct Joined {
+    socket: MulticastUdpSocket,
+    interfaces: Addresses,
+    announced: Mutex<HashMap<Id20, Instant>>,
 }
 
-impl LsdSource {
+impl Joined {
     /// Join the LSD groups on every LAN interface (IPv6 where it works, else
-    /// IPv4 only). `cookie` should be unique to this process.
-    pub async fn bind(cookie: String) -> librqbit_dualstack_sockets::Result<Self> {
+    /// IPv4 only).
+    async fn join() -> librqbit_dualstack_sockets::Result<Self> {
         let socket = match MulticastUdpSocket::new(
             (Ipv6Addr::UNSPECIFIED, PORT).into(),
             GROUP_V4,
@@ -80,24 +88,85 @@ impl LsdSource {
                 .await?
             }
         };
-        let socket = Arc::new(socket);
-        let (found, _) = broadcast::channel(BACKLOG);
-        let reader = tokio::spawn(read(socket.clone(), found.clone(), cookie.clone()));
         Ok(Self {
+            interfaces: addresses(socket.nics()),
             socket,
-            found,
-            cookie,
-            announced: Arc::default(),
-            reader,
+            announced: Mutex::default(),
         })
     }
 
-    /// Whether `info_hash` is due an announce now; marks it announced if so.
-    fn due(&self, info_hash: Id20) -> bool {
-        due(&self.announced, info_hash, Instant::now())
+    /// The groups joined on the interfaces there are now, or `None` to keep
+    /// this socket: they are the same, or joining failed (the next change
+    /// tries again).
+    async fn rejoin(&self) -> Option<Self> {
+        // Listing interfaces is a blocking system call.
+        let now = tokio::task::spawn_blocking(NetworkInterface::show)
+            .await
+            .ok()?
+            .inspect_err(|error| tracing::debug!(%error, "cannot list interfaces for LSD"))
+            .ok()?;
+        if addresses(&now) == self.interfaces {
+            return None;
+        }
+        Self::join()
+            .await
+            .inspect_err(|error| tracing::debug!(%error, "LSD not moved to the new interfaces"))
+            .ok()
+    }
+
+    /// Announce `info_hash` unless that was done less than [`INTERVAL`] ago.
+    async fn announce(&self, port: u16, info_hash: Id20, cookie: &str) {
+        if !due(&self.announced, info_hash, Instant::now()) {
+            return;
+        }
+        self.socket
+            .try_send_mcast_everywhere(&|opts: &MulticastOpts| {
+                Some(message(opts.mcast_addr(), port, info_hash, cookie))
+            })
+            .await;
     }
 }
 
+/// Peers on the LAN, from BEP 14 announces. Never used for private torrents.
+pub struct LsdSource {
+    joined: watch::Receiver<Arc<Joined>>,
+    /// Tells the reader that the interfaces may have changed.
+    changed: Arc<Notify>,
+    found: broadcast::Sender<(Id20, SocketAddr)>,
+    /// Ours, to skip our own announces when multicast loops back.
+    cookie: String,
+    reader: JoinHandle<()>,
+}
+
+impl Drop for LsdSource {
+    fn drop(&mut self) {
+        self.reader.abort();
+    }
+}
+
+impl LsdSource {
+    /// Join the LSD groups on every LAN interface (IPv6 where it works, else
+    /// IPv4 only). `cookie` should be unique to this process.
+    pub async fn bind(cookie: String) -> librqbit_dualstack_sockets::Result<Self> {
+        Ok(Self::on(Joined::join().await?, cookie))
+    }
+
+    fn on(joined: Joined, cookie: String) -> Self {
+        let (sender, joined) = watch::channel(Arc::new(joined));
+        let changed = Arc::new(Notify::new());
+        let (found, _) = broadcast::channel(BACKLOG);
+        let reader = tokio::spawn(read(sender, changed.clone(), found.clone(), cookie.clone()));
+        Self {
+            joined,
+            changed,
+            found,
+            cookie,
+            reader,
+        }
+    }
+}
+
+/// Whether `info_hash` is due an announce at `now`; marks it announced if so.
 fn due(announced: &Mutex<HashMap<Id20, Instant>>, info_hash: Id20, now: Instant) -> bool {
     let mut announced = announced
         .lock()
@@ -117,14 +186,28 @@ fn due(announced: &Mutex<HashMap<Id20, Instant>>, info_hash: Id20, now: Instant)
     true
 }
 
+/// Hear announces, and move to another socket when the interfaces `changed`.
 async fn read(
-    socket: Arc<MulticastUdpSocket>,
+    joined: watch::Sender<Arc<Joined>>,
+    changed: Arc<Notify>,
     found: broadcast::Sender<(Id20, SocketAddr)>,
     cookie: String,
 ) {
     let mut buf = [0; 1500];
+    let mut current = joined.borrow().clone();
     loop {
-        match socket.recv_from(&mut buf).await {
+        let received = tokio::select! {
+            received = current.socket.recv_from(&mut buf) => received,
+            () = changed.notified() => {
+                if let Some(next) = current.rejoin().await {
+                    tracing::debug!("interfaces changed: LSD joined again");
+                    current = Arc::new(next);
+                    joined.send_replace(current.clone());
+                }
+                continue;
+            }
+        };
+        match received {
             Ok((n, from)) => {
                 for peer in parse(&buf[..n], from, &cookie) {
                     let _ = found.send(peer);
@@ -186,36 +269,27 @@ fn message(group: SocketAddr, port: u16, info_hash: Id20, cookie: &str) -> Strin
     )
 }
 
-async fn announce(socket: &MulticastUdpSocket, port: u16, info_hash: Id20, cookie: &str) {
-    socket
-        .try_send_mcast_everywhere(&|opts: &MulticastOpts| {
-            Some(message(opts.mcast_addr(), port, info_hash, cookie))
-        })
-        .await;
-}
-
 impl PeerSource for LsdSource {
     fn origin(&self) -> crate::Origin {
         crate::Origin::Lsd
     }
 
     /// LAN peers that announce `info_hash`; while the stream lives it announces
-    /// ours every [`INTERVAL`] (not at all without a listening port).
+    /// ours every [`INTERVAL`] and when the interfaces change (not at all
+    /// without a listening port).
     fn start(&self, info_hash: Id20, context: SourceCtx) -> BoxStream<'static, SocketAddr> {
         let found = self.found.subscribe();
         let announcing = (context.port != 0).then(|| {
-            let socket = self.socket.clone();
+            let mut joined = self.joined.clone();
             let cookie = self.cookie.clone();
-            let announced = self.announced.clone();
-            let first = self.due(info_hash);
             async move {
-                if first {
-                    announce(&socket, context.port, info_hash, &cookie).await;
-                }
                 loop {
-                    tokio::time::sleep(INTERVAL).await;
-                    if due(&announced, info_hash, Instant::now()) {
-                        announce(&socket, context.port, info_hash, &cookie).await;
+                    let current = joined.borrow_and_update().clone();
+                    current.announce(context.port, info_hash, &cookie).await;
+                    drop(current);
+                    tokio::select! {
+                        () = tokio::time::sleep(INTERVAL) => {}
+                        moved = joined.changed() => if moved.is_err() { return },
                     }
                 }
             }
@@ -233,6 +307,13 @@ impl PeerSource for LsdSource {
             }
         });
         stream::select(peers, announcing).boxed()
+    }
+
+    /// Join the groups on the interfaces there are now, if those are others,
+    /// and announce every torrent there. One that came up after the socket was
+    /// made would otherwise never be heard.
+    fn network_changed(&self) {
+        self.changed.notify_one();
     }
 }
 
@@ -295,5 +376,52 @@ mod tests {
             due(&announced, hash(n), now + INTERVAL * 3);
         }
         assert!(announced.lock().unwrap().len() <= REMEMBERED);
+    }
+
+    /// Wait until `hash` was announced on `joined`.
+    async fn announced(joined: &Joined, hash: Id20) {
+        let done = async {
+            while !joined.announced.lock().unwrap().contains_key(&hash) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), done)
+            .await
+            .unwrap();
+    }
+
+    /// Interfaces that came up after the socket was made are joined, and a
+    /// torrent already looking for peers is announced there at once, not at its
+    /// next interval. The same interfaces keep the socket.
+    #[tokio::test]
+    async fn changed_interfaces_are_joined_and_announced_on() {
+        let mut joined = Joined::join().await.unwrap();
+        // As if it was made before any interface was up.
+        joined.interfaces.clear();
+        let source = LsdSource::on(joined, "ours".to_owned());
+        let mut sockets = source.joined.clone();
+        let context = SourceCtx {
+            peer_id: hash(1),
+            port: 6881,
+            stats: None,
+        };
+        let stream = tokio::spawn(source.start(hash(7), context).for_each(|_| async {}));
+        let first = sockets.borrow_and_update().clone();
+        announced(&first, hash(7)).await;
+
+        source.network_changed();
+        tokio::time::timeout(Duration::from_secs(5), sockets.changed())
+            .await
+            .unwrap()
+            .unwrap();
+        let moved = sockets.borrow_and_update().clone();
+        assert!(!Arc::ptr_eq(&first, &moved));
+        assert!(!moved.interfaces.is_empty());
+        announced(&moved, hash(7)).await;
+
+        source.network_changed();
+        let again = tokio::time::timeout(Duration::from_millis(500), sockets.changed()).await;
+        assert!(again.is_err(), "nothing changed, so nothing to join");
+        stream.abort();
     }
 }

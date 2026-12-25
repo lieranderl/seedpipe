@@ -13,6 +13,9 @@ librqbit-core.workspace = true
 librqbit-dht.workspace = true
 librqbit-dualstack-sockets.workspace = true
 librqbit-tracker-comms.workspace = true
+# Already linked by librqbit-dualstack-sockets: LSD joins its groups again when
+# the interfaces change.
+network-interface = "2.0.5"
 futures.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
