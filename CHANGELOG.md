@@ -102,6 +102,11 @@ date when cutting the release.
 
 ### Fixed
 
+- Saving works again by itself once a full disk has room or a drive is back.
+  Before, one failed write stopped all saving until seedpipe was restarted:
+  torrents, positions and watched marks added since then were lost, and
+  settings could not be changed.
+
 - The Android app's top bar fits a tablet held upright and a split screen in
   every language. Before, longer words, as in Russian, pushed **Settings** off
   the screen. When room is short, **Phone** becomes an icon, and in a narrower

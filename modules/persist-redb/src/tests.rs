@@ -1,4 +1,13 @@
 use super::*;
+use std::{
+    ops::Bound,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use redb::{BackendError, StorageBackend};
 
 fn tmp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -186,7 +195,8 @@ fn malformed_records_are_skipped_not_fatal() {
         let s = RedbStore::open(&path, MIB).unwrap();
         s.save_meta(&record(5), b"i").unwrap();
         // A record under the wrong key and a garbage one.
-        let w = s.db.begin_write().unwrap();
+        let db = s.db.read().unwrap();
+        let w = db.as_ref().unwrap().begin_write().unwrap();
         {
             let mut t = w.open_table(TORRENTS).unwrap();
             t.insert([6u8; 20].as_slice(), encode(&record(5)).as_slice())
@@ -365,4 +375,153 @@ fn watched_files_round_trip_in_record_v6_and_old_records_load_unwatched() {
     };
     assert!(by_hash(14).watched.is_empty());
     assert_eq!(by_hash(12).watched_at(0), Some(1_700_000_300));
+}
+
+/// The file, failing on demand as a full or missing drive does.
+#[derive(Debug)]
+struct Flaky {
+    file: redb::backends::FileBackend,
+    fail: Arc<AtomicBool>,
+}
+
+impl Flaky {
+    fn check(&self) -> Result<(), BackendError> {
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(std::io::Error::from(std::io::ErrorKind::StorageFull).into());
+        }
+        Ok(())
+    }
+}
+
+type Range = Bound<u64>;
+
+impl StorageBackend for Flaky {
+    fn len(&self) -> Result<u64, BackendError> {
+        self.file.len()
+    }
+    fn read(&self, offset: u64, out: &mut [u8]) -> Result<(), BackendError> {
+        self.file.read(offset, out)
+    }
+    fn set_len(&self, len: u64) -> Result<(), BackendError> {
+        self.check()?;
+        self.file.set_len(len)
+    }
+    fn sync_data(&self) -> Result<(), BackendError> {
+        self.check()?;
+        self.file.sync_data()
+    }
+    fn write(&self, offset: u64, data: &[u8]) -> Result<(), BackendError> {
+        self.check()?;
+        self.file.write(offset, data)
+    }
+    fn close(&self) -> Result<(), BackendError> {
+        self.file.close()
+    }
+    fn try_lock_range(&self, start: Range, end: Range) -> Result<bool, BackendError> {
+        self.file.try_lock_range(start, end)
+    }
+    fn try_lock_shared_range(&self, start: Range, end: Range) -> Result<bool, BackendError> {
+        self.file.try_lock_shared_range(start, end)
+    }
+    fn lock_range(&self, start: Range, end: Range) -> Result<(), BackendError> {
+        self.file.lock_range(start, end)
+    }
+    fn lock_shared_range(&self, start: Range, end: Range) -> Result<(), BackendError> {
+        self.file.lock_shared_range(start, end)
+    }
+    fn unlock_range(&self, start: Range, end: Range) -> Result<(), BackendError> {
+        self.file.unlock_range(start, end)
+    }
+    fn query_lock_range(&self, start: Range, end: Range) -> Result<bool, BackendError> {
+        self.file.query_lock_range(start, end)
+    }
+}
+
+/// A store at `path` whose disk can be made to fail. It locks the file as ever,
+/// so opening it again works only once it is closed.
+fn flaky(path: &Path) -> (RedbStore, Arc<AtomicBool>) {
+    drop(RedbStore::open(path, MIB).unwrap());
+    let fail = Arc::new(AtomicBool::new(false));
+    let (path, failing) = (path.to_owned(), fail.clone());
+    let mut store = RedbStore::open(&path, MIB).unwrap();
+    store.reopen = Box::new(move || {
+        let file = OpenOptions::new().read(true).write(true).open(&path)?;
+        redb::Builder::new()
+            .set_cache_size(0)
+            .create_with_backend(Flaky {
+                file: redb::backends::FileBackend::new(file),
+                fail: failing.clone(),
+            })
+    });
+    store.open_again(&mut store.writer()).unwrap();
+    (store, fail)
+}
+
+fn stopped_at(byte: u8, offset: u64) -> TorrentRecord {
+    let mut record = record(byte);
+    record.resume[0].offset = offset;
+    record
+}
+
+#[test]
+fn the_store_recovers_once_the_disk_does() {
+    let path = tmp("recover");
+    let (s, fail) = flaky(&path);
+    s.save_meta(&record(1), b"info-1").unwrap();
+    fail.store(true, Ordering::SeqCst);
+    for _ in 0..3 {
+        assert!(s.save_meta(&record(2), b"info-2").is_err());
+        assert!(s.remove(&Id20::new([1; 20])).is_err());
+        assert!(s.put_value("key", b"value").is_err());
+    }
+    fail.store(false, Ordering::SeqCst);
+    // Reads need the file opened again too: nothing of it is cached here.
+    assert_eq!(s.load_all().unwrap().torrents, vec![record(1)]);
+    s.save_meta(&record(2), b"info-2").unwrap();
+    s.put_value("key", b"value").unwrap();
+    drop(s);
+    let s = RedbStore::open(&path, MIB).unwrap();
+    assert_eq!(s.load_all().unwrap().torrents, vec![record(1), record(2)]);
+    let info = s.load_info(&Id20::new([2; 20])).unwrap();
+    assert_eq!(info.as_deref(), Some(&b"info-2"[..]));
+    assert_eq!(s.get_value("key").unwrap().as_deref(), Some(&b"value"[..]));
+}
+
+/// Marks go in one by one and count as saved once `flush` says so.
+#[test]
+fn flush_reports_updates_that_a_failed_write_dropped() {
+    let path = tmp("dropped");
+    let (s, fail) = flaky(&path);
+    s.save_meta(&record(1), b"info-1").unwrap();
+    s.save_record(&stopped_at(1, 42)).unwrap();
+    fail.store(true, Ordering::SeqCst);
+    assert!(s.put_value("key", b"value").is_err());
+    fail.store(false, Ordering::SeqCst);
+    // This opens the file again, without the update above.
+    s.put_value("key", b"value").unwrap();
+    assert_eq!(s.load_all().unwrap().torrents, vec![record(1)]);
+    assert!(s.flush().is_err());
+    // Told once, the engine saves it again.
+    s.save_record(&stopped_at(1, 42)).unwrap();
+    s.flush().unwrap();
+    drop(s);
+    let s = RedbStore::open(&path, MIB).unwrap();
+    assert_eq!(s.load_all().unwrap().torrents, vec![stopped_at(1, 42)]);
+}
+
+#[test]
+fn a_missing_file_is_waited_for_not_replaced() {
+    let path = tmp("missing");
+    let away = path.with_extension("away");
+    let s = RedbStore::open(&path, MIB).unwrap();
+    s.save_meta(&record(1), b"info-1").unwrap();
+    // As after a failed attempt to open it again.
+    *s.db.write().unwrap() = None;
+    std::fs::rename(&path, &away).unwrap();
+    assert!(s.put_value("key", b"value").is_err());
+    assert!(s.load_all().is_err());
+    assert!(!path.exists(), "no empty store in its place");
+    std::fs::rename(&away, &path).unwrap();
+    assert_eq!(s.load_all().unwrap().torrents, vec![record(1)]);
+    s.put_value("key", b"value").unwrap();
 }
