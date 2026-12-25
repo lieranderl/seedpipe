@@ -2,8 +2,12 @@
 //! streaming with eviction. Run with
 //! `cargo test --release -p seedpipe-sched bench_fill -- --ignored --nocapture`.
 //!
-//! It times every `on(BlockDone)` turn: the arrival bookkeeping plus the refill of
-//! that peer (the hot path), and separately `fill_peer` called on a peer with room.
+//! It times every scheduler turn after the warm-up and reports three costs:
+//! - the `BlockDone` turn. Most have nothing to refill, so its median is the
+//!   arrival bookkeeping alone;
+//! - the turns that issue requests, per request. Most requests go out when a
+//!   reader moves on, not when a block arrives;
+//! - all turns together, per block that arrived.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
@@ -70,8 +74,6 @@ fn bench_fill_128p_4r() {
         );
         s.on(Event::Unchoked(PeerSlot(i as u32)), now, &mut b, &mut out);
     }
-    let mut empty_fills: Vec<u64> = Vec::new();
-    let mut per_request: Vec<u64> = Vec::new();
     let mut pos = [0u64; READERS];
     for (r, p) in pos.iter_mut().enumerate() {
         *p = r as u64 * file + (rnd() % (file / 2));
@@ -130,13 +132,30 @@ fn bench_fill_128p_4r() {
     };
     absorb(&mut out, now, &mut peers, &mut q, &mut hashes);
     let mut turns: Vec<u64> = Vec::with_capacity(400_000);
-    let mut fills: Vec<u64> = Vec::with_capacity(400_000);
     let warmup = 20_000;
     let total = 300_000;
     let mut events = 0;
+    // After the warm-up: the time of all turns, and of those that issue requests.
+    let (mut all_ns, mut fill_ns, mut fills, mut requests) = (0, 0, 0u64, 0);
+    let mut turn = |s: &mut Scheduler, ev, now, b: &mut Budget, out: &mut Vec<_>, events| {
+        let t0 = Instant::now();
+        s.on(ev, now, b, out);
+        let ns = t0.elapsed().as_nanos() as u64;
+        if events >= warmup {
+            let sent = out.iter().filter(|c| matches!(c, Command::Request { .. }));
+            let sent = sent.count() as u64;
+            all_ns += ns;
+            if sent > 0 {
+                fill_ns += ns;
+                fills += 1;
+                requests += sent;
+            }
+        }
+        ns
+    };
     while events < total {
         if let Some(e) = hashes.pop_front() {
-            s.on(e, now, &mut b, &mut out);
+            turn(&mut s, e, now, &mut b, &mut out, events);
             let published = out.iter().any(|c| matches!(c, Command::Publish { .. }));
             absorb(&mut out, now, &mut peers, &mut q, &mut hashes);
             if published {
@@ -150,15 +169,11 @@ fn bench_fill_128p_4r() {
                         *rp = if end == file_end { file_start } else { end };
                     }
                     if *rp != start {
-                        s.on(
-                            Event::ReaderMoved {
-                                id: ReaderId(r as u64),
-                                pos: *rp,
-                            },
-                            now,
-                            &mut b,
-                            &mut out,
-                        );
+                        let moved = Event::ReaderMoved {
+                            id: ReaderId(r as u64),
+                            pos: *rp,
+                        };
+                        turn(&mut s, moved, now, &mut b, &mut out, events);
                         absorb(&mut out, now, &mut peers, &mut q, &mut hashes);
                     }
                 }
@@ -172,7 +187,7 @@ fn bench_fill_128p_4r() {
                 "benchmark stalled after {events} arrivals"
             );
             now = wake;
-            s.on(Event::Tick, now, &mut b, &mut out);
+            turn(&mut s, Event::Tick, now, &mut b, &mut out, events);
             absorb(&mut out, now, &mut peers, &mut q, &mut hashes);
             continue;
         };
@@ -182,82 +197,46 @@ fn bench_fill_128p_4r() {
                 "benchmark wakeup did not advance after {events} arrivals"
             );
             now = wake;
-            s.on(Event::Tick, now, &mut b, &mut out);
+            turn(&mut s, Event::Tick, now, &mut b, &mut out, events);
             absorb(&mut out, now, &mut peers, &mut q, &mut hashes);
             continue;
         }
         q.pop();
         now = now.max(t);
-        let t0 = Instant::now();
-        s.on(
-            Event::BlockDone {
-                peer: PeerSlot(slot),
-                key,
-                generation,
-                dup: false,
-            },
-            now,
-            &mut b,
-            &mut out,
-        );
-        let dt = t0.elapsed().as_nanos() as u64;
+        let done = Event::BlockDone {
+            peer: PeerSlot(slot),
+            key,
+            generation,
+            dup: false,
+        };
+        let ns = turn(&mut s, done, now, &mut b, &mut out, events);
+        if events >= warmup {
+            turns.push(ns);
+        }
         events += 1;
-        if events > warmup {
-            turns.push(dt);
-        }
         absorb(&mut out, now, &mut peers, &mut q, &mut hashes);
-        // Direct fill of a random peer (mostly a peer with room just after its own
-        // arrival, else a no-op exit).
-        if events > warmup && events % 4 == 0 {
-            let p = (rnd() % PEERS as u64) as usize;
-            let before = out.len();
-            let t0 = Instant::now();
-            s.fill_peer(p, now, &mut b, &mut out);
-            let dt = t0.elapsed().as_nanos() as u64;
-            fills.push(dt);
-            let emitted = out[before..]
-                .iter()
-                .filter(|c| matches!(c, Command::Request { .. }))
-                .count() as u64;
-            match dt.checked_div(emitted) {
-                Some(per) => per_request.push(per),
-                None => empty_fills.push(dt),
-            }
-            absorb(&mut out, now, &mut peers, &mut q, &mut hashes);
-        }
     }
     let st = s.stats().clone();
-    let pct_us = |v: &mut Vec<u64>, q: f64| {
-        v.sort_unstable();
-        v.get(((v.len() as f64 * q) as usize).min(v.len().saturating_sub(1)))
-            .copied()
-            .unwrap_or(0) as f64
-            / 1e3
-    };
-    println!(
-        "fill_peer: {} calls emitted nothing (p50 {:.2} us, p99 {:.2} us); {} emitted, per request p50 {:.2} us p99 {:.2} us",
-        empty_fills.len(),
-        pct_us(&mut empty_fills, 0.5),
-        pct_us(&mut empty_fills, 0.99),
-        per_request.len(),
-        pct_us(&mut per_request, 0.5),
-        pct_us(&mut per_request, 0.99)
+    let blocks = turns.len() as u64;
+    // A cost of turns that do nothing says nothing: most of the streaming's
+    // requests must have gone out in timed turns, and in enough of them.
+    assert!(
+        fills >= 1000 && requests >= blocks / 2,
+        "timed only {requests} requests in {fills} turns for {blocks} blocks"
     );
+    let (per_request, per_block) = (fill_ns / requests, all_ns / blocks);
     let (p50, p99, max) = (
         pct(&mut turns, 0.5),
         pct(&mut turns, 0.99),
         pct(&mut turns, 1.0),
     );
-    let (f50, f99) = (pct(&mut fills, 0.5), pct(&mut fills, 0.99));
     println!(
-        "fill_128p_4r: BlockDone turn p50 {:.2} us, p99 {:.2} us, max {:.1} us over {} turns; \
-         fill_peer p50 {:.2} us p99 {:.2} us; requests {} verified {} evictions {} dup {}",
+        "fill_128p_4r: BlockDone turn p50 {:.2} us, p99 {:.2} us, max {:.1} us over {blocks} turns; \
+         {per_request} ns per request over {requests} requests in {fills} turns; \
+         {per_block} ns per block over all turns; requests {} verified {} evictions {} dup {}",
         p50 as f64 / 1e3,
         p99 as f64 / 1e3,
         max as f64 / 1e3,
-        turns.len(),
-        f50 as f64 / 1e3,
-        f99 as f64 / 1e3,
         st.requests,
         st.pieces_verified,
         st.evictions,
@@ -276,8 +255,8 @@ fn bench_fill_128p_4r() {
         for (metric, ns) in [
             ("fill_128p_4r.turn_p50_ns", p50),
             ("fill_128p_4r.turn_p99_ns", p99),
-            ("fill_128p_4r.fill_peer_p50_ns", f50),
-            ("fill_128p_4r.fill_peer_p99_ns", f99),
+            ("fill_128p_4r.ns_per_request", per_request),
+            ("fill_128p_4r.ns_per_block", per_block),
         ] {
             writeln!(file, "{metric}\t{ns}").unwrap();
         }

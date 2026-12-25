@@ -436,7 +436,7 @@ impl Scheduler {
     }
 
     /// Fill peer `s` up to its depth.
-    pub(crate) fn fill_peer(
+    fn fill_peer(
         &mut self,
         s: usize,
         now: Tick,

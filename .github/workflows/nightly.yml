@@ -123,13 +123,17 @@ jobs:
           key: perf-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: perf-${{ runner.os }}-
       # The ignored release gates (DESIGN §12) and the scheduler benchmark;
-      # each appends its numbers to SEEDPIPE_BENCH_OUT.
+      # each appends its numbers to SEEDPIPE_BENCH_OUT. The scheduler's runs take
+      # about a second and vary with the machine's other work: the gate takes the
+      # smallest of three.
       - name: Release gates and benchmarks
         id: bench
         env:
           SEEDPIPE_BENCH_OUT: ${{ runner.temp }}/bench.tsv
         run: |
-          cargo test --locked --release -p seedpipe-sched bench_fill -- --ignored --nocapture
+          for _ in 1 2 3; do
+            cargo test --locked --release -p seedpipe-sched bench_fill -- --ignored --nocapture
+          done
           cargo test --locked --release -p seedpipe-engine --test swarm it_loopback_throughput -- --ignored --nocapture
           cargo test --locked --release -p seedpipe-httpd --test http it_cache_hit_ttfb -- --ignored --nocapture
       # The baseline is committed, so it moves only in a reviewed change; a lost
