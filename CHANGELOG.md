@@ -167,6 +167,11 @@ date when cutting the release.
 - `POST /api/v1/play` no longer refuses with `400` a file stopped part-way
   whose end the player had already read.
 
+- An episode you stop in one player and finish in VLC, or another player that
+  reports no position, counts as watched, and **Play all** and **Up next** go
+  on from it. Before, unless its stream ran very fast, it kept the time the
+  first player had reported, and resuming went back there.
+
 - With **Keep torrents in Seedpipe** off, the Lampa plugin buffers from where
   Lampa resumes. Before, Seedpipe filled the buffer from the beginning of the
   file, and the player then opened in the middle and waited.

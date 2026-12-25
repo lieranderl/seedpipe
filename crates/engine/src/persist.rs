@@ -48,6 +48,12 @@ pub(crate) struct RecState {
     /// forgotten). The sampler skips them, or a player still draining its
     /// connection would re-create a mark near the end; dropped once they close.
     pub cleared: Vec<ReaderId>,
+    /// Streams that were open when a player reported a time. They are that
+    /// player's, so the time stays wherever they go; dropped once they close.
+    pub reporting: Vec<ReaderId>,
+    /// The last report: file, time and duration. A player left paused repeats
+    /// it, which must not undo what another has played since.
+    pub last_report: Option<(u32, u64, Option<u64>)>,
 }
 
 /// A file with a resume mark, for a "Continue watching" list
@@ -224,6 +230,8 @@ impl Engine {
                 persisted: true,
                 dirty,
                 cleared: Vec::new(),
+                reporting: Vec::new(),
+                last_report: None,
             });
             n += 1;
         }
@@ -535,6 +543,8 @@ impl Engine {
                 persisted: false,
                 dirty: false,
                 cleared: Vec::new(),
+                reporting: Vec::new(),
+                last_report: None,
             },
         );
         let meta = t.meta().clone();
@@ -616,6 +626,8 @@ impl Engine {
                 persisted: true,
                 dirty: false,
                 cleared: Vec::new(),
+                reporting: Vec::new(),
+                last_report: None,
             });
             state.dirty = !state.rec.same_marks(&record);
             state.rec.details = record.details;
@@ -648,10 +660,25 @@ impl Engine {
         // Note where the stream is now, so its last samples (a player draining its
         // connection) read as "not moved" and keep the reported time.
         let live = open.iter().map(|&(_, pos)| pos).max();
-        let quiet = if finished { open } else { Vec::new() };
-        self.update_resume(info_hash, file, quiet, move |rec| {
+        let (quiet, reporting) = if finished {
+            (open, Vec::new())
+        } else {
+            (Vec::new(), open)
+        };
+        self.update_resume(info_hash, file, quiet, move |state| {
+            let rec = &mut state.rec;
             if finished {
                 return finish(rec, file, now);
+            }
+            let report = Some((file, position_ms, duration_ms));
+            let repeated = std::mem::replace(&mut state.last_report, report) == report;
+            if repeated && rec.resume_of(file).is_some() {
+                return false;
+            }
+            for (id, _) in reporting {
+                if !state.reporting.contains(&id) {
+                    state.reporting.push(id);
+                }
             }
             let changed = rec.set_resume_time(file, position_ms, duration_ms, now);
             match (live, rec.resume.iter_mut().find(|r| r.file == file)) {
@@ -669,7 +696,7 @@ impl Engine {
     /// returns.
     pub async fn clear_resume(&self, info_hash: Id20, file: u32) -> Result<(), EngineError> {
         let open = self.open_streams(&info_hash, file);
-        self.update_resume(info_hash, file, open, move |rec| rec.forget(file))
+        self.update_resume(info_hash, file, open, move |state| state.rec.forget(file))
             .await
     }
 
@@ -685,11 +712,11 @@ impl Engine {
     ) -> Result<(), EngineError> {
         let now = unix_now();
         let open = self.open_streams(&info_hash, file);
-        self.update_resume(info_hash, file, open, move |rec| {
+        self.update_resume(info_hash, file, open, move |state| {
             if watched {
-                finish(rec, file, now)
+                finish(&mut state.rec, file, now)
             } else {
-                rec.clear_watched(file)
+                state.rec.clear_watched(file)
             }
         })
         .await
@@ -733,7 +760,7 @@ impl Engine {
         info_hash: Id20,
         file: u32,
         quiet: Vec<(ReaderId, u64)>,
-        change: impl FnOnce(&mut TorrentRecord) -> bool,
+        change: impl FnOnce(&mut RecState) -> bool,
     ) -> Result<(), EngineError> {
         if !self.inner.persistent {
             return Err(EngineError::Store(StoreError(
@@ -761,7 +788,7 @@ impl Engine {
             state.cleared.extend(quiet.into_iter().map(|(id, _)| id));
             // Unchanged but dirty (an earlier write failed): still write, so a
             // retry answers only once the value is durable.
-            if !change(&mut state.rec) && !state.dirty {
+            if !change(state) && !state.dirty {
                 return Ok(());
             }
             state.dirty = true;
@@ -825,7 +852,9 @@ impl Engine {
                 continue;
             };
             let streams = t.snapshot_streams(true);
-            s.cleared.retain(|id| streams.iter().any(|st| st.id == *id));
+            for ids in [&mut s.cleared, &mut s.reporting] {
+                ids.retain(|id| streams.iter().any(|st| st.id == *id));
+            }
             for st in streams {
                 if st.age >= RESUME_MIN_AGE
                     && !s.cleared.contains(&st.id)
@@ -834,6 +863,7 @@ impl Engine {
                         file: st.file.0,
                         offset: st.pos,
                         at: now,
+                        reported: s.reporting.contains(&st.id).then_some(st.pos),
                         ..Resume::default()
                     })
                 {
