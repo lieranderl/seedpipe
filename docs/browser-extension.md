@@ -78,7 +78,7 @@ Right-click a magnet link, a link to a `.torrent` file, or a selected magnet lin
 
 ## New releases
 
-**Check for new releases** in the popup opens the page each torrent was added from and compares its magnet link. This works when the page has exactly one magnet link. **Update** adds the new release, carries over watched marks and positions by file name, and only then removes the old torrent. If some progress has no file to go to, it asks before removing anything. The new torrent takes the page's title.
+**Check for new releases** in the popup opens the page each torrent was added from and compares its magnet link. This works when the page has exactly one magnet link. **Update** adds the new release, carries over watched marks and positions by file name, and only then removes the old torrent. Progress and details the new release already has in Seedpipe stay. If some progress has no file to go to, it asks before removing anything. If the server could not save the new release yet, both stay, and **Update** finishes the job later. A newly added torrent takes the page's title.
 
 ## When something fails
 

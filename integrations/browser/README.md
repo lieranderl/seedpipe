@@ -33,8 +33,9 @@ Rules to keep:
 - `pack.sh` sets the version from `Cargo.toml`; the one in `manifest.json` only
   marks a copy loaded from the source.
 
-`node integrations/browser/test.js` checks links, addresses, marks, the
-manifest and all language catalogs. Chrome handles the native catalogs under
-`_locales/`. The extension also loads Belarusian from `locales/be.json`
-because Chrome does not list it as a native extension locale. `integrations/browser/pack.sh` writes the ZIP that
-each release attaches.
+`node integrations/browser/test.js` checks links, addresses, marks, replacing a
+torrent with its new release, the manifest and all language catalogs. Chrome
+handles the native catalogs under `_locales/`. The extension also loads
+Belarusian from `locales/be.json` because Chrome does not list it as a native
+extension locale. `integrations/browser/pack.sh` writes the ZIP that each
+release attaches.
