@@ -148,6 +148,31 @@ date when cutting the release.
   `seedpipe play` and the API. What another app opens in the Android app leaves
   them out of the player's list too.
 
+- **Play all** in the Android app leaves out the same files as the web console:
+  samples, trailers, extras, specials and separate sound tracks, unless fewer
+  than two files would be left. After an episode, **Up next** no longer offers
+  one of them.
+
+- **Up next** and **Play all** in the Android app go on after a player that
+  reports nothing, such as VLC, also when the TV's clock differs from the clock
+  of the Seedpipe it plays from. After a list in VLC, only its own episodes
+  count as the one you ended on, not another file someone else watches. And
+  closing VLC soon after opening an episode you had already watched no longer
+  brings up **Up next**. Pressing **Play all** again right after closing the
+  player no longer stops it after one episode.
+
+- **Play** in the Android app goes on with the file you stopped last also when
+  no time is known for it: it starts that file from the beginning, as the web
+  console does. Before, it could go to another file.
+
+- Resuming in the Android app no longer buffers the wrong part of a file whose
+  start or end only was read before, for example after a position came from
+  another app. When that was the very end, buffering failed and the video did
+  not open by itself.
+
+- The Android app no longer lists **Forget where it stopped** beside **Mark as
+  unwatched** where both do the same.
+
 - `.tp` and `.trp` recordings are videos on the server and in the Android app,
   as they were in the Lampa plugin. Before, they were listed as other files.
 

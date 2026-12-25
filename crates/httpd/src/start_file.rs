@@ -556,6 +556,15 @@ mod tests {
         assert_eq!(start_file(&docs[2..]), None);
     }
 
+    /// Files as a case lists them, (size, watched, path), in play order.
+    fn ordered<'a>(listed: &mut [(u64, bool, &'a str)]) -> Vec<Playable<'a>> {
+        listed.sort_by(|a, b| natural_cmp(a.2, b.2));
+        listed
+            .iter()
+            .map(|&(len, watched, path)| Playable { path, len, watched })
+            .collect()
+    }
+
     /// The cases the TV app's rule passes too (`StartFileTest.java`).
     #[test]
     fn start_file_cases_shared_with_the_tv_app() {
@@ -571,11 +580,7 @@ mod tests {
             match word {
                 "case" => (name, listed) = (rest, Vec::new()),
                 "next" | "first" => {
-                    listed.sort_by(|a, b| natural_cmp(a.2, b.2));
-                    let ordered: Vec<Playable<'_>> = listed
-                        .iter()
-                        .map(|&(len, watched, path)| Playable { path, len, watched })
-                        .collect();
+                    let ordered = ordered(&mut listed);
                     let path = |at: Option<usize>| at.map(|i| ordered[i].path);
                     let series = series(&ordered);
                     let main = main_files(&ordered, &series, |_| true);
@@ -595,6 +600,15 @@ mod tests {
                         assert_eq!(queued.remove(0), rest, "{name}: Play all starts there too");
                     }
                     cases += 1;
+                }
+                "from" => {
+                    let ordered = ordered(&mut listed);
+                    let from = ordered.iter().position(|f| f.path == rest);
+                    queued = queue(&ordered, |_| true, from)
+                        .into_iter()
+                        .map(|i| ordered[i].path)
+                        .collect();
+                    assert_eq!(queued.remove(0), rest, "{name}: on from it");
                 }
                 "then" => {
                     assert_eq!(queued.join(" | "), rest, "{name}");

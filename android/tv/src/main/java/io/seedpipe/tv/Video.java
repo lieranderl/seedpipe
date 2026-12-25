@@ -56,6 +56,9 @@ final class Video {
 
     boolean resumable() { return resumeMs > 0 && inProgress && !finished; }
 
+    /** Whether it stopped part-way, even where no time is known to resume at. */
+    boolean stopped() { return resumeAt > 0 && inProgress; }
+
     /**
      * Whether the stop just reported was at the end: the server then clears the mark and only
      * says watched, or (a little earlier) keeps the mark as finished. A watched file with a mark
@@ -81,19 +84,17 @@ final class Video {
     String resumeClock() { return (estimated ? "~" : "") + Format.clock(resumeMs); }
 
     /**
-     * Where to buffer for a resume: where the player will start. An estimate starts
-     * {@link #ESTIMATE_REWIND_MS} before the noted offset, so it buffers from that time scaled by
-     * the duration; otherwise the noted offset, else the time scaled.
+     * Where to buffer for a resume: where the player will start, as the server has it
+     * (Resume::byte_at). That is the offset noted with a reported time, else the time scaled by the
+     * duration. An offset not worth resuming by itself is not where that time is: a peek at the
+     * file before another player reported the time, or a look at its index.
      */
     long resumeBytes() {
-        boolean scalable = durationMs > 0 && bytes > 0;
-        if (estimated && scalable) {
-            long at = (long) ((double) bytes * startMs() / durationMs);
-            return Math.max(0, resumeOffset > 0 ? Math.min(at, resumeOffset) : at);
-        }
-        if (resumeOffset > 0) return resumeOffset;
-        if (resumeMs > 0 && scalable) return (long) ((double) bytes * resumeMs / durationMs);
-        return 0;
+        long start = startMs();
+        if (start <= 0 || bytes <= 0) return 0;
+        boolean noted = !estimated && resumeOffset * 100 >= bytes && resumeOffset * 100 < bytes * 97;
+        double at = durationMs > 0 && !noted ? (double) bytes * start / durationMs : resumeOffset;
+        return (long) Math.max(0, Math.min(at, bytes - 1));
     }
 
     /**

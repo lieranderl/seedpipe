@@ -57,14 +57,4 @@ final class EpisodesTest {
         plain.sort(Episodes.ORDER);
         eq(List.of("Lecture 1.mp4", "Lecture 9.mp4", "Lecture 10.mp4"), plain);
     }
-
-    static void testNextEpisode() {
-        List<String> files = List.of("S01E02.mkv", "S01E10.mkv", "S01E01.mkv", "S02E01.mkv");
-        eq(0, Episodes.next(files, 2));
-        eq(1, Episodes.next(files, 0));
-        eq(3, Episodes.next(files, 1));
-        eq(-1, Episodes.next(files, 3));
-        eq(-1, Episodes.next(files, 7));
-        eq(-1, Episodes.next(List.of("Film.mkv"), 0));
-    }
 }
