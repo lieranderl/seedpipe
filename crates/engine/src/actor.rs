@@ -535,6 +535,20 @@ impl Actor {
                 self.feed(Event::CapChanged { bytes: cap });
             }
             let mut stop = false;
+            if matches!(first, Some(ActorMsg::NetworkChanged)) {
+                // Every peer is about to be dropped, and what is still queued from
+                // it with it. End their tasks and take in what they reported first:
+                // the scheduler must hear of every block the store has.
+                self.tasks.abort_all();
+                while self.tasks.join_next().await.is_some() {}
+                for _ in 0..rx.len() {
+                    if stop {
+                        break;
+                    }
+                    let Ok(m) = rx.try_recv() else { break };
+                    stop = self.handle(m, &mut done);
+                }
+            }
             match first {
                 Some(m) => stop |= self.handle(m, &mut done),
                 None => self.feed(Event::Tick),

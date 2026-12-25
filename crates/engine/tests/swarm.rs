@@ -1013,6 +1013,41 @@ async fn network_change_restarts_discovery_for_an_open_reader() {
     eng.shutdown().await;
 }
 
+/// A network change drops every peer at once. The blocks they had just delivered
+/// must still count: one that did not was asked for again for ever, each copy
+/// refused as a duplicate, and the stream never got past it. (That a peer's task
+/// reports every block it commits is up to `ReadLoop::store_block`.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn network_changes_at_full_speed_lose_no_block() {
+    let fx = Fixture::new(256 * 1024, &[64 * 1024 * 1024], 75);
+    let mut peers = Vec::new();
+    for _ in 0..8 {
+        peers.push(seeder(&fx, Faults::default()).await);
+    }
+    let eng = engine(64 << 20).await;
+    let options = AddOptions {
+        peers,
+        ..AddOptions::default()
+    };
+    let torrent = eng.add(fx.meta(), options).unwrap();
+    let mut reader = torrent.open(FileIdx(0), 0).unwrap();
+    let (mut read, mut change_at) = (0, 2 << 20);
+    while let Some(frame) = tokio::time::timeout(Duration::from_secs(20), reader.next())
+        .await
+        .unwrap_or_else(|_| panic!("stream stuck at {read}"))
+    {
+        let frame = frame.unwrap();
+        assert!(frame == fx.data[read..read + frame.len()], "bytes differ");
+        read += frame.len();
+        if read >= change_at {
+            change_at += 2 << 20;
+            eng.notify_network_changed();
+        }
+    }
+    assert_eq!(read, fx.data.len());
+    eng.shutdown().await;
+}
+
 /// The only seeder hangs up every 20 blocks; the engine redials it (with backoff)
 /// until the file is complete.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
