@@ -10,7 +10,8 @@ use std::path::PathBuf;
 
 use seedpipe_testkit::check::{apply_env, dump_json, scenario_seed, seek_fixes_off_by_env};
 use seedpipe_testkit::{
-    Action, Checks, LatencyStats, MIB, PeerReport, PlaySpec, Scenario, SimReport, run, scenarios,
+    Action, Checks, LatencyStats, MIB, PeerReport, PlaySpec, Scenario, SimReport, run, run_all,
+    scenarios,
 };
 use seedpipe_types::{Tick, ticks};
 
@@ -961,16 +962,20 @@ fn seek_bench(name: &str, make: fn(u64) -> Scenario, p50_ratio: f64, p90_ratio: 
     let mut c = Checks::new(name);
     let (mut on, mut off) = ([0.0f64; 2], [0.0f64; 2]);
     let seeds = seed..seed + 9;
-    for s in seeds.clone() {
-        let mut scn = apply_env(make(s));
-        // Every event for the golden run, every 8th for the others.
-        scn.limits.check_every = if s == seed { 1 } else { 8 };
-        let base = run(&scenarios::without_seek_fixes(scn.clone()));
-        let rep = run(&scn);
+    let scns: Vec<Scenario> = seeds
+        .clone()
+        .flat_map(|s| {
+            let mut scn = apply_env(make(s));
+            // Every event for the golden run, every 8th for the others.
+            scn.limits.check_every = if s == seed { 1 } else { 8 };
+            [scenarios::without_seek_fixes(scn.clone()), scn]
+        })
+        .collect();
+    for (s, [base, rep]) in seeds.clone().zip(run_all(&scns).as_chunks::<2>().0) {
         if s == seed {
-            show(&rep);
+            show(rep);
         }
-        for r in [&rep, &base] {
+        for r in [rep, base] {
             common(&mut c, r, true);
             c.require(
                 r.seek_stats().count == 16 && r.incomplete_seeks(true) == 0,
@@ -1077,22 +1082,26 @@ fn gate_bench(
     let (seed, use_golden) = scenario_seed();
     let mut acc = [[0.0f64; 4]; 2];
     let seeds = seed..seed + 9;
-    for s in seeds.clone() {
-        let mut scn = tv_allowance_ramp(apply_env(make(s)).burst(128 << 20));
-        scn.limits.check_every = if s == seed && golden_name.is_some() {
-            1
-        } else {
-            check_every
-        };
-        let mut off = scn.clone();
-        off.sched = off.sched.without_seek_gate().without_burst_gate();
-        let rep = run(&scn);
-        let base = run(&off);
+    let scns: Vec<Scenario> = seeds
+        .clone()
+        .flat_map(|s| {
+            let mut scn = tv_allowance_ramp(apply_env(make(s)).burst(128 << 20));
+            scn.limits.check_every = if s == seed && golden_name.is_some() {
+                1
+            } else {
+                check_every
+            };
+            let mut off = scn.clone();
+            off.sched = off.sched.without_seek_gate().without_burst_gate();
+            [scn, off]
+        })
+        .collect();
+    for (s, [rep, base]) in seeds.clone().zip(run_all(&scns).as_chunks::<2>().0) {
         if s == seed {
-            show(&rep);
+            show(rep);
         }
         let [a_on, a_off] = &mut acc;
-        for (r, a) in [(&rep, a_on), (&base, a_off)] {
+        for (r, a) in [(rep, a_on), (base, a_off)] {
             common(c, r, true);
             c.require(
                 r.seek_stats().count == 16 && r.incomplete_seeks(true) == 0,
@@ -1587,14 +1596,19 @@ fn cold_start(c: &mut Checks, edit: fn(Scenario) -> Scenario, label: &str) -> [f
     let mut acc = [0.0f64; 3];
     let mut worst = [0.0f64; 2];
     let seeds = seed..seed + 15;
-    for s in seeds.clone() {
-        let mut scn = edit(apply_env(scenarios::cold_start_tv(s)).burst(128 << 20));
-        scn.limits.check_every = if s == seed { 1 } else { 64 };
-        let rep = run(&scn);
+    let scns: Vec<Scenario> = seeds
+        .clone()
+        .map(|s| {
+            let mut scn = edit(apply_env(scenarios::cold_start_tv(s)).burst(128 << 20));
+            scn.limits.check_every = if s == seed { 1 } else { 64 };
+            scn
+        })
+        .collect();
+    for ((s, scn), rep) in seeds.clone().zip(&scns).zip(&run_all(&scns)) {
         if s == seed && label == "on" {
-            show(&rep);
+            show(rep);
         }
-        common(c, &rep, true);
+        common(c, rep, true);
         let (start, seek) = (rep.startup_stats(), rep.seek_stats());
         c.require(
             start.count == 1 && seek.count == 4,
@@ -1694,7 +1708,7 @@ fn auto_buffer_case(c: &mut Checks, case: &str, ask: seedpipe_sched::BufferAsk) 
     let (seed, _) = scenario_seed();
     let n = 8;
     let mut acc = [0.0f64; 3];
-    for s in seed..seed + n {
+    let scenario = |s| {
         let mut scn = match case {
             "1080" | "4k" => {
                 let mut scn = scenarios::cold_start_tv(s);
@@ -1709,8 +1723,11 @@ fn auto_buffer_case(c: &mut Checks, case: &str, ask: seedpipe_sched::BufferAsk) 
         scn.duration = ticks::secs(180);
         scn.limits.check_every = 64;
         scn.players[0] = scn.players[0].clone().prebuffer(ask);
-        let rep = run(&scn);
-        common(c, &rep, true);
+        scn
+    };
+    let scns: Vec<Scenario> = (seed..seed + n).map(scenario).collect();
+    for (s, rep) in (seed..).zip(&run_all(&scns)) {
+        common(c, rep, true);
         let r = &rep.readers;
         c.require(
             !r.play_starts.is_empty(),

@@ -69,8 +69,12 @@ codegen-units = 1
 strip = "symbols"
 
 # The simulation tests run the scheduler with every invariant checked after each
-# event: unoptimised, sim_seeds alone took hours. Optimising these two crates keeps
-# debug assertions and overflow checks (only opt-level changes).
+# event: unoptimised, sim_seeds alone took hours. Optimising these crates keeps
+# debug assertions and overflow checks (only opt-level changes). seedpipe-types
+# has the bit sets and block geometry that the scheduler calls all the time.
+[profile.dev.package.seedpipe-types]
+opt-level = 2
+
 [profile.dev.package.seedpipe-sched]
 opt-level = 2
 

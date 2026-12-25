@@ -60,7 +60,7 @@ pub use driver::{Driver, FnDriver};
 pub use hash::HashPool;
 pub use naive::{NaiveConfig, NaiveScheduler};
 pub use report::{LatencyStats, PeerReport, Sample, SeekSample, SimReport, TurnoverStats};
-pub use sim::{run, run_with};
+pub use sim::{run, run_all, run_with};
 pub use spec::{
     Action, BurstSpec, ChokePolicy, Flap, HashConfig, Holdings, Jitter, KIB, Limits, MIB,
     NetConfig, PeerSpec, PlaySpec, Scenario, SeekStyle,
