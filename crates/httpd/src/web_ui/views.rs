@@ -11,6 +11,7 @@ use super::{
     icons::{self, MAGNET_ICON},
     posters,
 };
+use crate::release::display_title;
 
 const SLOW_WARNING: &str = "Connection too slow for smooth playback";
 const NO_PEERS_WARNING: &str =
@@ -918,12 +919,12 @@ pub(super) fn detail(show_logout: bool, page: &Detail) -> String {
     let hash = entry.info_hash().as_string();
     let details = entry.details();
     let status = entry.status();
-    let title = details.title.as_deref().unwrap_or_else(|| entry.name());
-    let name = escape(title);
+    let title = display_title(&details, entry.name());
+    let name = escape(&title);
     let original = details
         .original_title
         .as_deref()
-        .filter(|original| *original != title)
+        .filter(|original| *original != &*title)
         .map(|value| {
             format!(
                 r#"<p class="text-base-content/75" translate="no">{}</p>"#,
@@ -931,6 +932,15 @@ pub(super) fn detail(show_logout: bool, page: &Detail) -> String {
             )
         })
         .unwrap_or_default();
+    // The format and the release group are only in the torrent's own name.
+    let own_name = if *title == *entry.name() {
+        String::new()
+    } else {
+        format!(
+            r#"<dt>Torrent name</dt><dd class="wrap-anywhere" translate="no">{}</dd>"#,
+            escape(entry.name())
+        )
+    };
     let kind = match details.category {
         TorrentCategory::None => String::new(),
         category => format!(
@@ -1063,7 +1073,7 @@ pub(super) fn detail(show_logout: bool, page: &Detail) -> String {
       <p class="text-sm text-base-content/75">{explanation}</p>
       {temporary}
       <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm [&_dt]:text-base-content/70">
-        <dt>Size</dt><dd>{size} in {count} file{plural}</dd>
+        {own_name}<dt>Size</dt><dd>{size} in {count} file{plural}</dd>
         {peers}
         <dt>Added</dt><dd>{added}</dd>
         <dt>Info hash</dt><dd><code class="break-all">{hash}</code></dd>
@@ -1141,11 +1151,7 @@ pub(super) fn watch(show_logout: bool, page: &Watch) -> String {
         .file(page.file)
         .map(|file| file.path.join("/"))
         .unwrap_or_default();
-    let title = page
-        .entry
-        .details()
-        .title
-        .unwrap_or_else(|| page.entry.name().to_owned());
+    let title = display_title(&page.entry.details(), page.entry.name()).into_owned();
     let mut tracks = String::new();
     for (src, lang, label) in page.tracks {
         let lang = lang
@@ -1240,8 +1246,8 @@ pub(super) fn watch(show_logout: bool, page: &Watch) -> String {
     )
 }
 
-/// The Edit details form; `name` (the torrent's own) is the title placeholder,
-/// `find_posters`: with the poster search.
+/// The Edit details form; what is shown without a title, from the torrent's own
+/// `name`, is the title's placeholder. `find_posters`: with the poster search.
 pub(super) fn edit_form(
     ih: Id20,
     name: &str,
@@ -1258,6 +1264,10 @@ pub(super) fn edit_form(
         })
         .unwrap_or_default();
     let field = |value: &Option<String>| escape(value.as_deref().unwrap_or_default());
+    let untitled = TorrentDetails {
+        title: None,
+        ..details.clone()
+    };
     let content = include_str!("assets/edit.html")
         .replace("{{ih}}", &ih.as_string())
         .replace(
@@ -1278,7 +1288,7 @@ pub(super) fn edit_form(
                 |url| format!(r#"src="{}""#, escape(url)),
             ),
         )
-        .replace("{{name}}", &escape(name))
+        .replace("{{name}}", &escape(&display_title(&untitled, name)))
         .replace("{{poster_url}}", &field(&details.poster_url))
         .replace("{{description_url}}", &field(&details.description_url))
         .replace("{{error}}", &error);
@@ -1370,11 +1380,8 @@ pub(super) fn playback_link(dialog: &PlaybackDialog) -> String {
     // string inside an attribute, where HTML escaping is decoded before the JS runs.
     let hash = dialog.hash.as_string();
     let details = dialog.entry.details();
-    let title = details
-        .title
-        .as_deref()
-        .unwrap_or_else(|| dialog.entry.name());
-    let name = escape(title);
+    let title = display_title(&details, dialog.entry.name());
+    let name = escape(&title);
     let kind = match details.category {
         TorrentCategory::None => String::new(),
         category => format!(
@@ -1386,7 +1393,7 @@ pub(super) fn playback_link(dialog: &PlaybackDialog) -> String {
         Some(file) => (
             // The file name only when it adds something to the title above.
             match file.path.last().map(String::as_str) {
-                Some(leaf) if leaf != title => {
+                Some(leaf) if *leaf != *title => {
                     format!(
                         r#"<span translate="no">{}</span> · {}"#,
                         escape(leaf),
@@ -1812,7 +1819,7 @@ fn continue_watching(items: &[seedpipe_engine::ResumeItem]) -> String {
         };
         let hash = item.info_hash.as_string();
         let index = item.file;
-        let title = escape(item.title());
+        let title = escape(&display_title(&item.details, &item.name));
         let leaf = (item.files > 1)
             .then(|| item.path.last())
             .flatten()
@@ -2012,9 +2019,7 @@ impl Cards {
                     Card {
                         key,
                         parts: card_parts(entry, &details, file.as_ref(), new),
-                        name: crate::api::fold(
-                            details.title.as_deref().unwrap_or_else(|| entry.name()),
-                        ),
+                        name: crate::api::fold(&display_title(&details, entry.name())),
                     }
                 }
             };
@@ -2223,12 +2228,12 @@ fn card_parts(
         category => format!("{} · ", category.label()),
     };
     let search = escape(&crate::api::search_names(entry, details));
-    let title = details.title.as_deref().unwrap_or_else(|| entry.name());
-    let name = escape(title);
+    let title = display_title(details, entry.name());
+    let name = escape(&title);
     let original = details
         .original_title
         .as_deref()
-        .filter(|original| *original != title)
+        .filter(|original| *original != &*title)
         .map(|value| format!(r#"<p class="sp-sub" translate="no">{}</p>"#, escape(value)))
         .unwrap_or_default();
     // The menu is filled from the page's #card-menu when opened (console.js);
@@ -2323,8 +2328,8 @@ pub(super) async fn playback(engine: &Engine) -> String {
     let threshold = Duration::from_micros(engine.config().sched.stall_ladder[2]);
     while let Some((torrent, status)) = samples.next().await {
         let hash = torrent.info_hash().as_string();
-        let details = lock_free_details(&torrent);
-        let name = escape(details.as_deref().unwrap_or(&torrent.meta().name));
+        let details = Entry::Active(torrent.clone()).details();
+        let name = escape(&display_title(&details, &torrent.meta().name));
         // A single file repeats the heading: its row offers a button instead.
         let single = single_file_index(
             torrent
@@ -2511,11 +2516,6 @@ fn magnet_tail(entry: &Entry) -> String {
     let head = format!("magnet:?xt=urn:btih:{}", entry.info_hash().as_string());
     uri.strip_prefix(&head)
         .map_or_else(|| uri.clone(), str::to_owned)
-}
-
-/// The display title of a running torrent, if one was set.
-fn lock_free_details(torrent: &TorrentHandle) -> Option<String> {
-    Entry::Active(torrent.clone()).details().title
 }
 
 pub(super) fn bytes(value: u64) -> String {

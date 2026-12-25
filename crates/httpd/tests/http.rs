@@ -2059,6 +2059,7 @@ async fn continue_watching_lists_unfinished_marks_newest_first() {
     let a = Fixture::new(64 * 1024, &[1000 << 10, 2000 << 10, 4096], 93);
     let b = Fixture::new(64 * 1024, &[3000 << 10], 94);
     let mut first = TorrentRecord::from_meta(&a.meta(), 1);
+    first.name = "Some.Show.Сезон.2.720p.WEB-DL".to_owned();
     first.resume = vec![
         // VLC: an offset and the container's duration, 25% in.
         Resume {
@@ -2152,7 +2153,14 @@ async fn continue_watching_lists_unfinished_marks_newest_first() {
     );
 
     let vlc = &all[1];
-    assert_eq!(vlc["display_title"], vlc["name"]);
+    assert_eq!(vlc["display_title"], "Some Show S02");
+    assert_eq!(vlc["name"], "Some.Show.Сезон.2.720p.WEB-DL");
+    // The list shows the same titles, sorts by them and finds them.
+    let shown = list("/api/v1/torrents?sort=name").await;
+    assert_eq!(shown[0]["display_title"], "A Film");
+    assert_eq!(shown[1]["display_title"], "Some Show S02");
+    let found = list("/api/v1/torrents?q=show%20s02").await;
+    assert_eq!(found.as_array().unwrap().len(), 1);
     assert!(vlc.get("title").is_none());
     assert_eq!(vlc["torrent_files"], 3);
     assert_eq!(vlc["resume_offset"], 250 << 10);

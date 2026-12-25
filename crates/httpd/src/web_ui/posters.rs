@@ -1,4 +1,4 @@
-//! The console's poster search ([`crate::posters`]): **Find poster** in the Add
+//! The console's poster search ([`crate::posters`]): **Find poster and title** in the Add
 //! and Edit dialogs, and the TMDB key on the Settings page.
 
 use axum::{
@@ -13,7 +13,8 @@ use super::{Ui, actions, views};
 use crate::{
     api,
     i18n::Lang,
-    posters::{Fields, IMAGES, Poster, PosterSearch, Wanted, link_name, parse_tmdb_key, this_year},
+    posters::{Fields, IMAGES, Poster, PosterSearch, Wanted, link_name, parse_tmdb_key},
+    release::this_year,
 };
 
 // ------------------------------------------------------------------ the dialogs
@@ -34,7 +35,7 @@ impl Dialog {
     }
 }
 
-/// The Find poster button and the place for its results, below the Poster URL
+/// The Find poster and title button and the place for its results, below the Poster URL
 /// field; nothing without a key. `action` is where the button posts the form's
 /// fields to, a chosen file as its name only.
 pub(super) fn finder(dialog: Dialog, action: &str, enabled: bool) -> String {
@@ -46,7 +47,7 @@ pub(super) fn finder(dialog: Dialog, action: &str, enabled: bool) -> String {
         r#"<div class="flex min-w-0 flex-col gap-2 sm:col-span-2">
       <button id="{id}-find-poster" class="btn btn-sm self-start" type="button" data-indicator:_finding data-attr:disabled="$_finding"
               data-on:click="@post('{action}', {{payload: Object.fromEntries([...new FormData(el.form)].map(([k, v]) =&gt; [k, v.name ?? v])), retryMaxCount: 0}})"
-              data-text="$_finding ? 'Searching…' : 'Find poster'">Find poster</button>
+              data-text="$_finding ? 'Searching…' : 'Find poster and title'">Find poster and title</button>
       {}
     </div>"#,
         results(dialog, "")
@@ -60,20 +61,25 @@ fn results(dialog: Dialog, content: &str) -> String {
     )
 }
 
-/// The posters to choose from. Choosing one fills in the form's Poster URL;
-/// nothing is saved until the form is.
-fn choices(dialog: Dialog, found: &[Poster]) -> String {
-    let mut list = String::from(
+/// The posters to choose from. Choosing one fills in the form's Poster URL and,
+/// unless that is turned off, its Title; nothing is saved until the form is.
+fn choices(dialog: Dialog, wanted: &Wanted, found: &[Poster]) -> String {
+    // The switch has no name, so the form does not send it.
+    let mut list = format!(
         r#"<p class="mb-2 text-xs text-base-content/75">Choose a poster. Results from TMDB.</p>
+<label class="mb-2 flex items-center gap-2 text-sm"><input id="{id}-fill-title" class="toggle toggle-primary" type="checkbox" checked><span>Fill in the title too</span></label>
 <ul class="flex gap-3 overflow-x-auto p-1">"#,
+        id = dialog.id()
     );
     for poster in found {
         let title = views::escape(&poster.title);
         let year = poster.year.map(|y| y.to_string()).unwrap_or_default();
         list.push_str(&format!(
-            r#"<li class="w-20 shrink-0"><button type="button" class="w-full cursor-pointer rounded-field text-left aria-pressed:outline-2 aria-pressed:outline-offset-2 aria-pressed:outline-primary" aria-pressed="false" data-url="{IMAGES}/w500{path}"
-  data-on:click="const field = el.form.elements.poster_url; field.value = el.dataset.url; field.dispatchEvent(new Event('change')); el.closest('ul').querySelectorAll('button').forEach((b) =&gt; b.setAttribute('aria-pressed', b === el))"><img src="{IMAGES}/w185{path}" alt="" loading="lazy" referrerpolicy="no-referrer" class="h-28 w-20 rounded-field bg-base-300 object-cover"><span class="mt-1 line-clamp-2 text-xs" translate="no">{title}</span><span class="text-xs text-base-content/70">{year}</span></button></li>"#,
+            r#"<li class="w-20 shrink-0"><button type="button" class="w-full cursor-pointer rounded-field text-left aria-pressed:outline-2 aria-pressed:outline-offset-2 aria-pressed:outline-primary" aria-pressed="false" data-url="{IMAGES}/w500{path}" data-title="{suggested}"
+  data-on:click="const field = el.form.elements.poster_url; field.value = el.dataset.url; field.dispatchEvent(new Event('change')); if (el.dataset.title &amp;&amp; document.getElementById('{id}-fill-title').checked) el.form.elements.title.value = el.dataset.title; el.closest('ul').querySelectorAll('button').forEach((b) =&gt; b.setAttribute('aria-pressed', b === el))"><img src="{IMAGES}/w185{path}" alt="" loading="lazy" referrerpolicy="no-referrer" class="h-28 w-20 rounded-field bg-base-300 object-cover"><span class="mt-1 line-clamp-2 text-xs" translate="no">{title}</span><span class="text-xs text-base-content/70">{year}</span></button></li>"#,
             path = views::escape(&poster.path),
+            suggested = views::escape(&wanted.title_from(poster)),
+            id = dialog.id(),
         ));
     }
     list.push_str("</ul>");
@@ -112,7 +118,7 @@ pub(super) async fn search(
     let wanted = Wanted::of(&fields, &name, this_year());
     let found = ui.posters.find(&ui.engine, &wanted, Lang::of(&headers));
     let html = match found.await {
-        Ok(found) => choices(dialog, &found),
+        Ok(found) => choices(dialog, &wanted, &found),
         Err(text) => problem(dialog, text),
     };
     actions::patches(html, None)
@@ -144,7 +150,7 @@ pub(super) async fn save(
             store(
                 &ui,
                 Some(key),
-                "Key saved. The Add and Edit dialogs now offer Find poster.",
+                "Key saved. The Add and Edit dialogs now offer Find poster and title.",
             )
             .await
         }
@@ -243,7 +249,7 @@ mod tests {
         .map(|text| problem(Dialog::Add, text))
         .collect();
         for text in [
-            "Key saved. The Add and Edit dialogs now offer Find poster.",
+            "Key saved. The Add and Edit dialogs now offer Find poster and title.",
             "Key removed. Poster search is off.",
             "The key is set at launch, so it cannot be changed here.",
         ] {
@@ -254,9 +260,11 @@ mod tests {
         html.push(finder(Dialog::Edit, "/ui/x", true));
         html.push(choices(
             Dialog::Edit,
+            &Wanted::of(&Fields::default(), "x", 2026),
             &[Poster {
                 title: "<b>Film</b>".into(),
                 year: Some(2010),
+                series: false,
                 path: "/a.jpg".into(),
             }],
         ));

@@ -88,7 +88,7 @@ paths:
         - name: sort
           in: query
           schema: {type: string, enum: [hash, name, added, size], default: hash}
-          description: 'Sort key, then info hash: name is the display title (title, else name) in natural order, folded as for q; added is added_at; size is size_bytes.'
+          description: 'Sort key, then info hash: name is display_title in natural order, folded as for q; added is added_at; size is size_bytes.'
         - name: order
           in: query
           schema: {type: string, enum: [asc, desc], default: asc}
@@ -346,8 +346,8 @@ paths:
       summary: Search TMDB for posters
       description: >-
         Asks TMDB for posters by the torrent's title, original title and category, or by
-        what its name says. Nothing is saved: send the chosen poster_url to
-        PATCH /api/v1/torrents/{ih}. Titles come in the language of Accept-Language, as do
+        what its name says. Nothing is saved: send the chosen poster_url, and
+        suggested_title as title, to PATCH /api/v1/torrents/{ih}. Titles come in the language of Accept-Language, as do
         the posters where TMDB has them. Needs the user's own TMDB key, saved on the web
         console's Settings page or given with serve --tmdb-key; the key is in no answer.
         Only in builds with the web console.
@@ -1959,10 +1959,11 @@ components:
   schemas:
     PosterChoice:
       type: object
-      required: [title, poster_url, thumbnail_url]
+      required: [title, suggested_title, poster_url, thumbnail_url]
       properties:
         title: {type: string}
         year: {type: integer, description: Of the release or the first episode; absent when TMDB has none.}
+        suggested_title: {type: string, description: 'What to save as the torrent''s title: with a film''s year, or the season the torrent holds.'}
         poster_url: {type: string, format: uri, description: What to save as the torrent's poster_url.}
         thumbnail_url: {type: string, format: uri, description: The same picture, smaller, to choose from.}
     Problem:
@@ -2122,7 +2123,7 @@ components:
         seconds: {type: [number, 'null'], minimum: 0, description: 'Seconds of media the session holds before it is ready: what was asked, or Auto''s current choice. Null while Auto waits for the media rate (the session is not ready then).'}
     Torrent:
       type: object
-      required: [info_hash, name, size_bytes, category, asleep, loaded, peers, known_peers, connected_seeders, pieces_resident, pieces_total, streams, health, magnet_uri, added_at, download_bytes_per_sec, upload_bytes_per_sec, file_count]
+      required: [info_hash, name, size_bytes, category, asleep, loaded, peers, known_peers, connected_seeders, pieces_resident, pieces_total, streams, health, display_title, magnet_uri, added_at, download_bytes_per_sec, upload_bytes_per_sec, file_count]
       properties:
         info_hash: {type: string}
         name: {type: string}
@@ -2147,6 +2148,7 @@ components:
         upload_bytes_per_sec: {$ref: '#/components/schemas/Count', description: Payload upload rate over the last second; 0 while asleep or stored.}
         file_count: {$ref: '#/components/schemas/Count', description: Files, excluding padding.}
         health: {$ref: '#/components/schemas/StreamHealth', description: The worst health of the open streams.}
+        display_title: {type: string, description: 'The title to show: title, else the one a film''s or series''s name gives (Sintel (2010), Some Show S01E02), else name.'}
         magnet_uri: {type: string, description: 'BitTorrent v1 magnet link with the info hash, the torrent name (dn) and its trackers (tr), values percent-encoded.'}
         error: {type: string, description: 'Present when the torrent failed (its actor kept panicking): why. It serves nothing until removed and added again.'}
     MediaInfo:
@@ -2248,7 +2250,7 @@ components:
         file_index: {$ref: '#/components/schemas/Count'}
         name: {type: string, description: The torrent's own name.}
         title: {$ref: '#/components/schemas/Title'}
-        display_title: {type: string, description: title, else name.}
+        display_title: {type: string, description: As in the torrent list.}
         category: {$ref: '#/components/schemas/TorrentCategory'}
         poster_url: {$ref: '#/components/schemas/HttpUrl'}
         torrent_files: {$ref: '#/components/schemas/Count', description: 'How many files the torrent has, excluding padding (clients name the file when there are several).'}

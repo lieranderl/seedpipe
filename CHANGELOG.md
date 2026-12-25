@@ -48,11 +48,20 @@ date when cutting the release.
 
 - `GET /playlist/{ih}.m3u?files=3,4,5` lists only those files, in that order.
 
-- Search TMDB for a poster: **Find poster** in the web console's Add and Edit
-  dialogs, in the TV app under **Edit**, and `GET /api/v1/torrents/{ih}/posters`
-  in the API. It is off until you add your own TMDB key in the console under
-  **Settings > Posters**, or start with `serve --tmdb-key`, `SEEDPIPE_TMDB_KEY`
-  or `tmdb_key` in the config file. See
+- Films and series are shown by a clean title made from the torrent's name:
+  `Sintel.2010.1080p.BluRay.x264-GRP.mkv` is **Sintel (2010)**, and an episode
+  keeps its number, as **Some Show S01E02**. The console, the Android app, smart
+  TVs (DLNA), the Lampa plugin and `seedpipe ls` show the same one
+  (`display_title` in the API), and the list sorts by it. A title you entered
+  stays as it is, and the torrent's own name is on its page. See
+  [Titles](docs/guide.md#titles).
+
+- Search TMDB for a poster and a title: **Find poster and title** in the web
+  console's Add and Edit dialogs, in the Android app under **Edit**, and
+  `GET /api/v1/torrents/{ih}/posters` in the API. Choosing a poster also offers
+  the film's title in your language. It is off until you add your own TMDB key
+  in the console under **Settings > Posters**, or start with
+  `serve --tmdb-key`, `SEEDPIPE_TMDB_KEY` or `tmdb_key` in the config file. See
   [Posters from TMDB](docs/guide.md#posters-from-tmdb).
 
 - The Lampa plugin's file list shows each episode's picture, name and date for
@@ -114,6 +123,9 @@ date when cutting the release.
   0.1 ms instead of 4 ms on an M4 Mac, and no longer needs 8 MB for a moment.
 
 ### Fixed
+
+- In the Android app in Russian, the **Cancel** button under the buffering
+  progress was blank on a TV: there was no room for its label.
 
 - seedpipe no longer reconnects every peer when the computer only switches to
   another IPv6 address of the same network. macOS can do this every few

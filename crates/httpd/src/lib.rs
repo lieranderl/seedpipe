@@ -37,6 +37,7 @@ mod precompressed;
 mod problem;
 mod range;
 pub mod recent;
+mod release;
 #[cfg(test)]
 mod routes;
 mod self_signed;

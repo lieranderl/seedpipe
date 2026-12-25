@@ -624,6 +624,7 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("{b} in {n} files", "{0}，共 {1} 个文件"),
     ("{b} in {n} file", "{0}，共 {1} 个文件"),
     ("Added", "添加时间"),
+    ("Torrent name", "种子名称"),
     ("Info hash", "信息哈希值"),
     ("Magnet link", "磁力链接"),
     ("Back to the library", "返回媒体库"),
@@ -682,13 +683,14 @@ pub(super) const UI: &[(&str, &str)] = &[
         "添加密钥之前，海报搜索处于关闭状态。",
     ),
     (
-        "With a key, the Add and Edit dialogs and the TV app can look for a poster on TMDB. The title is sent to TMDB only when you select Find poster.",
-        "设置密钥后，可在添加和编辑窗口以及电视应用中从 TMDB 查找海报。只有在您选择“查找海报”时，标题才会发送给 TMDB。",
+        "With a key, the Add and Edit dialogs and the TV app can look for a poster and a title on TMDB. The title is sent to TMDB only when you select Find poster and title.",
+        "设置密钥后，可在添加和编辑窗口以及电视应用中从 TMDB 查找海报和标题。只有在您选择“查找海报和标题”时，标题才会发送给 TMDB。",
     ),
     ("Get a key from TMDB", "从 TMDB 获取密钥"),
     ("Save key", "保存密钥"),
     ("Remove key", "移除密钥"),
-    ("Find poster", "查找海报"),
+    ("Find poster and title", "查找海报和标题"),
+    ("Fill in the title too", "同时填写标题"),
     ("Searching…", "正在搜索…"),
     (
         "Choose a poster. Results from TMDB.",
@@ -728,8 +730,8 @@ pub(super) const UI: &[(&str, &str)] = &[
         "TMDB 返回错误。请稍后重试。",
     ),
     (
-        "Key saved. The Add and Edit dialogs now offer Find poster.",
-        "密钥已保存。添加和编辑窗口现在提供“查找海报”。",
+        "Key saved. The Add and Edit dialogs now offer Find poster and title.",
+        "密钥已保存。添加和编辑窗口现在提供“查找海报和标题”。",
     ),
     (
         "Key removed. Poster search is off.",
@@ -898,7 +900,10 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("or", "或"),
     ("Upload a .torrent file", "上传 .torrent 文件"),
     ("Title and artwork (optional)", "标题和封面（可选）"),
-    ("Defaults to the torrent name", "默认使用种子名称"),
+    (
+        "If empty, taken from the torrent name",
+        "留空则取自种子名称",
+    ),
     (
         "Could not get its details from peers. Add it again later, or upload the .torrent file.",
         "无法从节点获取详情。请稍后重新添加，或上传 .torrent 文件。",

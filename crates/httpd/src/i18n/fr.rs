@@ -683,6 +683,7 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("{b} in {n} files", "{0} dans {1} {1:fichier|fichiers}"),
     ("{b} in {n} file", "{0} dans {1} {1:fichier|fichiers}"),
     ("Added", "Date d’ajout"),
+    ("Torrent name", "Nom du torrent"),
     ("Info hash", "Info hash"),
     ("Magnet link", "Lien magnet"),
     ("Back to the library", "Retour à la bibliothèque"),
@@ -744,13 +745,14 @@ pub(super) const UI: &[(&str, &str)] = &[
         "La recherche d’affiches est désactivée tant que vous n’ajoutez pas de clé.",
     ),
     (
-        "With a key, the Add and Edit dialogs and the TV app can look for a poster on TMDB. The title is sent to TMDB only when you select Find poster.",
-        "Avec une clé, les fenêtres d’ajout et de modification et l’application TV peuvent chercher une affiche sur TMDB. Le titre n’est envoyé à TMDB que lorsque vous choisissez « Trouver une affiche ».",
+        "With a key, the Add and Edit dialogs and the TV app can look for a poster and a title on TMDB. The title is sent to TMDB only when you select Find poster and title.",
+        "Avec une clé, les fenêtres d’ajout et de modification et l’application TV peuvent chercher une affiche et un titre sur TMDB. Le titre n’est envoyé à TMDB que lorsque vous choisissez « Trouver une affiche et un titre ».",
     ),
     ("Get a key from TMDB", "Obtenir une clé auprès de TMDB"),
     ("Save key", "Enregistrer la clé"),
     ("Remove key", "Supprimer la clé"),
-    ("Find poster", "Trouver une affiche"),
+    ("Find poster and title", "Trouver une affiche et un titre"),
+    ("Fill in the title too", "Remplir aussi le titre"),
     ("Searching…", "Recherche…"),
     (
         "Choose a poster. Results from TMDB.",
@@ -793,8 +795,8 @@ pub(super) const UI: &[(&str, &str)] = &[
         "TMDB a répondu par une erreur. Réessayez plus tard.",
     ),
     (
-        "Key saved. The Add and Edit dialogs now offer Find poster.",
-        "Clé enregistrée. Les fenêtres d’ajout et de modification proposent maintenant « Trouver une affiche ».",
+        "Key saved. The Add and Edit dialogs now offer Find poster and title.",
+        "Clé enregistrée. Les fenêtres d’ajout et de modification proposent maintenant « Trouver une affiche et un titre ».",
     ),
     (
         "Key removed. Poster search is off.",
@@ -1017,7 +1019,10 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Title and artwork (optional)",
         "Titre et illustration (facultatifs)",
     ),
-    ("Defaults to the torrent name", "Nom du torrent par défaut"),
+    (
+        "If empty, taken from the torrent name",
+        "Si vide, tiré du nom du torrent",
+    ),
     (
         "Could not get its details from peers. Add it again later, or upload the .torrent file.",
         "Impossible de récupérer les détails auprès des pairs. Ajoutez à nouveau le torrent plus tard ou envoyez le fichier .torrent.",

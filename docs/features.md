@@ -17,7 +17,7 @@ Everything seedpipe does, by area. The [README](../README.md) has the short list
 
 **Library and resume**
 
-- A persistent library with categories, titles and posters, stored in an embedded database (redb). With your own TMDB key, the web console and the TV app can [search for posters](guide.md#posters-from-tmdb).
+- A persistent library with categories, titles and posters, stored in an embedded database (redb). With your own TMDB key, the web console and the TV app can [search for posters and titles](guide.md#posters-from-tmdb). Without one, films and series are still [shown by a clean title](guide.md#titles) taken from the torrent's name.
 - Resume points and watched marks shared across the CLI, web console, TV app and Lampa.
 - Continue watching and next episode.
 - The engine sleeps when idle and keeps paused players warm with their best peers.

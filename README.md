@@ -25,7 +25,7 @@ seedpipe turns a magnet link, `.torrent` file or info hash into an HTTP stream t
 The same engine runs as a single command-line binary, as a daemon with a REST API, a web console and an optional DLNA server for smart TVs, and inside an Android TV app.
 
 <p align="center">
-  <img src="docs/images/console-library.jpg" alt="The web console: a stream in progress with its health, Continue watching and the library" width="49%">
+  <img src="docs/images/console-library.jpg" alt="The web console: Continue watching and the library, with a clean title for every film" width="49%">
   <img src="docs/images/console-player.jpg" alt="The browser player with live torrent statistics" width="49%">
 </p>
 <p align="center"><sub>The web console playing <a href="https://durian.blender.org">Sintel</a>. Films and posters © Blender Foundation, CC BY.</sub></p>
@@ -101,8 +101,10 @@ The same speed for a fraction of the CPU and memory: seeks, sustained speed and 
 - **Streaming for any player.** HTTP byte ranges, M3U playlists and sidecar subtitles (SRT, WebVTT, ASS/SSA), with seeking while pieces arrive.
 - **Stream health.** Before and during playback, seedpipe compares the bitrate the file needs with the rate the swarm delivers, and reports each stream as `ok`, `marginal` or `too slow`.
 - **A library that remembers.** Resume points, watched marks, Continue watching and next episode, shared across the CLI, the web console, the TV app and Lampa.
+- **Clean titles and posters.** `Sintel.2010.1080p.BluRay.x264-GRP.mkv` is shown as **Sintel (2010)**, and an episode keeps its number, as **Some Show S01E02** ([how](docs/guide.md#titles)). With your own TMDB key, the web console and the TV app also [find posters and titles](docs/guide.md#posters-from-tmdb) in your language.
 - **A web console.** Add, sort and search torrents, watch live statistics, change settings and play in the browser: MP4 and WebM directly, MKV [with GStreamer installed](docs/install.md#desktop-browser-playback-with-hls).
-- **An Android TV app** with the engine built in: one APK, no separate server, updates from inside the app. It can also use [another Seedpipe on the network](docs/android-tv.md#another-seedpipe-on-the-network), such as one on a router.
+- **An Android TV app** with the engine built in: one APK, no separate server, updates from inside the app. **Play all** hands a whole season to Vimu, MX Player, DDD Video Player, Just+ or VLC, and links from other apps can [play at once](docs/android-tv.md#settings). It can also use [another Seedpipe on the network](docs/android-tv.md#another-seedpipe-on-the-network), such as one on a router.
+- **Watching without keeping.** A torrent played from another app, Lampa or the browser extension can be temporary: it goes 5 minutes after you stop, unless you select **Keep**. One switch [turns uploading off](docs/guide.md#uploading).
 - **Integrations.** A [Lampa plugin](docs/lampa.md) served by seedpipe itself, a [Chrome extension](docs/browser-extension.md) from the [Chrome Web Store](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk), an opt-in [DLNA server](docs/guide.md#dlna-for-smart-tvs) for smart TVs, Kodi and VLC, and a REST API with an OpenAPI description.
 - **Safe to leave running.** Management is loopback-only by default; token auth, signed expiring links for players, one-time pairing codes and QR sign-in for phones, DNS-rebinding and cross-site guards, optional HTTPS.
 - **A full BitTorrent client underneath.** TCP and uTP, IPv4 and IPv6, DHT, trackers, PEX, local discovery, UPnP and NAT-PMP port mapping, rate limits, and smart-ban for peers that send corrupt data.

@@ -51,7 +51,10 @@ use seedpipe_wire::Id20;
 pub use ssdp::{Ssdp, start_ssdp};
 use xml::Node;
 
-use crate::{Subtitle, content_type, is_media, media_files_of, percent_encode, subtitles_of};
+use crate::{
+    Subtitle, content_type, is_media, media_files_of, percent_encode, release::display_title,
+    subtitles_of,
+};
 
 /// Most "Continue watching" entries listed.
 const CONTINUE_LIMIT: usize = 20;
@@ -653,8 +656,11 @@ impl Library<'_> {
             )),
             // Counted without copying the torrent's file list.
             Object::Torrent(hash) => {
-                let (title, media) = self.engine.file_summary(&hash, is_media)?;
-                Some(container(title, media))
+                let (name, details, media) = self.engine.file_summary(&hash, is_media)?;
+                Some(container(
+                    display_title(&details, &name).into_owned(),
+                    media,
+                ))
             }
             Object::File(hash, file) | Object::Resumed(hash, file) => {
                 let torrent = cache.get(self.engine, hash)?;
@@ -721,12 +727,8 @@ fn media_url(base: &str, credential: &str, hash: Id20, file: u32, name: &str) ->
     )
 }
 
-/// The torrent's title as the user named it, else its own name.
 fn title_of(entry: &Entry) -> String {
-    entry
-        .details()
-        .title
-        .unwrap_or_else(|| entry.name().to_owned())
+    display_title(&entry.details(), entry.name()).into_owned()
 }
 
 /// The SRT subtitle TVs get for video `file`: the one named like it, else
