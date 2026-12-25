@@ -8,10 +8,14 @@
 //!
 //! Durable calls commit with `Durability::Immediate`; `save_record` commits with
 //! `Durability::None`, made durable by the next immediate commit or `flush`.
+//!
+//! After one failed read or write (a full disk, a drive that went away) redb
+//! refuses everything until the file is opened again, so the next call does that.
 
 use std::{
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError, RwLock},
 };
 
 use redb::{
@@ -84,9 +88,26 @@ impl std::error::Error for OpenError {}
 
 /// The store. Cheap to share behind an `Arc`.
 pub struct RedbStore {
-    db: Database,
+    /// `None` while the file cannot be opened again; every call tries.
+    db: RwLock<Option<Database>>,
+    reopen: Reopen,
+    /// Held while writing and while opening the file again.
+    writer: Mutex<Writer>,
     #[cfg(target_os = "android")]
     _lock: File,
+}
+
+/// Opens the file again. It must exist: an empty store in place of a drive that
+/// went away would pass for the library.
+type Reopen = Box<dyn Fn() -> Result<Database, DatabaseError> + Send + Sync>;
+
+/// What became of the commits with `Durability::None`.
+#[derive(Default)]
+struct Writer {
+    /// There are some since the last immediate commit.
+    unsynced: bool,
+    /// Some were dropped with a failed database, which `flush` has to report.
+    lost: bool,
 }
 
 impl RedbStore {
@@ -129,17 +150,23 @@ impl RedbStore {
             }
             _ => OpenError::Io(format!("{}: {e}", path.display())),
         })?;
-        let store = Self {
-            db,
+        Self::check_schema(&db, path)?;
+        let again = path.to_owned();
+        Ok(Self {
+            db: RwLock::new(Some(db)),
+            reopen: Box::new(move || {
+                redb::Builder::new()
+                    .set_cache_size(cache_bytes)
+                    .open(&again)
+            }),
+            writer: Mutex::default(),
             // redb can open on Android without a supported database-file lock.
             // Keep the sidecar flock alive for the full lifetime of this store.
             #[cfg(target_os = "android")]
             _lock: _opening
                 .try_clone()
                 .map_err(|e| OpenError::Io(format!("{}: {e}", path.display())))?,
-        };
-        store.check_schema(path)?;
-        Ok(store)
+        })
     }
 
     /// Like [`RedbStore::open`], but an unreadable file is moved aside to
@@ -169,10 +196,10 @@ impl RedbStore {
         }
     }
 
-    fn check_schema(&self, path: &Path) -> Result<(), OpenError> {
+    fn check_schema(db: &Database, path: &Path) -> Result<(), OpenError> {
         let io = |e: &dyn std::fmt::Display| OpenError::Io(format!("{}: {e}", path.display()));
         let found = {
-            let r = self.db.begin_read().map_err(|e| io(&e))?;
+            let r = db.begin_read().map_err(|e| io(&e))?;
             match r.open_table(META) {
                 Ok(t) => t
                     .get("schema")
@@ -189,7 +216,7 @@ impl RedbStore {
             }),
             Some(_) => Ok(()),
             None => {
-                let w = self.db.begin_write().map_err(|e| io(&e))?;
+                let w = db.begin_write().map_err(|e| io(&e))?;
                 {
                     let mut t = w.open_table(META).map_err(|e| io(&e))?;
                     t.insert("schema", SCHEMA_V1.to_le_bytes().as_slice())
@@ -219,12 +246,74 @@ impl RedbStore {
     fn write(
         &self,
         durability: Durability,
-        f: impl FnOnce(&redb::WriteTransaction) -> Result<(), redb::Error>,
+        f: impl Fn(&redb::WriteTransaction) -> Result<(), redb::Error>,
     ) -> Result<(), StoreError> {
-        let mut w = self.db.begin_write().map_err(err)?;
-        w.set_durability(durability).map_err(err)?;
-        f(&w).map_err(err)?;
-        w.commit().map_err(err)
+        self.commit(&mut self.writer(), durability, f)
+    }
+
+    fn commit(
+        &self,
+        writer: &mut Writer,
+        durability: Durability,
+        f: impl Fn(&redb::WriteTransaction) -> Result<(), redb::Error>,
+    ) -> Result<(), StoreError> {
+        self.run(writer, |db| {
+            let mut w = db.begin_write()?;
+            w.set_durability(durability)?;
+            f(&w)?;
+            Ok(w.commit()?)
+        })?;
+        writer.unsynced = matches!(durability, Durability::None);
+        Ok(())
+    }
+
+    /// Run `f` beside any writer; only a failed database makes it wait for one.
+    fn read<R>(&self, f: impl Fn(&Database) -> Result<R, redb::Error>) -> Result<R, StoreError> {
+        match self.attempt(&f) {
+            Err(redb::Error::PreviousIo) => self.run(&mut self.writer(), f),
+            result => result.map_err(err),
+        }
+    }
+
+    /// Run `f`, and once more on the file opened again when an earlier failure
+    /// is why it could not run.
+    fn run<R>(
+        &self,
+        writer: &mut Writer,
+        f: impl Fn(&Database) -> Result<R, redb::Error>,
+    ) -> Result<R, StoreError> {
+        match self.attempt(&f) {
+            Err(redb::Error::PreviousIo) => {
+                self.open_again(writer)?;
+                self.attempt(&f)
+            }
+            result => result,
+        }
+        .map_err(err)
+    }
+
+    fn attempt<R>(
+        &self,
+        f: &impl Fn(&Database) -> Result<R, redb::Error>,
+    ) -> Result<R, redb::Error> {
+        let db = self.db.read().unwrap_or_else(PoisonError::into_inner);
+        f(db.as_ref().ok_or(redb::Error::PreviousIo)?)
+    }
+
+    fn open_again(&self, writer: &mut Writer) -> Result<(), StoreError> {
+        let mut db = self.db.write().unwrap_or_else(PoisonError::into_inner);
+        // Close it first: redb locks the file.
+        *db = None;
+        writer.lost |= std::mem::take(&mut writer.unsynced);
+        let opened = (self.reopen)()
+            .map_err(|e| StoreError(format!("cannot open the torrent store again: {e}")))?;
+        tracing::info!("torrent store opened again after a failed read or write");
+        *db = Some(opened);
+        Ok(())
+    }
+
+    fn writer(&self) -> MutexGuard<'_, Writer> {
+        self.writer.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -234,26 +323,26 @@ fn err(e: impl std::fmt::Display) -> StoreError {
 
 impl MetaStore for RedbStore {
     fn load_all(&self) -> Result<Restored, StoreError> {
-        let r = self.db.begin_read().map_err(err)?;
-        let t = r.open_table(TORRENTS).map_err(err)?;
-        let mut out = Restored::default();
-        for item in t.iter().map_err(err)? {
-            let (k, v) = item.map_err(err)?;
-            match decode(v.value()) {
-                Some(rec) if rec.info_hash.0 == k.value() => out.torrents.push(rec),
-                _ => out.skipped += 1,
+        self.read(|db| {
+            let t = db.begin_read()?.open_table(TORRENTS)?;
+            let mut out = Restored::default();
+            for item in t.iter()? {
+                let (k, v) = item?;
+                match decode(v.value()) {
+                    Some(rec) if rec.info_hash.0 == k.value() => out.torrents.push(rec),
+                    _ => out.skipped += 1,
+                }
             }
-        }
-        out.torrents.sort_by_key(|r| r.added_at);
-        Ok(out)
+            out.torrents.sort_by_key(|r| r.added_at);
+            Ok(out)
+        })
     }
 
     fn load_info(&self, ih: &Id20) -> Result<Option<Vec<u8>>, StoreError> {
-        let r = self.db.begin_read().map_err(err)?;
-        let t = r.open_table(INFO).map_err(err)?;
-        Ok(t.get(ih.0.as_slice())
-            .map_err(err)?
-            .map(|v| v.value().to_vec()))
+        self.read(|db| {
+            let t = db.begin_read()?.open_table(INFO)?;
+            Ok(t.get(ih.0.as_slice())?.map(|v| v.value().to_vec()))
+        })
     }
 
     fn save_meta(&self, rec: &TorrentRecord, info: &[u8]) -> Result<(), StoreError> {
@@ -285,11 +374,12 @@ impl MetaStore for RedbStore {
     }
 
     fn get_values(&self, keys: &[&str]) -> Result<Vec<Option<Vec<u8>>>, StoreError> {
-        let r = self.db.begin_read().map_err(err)?;
-        let t = r.open_table(META).map_err(err)?;
-        keys.iter()
-            .map(|key| Ok(t.get(*key).map_err(err)?.map(|v| v.value().to_vec())))
-            .collect()
+        self.read(|db| {
+            let t = db.begin_read()?.open_table(META)?;
+            keys.iter()
+                .map(|key| Ok(t.get(*key)?.map(|v| v.value().to_vec())))
+                .collect()
+        })
     }
 
     fn put_values(&self, values: &[(&str, &[u8])]) -> Result<(), StoreError> {
@@ -303,8 +393,16 @@ impl MetaStore for RedbStore {
     }
 
     fn flush(&self) -> Result<(), StoreError> {
+        let mut writer = self.writer();
         // An empty immediate commit makes earlier `Durability::None` commits durable.
-        self.write(Durability::Immediate, |_| Ok(()))
+        let done = self.commit(&mut writer, Durability::Immediate, |_| Ok(()));
+        // On an error the caller saves them all again.
+        if std::mem::take(&mut *writer).lost {
+            return done.and(Err(StoreError(
+                "a failed write dropped the changes before it".into(),
+            )));
+        }
+        done
     }
 }
 
