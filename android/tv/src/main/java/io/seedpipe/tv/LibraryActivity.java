@@ -2807,7 +2807,7 @@ public final class LibraryActivity extends Activity {
         String filename = video.name.toLowerCase(Locale.ROOT);
         request(I18n.t("Reading media details…"), () -> {
             SeedpipeApi client = api();
-            return filename.endsWith(".mkv") || filename.endsWith(".webm")
+            return filename.endsWith(".mkv") || filename.endsWith(".mk3d") || filename.endsWith(".webm")
                     ? client.probeMediaInfo(hash, video.index) : client.mediaInfo(hash, video.index);
         }, info -> {
             var lines = new ArrayList<String>();

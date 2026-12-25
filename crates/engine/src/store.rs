@@ -22,6 +22,11 @@ pub struct StoredFile {
 /// fortieth of a smaller file, whose last minutes are less.
 const RESUME_KEEP_BYTES: u64 = 32 << 20;
 
+/// A time that comes within this of the file's last stream is its player's,
+/// which reports when it closes. A later one may be from elsewhere: another
+/// device or source, which streamed nothing from here.
+const RESUME_SEEN_SECS: u64 = 60;
+
 /// Playback starts this much before an estimated time: a byte offset runs
 /// ahead of the picture by the player's buffer.
 const ESTIMATE_REWIND_MS: u64 = 10_000;
@@ -49,6 +54,8 @@ pub struct Resume {
     /// (`None`: at `offset`), which tells another player's from it. In a sample:
     /// set for that player's own stream. Not stored.
     pub reported: Option<u64>,
+    /// When a stream was last seen at `offset`, in Unix seconds. Not stored.
+    pub seen: u64,
     /// The file's playback duration, as a player reported it.
     pub duration_ms: Option<u64>,
     /// The duration read from the file's container header (MKV/WebM, MP4/MOV),
@@ -344,7 +351,10 @@ impl TorrentRecord {
     fn put_resume(&mut self, r: Resume) -> bool {
         let len = self.files.get(r.file as usize).map_or(u64::MAX, |f| f.len);
         match self.resume.iter_mut().find(|x| x.file == r.file) {
-            Some(x) if x.offset == r.offset => false,
+            Some(x) if x.offset == r.offset => {
+                x.seen = r.seen;
+                false
+            }
             Some(x) => {
                 // A reported time survives small moves (a player draining its
                 // connection after it stopped); real playback adds up to more,
@@ -388,32 +398,32 @@ impl TorrentRecord {
         duration_ms: Option<u64>,
         at: u64,
     ) -> bool {
-        match self.resume.iter_mut().find(|x| x.file == file) {
-            Some(x) => {
-                let next = Resume {
-                    position_ms: Some(position_ms),
-                    reported: None,
-                    duration_ms: duration_ms.or(x.duration_ms),
-                    at,
-                    ..*x
-                };
-                let changed =
-                    (x.position_ms, x.duration_ms) != (next.position_ms, next.duration_ms);
-                *x = next;
-                changed
-            }
-            None => {
-                self.resume.push(Resume {
-                    file,
-                    offset: 0,
-                    at,
-                    position_ms: Some(position_ms),
-                    duration_ms,
-                    ..Resume::default()
-                });
-                true
-            }
+        let x = self.resume_of(file).unwrap_or_default();
+        let mut next = Resume {
+            file,
+            position_ms: Some(position_ms),
+            reported: None,
+            duration_ms: duration_ms.or(x.duration_ms),
+            at,
+            ..x
+        };
+        // Where a stream was earlier says nothing about a new time from elsewhere.
+        // One near it stays its player's: paused for minutes, that has no
+        // connection left, and the byte it was at is better than an estimate.
+        let len = self.files.get(file as usize).map_or(0, |f| f.len);
+        let place = Resume { offset: 0, ..next }.byte_at(position_ms, len);
+        if x.position_ms != next.position_ms
+            && at.saturating_sub(x.seen) > RESUME_SEEN_SECS
+            && next.duration().is_some()
+            && place.abs_diff(x.offset) > len / 20
+        {
+            next.offset = 0; // `byte_at` scales this time, and each one after it
         }
+        match self.resume.iter_mut().find(|x| x.file == file) {
+            Some(x) => *x = next,
+            None => self.resume.push(next),
+        }
+        (x.position_ms, x.duration_ms) != (next.position_ms, next.duration_ms)
     }
 
     /// Forget where `file` stopped. Returns whether there was a mark.
@@ -756,6 +766,56 @@ mod resume_tests {
         r.set_resume_time(0, 70_000, None, 5);
         r.set_resume(sample(1060 << 20));
         assert_eq!(position(&r), Some(70_000));
+    }
+
+    /// A player reports as it closes, after a long pause too. A new time long
+    /// after the last stream and far from it comes from another device or
+    /// source: Resume buffers where that time is, not where the stream was.
+    #[test]
+    fn a_time_from_elsewhere_is_not_where_the_last_stream_was() {
+        const HOUR: u64 = 3_600_000;
+        const LEN: u64 = 1_000_000;
+        const NOW: u64 = 1_800_000_000;
+        // The stream was seen at 800,000 of 1,000,000 bytes, then a time comes:
+        // (seconds later, time, duration, the container's, offset, start)
+        for (later, ms, duration, container, offset, start) in [
+            (2, 900_000, Some(HOUR), None, 800_000, 800_000),
+            (60, 900_000, Some(HOUR), None, 800_000, 800_000),
+            (61, 900_000, Some(HOUR), None, 0, 250_000),
+            (61, 900_000, None, Some(HOUR), 0, 250_000),
+            // Paused until its connection was dropped, then closed: near it.
+            (3600, 2_800_000, Some(HOUR), None, 800_000, 800_000),
+            // Nothing to scale it by.
+            (61, 900_000, None, None, 800_000, 800_000),
+            // The time the mark has: still where the stream was.
+            (61, 2_400_000, Some(HOUR), None, 800_000, 800_000),
+        ] {
+            let what = format!("{ms} ms, {later} s later, {duration:?} {container:?}");
+            let mut r = record();
+            r.files.push(StoredFile {
+                path: vec!["film.mkv".into()],
+                len: LEN,
+                padding: false,
+            });
+            let seen = |seen| Resume {
+                seen,
+                container_duration_ms: container,
+                ..sample(800_000)
+            };
+            // Paused for an hour with its stream open.
+            assert!(r.set_resume(seen(NOW - 3600)), "{what}");
+            r.resume[0].position_ms = Some(2_400_000);
+            assert!(!r.set_resume(seen(NOW)), "{what}");
+            r.set_resume_time(0, ms, duration, NOW + later);
+            let mark = r.resume_of(0).unwrap();
+            assert_eq!(
+                (mark.position_ms, mark.offset),
+                (Some(ms), offset),
+                "{what}"
+            );
+            let at = ResumeStart { ms, bytes: start };
+            assert_eq!(mark.start(LEN), Some(at), "{what}");
+        }
     }
 
     #[test]

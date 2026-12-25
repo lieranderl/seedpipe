@@ -2197,7 +2197,7 @@ components:
         path: {type: array, items: {type: string}}
         bytes: {$ref: '#/components/schemas/Count'}
         stream: {type: string, format: uri-reference}
-        resume_offset: {$ref: '#/components/schemas/Count', description: File-relative byte offset where the last long-running stream was.}
+        resume_offset: {$ref: '#/components/schemas/Count', description: 'File-relative byte offset where the last long-running stream was; 0 after a time from another device or source.'}
         resume_at: {$ref: '#/components/schemas/Count', description: When the mark was last updated, in Unix seconds.}
         resume_position_ms: {$ref: '#/components/schemas/Count', description: 'Where to resume: the time a player reported, else resume_offset scaled by duration_ms (a player that reports nothing, like VLC). Absent when neither is known.'}
         resume_estimated: {type: boolean, description: 'Present with resume_position_ms: true when it is resume_offset scaled by duration_ms rather than a time a player reported. Byte offsets run ahead of the picture by the player''s buffer, so clients may start a little earlier.'}
@@ -2256,7 +2256,7 @@ components:
         file_name: {type: string, description: The last path component.}
         size_bytes: {$ref: '#/components/schemas/Count', description: The file's size.}
         stream: {type: string, format: uri-reference}
-        resume_offset: {$ref: '#/components/schemas/Count', description: File-relative byte offset where the last long-running stream was.}
+        resume_offset: {$ref: '#/components/schemas/Count', description: 'File-relative byte offset where the last long-running stream was; 0 after a time from another device or source.'}
         resume_at: {$ref: '#/components/schemas/Count', description: When the mark was last updated, in Unix seconds.}
         resume_position_ms: {$ref: '#/components/schemas/Count', description: 'Where to resume: the time a player reported, else resume_offset scaled by duration_ms. Absent when neither is known.'}
         resume_estimated: {type: boolean, description: 'Present with resume_position_ms: true when it is resume_offset scaled by duration_ms rather than a reported time.'}

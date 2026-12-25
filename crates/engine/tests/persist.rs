@@ -348,6 +348,72 @@ async fn only_another_players_stream_ends_a_reported_time() {
     eng.shutdown().await;
 }
 
+/// A time from another device or source, with nothing streaming here: Resume
+/// buffers neither the last stream's place nor a prebuffer's, but where that
+/// time is. While a player streams, its own place is.
+#[tokio::test]
+async fn a_time_without_a_stream_does_not_take_an_old_place() {
+    const MIB: u64 = 1024 * 1024;
+    let fx = Fixture::new(256 * 1024, &[16 * MIB], 24);
+    let link = Link::Torrent(swarm(&fx).await);
+    let store = Arc::new(MemStore::default());
+    let eng = Engine::start_with_store(cfg(), store.clone()).await;
+    let (t, _) = eng
+        .add_link_with_outcome(&link, Default::default())
+        .await
+        .unwrap();
+    let mut stream = t.open(FileIdx(0), 4 * MIB).unwrap();
+    let mut read = 0;
+    while read < 8 * MIB {
+        read += stream.next().await.unwrap().unwrap().len() as u64;
+    }
+    tokio::time::pause();
+    tokio::time::sleep(Duration::from_secs(13)).await;
+    tokio::time::resume();
+    // Where Resume buffers after a report.
+    let report = async |eng: &Engine, ms| {
+        eng.set_resume_time(fx.info_hash, 0, ms, Some(600_000))
+            .await
+            .unwrap();
+        let mark = eng.record(&fx.info_hash).unwrap().resume_of(0).unwrap();
+        mark.start(16 * MIB).unwrap().bytes
+    };
+    // Its player reports after it closed.
+    let closed = async |t: &seedpipe_engine::TorrentHandle| {
+        while !t.stream_statuses().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    drop(stream);
+    closed(&t).await;
+    assert_eq!(report(&eng, 400_000).await, 12 * MIB);
+    eng.shutdown().await;
+
+    // Started again with what a file keeps: no stream was seen since.
+    let mut record = store.load_all().unwrap().torrents.remove(0);
+    record.resume[0].seen = 0;
+    store.save_record(&record).unwrap();
+    let eng = Engine::start_with_store(cfg(), store).await;
+    eng.restore().await.unwrap();
+    assert_eq!(report(&eng, 400_000).await, 12 * MIB, "no news");
+    // Playing there, it reports again and again.
+    for ms in [150_000, 153_000, 165_000] {
+        assert_eq!(report(&eng, ms).await, 16 * MIB * ms / 600_000);
+    }
+    let t = eng.torrent(&fx.info_hash).await.unwrap();
+    t.prebuffer(FileIdx(0), 10 * MIB, 1.0).unwrap();
+    assert_eq!(report(&eng, 300_000).await, 8 * MIB, "prebuffer");
+    let mut stream = t.open(FileIdx(0), 10 * MIB).unwrap();
+    let first = stream.next().await.unwrap().unwrap().len() as u64;
+    let place = 10 * MIB + first;
+    assert_eq!(report(&eng, 180_000).await, place, "a player");
+    // It closed: its last report still goes with its place.
+    drop(stream);
+    closed(&t).await;
+    assert_eq!(report(&eng, 181_000).await, place, "closed");
+    eng.shutdown().await;
+}
+
 #[tokio::test]
 async fn conversion_reads_do_not_replace_the_browser_resume_position() {
     let len = 12 * 1024 * 1024;

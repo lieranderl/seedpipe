@@ -620,7 +620,7 @@ pub(crate) async fn media_tracks(entry: Entry, file: u32) -> serde_json::Value {
             name.rsplit_once('.')
                 .map(|(_, ext)| ext.to_ascii_lowercase())
         })
-        .is_some_and(|ext| matches!(ext.as_str(), "mkv" | "webm"));
+        .is_some_and(|ext| matches!(ext.as_str(), "mkv" | "mk3d" | "webm"));
     let probed = match entry {
         Entry::Active(torrent) if matroska => tokio::time::timeout(
             std::time::Duration::from_secs(3),

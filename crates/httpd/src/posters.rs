@@ -513,8 +513,8 @@ const TAGS: [&str; 44] = [
     "remastered",
 ];
 
-const EXTENSIONS: [&str; 12] = [
-    "torrent", "mkv", "mp4", "avi", "m4v", "mov", "webm", "wmv", "ts", "m2ts", "tp", "trp",
+const EXTENSIONS: [&str; 13] = [
+    "torrent", "mkv", "mk3d", "mp4", "avi", "m4v", "mov", "webm", "wmv", "ts", "m2ts", "tp", "trp",
 ];
 
 impl Release {
@@ -779,6 +779,7 @@ pub(crate) mod tests {
             ),
             ("Sintel (2010) [1080p]", &["Sintel"], Some(2010), false),
             ("Sintel", &["Sintel"], None, false),
+            ("Sintel.mk3d", &["Sintel"], None, false),
             (
                 "Big_Buck_Bunny_1080p.mp4.torrent",
                 &["Big Buck Bunny"],

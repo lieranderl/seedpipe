@@ -2865,6 +2865,7 @@ mod tests {
     fn desktop_hls_adds_only_matroska_to_browser_playback() {
         assert!(!can_watch_in_browser("movie.mkv", false));
         assert!(can_watch_in_browser("movie.MKV", true));
+        assert!(can_watch_in_browser("movie.mk3d", true));
         assert!(can_watch_in_browser("movie.mp4", false));
         assert!(!can_watch_in_browser("movie.avi", true));
     }
