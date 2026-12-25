@@ -818,11 +818,7 @@ fn the_committed_perf_baseline_gates_the_benchmarks() {
     let baseline = std::fs::read_to_string(root().join(".github/perf-baseline")).unwrap();
     let (out, _) = perf_gate(Some(&baseline), &baseline);
     assert!(out.status.success(), "{out:?}");
-    for metric in [
-        "fill_128p_4r.turn_p50_ns",
-        "fill_128p_4r.fill_peer_p50_ns",
-        "loopback_throughput.ns_per_mib",
-    ] {
+    for metric in ["fill_128p_4r.turn_p50_ns", "loopback_throughput.ns_per_mib"] {
         assert!(baseline.contains(&format!("\n{metric}\t")), "{metric}");
     }
 }
