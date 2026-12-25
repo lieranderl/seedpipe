@@ -337,6 +337,38 @@ paths:
             application/json:
               schema: {type: array, items: {$ref: '#/components/schemas/TorrentFile'}}
         default: {$ref: '#/components/responses/Problem'}
+  /api/v1/torrents/{ih}/posters:
+    parameters:
+      - $ref: '#/components/parameters/InfoHash'
+    get:
+      tags: [Library]
+      operationId: findTorrentPosters
+      summary: Search TMDB for posters
+      description: >-
+        Asks TMDB for posters by the torrent's title, original title and category, or by
+        what its name says. Nothing is saved: send the chosen poster_url to
+        PATCH /api/v1/torrents/{ih}. Titles come in the language of Accept-Language, as do
+        the posters where TMDB has them. Needs the user's own TMDB key, saved on the web
+        console's Settings page or given with serve --tmdb-key; the key is in no answer.
+        Only in builds with the web console.
+      responses:
+        '200':
+          description: At most 12 posters, best match first; empty when TMDB has none. Cache-Control is no-store.
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/PosterChoice'}}
+        '409':
+          description: poster-search-off, there is no TMDB key.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '502':
+          description: tmdb-failed, TMDB refused the key, answered with an error or could not be reached.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '503': {$ref: '#/components/responses/Retry'}
+        default: {$ref: '#/components/responses/Problem'}
   /api/v1/torrents/{ih}/files/{file}/info:
     parameters:
       - $ref: '#/components/parameters/InfoHash'
@@ -1924,6 +1956,14 @@ components:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
   schemas:
+    PosterChoice:
+      type: object
+      required: [title, poster_url, thumbnail_url]
+      properties:
+        title: {type: string}
+        year: {type: integer, description: Of the release or the first episode; absent when TMDB has none.}
+        poster_url: {type: string, format: uri, description: What to save as the torrent's poster_url.}
+        thumbnail_url: {type: string, format: uri, description: The same picture, smaller, to choose from.}
     Problem:
       type: object
       required: [type, title, status, detail]

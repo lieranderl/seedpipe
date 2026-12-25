@@ -730,6 +730,81 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("Title", "Titre"),
     ("Original title", "Titre original"),
     ("Optional", "Facultatif"),
+    // Poster search.
+    ("Posters", "Affiches"),
+    ("TMDB API key", "Clé d’API TMDB"),
+    ("A key is set", "Une clé est définie"),
+    ("No key", "Aucune clé"),
+    (
+        "Poster search is on.",
+        "La recherche d’affiches est activée.",
+    ),
+    (
+        "Poster search is off until you add a key.",
+        "La recherche d’affiches est désactivée tant que vous n’ajoutez pas de clé.",
+    ),
+    (
+        "With a key, the Add and Edit dialogs and the TV app can look for a poster on TMDB. The title is sent to TMDB only when you select Find poster.",
+        "Avec une clé, les fenêtres d’ajout et de modification et l’application TV peuvent chercher une affiche sur TMDB. Le titre n’est envoyé à TMDB que lorsque vous choisissez « Trouver une affiche ».",
+    ),
+    ("Get a key from TMDB", "Obtenir une clé auprès de TMDB"),
+    ("Save key", "Enregistrer la clé"),
+    ("Remove key", "Supprimer la clé"),
+    ("Find poster", "Trouver une affiche"),
+    ("Searching…", "Recherche…"),
+    (
+        "Choose a poster. Results from TMDB.",
+        "Choisissez une affiche. Résultats de TMDB.",
+    ),
+    (
+        "Enter a TMDB API key (32 characters) or an API Read Access Token.",
+        "Saisissez une clé d’API TMDB (32 caractères) ou un jeton API Read Access Token.",
+    ),
+    (
+        "Add a TMDB key in Settings first.",
+        "Ajoutez d’abord une clé TMDB dans les paramètres.",
+    ),
+    (
+        "Enter a title to search for.",
+        "Saisissez un titre à rechercher.",
+    ),
+    (
+        "TMDB has no poster for this title. Change the title and try again.",
+        "TMDB n’a pas d’affiche pour ce titre. Modifiez le titre et réessayez.",
+    ),
+    (
+        "TMDB refused the key. Check it in Settings.",
+        "TMDB a refusé la clé. Vérifiez-la dans les paramètres.",
+    ),
+    (
+        "TMDB refused the key. Check it in the web console’s Settings.",
+        "TMDB a refusé la clé. Vérifiez-la dans les paramètres de la console web.",
+    ),
+    (
+        "TMDB has had too many requests. Try again in a minute.",
+        "TMDB a reçu trop de requêtes. Réessayez dans une minute.",
+    ),
+    (
+        "TMDB could not be reached. Try again later.",
+        "TMDB est injoignable. Réessayez plus tard.",
+    ),
+    (
+        "TMDB answered with an error. Try again later.",
+        "TMDB a répondu par une erreur. Réessayez plus tard.",
+    ),
+    (
+        "Key saved. The Add and Edit dialogs now offer Find poster.",
+        "Clé enregistrée. Les fenêtres d’ajout et de modification proposent maintenant « Trouver une affiche ».",
+    ),
+    (
+        "Key removed. Poster search is off.",
+        "Clé supprimée. La recherche d’affiches est désactivée.",
+    ),
+    (
+        "The key is set at launch, so it cannot be changed here.",
+        "La clé est définie au lancement et ne peut donc pas être modifiée ici.",
+    ),
+    // Edit details.
     ("Poster URL", "URL de l’affiche"),
     ("Poster preview", "Aperçu de l’affiche"),
     ("Description URL", "URL de la description"),

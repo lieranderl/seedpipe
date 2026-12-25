@@ -1,14 +1,15 @@
 <main id="main" class="mx-auto flex max-w-6xl flex-wrap items-start gap-6 px-4 py-6 sm:px-6 sm:py-8"
-      data-signals="{_seen: {playback: false, network: false, access: false}, _top: {playback: false, network: false, access: false}}">
+      data-signals="{_seen: {playback: false, network: false, posters: false, access: false}, _top: {playback: false, network: false, posters: false, access: false}}">
   <h1 class="basis-full text-3xl font-bold tracking-tight">Settings</h1>
 
   <!-- The current section is the first one whose heading is on screen, else the
        first one with any part on screen. -->
   <nav aria-label="Settings sections" class="flex-[1_1_12rem] lg:sticky lg:top-6 lg:max-w-56"
-       data-computed:_section="$_top.playback ? 'playback' : $_top.network ? 'network' : $_top.access ? 'access' : $_seen.playback ? 'playback' : $_seen.network ? 'network' : $_seen.access ? 'access' : ''">
+       data-computed:_section="$_top.playback ? 'playback' : $_top.network ? 'network' : $_top.posters ? 'posters' : $_top.access ? 'access' : $_seen.playback ? 'playback' : $_seen.network ? 'network' : $_seen.posters ? 'posters' : $_seen.access ? 'access' : ''">
     <ul class="menu w-full rounded-box border border-base-300 bg-base-100">
       <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#playback-settings-heading" data-attr:aria-current="$_section == 'playback' &amp;&amp; 'location'">Playback</a></li>
       <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#daemon-settings-heading" data-attr:aria-current="$_section == 'network' &amp;&amp; 'location'">Network &amp; cache</a></li>
+      <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#posters-heading" data-attr:aria-current="$_section == 'posters' &amp;&amp; 'location'">Posters</a></li>
       <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#access-heading" data-attr:aria-current="$_section == 'access' &amp;&amp; 'location'">Security &amp; access</a></li>
     </ul>
     <ul class="mt-4 flex flex-col gap-2 px-2 text-xs text-base-content/75">
@@ -37,6 +38,15 @@
           <p class="text-sm text-base-content/75">Engine settings that apply when it starts.</p>
         </div>
         {{effective}}
+      </div>
+    </section>
+
+    <section class="card border border-base-300 bg-base-100" aria-labelledby="posters-heading"
+             data-on-intersect="$_seen.posters = true" data-on-intersect__exit="$_seen.posters = false">
+      <div class="card-body gap-4">
+        <h2 id="posters-heading" class="card-title scroll-mt-6"
+            data-on-intersect="$_top.posters = true" data-on-intersect__exit="$_top.posters = false">Posters</h2>
+        {{posters}}
       </div>
     </section>
 

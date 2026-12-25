@@ -730,6 +730,75 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("Title", "Назва"),
     ("Original title", "Оригінальна назва"),
     ("Optional", "Необов’язково"),
+    // Poster search.
+    ("Posters", "Постери"),
+    ("TMDB API key", "Ключ API TMDB"),
+    ("A key is set", "Ключ задано"),
+    ("No key", "Ключа немає"),
+    ("Poster search is on.", "Пошук постерів увімкнено."),
+    (
+        "Poster search is off until you add a key.",
+        "Пошук постерів вимкнено, доки ви не додасте ключ.",
+    ),
+    (
+        "With a key, the Add and Edit dialogs and the TV app can look for a poster on TMDB. The title is sent to TMDB only when you select Find poster.",
+        "З ключем у вікнах додавання та редагування і в застосунку на телевізорі можна шукати постер на TMDB. Назва надсилається до TMDB, лише коли ви натискаєте «Знайти постер».",
+    ),
+    ("Get a key from TMDB", "Отримати ключ на TMDB"),
+    ("Save key", "Зберегти ключ"),
+    ("Remove key", "Видалити ключ"),
+    ("Find poster", "Знайти постер"),
+    ("Searching…", "Пошук…"),
+    (
+        "Choose a poster. Results from TMDB.",
+        "Виберіть постер. Результати з TMDB.",
+    ),
+    (
+        "Enter a TMDB API key (32 characters) or an API Read Access Token.",
+        "Введіть ключ API TMDB (32 символи) або токен API Read Access Token.",
+    ),
+    (
+        "Add a TMDB key in Settings first.",
+        "Спочатку додайте ключ TMDB у налаштуваннях.",
+    ),
+    ("Enter a title to search for.", "Введіть назву для пошуку."),
+    (
+        "TMDB has no poster for this title. Change the title and try again.",
+        "На TMDB немає постера для цієї назви. Змініть назву та спробуйте ще раз.",
+    ),
+    (
+        "TMDB refused the key. Check it in Settings.",
+        "TMDB не прийняв ключ. Перевірте його в налаштуваннях.",
+    ),
+    (
+        "TMDB refused the key. Check it in the web console’s Settings.",
+        "TMDB не прийняв ключ. Перевірте його в налаштуваннях вебконсолі.",
+    ),
+    (
+        "TMDB has had too many requests. Try again in a minute.",
+        "Забагато запитів до TMDB. Спробуйте ще раз за хвилину.",
+    ),
+    (
+        "TMDB could not be reached. Try again later.",
+        "Не вдалося зв’язатися з TMDB. Спробуйте пізніше.",
+    ),
+    (
+        "TMDB answered with an error. Try again later.",
+        "TMDB відповів помилкою. Спробуйте пізніше.",
+    ),
+    (
+        "Key saved. The Add and Edit dialogs now offer Find poster.",
+        "Ключ збережено. У вікнах додавання та редагування з’явилася кнопка «Знайти постер».",
+    ),
+    (
+        "Key removed. Poster search is off.",
+        "Ключ видалено. Пошук постерів вимкнено.",
+    ),
+    (
+        "The key is set at launch, so it cannot be changed here.",
+        "Ключ задано під час запуску, тому змінити його тут не можна.",
+    ),
+    // Edit details.
     ("Poster URL", "URL постера"),
     ("Poster preview", "Попередній перегляд постера"),
     ("Description URL", "URL опису"),

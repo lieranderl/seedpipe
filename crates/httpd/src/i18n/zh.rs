@@ -671,6 +671,75 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("Title", "标题"),
     ("Original title", "原标题"),
     ("Optional", "可选"),
+    // Poster search.
+    ("Posters", "海报"),
+    ("TMDB API key", "TMDB API 密钥"),
+    ("A key is set", "已设置密钥"),
+    ("No key", "无密钥"),
+    ("Poster search is on.", "海报搜索已开启。"),
+    (
+        "Poster search is off until you add a key.",
+        "添加密钥之前，海报搜索处于关闭状态。",
+    ),
+    (
+        "With a key, the Add and Edit dialogs and the TV app can look for a poster on TMDB. The title is sent to TMDB only when you select Find poster.",
+        "设置密钥后，可在添加和编辑窗口以及电视应用中从 TMDB 查找海报。只有在您选择“查找海报”时，标题才会发送给 TMDB。",
+    ),
+    ("Get a key from TMDB", "从 TMDB 获取密钥"),
+    ("Save key", "保存密钥"),
+    ("Remove key", "移除密钥"),
+    ("Find poster", "查找海报"),
+    ("Searching…", "正在搜索…"),
+    (
+        "Choose a poster. Results from TMDB.",
+        "选择一张海报。结果来自 TMDB。",
+    ),
+    (
+        "Enter a TMDB API key (32 characters) or an API Read Access Token.",
+        "请输入 TMDB API 密钥（32 个字符）或 API Read Access Token。",
+    ),
+    (
+        "Add a TMDB key in Settings first.",
+        "请先在设置中添加 TMDB 密钥。",
+    ),
+    ("Enter a title to search for.", "请输入要搜索的标题。"),
+    (
+        "TMDB has no poster for this title. Change the title and try again.",
+        "TMDB 没有此标题的海报。请修改标题后重试。",
+    ),
+    (
+        "TMDB refused the key. Check it in Settings.",
+        "TMDB 拒绝了该密钥。请在设置中检查。",
+    ),
+    (
+        "TMDB refused the key. Check it in the web console’s Settings.",
+        "TMDB 拒绝了该密钥。请在网页控制台的设置中检查。",
+    ),
+    (
+        "TMDB has had too many requests. Try again in a minute.",
+        "对 TMDB 的请求过多。请一分钟后重试。",
+    ),
+    (
+        "TMDB could not be reached. Try again later.",
+        "无法连接 TMDB。请稍后重试。",
+    ),
+    (
+        "TMDB answered with an error. Try again later.",
+        "TMDB 返回错误。请稍后重试。",
+    ),
+    (
+        "Key saved. The Add and Edit dialogs now offer Find poster.",
+        "密钥已保存。添加和编辑窗口现在提供“查找海报”。",
+    ),
+    (
+        "Key removed. Poster search is off.",
+        "密钥已移除。海报搜索已关闭。",
+    ),
+    (
+        "The key is set at launch, so it cannot be changed here.",
+        "密钥在启动时设置，因此无法在此更改。",
+    ),
+    // Edit details.
     ("Poster URL", "海报网址"),
     ("Poster preview", "海报预览"),
     ("Description URL", "详情页网址"),

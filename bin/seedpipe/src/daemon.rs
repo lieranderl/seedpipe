@@ -292,6 +292,23 @@ pub(crate) struct ServeOptions {
     #[cfg(feature = "web-ui")]
     #[arg(long, value_name = "ORIGIN", value_parser = seedpipe_httpd::parse_web_playback_origin, help_heading = "Web console")]
     web_ui_playback_origin: Option<String>,
+    /// TMDB key that lets the web console and the TV app search for posters.
+    ///
+    /// An API key or API Read Access Token from your account at
+    /// https://www.themoviedb.org/settings/api. Find poster in the console's Add
+    /// and Edit dialogs and the TV app's Edit then sends the title to TMDB. Without
+    /// a key nothing is sent. Prefer setting SEEDPIPE_TMDB_KEY or "tmdb_key" in the config file
+    /// (other users of this machine can see command lines). The console's
+    /// Settings page can save a key instead; this one wins over it.
+    #[cfg(feature = "web-ui")]
+    #[arg(
+        long,
+        value_name = "KEY",
+        env = "SEEDPIPE_TMDB_KEY",
+        hide_env_values = true,
+        help_heading = "Web console"
+    )]
+    tmdb_key: Option<String>,
     /// Disable DHT peer discovery. Tracker discovery remains available.
     #[arg(long, help_heading = "Torrent engine")]
     no_dht: bool,
@@ -428,6 +445,8 @@ struct FileConfig {
     web_ui: bool,
     #[cfg(feature = "web-ui")]
     web_ui_playback_origin: Option<String>,
+    #[cfg(feature = "web-ui")]
+    tmdb_key: Option<String>,
     no_dht: bool,
     no_public_trackers: bool,
     no_upnp: bool,
@@ -1008,6 +1027,16 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
         .as_deref()
         .map(seedpipe_httpd::parse_web_playback_origin)
         .transpose()?;
+    #[cfg(feature = "web-ui")]
+    let tmdb_key = options
+        .tmdb_key
+        .or(file.tmdb_key)
+        .as_deref()
+        .map(seedpipe_httpd::parse_tmdb_key)
+        .transpose()
+        .map_err(|error| format!("tmdb_key: {error}"))?;
+    #[cfg(feature = "web-ui")]
+    let posters = seedpipe_httpd::PosterSearch::load(tmdb_key, store.clone()).await;
     let http_addr = http.local_addr().map_err(|e| e.to_string())?;
     // Before the address line: callers wait for it, then may signal at once.
     let shutdown = shutdown_signal();
@@ -1184,6 +1213,9 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
             auth.clone(),
             settings.clone(),
         );
+        #[cfg(feature = "web-ui")]
+        let router =
+            seedpipe_httpd::with_posters_api(router, engine.clone(), auth.clone(), posters.clone());
         let router = match &pairing {
             Some(pairing) => {
                 seedpipe_httpd::with_pairing_api(router, auth.clone(), pairing.clone())
@@ -1245,6 +1277,7 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
                     // other devices can reach it.
                     http_port: (!http_addr.ip().is_loopback()).then_some(http_addr.port()),
                     update: Some(update.clone()),
+                    posters: Some(posters.clone()),
                 },
             )
             .await

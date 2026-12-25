@@ -60,6 +60,11 @@ const SPAWN_BLOCKING_ALLOWED: &[(&str, usize, &str)] = &[
         "web console state save in the MetaStore",
     ),
     (
+        "crates/httpd/src/posters.rs",
+        1,
+        "the TMDB key loads and saves in the MetaStore",
+    ),
+    (
         "crates/httpd/src/web_ui/settings.rs",
         2,
         "web console settings load and save in the MetaStore",

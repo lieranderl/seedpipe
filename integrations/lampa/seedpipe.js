@@ -980,22 +980,91 @@
             });
             ctx.items = items;
             // Nothing plays until the user picks a file, even a torrent's only one.
-            renderList(ctx);
+            withEpisodes(ctx, function () { renderList(ctx); });
         }, function (problem) { fail(ctx, problem); });
+    }
+
+    /** How long the file list waits for the catalog; without an answer it shows file names. */
+    var EPISODES_WAIT_MS = 4000;
+
+    /**
+     * What the card's catalog says of the episodes in this torrent (name, date,
+     * picture), as `item.info`, then `done`. Lampa asks the catalog itself, with
+     * its own TMDB access and proxy, as for its own torrent list; a file whose
+     * episode it does not know keeps its name.
+     */
+    function withEpisodes(ctx, done) {
+        var wanted = [];
+        ctx.items.forEach(function (item) {
+            if (item.ep && wanted.indexOf(item.ep.season) < 0) wanted.push(item.ep.season);
+        });
+        if (!wanted.length || !ctx.movie.id || !isTv(ctx.movie) || !Lampa.Api || !Lampa.Api.seasons || !Lampa.Api.img) return done();
+        var timer = null;
+        var over = false;
+        var finish = function (seasons) {
+            if (over) return;
+            over = true;
+            clearTimeout(timer);
+            if (ctx.cancelled) return;
+            ctx.items.forEach(function (item) {
+                var season = item.ep && seasons && seasons[item.ep.season];
+                var known = season && season.episodes;
+                item.info = Array.isArray(known) ? known.filter(function (one) { return one.episode_number === item.ep.episode; })[0] : undefined;
+            });
+            done();
+        };
+        timer = setTimeout(finish, EPISODES_WAIT_MS);
+        try {
+            Lampa.Api.seasons(ctx.movie, wanted, finish);
+        } catch (e) {
+            finish();
+        }
+    }
+
+    /** A row of the file list with the episode's picture, name and date, as Lampa shows its own. */
+    function episodeRow(item) {
+        var still = item.info.still_path ? Lampa.Api.img(item.info.still_path, 'w300') : item.info.img;
+        var row = Lampa.Template.get('torrent_file_serial', {
+            img: escapeHtml(still || './img/img_broken.svg'),
+            fname: escapeHtml(item.info.name || item.title),
+            season: escapeHtml(item.ep.season),
+            episode: escapeHtml(item.ep.episode),
+            air_date: escapeHtml(item.info.air_date ? Lampa.Utils.parseTime(item.info.air_date).full : '--'),
+            exe: escapeHtml(extension(baseName(item.file))),
+            size: escapeHtml(Lampa.Utils.bytesToSize(item.file.bytes))
+        });
+        // Lampa sends "visible" as the row scrolls into view.
+        row.on('visible', function () {
+            var img = row.find('img');
+            img.on('load', function () { img.addClass('loaded'); });
+            img.attr('src', img.attr('data-src'));
+        });
+        return row;
+    }
+
+    function fileRow(item) {
+        return Lampa.Template.get('torrent_file', {
+            title: escapeHtml(item.title),
+            exe: escapeHtml(extension(baseName(item.file))),
+            size: escapeHtml(Lampa.Utils.bytesToSize(item.file.bytes))
+        });
+    }
+
+    /** Say on the item's row how its preparation goes; without text no empty label shows. */
+    function prepareState(item, state) {
+        item.prepareLabel.text(state).toggle(!!state);
     }
 
     function renderList(ctx) {
         var html = $('<div class="torrent-files"></div>');
         var focus = null;
         ctx.items.forEach(function (item) {
-            var row = Lampa.Template.get('torrent_file', {
-                title: escapeHtml(item.title),
-                exe: escapeHtml(extension(baseName(item.file))),
-                size: escapeHtml(Lampa.Utils.bytesToSize(item.file.bytes))
-            });
-            row.append(Lampa.Timeline.render(item.view));
-            item.prepareLabel = $('<div class="torrent-file__size"></div>');
-            row.append(item.prepareLabel);
+            var row = item.info ? episodeRow(item) : fileRow(item);
+            // An episode's row has its picture beside its content.
+            (item.info ? row.find('.torrent-serial__content') : row).append(Lampa.Timeline.render(item.view));
+            item.prepareLabel = $(item.info ? '<div class="torrent-serial__exe"></div>' : '<div class="torrent-file__size"></div>');
+            prepareState(item, '');
+            (item.info ? row.find('.torrent-serial__detail') : row).append(item.prepareLabel);
             row.on('hover:enter', function () {
                 if (ctx.prepare) {
                     ctx.prepare = false;
@@ -1162,27 +1231,27 @@
         var preparation = {};
         var deadline = Date.now() + 30000;
         item.preparation = preparation;
-        item.prepareLabel.text(t('seedpipe_preparing'));
+        prepareState(item, t('seedpipe_preparing'));
         var active = function () { return !ctx.cancelled && item.preparation === preparation; };
         var show = function (state) {
             if (!active()) return;
             if (state.ready) {
-                item.prepareLabel.text(t('seedpipe_prepared'));
+                prepareState(item, t('seedpipe_prepared'));
                 setTimeout(function () {
                     if (active()) {
                         item.preparation = null;
-                        item.prepareLabel.text('');
+                        prepareState(item, '');
                     }
                 }, 50000);
                 return;
             }
             if (Date.now() >= deadline) {
                 item.preparation = null;
-                item.prepareLabel.text(t('seedpipe_prepare_waiting'));
+                prepareState(item, t('seedpipe_prepare_waiting'));
                 return;
             }
             var percent = Math.max(0, Math.min(100, Math.round(state.percent || 0)));
-            item.prepareLabel.text(t('seedpipe_preparing') + ' ' + percent + '%');
+            prepareState(item, t('seedpipe_preparing') + ' ' + percent + '%');
             setTimeout(function () {
                 if (active()) api('GET', path, undefined, show, failed, 5000);
             }, 1000);
@@ -1190,7 +1259,7 @@
         var failed = function (problem) {
             if (!active()) return;
             item.preparation = null;
-            item.prepareLabel.text('');
+            prepareState(item, '');
             notify(problem);
         };
         var offset = item.file.resume_in_progress ? item.file.resume_offset || 0 : 0;
@@ -1208,7 +1277,7 @@
         // One start at a time: a second OK while this one runs does nothing.
         if (ctx.starting) return;
         item.preparation = null;
-        item.prepareLabel.text('');
+        prepareState(item, '');
         var attempt = {};
         ctx.starting = attempt;
         var release = function () {
