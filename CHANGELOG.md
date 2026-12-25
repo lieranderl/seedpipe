@@ -102,6 +102,11 @@ date when cutting the release.
 
 ### Fixed
 
+- Saving works again by itself once a full disk has room or a drive is back.
+  Before, one failed write stopped all saving until seedpipe was restarted:
+  torrents, positions and watched marks added since then were lost, and
+  settings could not be changed.
+
 - The Chrome extension's **Update** keeps your progress. It no longer erases
   a position the new release already has, nor the one from watching an episode
   again, and **Play** still starts at the episode you stopped last. A new
