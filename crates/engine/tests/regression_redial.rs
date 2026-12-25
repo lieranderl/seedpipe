@@ -30,6 +30,8 @@ async fn engine(peer_target: usize) -> Engine {
         dht: false,
         peer_target,
         listen: None,
+        // No test here opens a reader, and a torrent asleep dials nobody.
+        sleep_after: Duration::from_secs(600),
         ..EngineConfig::default()
     })
     .await
@@ -80,16 +82,16 @@ async fn fake_peer(
     (addr, log)
 }
 
-/// A peer that handshakes and hangs up at once gets `record_success` on every
-/// handshake, which resets its failure count, so `record_failure` on the following
-/// PeerGone always backs off just 1 s: it is redialed every ~1-2 s forever instead
-/// of backing off 1, 2, 4, 8 ... 60 s.
+/// A peer that handshakes and hangs up at once is redialled after 1, 2, 4, 8 ...
+/// 60 s. A handshake alone must not reset its failure count: it would be redialled
+/// every second or two for ever.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn review3_flapping_peer_backoff_grows() {
     let fx = Fixture::new(64 * 1024, &[1024 * 1024], 31);
     let (addr, log) = fake_peer(fx.info_hash, false, Arc::new(AtomicBool::new(false))).await;
     let eng = engine(8).await;
-    let _t = eng
+    let start = Instant::now();
+    let torrent = eng
         .add(
             fx.meta(),
             AddOptions {
@@ -99,12 +101,16 @@ async fn review3_flapping_peer_backoff_grows() {
         )
         .unwrap();
     tokio::time::sleep(Duration::from_secs(16)).await;
-    let n = log.lock().unwrap().len();
+    let asleep = torrent.counters().asleep.load(Ordering::Acquire);
     eng.shutdown().await;
-    // Doubling backoff (1+2+4+8 = 15 s) allows about 5 connections in 16 s.
+    let log = log.lock().unwrap();
+    let dialled: Vec<_> = log.iter().map(|at| at.duration_since(start)).collect();
+    assert!(!asleep, "the torrent slept, so its backoff was not tested");
+    // Two connections at once (an encrypted try, then plaintext), then at the
+    // earliest 1, 3, 7 and 15 s in. A backoff that does not grow makes 9 or more.
     assert!(
-        n <= 6,
-        "a peer that drops right after the handshake was dialed {n} times in 16 s"
+        (4..=6).contains(&dialled.len()),
+        "a peer that drops right after the handshake was dialled at {dialled:.1?}"
     );
 }
 
