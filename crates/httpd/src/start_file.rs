@@ -70,9 +70,13 @@ fn queue(
     plays: impl Fn(usize) -> bool,
     from: Option<usize>,
 ) -> Vec<usize> {
+    // Looked at first, as it is cheap: a browser plays no file of most torrents.
+    let all: Vec<usize> = (0..ordered.len()).filter(|&i| plays(i)).collect();
+    if all.len() < 2 {
+        return Vec::new();
+    }
     let series = series(ordered);
     let main = main_files(ordered, &series, &plays);
-    let all: Vec<usize> = (0..ordered.len()).filter(|&i| plays(i)).collect();
     let mut queue: Vec<usize> = main.iter().copied().filter(|&i| plays(i)).collect();
     let start = from.or_else(|| {
         let (main, able) = if queue.is_empty() {
@@ -86,7 +90,7 @@ fn queue(
             .or_else(|| next_up(ordered, able, &plays))
             .or_else(|| first_file(ordered, &series, able))
     });
-    let Some(start) = start.filter(|_| all.len() > 1) else {
+    let Some(start) = start else {
         return Vec::new();
     };
     if queue.len() < 2 {
@@ -677,6 +681,8 @@ mod tests {
                 None,
                 &["CD/01 - One.mp3", "CD/02 - Two.mp3", "Video/Clip.mp4"],
             ),
+            // One file that plays is no queue.
+            (&[(9, "S01E01.mkv"), (9, "S01E02.mp4")], None, &[]),
             // Only the extras play here.
             (
                 &[
