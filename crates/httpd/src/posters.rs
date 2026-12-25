@@ -513,8 +513,8 @@ const TAGS: [&str; 44] = [
     "remastered",
 ];
 
-const EXTENSIONS: [&str; 10] = [
-    "torrent", "mkv", "mp4", "avi", "m4v", "mov", "webm", "wmv", "ts", "m2ts",
+const EXTENSIONS: [&str; 12] = [
+    "torrent", "mkv", "mp4", "avi", "m4v", "mov", "webm", "wmv", "ts", "m2ts", "tp", "trp",
 ];
 
 impl Release {

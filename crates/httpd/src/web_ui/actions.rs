@@ -303,8 +303,8 @@ pub(super) struct WatchFile {
     file: u32,
     #[serde(default)]
     start_ms: Option<u64>,
-    /// `all=1` (Play all): go on to the next file the browser plays when
-    /// this one ends.
+    /// `all=1` (Play all): go on to the next file of its queue when this one
+    /// ends.
     #[serde(default)]
     all: u8,
 }

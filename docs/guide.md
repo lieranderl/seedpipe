@@ -164,14 +164,15 @@ the browser can play two of its files or more, plays them one after
 another in episode order (E2 before E10). It starts where you left off:
 the file that stopped part-way most recently, else the one after the
 last episode you watched (in episode order, so rewatching an early one
-does not move it back), else the first episode, or the film. Samples,
-extras, specials (season 0) and separate sound tracks are left out. They
-play only when fewer than two other files are left, such as a film with
-extras, or when you were part-way through one of them. When a file ends,
-the player says the next one starts in 5 seconds, with **Cancel**; the
-page also links the next file (**Next:**), and the player's next button
-or Shift+N goes on at once. A watched file plays from the start, one
-stopped part-way from there.
+does not move it back), else the first episode, or the film. Files named
+as samples or extras, specials numbered like S00E01 and separate sound
+tracks are left out, unless fewer than two files would be left, as for a
+film with extras. If you stopped part-way in one of them, Play all goes
+on with it, then with the episodes after it. When a file ends, the player
+says the next one starts in 5 seconds, with **Cancel**; the page also
+links the next file (**Next:**), and the player's next button or Shift+N
+goes on at once. A watched file plays from the start, one stopped
+part-way from there.
 
 [Install GStreamer](install.md#desktop-browser-playback-with-hls) and start
 `seedpipe serve --web-ui --web-hls` to watch supported MKVs. The desktop

@@ -58,11 +58,13 @@ fn first_file(ordered: &[Playable<'_>], series: &[Series], main: &[usize]) -> Op
     if film { Some(largest) } else { first }
 }
 
-/// What "Play all" plays of media files in play order, from `from` on, as
-/// positions in `ordered`: the files the torrent is about ([`main_files`]) that
-/// `plays` admits, or all it admits when that leaves fewer than two (a film with
-/// extras) or `from` is not among them (an extra). Without `from` it starts by
-/// the rule above. Empty when there are not two files to play.
+/// What "Play all" plays of media files in play order, from `from` (one that
+/// plays) on, as positions in `ordered`: the files the torrent is about
+/// ([`main_files`]) that `plays` admits, or all it admits when that leaves fewer
+/// than two (a film with extras). From a file that is not among them (an extra)
+/// it plays on up to the next that is. Without `from` it starts by the rule
+/// above. Empty when there are not two files to play.
+#[cfg(any(test, feature = "web-ui"))]
 fn queue(
     ordered: &[Playable<'_>],
     plays: impl Fn(usize) -> bool,
@@ -78,15 +80,24 @@ fn queue(
         } else {
             (&main, &queue)
         };
-        next_up(ordered, main, &plays).or_else(|| first_file(ordered, &series, able))
+        // With nothing to play after the last one watched, which may not play
+        // here, on from the last one watched that does.
+        next_up(ordered, main, &plays)
+            .or_else(|| next_up(ordered, able, &plays))
+            .or_else(|| first_file(ordered, &series, able))
     });
-    if queue.len() < 2 || from.is_some_and(|i| !queue.contains(&i)) {
-        queue = all;
+    let Some(start) = start.filter(|_| all.len() > 1) else {
+        return Vec::new();
+    };
+    if queue.len() < 2 {
+        queue.clone_from(&all);
     }
-    match queue.iter().position(|&i| Some(i) == start) {
-        Some(at) if queue.len() > 1 => queue.split_off(at),
-        _ => Vec::new(),
-    }
+    queue.retain(|&i| i >= start);
+    let next = queue.first().copied();
+    all.into_iter()
+        .filter(|&i| i >= start && next.is_none_or(|next| i < next))
+        .chain(queue.iter().copied())
+        .collect()
 }
 
 /// A file of a torrent as [`start_file`] sees it.
@@ -169,6 +180,7 @@ pub(crate) fn start_file_of(
 /// from the one stopped part-way most recently, else as [`queue`] starts. The
 /// second one is what plays after the first. Empty when there are not two files
 /// to play.
+#[cfg(feature = "web-ui")]
 pub(crate) fn play_all(
     files: &[seedpipe_engine::StoredFile],
     record: Option<&seedpipe_engine::TorrentRecord>,
@@ -238,12 +250,7 @@ fn main_files(ordered: &[Playable<'_>], series: &[Series]) -> Vec<usize> {
         }
     }
     let watched = ordered.iter().any(|f| f.watched && is_video(f.path));
-    if audio > video / 4 || (listened && !watched) {
-        return all()
-            .into_iter()
-            .filter(|&i| !is_track(ordered[i].path))
-            .collect();
-    }
+    let album = audio > video / 4 || (listened && !watched);
     let number: Vec<Option<(u32, u32)>> = ordered.iter().map(|f| season_episode(f.path)).collect();
     let seasons = (0..ordered.len())
         .any(|i| is_video(ordered[i].path) && number[i].is_some_and(|(season, _)| season > 0));
@@ -251,10 +258,10 @@ fn main_files(ordered: &[Playable<'_>], series: &[Series]) -> Vec<usize> {
         .into_iter()
         .filter(|&i| {
             let file = &ordered[i];
-            if !is_video(file.path)
-                || is_menu(file.path)
-                || (seasons && number[i].is_some_and(|(s, _)| s == 0))
-            {
+            if !is_video(file.path) {
+                return album && !is_track(file.path);
+            }
+            if is_menu(file.path) || (seasons && number[i].is_some_and(|(s, _)| s == 0)) {
                 return false;
             }
             // A show's own name may have such a word ("Trailer Park Boys"):
@@ -652,26 +659,62 @@ mod tests {
                 None,
                 &["Extras/B.mp4"],
             ),
-            // From an extra on: everything; from an episode on, the episodes.
+            // From an extra on: the extras up to the next episode, then only
+            // the episodes.
             (
                 &[
                     (1, "Extras/A.mp4"),
+                    (1, "Extras/B.mp4"),
                     (9, "S01E01.mp4"),
                     (9, "S01E02.mp4"),
-                    (1, "Trailers/B.mp4"),
+                    (1, "Trailers/C.mp4"),
                 ],
                 Some("Extras/A.mp4"),
-                &["Extras/A.mp4", "S01E01.mp4", "S01E02.mp4", "Trailers/B.mp4"],
+                &["Extras/A.mp4", "Extras/B.mp4", "S01E01.mp4", "S01E02.mp4"],
             ),
             (
                 &[
-                    (1, "Extras/A.mp4"),
+                    (1, "S01E01-Sample.mp4"),
+                    (9, "S01E01.mp4"),
+                    (1, "S01E02-Sample.mp4"),
+                    (9, "S01E02.mp4"),
+                ],
+                Some("S01E01-Sample.mp4"),
+                &["S01E01-Sample.mp4", "S01E01.mp4", "S01E02.mp4"],
+            ),
+            (
+                &[
                     (9, "S01E01.mp4"),
                     (9, "S01E02.mp4"),
+                    (1, "Trailers/A.mp4"),
                     (1, "Trailers/B.mp4"),
                 ],
-                Some("S01E02.mp4"),
-                &["S01E02.mp4"],
+                Some("Trailers/A.mp4"),
+                &["Trailers/A.mp4", "Trailers/B.mp4"],
+            ),
+            // The last one watched does not play here, nor does one after it:
+            // on from the last one watched that does.
+            (
+                &[
+                    (3, "*720p/S01E01.mp4"),
+                    (3, "720p/S01E02.mp4"),
+                    (3, "720p/S01E03.mp4"),
+                    (9, "*1080p/S01E01.mkv"),
+                    (9, "1080p/S01E02.mkv"),
+                ],
+                None,
+                &["720p/S01E02.mp4", "720p/S01E03.mp4"],
+            ),
+            // A sample is known by its episode, whichever plays.
+            (
+                &[
+                    (1, "S01E01-Sample.mp4"),
+                    (9, "S01E01.mkv"),
+                    (9, "S01E02.mp4"),
+                    (9, "S01E03.mp4"),
+                ],
+                None,
+                &["S01E02.mp4", "S01E03.mp4"],
             ),
             (&[(9, "S01E01.mp4"), (9, "S01E02.mkv")], None, &[]),
             (&[(9, "S01E01.mp4")], Some("S01E01.mp4"), &[]),
@@ -687,11 +730,18 @@ mod tests {
                 })
                 .collect();
             let from = from.and_then(|from| ordered.iter().position(|f| f.path == from));
-            let queued: Vec<&str> = queue(&ordered, |i| ordered[i].path.ends_with(".mp4"), from)
-                .into_iter()
-                .map(|i| ordered[i].path)
-                .collect();
-            assert_eq!(&queued, expected, "{files:?}");
+            let plays = |i: usize| ordered[i].path.ends_with(".mp4");
+            let queued = queue(&ordered, plays, from);
+            let paths: Vec<&str> = queued.iter().map(|&i| ordered[i].path).collect();
+            assert_eq!(&paths, expected, "{files:?}");
+            // The player's page of each file goes on the same way.
+            for (at, &file) in queued.iter().enumerate() {
+                assert_eq!(
+                    queue(&ordered, plays, Some(file)),
+                    queued[at..],
+                    "{files:?}"
+                );
+            }
         }
     }
 

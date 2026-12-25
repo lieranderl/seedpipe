@@ -132,9 +132,10 @@ date when cutting the release.
 
 - **Play all** in the web console no longer plays samples, trailers, extras,
   specials and separate sound tracks between the episodes or after the last
-  one. They still play for a film with extras, and when you go on with one you
-  stopped part-way. A watched episode that the browser cannot play now counts:
-  the one after it comes next.
+  one. They still play for a film with extras. When you stopped part-way in one
+  of them, Play all goes on with it and then with the episodes after it. A
+  watched episode that the browser cannot play now counts: the one after it
+  comes next.
 
 - `.tp` and `.trp` recordings are videos on the server and in the Android app,
   as they were in the Lampa plugin. Before, they were listed as other files.

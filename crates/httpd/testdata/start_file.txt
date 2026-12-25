@@ -178,6 +178,29 @@ case an album with a video clip
 next 02 - Song.flac
 then Clip.mp4
 
+case an album with a clip and a separate sound track
+30 *01 - Song.flac
+30 02 - Song.flac
+40 03 - Track.mka
+200 Clip.mp4
+next 02 - Song.flac
+then Clip.mp4
+
+case an album with a clip and its trailer
+30 01 - Song.flac
+30 02 - Song.flac
+100 Clip.mp4
+5 Trailer.mp4
+first 01 - Song.flac
+then 02 - Song.flac | Clip.mp4
+
+case a show and its songs, some of both played
+900 *Show.S01E01.mkv
+900 Show.S01E02.mkv
+10 *Soundtrack/01 - Theme.mp3
+10 Soundtrack/02 - End.mp3
+next Show.S01E02.mkv
+
 case a season in lower quality than the next
 350 *Season 1/Show.S01E01.DVDRip.mkv
 350 Season 1/Show.S01E02.DVDRip.mkv

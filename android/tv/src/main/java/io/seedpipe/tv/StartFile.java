@@ -140,7 +140,7 @@ final class StartFile {
         boolean album = audio > video / 4 || (listened && !watched);
         var kept = new ArrayList<Integer>();
         for (int i : all) {
-            if (album ? !isTrack(i) : files.get(i).isVideo() && !isExtra(i, seasons)) kept.add(i);
+            if (files.get(i).isVideo() ? !isExtra(i, seasons) : album && !isTrack(i)) kept.add(i);
         }
         return kept.isEmpty() ? all : kept;
     }

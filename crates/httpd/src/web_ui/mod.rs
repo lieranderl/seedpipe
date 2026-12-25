@@ -3009,6 +3009,13 @@ mod tests {
             !single.contains("data-next=") && !single.contains("data-play-all"),
             "{single}"
         );
+        // Stopped part-way in the sample: Play all goes on with it.
+        engine
+            .set_resume_time(torrent.info_hash(), 3, 300_000, Some(1_000_000))
+            .await
+            .expect("marked");
+        let (_, page) = get(format!("/ui/torrents/{hash}")).await;
+        assert!(page.contains(&play_all(3)), "{page}");
 
         // What was watched counts there too: with a song played to the end,
         // this is an album with clips, so the clip goes on to the next song.
