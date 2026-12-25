@@ -295,8 +295,8 @@ pub async fn with_web_ui(
             "/settings/posters",
             post(posters::save).delete(posters::forget),
         )
-        .route("/posters", post(posters::search_new))
-        .route("/torrents/{ih}/posters", post(posters::search_existing))
+        .route("/posters", post(posters::search))
+        .route("/torrents/{ih}/posters", post(posters::search))
         .route(
             "/settings/network-access",
             // GET: the address a submit leaves in the browser, reloaded.

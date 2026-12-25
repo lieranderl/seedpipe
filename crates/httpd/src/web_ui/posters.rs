@@ -90,40 +90,28 @@ fn problem(dialog: Dialog, text: &str) -> String {
     )
 }
 
-/// `POST /ui/posters`: search for what the Add dialog holds.
-pub(super) async fn search_new(
+/// `POST /ui/posters` and `/ui/torrents/{ih}/posters`: search for what the Add
+/// dialog holds, or a torrent's Edit dialog.
+pub(super) async fn search(
     State(ui): State<Ui>,
+    ih: Option<Path<String>>,
     headers: HeaderMap,
     fields: Result<Json<Fields>, JsonRejection>,
 ) -> Response {
     let fields = fields.map(|Json(fields)| fields).unwrap_or_default();
-    let name = match link_name(&fields.link) {
-        name if name.is_empty() => fields.torrent.clone(),
-        name => name,
+    let (dialog, name) = match ih {
+        Some(Path(ih)) => match api::get_entry(&ui.engine, &ih) {
+            Ok(entry) => (Dialog::Edit, entry.name().to_owned()),
+            Err(error) => return actions::patches(problem(Dialog::Edit, error.detail()), None),
+        },
+        None => match link_name(&fields.link) {
+            name if name.is_empty() => (Dialog::Add, fields.torrent.clone()),
+            name => (Dialog::Add, name),
+        },
     };
-    search(&ui, Dialog::Add, &fields, &name, Lang::of(&headers)).await
-}
-
-/// `POST /ui/torrents/{ih}/posters`: search for what the Edit dialog holds.
-pub(super) async fn search_existing(
-    State(ui): State<Ui>,
-    Path(ih): Path<String>,
-    headers: HeaderMap,
-    fields: Result<Json<Fields>, JsonRejection>,
-) -> Response {
-    let fields = fields.map(|Json(fields)| fields).unwrap_or_default();
-    match api::get_entry(&ui.engine, &ih) {
-        Ok(entry) => {
-            let name = entry.name().to_owned();
-            search(&ui, Dialog::Edit, &fields, &name, Lang::of(&headers)).await
-        }
-        Err(error) => actions::patches(problem(Dialog::Edit, error.detail()), None),
-    }
-}
-
-async fn search(ui: &Ui, dialog: Dialog, fields: &Fields, name: &str, lang: Lang) -> Response {
-    let wanted = Wanted::of(fields, name, this_year());
-    let html = match ui.posters.find(&ui.engine, &wanted, lang).await {
+    let wanted = Wanted::of(&fields, &name, this_year());
+    let found = ui.posters.find(&ui.engine, &wanted, Lang::of(&headers));
+    let html = match found.await {
         Ok(found) => choices(dialog, &found),
         Err(text) => problem(dialog, text),
     };
@@ -290,5 +278,80 @@ mod tests {
                 assert_eq!(name, name.to_lowercase(), "{html}");
             }
         }
+    }
+
+    /// Through the console's routes: the Add dialog searches by its link's name,
+    /// the Edit dialog by its torrent's.
+    #[tokio::test]
+    async fn both_dialogs_search() {
+        use std::sync::{Arc, PoisonError};
+
+        use axum::{Extension, Router, http::header};
+        use tower::ServiceExt;
+
+        let engine = seedpipe_engine::Engine::start(seedpipe_engine::EngineConfig {
+            // The stand-in is on loopback.
+            fetch_private: true,
+            ..seedpipe_engine::EngineConfig::default()
+        })
+        .await;
+        let mut torrent = b"d4:infod6:lengthi1048576e4:name20:Sintel.2010.720p.mkv12:piece lengthi262144e6:pieces80:".to_vec();
+        torrent.extend_from_slice(&[7; 80]);
+        torrent.extend_from_slice(b"ee");
+        let meta = seedpipe_engine::Meta::from_torrent(&torrent).expect("valid torrent");
+        let entry = engine
+            .add(meta, seedpipe_engine::AddOptions::default())
+            .expect("added");
+        let (api, asked) = crate::posters::tests::tmdb(
+            200,
+            r#"{"media_type":"movie","title":"Film","poster_path":"/a.jpg"}"#,
+        )
+        .await;
+        let options = super::super::WebUiOptions {
+            posters: Some(crate::posters::tests::asking(api).await),
+            ..Default::default()
+        };
+        let auth = Arc::new(crate::TokenAuth::new("k"));
+        let app = super::super::with_web_ui(Router::new(), engine.clone(), auth, options)
+            .await
+            .expect("the console")
+            .layer(Extension(crate::auth::LoopbackPeer(true)));
+        let post = |path: String, body: &'static str| {
+            let request = axum::http::Request::post(path)
+                .header(header::HOST, "127.0.0.1:7373")
+                .header(header::ORIGIN, "http://127.0.0.1:7373")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("datastar-request", "true")
+                .body(axum::body::Body::from(body))
+                .expect("request");
+            let app = app.clone();
+            async move {
+                let response = app.oneshot(request).await.expect("infallible");
+                let body = axum::body::to_bytes(response.into_body(), 1 << 20).await;
+                String::from_utf8_lossy(&body.expect("body")).into_owned()
+            }
+        };
+        let last = || {
+            let asked = asked.lock().unwrap_or_else(PoisonError::into_inner);
+            asked.last().cloned().unwrap_or_default()
+        };
+
+        let add = r#"{"link":"magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Cosmos.2012.720p.mkv","torrent":"","title":"","original_title":"","category":"none"}"#;
+        let html = post("/ui/posters".to_owned(), add).await;
+        assert!(html.contains(r#"id="add-posters""#), "{html}");
+        assert!(html.contains("/w500/a.jpg"), "{html}");
+        assert!(last().contains("query=Cosmos&"), "{}", last());
+
+        let edit = r#"{"link":"","torrent":"","title":"","original_title":"","category":"none"}"#;
+        let path = |ih: &str| format!("/ui/torrents/{ih}/posters");
+        let html = post(path(&entry.info_hash().as_string()), edit).await;
+        assert!(html.contains(r#"id="edit-posters""#), "{html}");
+        assert!(html.contains("/w500/a.jpg"), "{html}");
+        assert!(last().contains("query=Sintel&"), "{}", last());
+
+        let html = post(path(&"0".repeat(40)), edit).await;
+        assert!(html.contains(r#"id="edit-posters""#), "{html}");
+        assert!(html.contains(r#"role="alert""#), "{html}");
+        engine.shutdown().await;
     }
 }

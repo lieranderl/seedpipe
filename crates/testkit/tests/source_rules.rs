@@ -61,7 +61,7 @@ const SPAWN_BLOCKING_ALLOWED: &[(&str, usize, &str)] = &[
     ),
     (
         "crates/httpd/src/posters.rs",
-        2,
+        1,
         "the TMDB key loads and saves in the MetaStore",
     ),
     (

@@ -18,13 +18,15 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::Path,
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
 };
+use futures::future::BoxFuture;
 use seedpipe_engine::{Engine, Entry, MetaStore};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{Authenticator, api, i18n::Lang, problem::Problem};
 
@@ -95,21 +97,24 @@ pub struct PosterSearch {
 impl PosterSearch {
     /// `launch` is the key given at launch, if any; else the saved one is used.
     pub async fn load(launch: Option<String>, store: Option<Arc<dyn MetaStore>>) -> Self {
-        let fixed = launch.is_some();
-        let key = match (launch, store.clone()) {
-            (Some(key), _) => Some(key),
-            (None, Some(store)) => tokio::task::spawn_blocking(move || saved_key(store.as_ref()))
-                .await
-                .unwrap_or_default(),
-            (None, None) => None,
-        };
-        Self {
-            key: Arc::new(RwLock::new(key)),
-            fixed,
+        let posters = Self {
+            fixed: launch.is_some(),
+            key: Arc::new(RwLock::new(launch)),
             store,
             saving: Arc::default(),
             api: Arc::from(API),
+        };
+        if !posters.fixed {
+            let read = |posters: &Self, _| {
+                let key = posters.store.as_deref().and_then(saved_key);
+                *posters.key.write().unwrap_or_else(PoisonError::into_inner) = key;
+                Ok(())
+            };
+            if let Err(error) = posters.blocking(read, None).await {
+                tracing::warn!(%error, "could not read the saved TMDB key");
+            }
         }
+        posters
     }
 
     fn key(&self) -> Option<String> {
@@ -126,9 +131,7 @@ impl PosterSearch {
 
     /// Save `key`, or forget the saved one. It applies at once.
     pub(crate) async fn save(&self, key: Option<String>) -> Result<(), String> {
-        let posters = self.clone();
-        // Once started it finishes, whether or not the request stays open.
-        tokio::task::spawn_blocking(move || {
+        let write = |posters: &Self, key| {
             let _saving = posters
                 .saving
                 .lock()
@@ -141,13 +144,36 @@ impl PosterSearch {
             }
             *posters.key.write().unwrap_or_else(PoisonError::into_inner) = key;
             Ok(())
-        })
-        .await
-        .map_err(|error| error.to_string())?
+        };
+        self.blocking(write, key).await
+    }
+
+    /// Runs `work`, which uses the store, off the runtime. Once started it
+    /// finishes, whether or not the request stays open. A function pointer, so
+    /// reading and saving share one task type in the binary.
+    async fn blocking(
+        &self,
+        work: fn(&Self, Option<String>) -> Result<(), String>,
+        key: Option<String>,
+    ) -> Result<(), String> {
+        let posters = self.clone();
+        tokio::task::spawn_blocking(move || work(&posters, key))
+            .await
+            .map_err(|error| error.to_string())?
     }
 
     /// Posters for `wanted`, best match first; an error is text for people.
-    pub(crate) async fn find(
+    /// Boxed, so the console and the API share one copy of it in the binary.
+    pub(crate) fn find<'a>(
+        &'a self,
+        engine: &'a Engine,
+        wanted: &'a Wanted,
+        lang: Lang,
+    ) -> BoxFuture<'a, Result<Vec<Poster>, &'static str>> {
+        Box::pin(self.search(engine, wanted, lang))
+    }
+
+    async fn search(
         &self,
         engine: &Engine,
         wanted: &Wanted,
@@ -173,14 +199,16 @@ impl PosterSearch {
                 };
                 for &year in years {
                     let url = search_url(&self.api, &key, title, wanted.kind, year, lang)?;
-                    let mut found = ask(client, url, &key).await?;
+                    let found = ask(client, url, &key).await?;
                     if !found.is_empty() {
-                        // Stable: TMDB's order within each group.
-                        found.sort_by_key(|poster| {
-                            wanted.year.is_some() && poster.year != wanted.year
-                        });
-                        found.truncate(MAX_POSTERS);
-                        return Ok(found);
+                        // The year's first, in TMDB's order within each group.
+                        let (mut first, others): (Vec<_>, Vec<_>) =
+                            found.into_iter().partition(|poster| {
+                                wanted.year.is_none() || poster.year == wanted.year
+                            });
+                        first.extend(others);
+                        first.truncate(MAX_POSTERS);
+                        return Ok(first);
                     }
                 }
             }
@@ -252,22 +280,6 @@ fn search_url(
     Ok(url)
 }
 
-#[derive(Deserialize)]
-struct Answer {
-    #[serde(default)]
-    results: Vec<Found>,
-}
-
-#[derive(Deserialize)]
-struct Found {
-    media_type: Option<String>,
-    title: Option<String>,
-    name: Option<String>,
-    poster_path: Option<String>,
-    release_date: Option<String>,
-    first_air_date: Option<String>,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Poster {
     pub title: String,
@@ -276,27 +288,36 @@ pub(crate) struct Poster {
     pub path: String,
 }
 
-impl Found {
-    /// The poster of a film or series; None for a person or one without.
-    fn poster(self) -> Option<Poster> {
-        if !matches!(self.media_type.as_deref(), None | Some("movie" | "tv")) {
-            return None;
-        }
-        let path = self.poster_path.filter(|path| {
-            path.strip_prefix('/').is_some_and(|name| {
-                !name.is_empty()
-                    && name
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-            })
-        })?;
-        let date = self.release_date.or(self.first_air_date);
-        Some(Poster {
-            title: self.title.or(self.name).unwrap_or_default(),
-            year: date.and_then(|date| date.get(..4)?.parse().ok()),
-            path,
-        })
+/// The posters in TMDB's answer; None when it is not one.
+fn posters_in(body: &[u8]) -> Option<Vec<Poster>> {
+    let answer: Value = serde_json::from_slice(body).ok()?;
+    let results = answer.get("results")?.as_array()?;
+    Some(results.iter().filter_map(poster_in).collect())
+}
+
+/// The poster of a film or series; None for a person or one without.
+fn poster_in(found: &Value) -> Option<Poster> {
+    let text = |name: &str| found.get(name).and_then(Value::as_str);
+    if !matches!(text("media_type"), None | Some("movie" | "tv")) {
+        return None;
     }
+    let path = text("poster_path").filter(|path| {
+        path.strip_prefix('/').is_some_and(|name| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        })
+    })?;
+    let date = text("release_date").or_else(|| text("first_air_date"));
+    Some(Poster {
+        title: text("title")
+            .or_else(|| text("name"))
+            .unwrap_or_default()
+            .to_owned(),
+        year: date.and_then(|date| date.get(..4)?.parse().ok()),
+        path: path.to_owned(),
+    })
 }
 
 /// One search. The key may be in the URL, so errors are logged without it.
@@ -330,12 +351,7 @@ async fn ask(
         }
         body.extend_from_slice(&chunk);
     }
-    let answer: Answer = serde_json::from_slice(&body).map_err(|_| FAILED)?;
-    Ok(answer
-        .results
-        .into_iter()
-        .filter_map(Found::poster)
-        .collect())
+    posters_in(&body).ok_or(FAILED)
 }
 
 // ------------------------------------------------------------ what to look for
@@ -639,12 +655,6 @@ pub(crate) fn this_year() -> u16 {
 
 // ---------------------------------------------------------------------- the API
 
-#[derive(Clone)]
-struct ApiState {
-    engine: Engine,
-    posters: PosterSearch,
-}
-
 /// Mount `GET /api/v1/torrents/{ih}/posters`. Give the console the same
 /// `posters` ([`crate::WebUiOptions::posters`]), so a key saved there counts
 /// here at once.
@@ -654,8 +664,14 @@ pub fn with_posters_api(
     auth: Arc<dyn Authenticator>,
     posters: PosterSearch,
 ) -> Router {
+    // Captured rather than a state of their own, which would compile the
+    // router and its middleware once more.
+    let list = move |Path(ih): Path<String>, headers: HeaderMap| {
+        let (engine, posters) = (engine.clone(), posters.clone());
+        async move { list(&engine, &posters, &ih, &headers).await }
+    };
     let routes = Router::new().route("/api/v1/torrents/{ih}/posters", get(list));
-    router.merge(crate::protect(routes, auth).with_state(ApiState { engine, posters }))
+    router.merge(crate::protect(routes, auth))
 }
 
 /// One poster as the API gives it.
@@ -672,20 +688,13 @@ struct Choice {
 
 /// Posters for a torrent's saved title, original title and category, or what
 /// its name says. An empty list when TMDB has none.
-async fn list(
-    State(ApiState { engine, posters }): State<ApiState>,
-    Path(ih): Path<String>,
-    headers: HeaderMap,
-) -> Response {
-    let entry = match api::get_entry(&engine, &ih) {
+async fn list(engine: &Engine, posters: &PosterSearch, ih: &str, headers: &HeaderMap) -> Response {
+    let entry = match api::get_entry(engine, ih) {
         Ok(entry) => entry,
         Err(error) => return error.into_response(),
     };
     let wanted = Wanted::of(&saved_fields(&entry), entry.name(), this_year());
-    let found = match posters
-        .find(&engine, &wanted, Lang::accepted(&headers))
-        .await
-    {
+    let found = match posters.find(engine, &wanted, Lang::accepted(headers)).await {
         Ok(found) => found,
         Err(NOTHING | NO_TITLE) => Vec::new(),
         Err(text) => return refused(text).into_response(),
@@ -732,7 +741,7 @@ impl From<Poster> for Choice {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const KEY: &str = "0123456789abcdef0123456789ABCDEF";
@@ -924,8 +933,8 @@ mod tests {
     /// People and entries without a usable image are left out.
     #[test]
     fn answers_keep_films_and_series_with_posters() {
-        let answer: Answer = serde_json::from_str(
-            r#"{"page":1,"results":[
+        let found = posters_in(
+            br#"{"page":1,"results":[
                 {"media_type":"person","name":"A","poster_path":"/p.jpg"},
                 {"media_type":"movie","title":"Sintel","poster_path":"/a-B_1.jpg","release_date":"2010-09-27"},
                 {"media_type":"tv","name":"Show","poster_path":"/s.jpg","first_air_date":""},
@@ -934,11 +943,6 @@ mod tests {
             ]}"#,
         )
         .expect("an answer");
-        let found: Vec<Poster> = answer
-            .results
-            .into_iter()
-            .filter_map(Found::poster)
-            .collect();
         let poster = |title: &str, year, path: &str| Poster {
             title: title.to_owned(),
             year,
@@ -951,11 +955,18 @@ mod tests {
                 poster("Show", None, "/s.jpg")
             ]
         );
+        assert_eq!(posters_in(br#"{"results":[]}"#), Some(Vec::new()));
+        for bad in [&b"<html>"[..], b"{}", b"[]", br#"{"results":7}"#] {
+            assert_eq!(posters_in(bad), None);
+        }
     }
 
     /// A stand-in for TMDB that finds `results` only without a year, and notes
     /// what it was asked.
-    async fn tmdb(status: u16, results: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+    pub(crate) async fn tmdb(
+        status: u16,
+        results: &'static str,
+    ) -> (String, Arc<Mutex<Vec<String>>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -987,6 +998,13 @@ mod tests {
             }
         });
         (format!("http://{address}/3"), asked)
+    }
+
+    /// A search with a key that asks the server at `api`.
+    pub(crate) async fn asking(api: String) -> PosterSearch {
+        let mut posters = PosterSearch::load(Some(KEY.into()), None).await;
+        posters.api = api.into();
+        posters
     }
 
     #[tokio::test]
@@ -1114,18 +1132,12 @@ mod tests {
                 (parts.status.as_u16(), parts.headers, json)
             }
         };
-        let on = |api: String| async move {
-            let mut posters = PosterSearch::load(Some(KEY.into()), None).await;
-            posters.api = api.into();
-            posters
-        };
-
         let (api, asked) = tmdb(
             200,
             r#"{"title":"Синтел","poster_path":"/s.jpg","release_date":"2010-09-27"},{"title":"Other","poster_path":"/o.jpg"}"#,
         )
         .await;
-        let (status, headers, json) = ask(on(api).await, &ih, "secret").await;
+        let (status, headers, json) = ask(asking(api).await, &ih, "secret").await;
         assert_eq!(status, 200);
         assert_eq!(headers[header::CACHE_CONTROL], "no-store");
         assert_eq!(
@@ -1152,14 +1164,14 @@ mod tests {
             "the saved title and category, in the client's language: {first}"
         );
 
-        let (status, _, json) = ask(on(tmdb(200, "").await.0).await, &ih, "secret").await;
+        let (status, _, json) = ask(asking(tmdb(200, "").await.0).await, &ih, "secret").await;
         assert_eq!((status, json), (200, serde_json::json!([])));
         let off = PosterSearch::load(None, None).await;
         for (posters, status, kind) in [
             (off, 409, "poster-search-off"),
-            (on(tmdb(401, "").await.0).await, 502, "tmdb-failed"),
-            (on(tmdb(429, "").await.0).await, 503, "tmdb-busy"),
-            (on(tmdb(500, "").await.0).await, 502, "tmdb-failed"),
+            (asking(tmdb(401, "").await.0).await, 502, "tmdb-failed"),
+            (asking(tmdb(429, "").await.0).await, 503, "tmdb-busy"),
+            (asking(tmdb(500, "").await.0).await, 502, "tmdb-failed"),
         ] {
             let (got, headers, json) = ask(posters, &ih, "secret").await;
             assert_eq!(got, status, "{json}");
@@ -1172,7 +1184,7 @@ mod tests {
             );
             assert_eq!(headers.contains_key(header::RETRY_AFTER), status == 503);
         }
-        let on = on(tmdb(200, "").await.0).await;
+        let on = asking(tmdb(200, "").await.0).await;
         assert_eq!(ask(on.clone(), &"0".repeat(40), "secret").await.0, 404);
         assert_eq!(ask(on, &ih, "wrong").await.0, 401);
         engine.shutdown().await;
