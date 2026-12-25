@@ -39,6 +39,29 @@ final class VideoTest {
         check(!Video.nearEnd(0, 1_000_000) && !Video.nearEnd(500, 0), "nothing reported");
     }
 
+    /**
+     * As the server buffers (Resume::byte_at): an offset not worth resuming by itself, a peek at
+     * the start or a look at the index, is not where the reported time is.
+     */
+    static void testAnOffsetFromElsewhereIsNotTheTime() {
+        eq(500_000_000, video(500_000, false, 1_000_000, 9_999_999, false, true, false).resumeBytes());
+        eq(10_000_000, video(500_000, false, 1_000_000, 10_000_000, false, true, false).resumeBytes());
+        eq(969_999_999, video(500_000, false, 1_000_000, 969_999_999, false, true, false).resumeBytes());
+        eq(500_000_000, video(500_000, false, 1_000_000, 970_000_000, false, true, false).resumeBytes());
+        // It is all there is without a duration, but never past the last byte.
+        eq(5_000_000, video(500_000, false, -1, 5_000_000, false, true, false).resumeBytes());
+        eq(999_999_999, video(500_000, false, -1, 1_000_000_000, false, true, false).resumeBytes());
+        // From the start: nothing to skip to.
+        eq(0, video(5_000, true, 1_000_000, 5_000_000, false, true, false).resumeBytes());
+    }
+
+    /** Forget and Mark as unwatched differ only for a file that stopped part-way. */
+    static void testStoppedPartWay() {
+        check(at(100, false, false).stopped() && at(100, false, true).stopped(), "part-way, and in a rewatch");
+        check(!at(100, true, true).stopped(), "at the end");
+        check(!at(0, false, true).stopped(), "watched, no mark");
+    }
+
     static void testWithoutAnOffsetTheTimeIsScaled() {
         eq(500_000_000, video(500_000, false, 1_000_000, -1, false, true, false).resumeBytes());
         eq(0, video(500_000, false, -1, -1, false, true, false).resumeBytes());

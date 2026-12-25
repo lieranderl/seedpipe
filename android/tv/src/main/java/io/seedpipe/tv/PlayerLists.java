@@ -41,13 +41,16 @@ final class PlayerLists {
     }
 
     /**
-     * The file played last at or after {@code since} (Unix seconds), by the server's marks: for a
-     * list in a player that reports nothing (VLC). The later one of a tie; null when none was.
+     * Of {@code files}, the one of {@code list} (file indexes) played last at or after
+     * {@code since} (Unix seconds), by the server's marks: for a list in a player that reports
+     * nothing (VLC). The later one of a tie; null when none was. The marks do not say who played:
+     * another viewer of the same files can still be the last.
      */
-    static Video lastPlayed(List<Video> files, long since) {
+    static Video lastPlayed(List<Video> files, int[] list, long since) {
         Video last = null;
         for (Video file : files) {
-            if (file.resumeAt >= since && file.resumeAt > 0 && (last == null || file.resumeAt >= last.resumeAt)) last = file;
+            if (file.resumeAt < since || file.resumeAt <= 0 || (last != null && file.resumeAt < last.resumeAt)) continue;
+            for (int index : list) if (index == file.index) last = file;
         }
         return last;
     }

@@ -1,14 +1,12 @@
 package io.seedpipe.tv;
 
 import java.util.Comparator;
-import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Episodes among a torrent's files: "S01E03" (and, for order, "1x03") numbering, natural order
- * ("E2" before "E10", "Season 2/" after "Season 1/"), and the file after the one just watched.
- * Plain Java, so the JVM tests cover it.
+ * Episodes among a torrent's files: "S01E03" (and, for order, "1x03") numbering and natural order
+ * ("E2" before "E10", "Season 2/" after "Season 1/"). Plain Java, so the JVM tests cover it.
  */
 final class Episodes {
     /** "S01E03", also "S01.E03" and "S01 E03": season and episode as written. */
@@ -93,22 +91,6 @@ final class Episodes {
         }
         int order = Integer.compare(a.length() - i, b.length() - j);
         return order != 0 ? order : a.compareTo(b);
-    }
-
-    /**
-     * The position in {@code paths} of the file that follows position {@code current} in
-     * {@link #ORDER}, or -1 when it is the last one (or {@code current} is out of range).
-     */
-    static int next(List<String> paths, int current) {
-        if (current < 0 || current >= paths.size()) return -1;
-        String now = paths.get(current);
-        int best = -1;
-        for (int i = 0; i < paths.size(); i++) {
-            String candidate = paths.get(i);
-            if (i == current || compare(candidate, now) <= 0) continue;
-            if (best < 0 || compare(candidate, paths.get(best)) < 0) best = i;
-        }
-        return best;
     }
 
     private static boolean digit(char c) {
