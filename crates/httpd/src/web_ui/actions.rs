@@ -172,7 +172,7 @@ async fn files_dialog(
         )
     };
     let record = ui.engine.record(&hash);
-    views::files(entry, record.as_ref(), &subtitle_url, error, ui.has_hls())
+    views::files(entry, record.as_deref(), &subtitle_url, error, ui.has_hls())
 }
 
 #[derive(Deserialize)]
@@ -262,7 +262,7 @@ pub(super) async fn detail(
         &views::Detail {
             hls: ui.has_hls(),
             entry: &entry,
-            record: record.as_ref(),
+            record: record.as_deref(),
             added: ui.engine.added_at(&entry),
             link: &link,
             subtitle_url: &subtitle_url,
@@ -388,7 +388,7 @@ pub(super) async fn watch(
             next: (input.all != 0)
                 .then(|| {
                     let record = ui.engine.record(&hash);
-                    views::next_in_queue(&all, record.as_ref(), ui.has_hls(), input.file)
+                    views::next_in_queue(&all, record.as_deref(), ui.has_hls(), input.file)
                 })
                 .flatten(),
         },

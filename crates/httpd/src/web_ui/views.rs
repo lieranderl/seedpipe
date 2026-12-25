@@ -1664,7 +1664,7 @@ fn default_prebuffer_target(needed: Option<u64>, window: u64, remaining: u64) ->
 /// The file a card plays at once: the only media file, or the only file when
 /// none is media. `files` gives each file's padding flag and name.
 fn single_file_index<'a>(files: impl Iterator<Item = (bool, Option<&'a String>)>) -> Option<usize> {
-    let (mut only, mut only_media, mut count, mut media) = (None, None, 0, 0);
+    let (mut only, mut only_media, mut count) = (None, None, 0);
     for (index, (padding, name)) in files.enumerate() {
         if padding {
             continue;
@@ -1672,15 +1672,13 @@ fn single_file_index<'a>(files: impl Iterator<Item = (bool, Option<&'a String>)>
         count += 1;
         only = Some(index);
         if name.is_some_and(|name| crate::is_media(name)) {
-            media += 1;
+            if only_media.is_some() {
+                return None; // A pack: no need to look at the rest.
+            }
             only_media = Some(index);
         }
     }
-    match (media, count) {
-        (1, _) => only_media,
-        (0, 1) => only,
-        _ => None,
-    }
+    only_media.or(only.filter(|_| count == 1))
 }
 
 /// The rendered library: a summary line and one item per torrent (a card) or
@@ -2068,7 +2066,7 @@ fn single_file(engine: &Engine, entry: &Entry) -> Option<SingleFile> {
             let files = &torrent.meta().files;
             let index =
                 single_file_index(files.iter().map(|file| (file.padding, file.path.last())))?;
-            // A running torrent's marks live in its record (cloned: one file).
+            // A running torrent's marks live in its record.
             let record = engine.record(&entry.info_hash());
             let mark = record
                 .as_ref()
@@ -2725,7 +2723,7 @@ mod tests {
     }
 
     fn stored(id: Id20, files: &[&str], trackers: Vec<String>) -> Entry {
-        Entry::Stored(seedpipe_engine::TorrentRecord {
+        Entry::Stored(Arc::new(seedpipe_engine::TorrentRecord {
             info_hash: id,
             name: "Name & <More>".into(),
             details: TorrentDetails::default(),
@@ -2743,7 +2741,7 @@ mod tests {
                 .collect(),
             resume: Vec::new(),
             watched: Vec::new(),
-        })
+        }))
     }
 
     #[test]
@@ -2912,6 +2910,7 @@ mod tests {
         let Entry::Stored(mut record) = stored(id, &names, Vec::new()) else {
             unreachable!()
         };
+        let record = Arc::make_mut(&mut record);
         let start = |record: &seedpipe_engine::TorrentRecord| {
             let html = play_all(&hash, &record.files, Some(record), false);
             let at = html
@@ -2925,9 +2924,9 @@ mod tests {
                 .to_owned()
         };
         // Nothing watched: the first episode (E1, file 3). MKV only with HLS.
-        assert_eq!(start(&record), "3");
+        assert_eq!(start(record), "3");
         let html = files(
-            &Entry::Stored(record.clone()),
+            &Entry::Stored(Arc::new(record.clone())),
             None,
             &no_subtitles,
             None,
@@ -2944,26 +2943,26 @@ mod tests {
         };
         // E1 finished: E2 next.
         record.resume = vec![mark(3, 990_000, 10)];
-        assert_eq!(start(&record), "2");
+        assert_eq!(start(record), "2");
         // E2 watched later (no mark left): E10 next.
         record.watched = vec![seedpipe_engine::Watched { file: 2, at: 20 }];
-        assert_eq!(start(&record), "0");
+        assert_eq!(start(record), "0");
         // A file stopped part-way wins: the latest one.
         record
             .resume
             .extend([mark(2, 300_000, 30), mark(0, 100_000, 25)]);
-        assert_eq!(start(&record), "2");
+        assert_eq!(start(record), "2");
         // The last episode watched: from the first again.
         record.resume.clear();
         record.watched = vec![seedpipe_engine::Watched { file: 0, at: 40 }];
-        assert_eq!(start(&record), "3");
+        assert_eq!(start(record), "3");
         // E1 and E2 watched, E1 again since: on with E10, in episode order.
         record.watched = vec![seedpipe_engine::Watched { file: 2, at: 20 }];
         record.resume = vec![mark(3, 990_000, 50)];
-        assert_eq!(start(&record), "0");
+        assert_eq!(start(record), "0");
         // So too after a stop in a file the browser does not play.
         record.resume.push(mark(4, 300_000, 60));
-        assert_eq!(start(&record), "0");
+        assert_eq!(start(record), "0");
         // The queue follows the lists; the last file has no next.
         assert_eq!(
             next_in_queue(&record.files, None, false, 2),
@@ -3024,6 +3023,7 @@ mod tests {
         let Entry::Stored(mut record) = entry.clone() else {
             unreachable!()
         };
+        let record = Arc::make_mut(&mut record);
         record.set_watched(0, 5);
         record.set_watched(2, 6);
         // A rewatch of E02 part-way: still watched, and resumable.
@@ -3036,7 +3036,7 @@ mod tests {
         let url = |sub: &crate::Subtitle| {
             format!("http://tv:7373/stream/x/{}.vtt?playback=a&b", sub.file)
         };
-        let html = files(&entry, Some(&record), &url, None, false);
+        let html = files(&entry, Some(record), &url, None, false);
         let row = |name: &str| {
             html.split("<li")
                 .find(|row| row.contains(name))
@@ -3068,6 +3068,7 @@ mod tests {
         let Entry::Stored(record) = &mut entry else {
             unreachable!()
         };
+        let record = Arc::make_mut(record);
         let mark = |offset, position_ms: Option<u64>| seedpipe_engine::Resume {
             file: 0,
             offset,
@@ -3177,7 +3178,7 @@ mod tests {
             Some(&seedpipe_engine::TorrentRecord {
                 resume: vec![mark(0, Some(2_470_000))],
                 ..match &entry {
-                    Entry::Stored(r) => r.clone(),
+                    Entry::Stored(r) => (**r).clone(),
                     Entry::Active(_) => unreachable!(),
                 }
             }),
@@ -3224,7 +3225,7 @@ mod tests {
             Some(&seedpipe_engine::TorrentRecord {
                 resume: vec![vlc],
                 ..match &entry {
-                    Entry::Stored(r) => r.clone(),
+                    Entry::Stored(r) => (**r).clone(),
                     Entry::Active(_) => unreachable!(),
                 }
             }),

@@ -314,6 +314,53 @@ async fn hostile_soap_bodies_are_cheap() {
 }
 
 #[tokio::test]
+async fn torrents_are_listed_newest_first_then_by_name() {
+    use seedpipe_engine::MetaStore;
+    let store = Arc::new(seedpipe_engine::MemStore::default());
+    for (id, name, added_at) in [
+        (1, "Show 10", 50),
+        (2, "Old", 10),
+        (3, "Show 2", 50),
+        (4, "New", 90),
+        (5, "Show 1", 50),
+        (6, "Show 20", 50),
+        (7, "Show 3", 50),
+    ] {
+        let record = seedpipe_engine::TorrentRecord {
+            info_hash: Id20::new([id; 20]),
+            name: name.into(),
+            details: Default::default(),
+            added_at,
+            trackers: Vec::new(),
+            piece_len: 1 << 18,
+            pieces: 1,
+            files: Vec::new(),
+            resume: Vec::new(),
+            watched: Vec::new(),
+        };
+        store.save_meta(&record, b"").unwrap();
+    }
+    let config = seedpipe_engine::EngineConfig {
+        listen: None,
+        dht: false,
+        upnp: false,
+        ..Default::default()
+    };
+    let engine = Engine::start_with_store(config, store).await;
+    assert_eq!(engine.restore().await.unwrap(), 7);
+    let library = Library {
+        engine: &engine,
+        server: &DlnaServer::new("seedpipe on test", Some(&[3; 32])).unwrap(),
+        base: "",
+        expires: 0,
+        samsung: false,
+    };
+    let expected = [4, 5, 3, 7, 1, 6, 2].map(|id| Object::Torrent(Id20::new([id; 20])));
+    assert_eq!(library.children(Object::Root).unwrap(), expected);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
 async fn an_empty_library_browses_to_an_empty_root() {
     let (engine, app) = app().await;
     let (status, headers, body) = call(

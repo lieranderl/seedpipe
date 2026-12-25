@@ -149,7 +149,7 @@ pub(crate) async fn play(
     let record = engine.record(&entry.info_hash());
     let index = input
         .file
-        .or_else(|| crate::start_file::start_file_of(&files, record.as_ref()))
+        .or_else(|| crate::start_file::start_file_of(&files, record.as_deref()))
         .filter(|&i| files.get(i as usize).is_some_and(|f| !f.padding))
         .ok_or_else(|| api::FILE_NOT_FOUND.into_response())?;
     let file = &files[index as usize];

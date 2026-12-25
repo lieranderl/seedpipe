@@ -1454,7 +1454,7 @@ pub(crate) async fn link_stream(
         .file
         .or_else(|| {
             let record = engine.record(&torrent.info_hash());
-            crate::start_file::start_file_of(&torrent.files(), record.as_ref())
+            crate::start_file::start_file_of(&torrent.files(), record.as_deref())
         })
         .filter(|&i| torrent.file(i).is_some_and(|f| !f.padding))
         .map(FileIdx)

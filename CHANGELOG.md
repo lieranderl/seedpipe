@@ -107,6 +107,11 @@ date when cutting the release.
   after you stop and its place is not remembered. **Add**, or **Keep** on its
   page, saves it. A torrent already in the library stays there.
 
+- A big library takes less work and memory to list. The web console (every 2
+  seconds while it is open) and the API no longer copy every torrent's file
+  list for it: with 100 torrents of 500 files each, one console refresh takes
+  0.1 ms instead of 4 ms on an M4 Mac, and no longer needs 8 MB for a moment.
+
 ### Fixed
 
 - Peers on your network are found again after the network changes. Before,

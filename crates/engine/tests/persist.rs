@@ -489,6 +489,41 @@ async fn stored_engine(fx: &Fixture, store: Arc<dyn MetaStore>) -> Engine {
     eng
 }
 
+/// Listing the library shares each record with its file list instead of copying
+/// it, and a record already handed out keeps saying what it said.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn listings_share_records_that_later_changes_leave_alone() {
+    let fx = Fixture::new(64 * 1024, &[1024 * 1024], 23);
+    let store = Arc::new(MemStore::default());
+    stored_engine(&fx, store.clone()).await.shutdown().await;
+    let eng = Engine::start_with_store(cfg(), store.clone()).await;
+    assert_eq!(eng.restore().await.unwrap(), 1);
+    let listed = || match eng.entries().remove(0) {
+        Entry::Stored(rec) => rec,
+        Entry::Active(_) => panic!("a listing must not load a torrent"),
+    };
+
+    let before = listed();
+    assert!(Arc::ptr_eq(&before, &listed()));
+    assert!(Arc::ptr_eq(&before, &eng.record(&fx.info_hash).unwrap()));
+
+    eng.set_watched(fx.info_hash, 0, true).await.unwrap();
+    eng.edit_details(fx.info_hash, |details| details.title = Some("New".into()))
+        .await
+        .unwrap();
+    assert!(before.watched.is_empty());
+    assert_eq!(before.details.title, None);
+    let after = listed();
+    assert!(after.watched_at(0).is_some());
+    assert_eq!(after.details.title.as_deref(), Some("New"));
+    assert_eq!(after.files.len(), before.files.len());
+    // The store has both changes, not the record as it was when listed.
+    let saved = store.load_all().unwrap().torrents.remove(0);
+    assert!(saved.watched_at(0).is_some());
+    assert_eq!(saved.details.title.as_deref(), Some("New"));
+    eng.shutdown().await;
+}
+
 fn stored_position(store: &dyn MetaStore) -> Option<u64> {
     let rec = store.load_all().unwrap().torrents.remove(0);
     rec.resume_of(0).and_then(|r| r.position_ms)
