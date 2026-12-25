@@ -44,7 +44,10 @@ impl DhtSettle {
     }
 
     fn observe(&mut self, routes: Routes, bulk_loss: bool, now: time::Instant) -> bool {
-        let changed = self.routes.replace(routes).is_some_and(|old| old != routes);
+        let changed = self
+            .routes
+            .replace(routes)
+            .is_some_and(|old| moved(old, routes, here));
         if routes == (None, None) {
             self.pending = None;
             return false;
@@ -156,7 +159,9 @@ pub(crate) async fn monitor(engine: Weak<EngineInner>, cancel: CancellationToken
         // The extra samples only settle DHT. Keep peer redial and UPnP on
         // the regular monitor cadence and notify them as soon as it sees a change.
         let bulk_loss = if regular_poll {
-            let route_changed = previous.replace(routes).is_some_and(|old| old != routes);
+            let route_changed = previous
+                .replace(routes)
+                .is_some_and(|old| moved(old, routes, here));
             let bulk_loss = sample_peer_loss(&engine, &mut peer_counts);
             if route_changed || bulk_loss {
                 tracing::debug!(route_changed, bulk_loss, "network changed");
@@ -207,6 +212,22 @@ fn public_routes((v4, v6): Routes) -> Routes {
         v4,
         v6.filter(|ip| !matches!(ip, IpAddr::V6(ip) if ip.is_unicast_link_local())),
     )
+}
+
+/// Whether the routes really moved. Another IPv6 source in the same /64 is no move
+/// while the `old` one is still `here`: a host has several addresses in one network,
+/// temporary ones among them, and macOS may switch between two every few seconds.
+/// Peers connected from either stay connected.
+fn moved(old: Routes, now: Routes, here: impl Fn(IpAddr) -> bool) -> bool {
+    old.0 != now.0
+        || (old.1 != now.1
+            && !matches!((old.1, now.1), (Some(IpAddr::V6(a)), Some(IpAddr::V6(b)))
+                if a.segments()[..4] == b.segments()[..4] && here(a.into())))
+}
+
+/// Whether this host still has the address.
+fn here(ip: IpAddr) -> bool {
+    std::net::UdpSocket::bind((ip, 0)).is_ok()
 }
 
 pub(crate) async fn route(target: SocketAddr) -> Option<IpAddr> {
@@ -292,6 +313,84 @@ mod tests {
         // Real changes still show.
         assert_eq!(public_routes((lan, global)), (lan, global));
         assert_eq!(public_routes((None, global)), (None, global));
+    }
+
+    #[test]
+    fn another_address_of_the_same_network_is_no_move() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap_or_else(|_| panic!("{s}"));
+        let (wifi, cable) = (Some(ip("192.168.1.20")), Some(ip("192.168.1.21")));
+        let [a, b, c] = ["2001:db8:0:1::a", "2001:db8:0:1::b", "2001:db8:0:1::c"].map(ip);
+        let elsewhere = ip("2001:db8:0:2::a");
+        // What each check finds: the routes, and the addresses the host has. Then
+        // how many of them are moves.
+        type Checks<'a> = &'a [(Routes, &'a [IpAddr])];
+        let cases: &[(&str, Checks<'_>, usize)] = &[
+            (
+                "macOS switches there and back",
+                &[
+                    ((wifi, Some(a)), &[a, b]),
+                    ((wifi, Some(b)), &[a, b]),
+                    ((wifi, Some(a)), &[a, b]),
+                ],
+                0,
+            ),
+            (
+                "an address unused since the last check expires",
+                &[
+                    ((wifi, Some(a)), &[a, b]),
+                    ((wifi, Some(b)), &[a, b]),
+                    ((wifi, Some(b)), &[b]),
+                ],
+                0,
+            ),
+            (
+                "the address in use is gone, an earlier one is not",
+                &[
+                    ((wifi, Some(a)), &[a, b]),
+                    ((wifi, Some(b)), &[a, b]),
+                    ((wifi, Some(c)), &[a, c]),
+                ],
+                1,
+            ),
+            (
+                "the cable of a network without IPv4 is pulled",
+                &[
+                    ((None, Some(a)), &[a]),
+                    ((None, Some(b)), &[a, b]),
+                    ((None, Some(a)), &[a]),
+                ],
+                1,
+            ),
+            (
+                "Wi-Fi to cable, then Wi-Fi off",
+                &[
+                    ((wifi, Some(a)), &[a]),
+                    ((cable, Some(b)), &[a, b]),
+                    ((cable, Some(b)), &[b]),
+                ],
+                1,
+            ),
+            (
+                "another network, then no IPv6, then IPv6 again, then offline",
+                &[
+                    ((wifi, Some(a)), &[a]),
+                    ((wifi, Some(elsewhere)), &[a, elsewhere]),
+                    ((wifi, None), &[a, elsewhere]),
+                    ((wifi, Some(a)), &[a, elsewhere]),
+                    ((None, None), &[a, elsewhere]),
+                ],
+                4,
+            ),
+        ];
+        for (what, checks, moves) in cases {
+            let seen = checks
+                .windows(2)
+                .filter(|w| moved(w[0].0, w[1].0, |ip| w[1].1.contains(&ip)))
+                .count();
+            assert_eq!(seen, *moves, "{what}");
+        }
+        assert!(here(std::net::Ipv4Addr::LOCALHOST.into()));
+        assert!(!here(ip("192.0.2.1")), "no host has this address");
     }
 
     #[test]

@@ -115,6 +115,11 @@ date when cutting the release.
 
 ### Fixed
 
+- seedpipe no longer reconnects every peer when the computer only switches to
+  another IPv6 address of the same network. macOS can do this every few
+  seconds, and each reconnect slowed the download for a moment. A new network,
+  a VPN or losing the address in use still reconnects them.
+
 - Peers on your network are found again after the network changes. Before,
   Local Service Discovery used only the interfaces that were up when the first
   torrent looked for peers: after Wi-Fi or Ethernet connected later, or the
