@@ -7,6 +7,9 @@
 # SIZE_IN_MB PATH        a file; "*" before the path: watched to the end
 # next PATH | first PATH the file to play: the one after the last watched, or
 #                        with nothing to go on from, where the torrent starts
+# then PATH | PATH       what a list of the torrent plays after it ("Play all"):
+#                        no sample, extra or separate sound track. Only where
+#                        two files or more are left without them
 
 case a film
 9000 The.Matrix.mkv
@@ -36,6 +39,7 @@ case a film in two parts
 700 Film.CD1.avi
 690 Film.CD2.avi
 first Film.CD1.avi
+then Film.CD2.avi
 
 case a film in two parts, the first watched
 700 *Film.CD1.avi
@@ -53,12 +57,14 @@ case a season
 900 Show.S01E02.mkv
 1100 Show.S01E10.mkv
 first Show.S01E01.mkv
+then Show.S01E02.mkv | Show.S01E10.mkv
 
 case a season, the first episode watched
 1000 *Show.S01E01.mkv
 900 Show.S01E02.mkv
 1100 Show.S01E10.mkv
 next Show.S01E02.mkv
+then Show.S01E10.mkv
 
 case the last watched in episode order counts, gaps and all
 1000 Show.S01E01.mkv
@@ -76,18 +82,21 @@ case extras that sort before the season
 2000 Season 1/Show.S01E01.mkv
 1900 Season 1/Show.S01E02.mkv
 first Season 1/Show.S01E01.mkv
+then Season 1/Show.S01E02.mkv
 
 case the last episode watched does not go on to the extras
 2000 *Season 1/Show.S01E01.mkv
 1900 *Season 1/Show.S01E02.mkv
 50 Trailers/Next season.mkv
 first Season 1/Show.S01E01.mkv
+then Season 1/Show.S01E02.mkv
 
 case a numbered sample
 40 Sample/Show.S01E01.sample.mkv
 2000 Show.S01E01.mkv
 1900 Show.S01E02.mkv
 first Show.S01E01.mkv
+then Show.S01E02.mkv
 
 case the next season
 1000 *Season 1/Show.S01E02.mkv
@@ -99,6 +108,7 @@ case specials do not come first
 1000 Season 1/Show.S01E01.mkv
 1000 Season 1/Show.S01E02.mkv
 first Season 1/Show.S01E01.mkv
+then Season 1/Show.S01E02.mkv
 
 case a watched special does not move the season on
 1000 Season 1/Show.S01E01.mkv
@@ -139,6 +149,7 @@ case episodes without season numbers, and a creditless opening
 1400 Show - 01.mkv
 1300 Show - 02.mkv
 first Show - 01.mkv
+then Show - 02.mkv
 
 case separate dubs beside the episodes
 90 Audio/Show - 01.mka
@@ -152,6 +163,7 @@ case an album starts with its first track, not the longest
 30 02 - Song.flac
 90 03 - Suite.flac
 first 01 - Intro.flac
+then 02 - Song.flac | 03 - Suite.flac
 
 case an album goes on past a short track
 30 *01 - Song.flac
@@ -164,6 +176,30 @@ case an album with a video clip
 100 02 - Song.flac
 250 Clip.mp4
 next 02 - Song.flac
+then Clip.mp4
+
+case an album with a clip and a separate sound track
+30 *01 - Song.flac
+30 02 - Song.flac
+40 03 - Track.mka
+200 Clip.mp4
+next 02 - Song.flac
+then Clip.mp4
+
+case an album with a clip and its trailer
+30 01 - Song.flac
+30 02 - Song.flac
+100 Clip.mp4
+5 Trailer.mp4
+first 01 - Song.flac
+then 02 - Song.flac | Clip.mp4
+
+case a show and its songs, some of both played
+900 *Show.S01E01.mkv
+900 Show.S01E02.mkv
+10 *Soundtrack/01 - Theme.mp3
+10 Soundtrack/02 - End.mp3
+next Show.S01E02.mkv
 
 case a season in lower quality than the next
 350 *Season 1/Show.S01E01.DVDRip.mkv
@@ -200,6 +236,7 @@ case a feature-length special, from the start
 1000 Season 1/Show.S01E02.mkv
 3500 Specials/Show.S00E01.mkv
 first Season 1/Show.S01E01.mkv
+then Season 1/Show.S01E02.mkv
 
 case a course with lectures of any length
 15 01 - Welcome.mp4
@@ -207,6 +244,7 @@ case a course with lectures of any length
 400 03 - Project.mp4
 50 04 - Bonus exercises.mp4
 first 01 - Welcome.mp4
+then 02 - Setup.mp4 | 03 - Project.mp4 | 04 - Bonus exercises.mp4
 
 case a course, the project watched
 15 *01 - Welcome.mp4
@@ -353,6 +391,7 @@ case an album with a DVD, listened to
 30 CD/02 - Song.flac
 1000 DVD/VTS_01_1.VOB
 next CD/02 - Song.flac
+then DVD/VTS_01_1.VOB
 
 case two resolutions of a film
 9000 The Film 1080p.mkv
@@ -401,6 +440,7 @@ case a DVD with its menus
 1073 VIDEO_TS/VTS_01_1.VOB
 380 VIDEO_TS/VTS_01_2.VOB
 first VIDEO_TS/VTS_01_1.VOB
+then VIDEO_TS/VTS_01_2.VOB
 
 case an album with a longer clip
 100 01 - Song.flac
@@ -458,6 +498,7 @@ case samples beside their episodes
 50 Show.S01E02-Sample.mkv
 1000 Show.S01E02.mkv
 first Show.S01E01.mkv
+then Show.S01E02.mkv
 
 case samples beside their episodes, one watched
 50 Show.S01E01-Sample.mkv

@@ -15,7 +15,9 @@ final class StartFileTest {
     /** Where a torrent starts: the cases the server's rule passes too (crates/httpd/src/start_file.rs). */
     static void testStartFileCasesSharedWithTheServer() throws IOException {
         int cases = 0;
+        int lists = 0;
         String name = "";
+        Video start = null;
         List<Video> files = new ArrayList<>();
         for (String line : Files.readAllLines(Path.of(System.getProperty("start_file_cases")))) {
             if (line.isEmpty() || line.startsWith("#")) continue;
@@ -31,8 +33,16 @@ final class StartFileTest {
                     files.sort((a, b) -> Episodes.compare(a.path, b.path));
                     int next = StartFile.nextUp(files);
                     int at = next >= 0 ? next : StartFile.first(files);
-                    eq(name + ": " + line, name + ": " + (next >= 0 ? "next " : "first ") + files.get(at).path);
+                    start = files.get(at);
+                    eq(name + ": " + line, name + ": " + (next >= 0 ? "next " : "first ") + start.path);
                     cases++;
+                }
+                case "then" -> {
+                    List<Video> list = StartFile.list(files, start);
+                    var after = new ArrayList<String>();
+                    for (Video video : list.subList(list.indexOf(start) + 1, list.size())) after.add(video.path);
+                    eq(name + ": " + rest, name + ": " + String.join(" | ", after));
+                    lists++;
                 }
                 default -> {
                     boolean watched = rest.startsWith("*");
@@ -45,6 +55,7 @@ final class StartFileTest {
             }
         }
         check(cases > 20, cases + " cases read");
+        check(lists > 10, lists + " lists read");
         eq(-1, StartFile.nextUp(List.of()));
         eq(-1, StartFile.first(List.of()));
     }
