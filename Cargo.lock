@@ -2354,6 +2354,7 @@ dependencies = [
  "librqbit-dualstack-sockets",
  "librqbit-sha1-wrapper",
  "librqbit-tracker-comms",
+ "network-interface",
  "reqwest",
  "rustls",
  "seedpipe-wire",

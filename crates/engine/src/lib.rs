@@ -920,8 +920,13 @@ impl Engine {
 
     /// Make every torrent announce afresh (trackers and the DHT) and restart its
     /// discovery, keeping its connected peers: the swarm learns our new address
-    /// now rather than at the trackers' next interval.
+    /// now rather than at the trackers' next interval. LSD is told here as well,
+    /// for the torrents that start later: it moves to the new interfaces even
+    /// when no torrent is there to tell it.
     fn reannounce(&self) {
+        if let Some(lsd) = lock(&self.inner.lsd).as_ref() {
+            lsd.network_changed();
+        }
         self.inner.reannounce.send_replace(());
     }
 

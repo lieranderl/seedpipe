@@ -109,6 +109,12 @@ date when cutting the release.
 
 ### Fixed
 
+- Peers on your network are found again after the network changes. Before,
+  Local Service Discovery used only the interfaces that were up when the first
+  torrent looked for peers: after Wi-Fi or Ethernet connected later, or the
+  address changed, it could miss every seeder on the LAN until seedpipe was
+  restarted.
+
 - Saving works again by itself once a full disk has room or a drive is back.
   Before, one failed write stopped all saving until seedpipe was restarted:
   torrents, positions and watched marks added since then were lost, and
