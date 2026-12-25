@@ -450,7 +450,9 @@ None of these live in files; apply them once in the repository settings.
   `cargo-deny (bans licenses sources)`, `cargo-about`, `msrv (1.95)`,
   `rustdoc`, `cli (arm64-v8a)`, `cli (armeabi-v7a)`, `tv jvm tests` and
   `tv apk`. Not `cargo-deny (advisories)`, which may fail by design, nor
-  `actionlint` and `zizmor`, which run on workflow and Android script changes. A tag ruleset on
+  `actionlint` and `zizmor`, which run on workflow and Android script changes.
+  `test (ubuntu-24.04)` stands for all Linux test jobs, so `linux (all but
+  simulations)` and `simulations (…)` need no entry. A tag ruleset on
   `refs/tags/v*`: only admins create, update or delete tags, since a tag is
   what publishes.
 - **Environments** `release-signing` and `release`, as in

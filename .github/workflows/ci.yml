@@ -1,7 +1,8 @@
 name: CI
 
 # The desktop release gate: every published desktop OS builds, lints and runs
-# native tests. PRs run the portable testkit on Linux only. Android has its own workflow.
+# native tests. PRs run the portable testkit on Linux only. Linux splits its tests
+# into parallel jobs. Android has its own workflow.
 
 on:
   push:
@@ -46,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
+        os: [macos-15, windows-2022]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,16 +69,80 @@ jobs:
       - name: Test
         shell: bash
         env:
-          SEEDPIPE_SIM_SEEDS: ${{ github.event_name == 'pull_request' && '10' || matrix.os == 'ubuntu-24.04' && '50' || '10' }}
+          SEEDPIPE_SIM_SEEDS: "10"
         run: |
           set -euo pipefail
           # The portable scheduler simulations dominate runtime. Keep full
           # native coverage on main, merge queues, manual runs and tags.
           set --
-          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$RUNNER_OS" != Linux ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             set -- --exclude seedpipe-testkit
           fi
           cargo test --locked --workspace --all-features --no-fail-fast "$@"
+
+  # The same on Linux, without the seedpipe-testkit package: `sim` runs it.
+  linux:
+    name: linux (all but simulations)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy
+          rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Clippy (warnings are errors)
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - name: Build without default features
+        run: cargo build --locked -p seedpipe --no-default-features
+      - name: Test
+        run: cargo test --locked --workspace --all-features --no-fail-fast --exclude seedpipe-testkit
+
+  # The whole seedpipe-testkit package on Linux, on three machines. The script
+  # splits the tests so that none can be missed.
+  sim:
+    name: simulations (${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [seeds, long, rest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No build cache: the package has few dependencies and builds quickly.
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+      - name: Test
+        env:
+          SEEDPIPE_SIM_SEEDS: ${{ github.event_name == 'pull_request' && '10' || '50' }}
+          SHARD: ${{ matrix.shard }}
+        run: bash .github/scripts/sim-shard.sh "$SHARD"
+
+  # The Linux result, under the name the main ruleset requires. always(),
+  # because GitHub counts a skipped check as passed.
+  linux-result:
+    name: test (ubuntu-24.04)
+    if: ${{ always() }}
+    needs: [linux, sim]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every Linux test job to have passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$NEEDS"
 
   # The shipped Linux x86_64 binary (static musl, as the release builds it)
   # against .github/size-baseline: more than 15% growth fails the change, and so

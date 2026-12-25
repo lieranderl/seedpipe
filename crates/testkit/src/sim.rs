@@ -8,6 +8,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::{self, AtomicUsize};
 
 use rand::rngs::SmallRng;
 use rand::{Rng, RngExt, SeedableRng};
@@ -36,6 +37,36 @@ mod readers;
 /// Run a scenario against the real scheduler.
 pub fn run(scn: &Scenario) -> SimReport {
     run_with(scn, Scheduler::new)
+}
+
+/// Run independent scenarios, one per CPU at a time (each simulation is
+/// single-threaded). The reports come back in the order of `scns`, the same as
+/// from one [`run`] after another.
+pub fn run_all(scns: &[Scenario]) -> Vec<SimReport> {
+    let next = AtomicUsize::new(0);
+    let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+    let mut done: Vec<(usize, SimReport)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..cpus.min(scns.len()))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, atomic::Ordering::Relaxed);
+                        let Some(scn) = scns.get(i) else {
+                            return mine;
+                        };
+                        mine.push((i, run(scn)));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+            .collect()
+    });
+    done.sort_by_key(|&(i, _)| i);
+    done.into_iter().map(|(_, rep)| rep).collect()
 }
 
 /// Run a scenario against any [`Driver`] built by `make`.
