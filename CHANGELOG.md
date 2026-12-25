@@ -25,9 +25,10 @@ date when cutting the release.
   router, instead of its own engine: **Settings > Server > Another
   Seedpipe…**. Enter its address and select **Allow** in that server's console;
   the app then shows and plays its library, and **Streaming engine** changes
-  its settings. Servers stay in the list, next to **This device**. The other
-  server needs Seedpipe 1.5.0 or newer, a token and network control
-  (`--lan-control`), as the router packages have. See
+  its settings. Servers stay in the list, next to **This device**, and the home
+  screen shows the address of the one in use. The other server needs Seedpipe
+  1.5.0 or newer, a token and network control (`--lan-control`), as the router
+  packages have. See
   [Another Seedpipe on the network](docs/android-tv.md#another-seedpipe-on-the-network).
 
 - **Disable uploading** in the web console and the Android app, `no_upload` in

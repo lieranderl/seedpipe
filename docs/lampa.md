@@ -38,17 +38,34 @@ This also turns on **Web apps** and **Control from network**: any device on the 
 2. In Lampa, add the plugin `http://<seedpipe-address>/seedpipe.js`, for example `http://192.168.1.50:7373/seedpipe.js`.
 3. Select a torrent in Lampa, then select **Allow** in the web console, or run `seedpipe access` to list the requests and `seedpipe access NUMBER` to allow one.
 
+**Lampa with Seedpipe on a router** (the [OpenWrt](install.md#openwrt) or [Entware](install.md#entware-keenetic-netcraze) package).
+
+1. Let web apps such as Lampa use Seedpipe, once. They still need your permission. On OpenWrt, run on the router as root:
+
+   ```bash
+   uci add_list seedpipe.main.args='--cors-origin=*'
+   uci commit seedpipe
+   /etc/init.d/seedpipe reload
+   ```
+
+   With Entware, add the line `"cors_origins": ["*"],` below the first `{` in `/opt/etc/seedpipe/config.json`, then run `/opt/etc/init.d/S99seedpipe restart`.
+2. In Lampa, add the plugin at the router's address, for example `http://192.168.1.1:7373/seedpipe.js`.
+3. Open the router's console, `http://192.168.1.1:7373/ui`, and sign in with the token the installer printed. `uci get seedpipe.main.token` shows it on OpenWrt; with Entware it is in the same `config.json`.
+4. Select a torrent in Lampa, then select **Allow** in the console.
+
+We tried these settings on OpenWrt 24.10 and 25.12 and on Keenetic's Entware set in virtual machines. On a real router, one user (ImmortalWrt 24.10) has reported Lampa connecting so far.
+
 **Settings > Seedpipe > Connect** in Lampa does the same without a torrent. A request waits five minutes; after a refusal the same device waits 30 seconds before it can ask again. **Server address** can stay empty: the plugin then uses the address it was loaded from. The token field fills itself in; you can still type a token there. After **New sign-in code** on the TV, Lampa asks once more.
 
 If you already connected with a typed token, nothing changes: it keeps working. To use another Seedpipe server, do not add the plugin a second time, because Lampa runs only the first one it loads. Set **Server address** to the other server, clear the token and select **Connect**.
 
 The TV app's HTTPS address (**Network access**) takes no access requests: there, enter the management token by hand. The **Phone** screen shows it with **Web apps** or **Control from network** on.
 
-If Jackett or Prowlarr runs on the seedpipe host or the LAN, start `serve` with `--fetch-private`: otherwise the server fetches `.torrent` links only from public addresses. The TV app has no such setting, so its fetches reach public indexers only; magnet links work either way.
+If Jackett or Prowlarr runs on the seedpipe host or the LAN, start `serve` with `--fetch-private`: otherwise the server fetches `.torrent` links only from public addresses. On a router, add it as in step 1 above: `uci add_list seedpipe.main.args='--fetch-private'` on OpenWrt, or the line `"fetch_private": true,` with Entware. The TV app has no such setting, so its fetches reach public indexers only; magnet links work either way.
 
 Open Lampa over `http`: a page on `https` cannot call a plain-HTTP server on the LAN (browsers allow it only for `127.0.0.1`), and on such a page Lampa checks plugins over `https`, so the plugin keeps loopback addresses on `http` for it (an `https` page may call `127.0.0.1` over plain HTTP).
 
-When **Connect** fails, the plugin says why: seedpipe is not running (nothing answers at the address after 6 seconds of retries: open the TV app or start `seedpipe serve`; if the TV closes Seedpipe in the background (TCL), turn on [Keep running in the background](android-tv.md#keep-running-in-the-background)), it is running but does not let this page use it (turn on **Web apps** or check `--cors-origin`), it cannot be reached for a reason the browser does not tell (check the address, and that Lampa is opened over `http`), the server rejected the token (select **Connect** under **Settings > Seedpipe** and allow again), access was refused or not allowed in time, or seedpipe answers only its own device (pass `--lan-control`).
+When **Connect** fails, the plugin says why: seedpipe is not running (nothing answers at the address after 6 seconds of retries: open the TV app or start `seedpipe serve`; if the TV closes Seedpipe in the background (TCL), turn on [Keep running in the background](android-tv.md#keep-running-in-the-background)), it is running but does not let this page use it (turn on **Web apps**, check `--cors-origin`, or on a router do step 1 above), it cannot be reached for a reason the browser does not tell (check the address, and that Lampa is opened over `http`), the server rejected the token (select **Connect** under **Settings > Seedpipe** and allow again), access was refused or not allowed in time, or seedpipe answers only its own device (pass `--lan-control`).
 
 ## Use
 

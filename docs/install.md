@@ -150,7 +150,7 @@ docker run -d --name seedpipe --restart unless-stopped \
 
 Then open `http://<host>:7373/ui` and sign in with the token. To stay on one release, use its tag (such as `:1.5.2`) instead of `latest`, and add `--no-update-check` if the console should not say when a newer one is out.
 
-For Docker Compose, copy [`packaging/docker/compose.yaml`](../packaging/docker/compose.yaml) into a directory, put `SEEDPIPE_TOKEN=...` in a `.env` file next to it and run `docker compose up -d`. The image needs a token, because requests from outside the container count as network control. [Docker](guide.md#docker) covers ports, state, upgrades and `make image`.
+For Docker Compose, copy [`packaging/docker/compose.yaml`](../packaging/docker/compose.yaml) into a directory, put `SEEDPIPE_TOKEN=...` in a `.env` file next to it and run `docker compose up -d`. The image needs a token, because requests from outside the container count as network control. The image cannot play MKV in the browser: it has no [HLS worker](#desktop-browser-playback-with-hls). [Docker](guide.md#docker) covers ports, state, memory, upgrades and `make image`.
 
 ## Android TV
 
@@ -206,7 +206,7 @@ Releases from 1.5.2 on carry packages for routers with an ARM64 (`aarch64`) or x
 wget -O- https://raw.githubusercontent.com/lieranderl/seedpipe/main/packaging/openwrt/install.sh | sh
 ```
 
-It installs seedpipe as a service and prints the console's address and token. Run it again to update. A firmware upgrade keeps the settings and the library, but not the package: run it once more afterwards. The [package guide](../packaging/openwrt/README.md) covers the settings, a library on a USB drive and installing without the script. The Android TV app can [show and play the router's library](android-tv.md#another-seedpipe-on-the-network).
+It installs seedpipe as a service and prints the console's address and token. Run it again to update. A firmware upgrade keeps the settings and the library, but not the package: run it once more afterwards. The [package guide](../packaging/openwrt/README.md) covers the settings, memory, a library on a USB drive and installing without the script. [Lampa](lampa.md) needs one more setting. The Android TV app can [show and play the router's library](android-tv.md#another-seedpipe-on-the-network).
 
 The packages were checked on OpenWrt 24.10 and 25.12 in virtual machines. On a real router, one user of a test package on ImmortalWrt 24.10 has reported the console and Lampa pairing working; if you try one, please [tell us how it went](https://github.com/lieranderl/seedpipe/discussions).
 
@@ -223,7 +223,7 @@ On another CPU, use the static Linux binary. These steps were checked with 1.5.1
 | `riscv64` | `linux-riscv64` |
 | `mips`, `mips64` | none: there is no MIPS build |
 
-The binary takes about 13 MB of storage. In that check the process used 10 MB of RAM at rest and up to 52 MB while streaming, with the options below.
+The binary takes about 13 MB of storage. In that check the process used 10 MB of RAM at rest and up to 52 MB while streaming, with the options below. A torrent with very large pieces takes [more](../packaging/openwrt/README.md#memory).
 
 Unpack the archive on your computer and copy the binary to the router (use its address and your archive's name):
 
@@ -280,7 +280,7 @@ For routers with an ARM64 (`aarch64`) or x86-64 CPU and [Entware](https://github
 opkg update && opkg install curl ca-bundle && curl -fsSL https://raw.githubusercontent.com/lieranderl/seedpipe/main/packaging/entware/install.sh | sh
 ```
 
-It installs seedpipe, starts it at every boot and prints the console's address and token. Run it again to update. The [Entware guide](../packaging/entware/README.md) covers the settings, moving from a setup by hand and removal.
+It installs seedpipe, starts it at every boot and prints the console's address and token. Run it again to update. The [Entware guide](../packaging/entware/README.md) covers the settings, memory, moving from a setup by hand and removal. [Lampa](lampa.md) needs one more setting.
 
 The installer was checked with Keenetic's Entware set in an ARM64 virtual machine, not yet on a real router; if you try it, please [tell us how it went](https://github.com/lieranderl/seedpipe/discussions).
 
@@ -326,7 +326,7 @@ Every release build has the default features: the archives for all platforms, Ho
 
 A few things depend on the platform rather than on the build:
 
-- **Desktop HLS** (`--web-hls`) is not on Android. It needs GStreamer, and the prebuilt worker comes only for macOS, Linux x86_64 and aarch64, and Windows; elsewhere, [build it yourself](../packaging/hls/README.md).
+- **Desktop HLS** (`--web-hls`) is not on Android or in the Docker image. It needs GStreamer, and the prebuilt worker comes only for macOS, Linux x86_64 and aarch64, and Windows; elsewhere, [build it yourself](../packaging/hls/README.md).
 - **`seedpipe service`** supports Linux (systemd) and macOS (launchd).
 - **Keeping the computer awake** while streaming works on macOS and Windows.
 
