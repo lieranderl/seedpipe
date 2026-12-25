@@ -5,7 +5,7 @@
 //! `SEEDPIPE_TMDB_KEY` or `tmdb_key` in the config file), which wins, or one
 //! saved on the console's Settings page. seedpipe ships no key of its own.
 //!
-//! TMDB is asked only when someone selects **Find poster**, and by the server:
+//! TMDB is asked only when someone selects **Find poster and title**, and by the server:
 //! the key never reaches the browser or the app, and the request leaves through
 //! the engine's HTTP client, so only as its egress allows. It carries the title,
 //! the year, the client's language and the key. The images are loaded from TMDB
@@ -28,7 +28,12 @@ use seedpipe_engine::{Engine, Entry, MetaStore};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Authenticator, api, i18n::Lang, problem::Problem};
+use crate::{
+    Authenticator, api,
+    i18n::Lang,
+    problem::Problem,
+    release::{Release, plain, this_year},
+};
 
 /// Store key of the saved TMDB key (a JSON string or `null`).
 const STORE_KEY: &str = "tmdb_key_v1";
@@ -284,6 +289,7 @@ fn search_url(
 pub(crate) struct Poster {
     pub title: String,
     pub year: Option<u16>,
+    pub series: bool,
     /// `/name.jpg`, below an image size.
     pub path: String,
 }
@@ -316,6 +322,8 @@ fn poster_in(found: &Value) -> Option<Poster> {
             .unwrap_or_default()
             .to_owned(),
         year: date.and_then(|date| date.get(..4)?.parse().ok()),
+        // Only a film's is called `title`.
+        series: text("title").is_none(),
         path: path.to_owned(),
     })
 }
@@ -363,6 +371,8 @@ pub(crate) struct Wanted {
     titles: Vec<String>,
     year: Option<u16>,
     kind: Kind,
+    /// The season and episodes the torrent holds ([`Release::mark`]).
+    mark: String,
 }
 
 /// The dialog's fields the search reads; the others are ignored. A chosen
@@ -380,9 +390,14 @@ pub(crate) struct Fields {
 impl Wanted {
     /// The titles entered first, then what the release `name` says.
     pub fn of(fields: &Fields, name: &str, this_year: u16) -> Self {
-        let release = Release::parse(name, this_year);
-        let (title, title_year) = without_year(&fields.title);
-        let (original, original_year) = without_year(&fields.original_title);
+        let kind = match fields.category.as_str() {
+            "movie" => Kind::Movie,
+            "series" => Kind::Series,
+            _ => Kind::Any,
+        };
+        let release = Release::parse(name, (kind == Kind::Movie).then_some(true), this_year);
+        let (title, title_year, mark) = plain(&fields.title);
+        let (original, original_year, _) = plain(&fields.original_title);
         let mut titles: Vec<String> = Vec::new();
         for title in [title, original]
             .into_iter()
@@ -399,12 +414,29 @@ impl Wanted {
         Self {
             titles,
             year: title_year.or(original_year).or(release.year),
-            kind: match fields.category.as_str() {
-                "movie" => Kind::Movie,
-                "series" => Kind::Series,
-                _ if release.series => Kind::Series,
-                _ => Kind::Any,
+            kind: if kind == Kind::Any && release.series {
+                Kind::Series
+            } else {
+                kind
             },
+            mark: if release.mark.is_empty() {
+                mark.to_uppercase()
+            } else {
+                release.mark
+            },
+        }
+    }
+
+    /// The torrent's title if it is what `poster` belongs to, as
+    /// [`crate::release::display_title`] writes one: with a film's year or the
+    /// season the torrent holds.
+    pub fn title_from(&self, poster: &Poster) -> String {
+        let name = &poster.title;
+        match poster.year {
+            _ if name.is_empty() => String::new(),
+            _ if poster.series => format!("{name} {}", self.mark).trim_end().to_owned(),
+            Some(year) => format!("{name} ({year})"),
+            None => name.clone(),
         }
     }
 }
@@ -439,220 +471,6 @@ pub(crate) fn link_name(link: &str) -> String {
     }
 }
 
-/// A typed title without a year in brackets at its end: `Sintel (2010)`.
-fn without_year(title: &str) -> (&str, Option<u16>) {
-    let title = title.trim();
-    let year = title
-        .strip_suffix([')', ']'])
-        .and_then(|rest| rest.rsplit_once(['(', '[']))
-        .and_then(|(rest, year)| {
-            let digits = year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit());
-            Some((rest.trim_end(), digits.then(|| year.parse().ok())??))
-        });
-    match year {
-        Some((rest, year)) if !rest.is_empty() => (rest, Some(year)),
-        _ => (title, None),
-    }
-}
-
-/// What a release name such as `Sintel.2010.1080p.BluRay.x264-GRP.mkv` or
-/// `Синтел / Sintel (Colin Levy) [2010, BDRip]` says.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Release {
-    /// The title, and the other languages' after a ` / `.
-    titles: Vec<String>,
-    year: Option<u16>,
-    series: bool,
-}
-
-/// Words that end a title. Not ones that also occur in titles (web, dvd, cam).
-const TAGS: [&str; 44] = [
-    "4k",
-    "uhd",
-    "hdr",
-    "hdr10",
-    "bluray",
-    "blu-ray",
-    "bdrip",
-    "brrip",
-    "bdremux",
-    "remux",
-    "web-dl",
-    "webdl",
-    "webrip",
-    "web-dlrip",
-    "webdlrip",
-    "hdtv",
-    "hdtvrip",
-    "hdrip",
-    "dvdrip",
-    "dvdscr",
-    "dvd5",
-    "dvd9",
-    "camrip",
-    "satrip",
-    "tvrip",
-    "x264",
-    "x265",
-    "h264",
-    "h265",
-    "h.264",
-    "h.265",
-    "hevc",
-    "avc",
-    "av1",
-    "xvid",
-    "divx",
-    "aac",
-    "ac3",
-    "eac3",
-    "dts",
-    "10bit",
-    "proper",
-    "repack",
-    "remastered",
-];
-
-const EXTENSIONS: [&str; 13] = [
-    "torrent", "mkv", "mk3d", "mp4", "avi", "m4v", "mov", "webm", "wmv", "ts", "m2ts", "tp", "trp",
-];
-
-impl Release {
-    fn parse(name: &str, this_year: u16) -> Self {
-        let mut name = name.trim();
-        while let Some((rest, extension)) = name.rsplit_once('.')
-            && EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
-        {
-            name = rest;
-        }
-        // Dots separate words only in a name without spaces (not `Dr. No`).
-        let spaced = name.contains(' ');
-        let name: String = name
-            .chars()
-            .map(|c| {
-                if c == '_' || (c == '.' && !spaced) {
-                    ' '
-                } else {
-                    c
-                }
-            })
-            .collect();
-        // `[Group] Title`.
-        let mut name = name.trim();
-        while let Some((_, rest)) = name.strip_prefix('[').and_then(|n| n.split_once(']'))
-            && !rest.trim().is_empty()
-        {
-            name = rest.trim();
-        }
-        let words: Vec<&str> = name.split_whitespace().collect();
-        let bare: Vec<String> = words
-            .iter()
-            .map(|word| {
-                word.trim_matches(|c: char| !c.is_alphanumeric())
-                    .to_lowercase()
-            })
-            .collect();
-        let near_number = |i: usize| {
-            [i.checked_sub(1), Some(i + 1)]
-                .into_iter()
-                .flatten()
-                .filter_map(|i| bare.get(i))
-                .any(|word| (1..=2).contains(&word.bytes().take_while(u8::is_ascii_digit).count()))
-        };
-        let season = |i: usize| {
-            episode(&bare[i])
-                || (matches!(
-                    bare[i].as_str(),
-                    "season" | "seasons" | "сезон" | "сезоны" | "серия" | "серии"
-                ) && near_number(i))
-        };
-        let tag = |i: usize| {
-            let word = bare[i].as_str();
-            TAGS.contains(&word)
-                || word
-                    .split('-')
-                    .next()
-                    .is_some_and(|first| TAGS.contains(&first) || resolution(first))
-                // `Title - 01`, an anime episode.
-                || (words[i - 1] == "-" && (2..=3).contains(&word.len()) && digits(word))
-        };
-        // The first word always belongs to the title.
-        let series = (1..words.len()).any(season);
-        let mut end = (1..words.len())
-            .find(|&i| season(i) || tag(i))
-            .unwrap_or(words.len());
-        // `1 сезон`: the number goes with the season.
-        if end > 1 && end < words.len() && bare[end].starts_with("с") && digits(&bare[end - 1]) {
-            end -= 1;
-        }
-        let year_at = |i: usize| {
-            let word = bare[i].split(['-', '–']).next().unwrap_or_default();
-            (word.len() == 4 && digits(word))
-                .then(|| word.parse::<u16>().ok())
-                .flatten()
-                .filter(|year| (1900..=this_year + 1).contains(year))
-        };
-        // The last one before the tags: `2012 2009 1080p`, `Blade Runner 2049 2017`.
-        let before = (1..end).rev().find_map(|i| Some((i, year_at(i)?)));
-        let year = before
-            .map(|(_, year)| year)
-            .or_else(|| (end.max(1)..words.len()).find_map(year_at));
-        let bracket = (1..end).find(|&i| words[i].starts_with(['(', '[']));
-        let end = [Some(end), bracket, before.map(|(i, _)| i)]
-            .into_iter()
-            .flatten()
-            .min()
-            .unwrap_or(end);
-        let titles = words[..end]
-            .join(" ")
-            .split(" / ")
-            .map(|title| title.trim_matches(|c: char| c.is_whitespace() || "-–—/|,:".contains(c)))
-            .filter(|title| !title.is_empty())
-            .map(str::to_owned)
-            .collect();
-        Self {
-            titles,
-            year,
-            series,
-        }
-    }
-}
-
-fn digits(word: &str) -> bool {
-    !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit())
-}
-
-/// `1080p`, `576i`.
-fn resolution(word: &str) -> bool {
-    word.strip_suffix(['p', 'i'])
-        .is_some_and(|lines| (3..=4).contains(&lines.len()) && digits(lines))
-}
-
-/// `s01`, `s01e02`, `s01-s03`, `1x02`.
-fn episode(word: &str) -> bool {
-    let number = |text: &str| text.bytes().take_while(u8::is_ascii_digit).count();
-    if let Some(rest) = word.strip_prefix('s') {
-        let count = number(rest);
-        return (1..=2).contains(&count)
-            && rest[count..]
-                .chars()
-                .next()
-                .is_none_or(|c| "e-".contains(c));
-    }
-    word.split_once('x').is_some_and(|(season, episode)| {
-        (1..=2).contains(&season.len())
-            && digits(season)
-            && (2..=3).contains(&episode.len())
-            && digits(episode)
-    })
-}
-
-/// This year, near enough: a year in a name may be the next one's.
-pub(crate) fn this_year() -> u16 {
-    let days = crate::auth::unix_seconds().unwrap_or_default() / 86_400;
-    u16::try_from(1970 + days * 400 / 146_097).unwrap_or(u16::MAX - 1)
-}
-
 // ---------------------------------------------------------------------- the API
 
 /// Mount `GET /api/v1/torrents/{ih}/posters`. Give the console the same
@@ -680,6 +498,8 @@ struct Choice {
     title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     year: Option<u16>,
+    /// What to save as the torrent's `title`.
+    suggested_title: String,
     /// What to save as the torrent's `poster_url`.
     poster_url: String,
     /// The same picture, smaller, to choose from.
@@ -699,7 +519,16 @@ async fn list(engine: &Engine, posters: &PosterSearch, ih: &str, headers: &Heade
         Err(NOTHING | NO_TITLE) => Vec::new(),
         Err(text) => return refused(text).into_response(),
     };
-    let choices: Vec<Choice> = found.into_iter().map(Choice::from).collect();
+    let choices: Vec<Choice> = found
+        .into_iter()
+        .map(|poster| Choice {
+            suggested_title: wanted.title_from(&poster),
+            title: poster.title,
+            year: poster.year,
+            poster_url: format!("{IMAGES}/w500{}", poster.path),
+            thumbnail_url: format!("{IMAGES}/w342{}", poster.path),
+        })
+        .collect();
     let mut response = Json(choices).into_response();
     response
         .headers_mut()
@@ -729,17 +558,6 @@ fn refused(text: &'static str) -> Problem {
     }
 }
 
-impl From<Poster> for Choice {
-    fn from(poster: Poster) -> Self {
-        Self {
-            title: poster.title,
-            year: poster.year,
-            poster_url: format!("{IMAGES}/w500{}", poster.path),
-            thumbnail_url: format!("{IMAGES}/w342{}", poster.path),
-        }
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -760,100 +578,6 @@ pub(crate) mod tests {
             "a.b.c\u{e9}",
         ] {
             assert_eq!(parse_tmdb_key(bad), Err(BAD_KEY.to_owned()), "{bad}");
-        }
-    }
-
-    fn release(name: &str) -> (Vec<String>, Option<u16>, bool) {
-        let release = Release::parse(name, 2026);
-        (release.titles, release.year, release.series)
-    }
-
-    #[test]
-    fn release_names_give_title_year_and_kind() {
-        for (name, titles, year, series) in [
-            (
-                "Sintel.2010.1080p.BluRay.x264-GRP.mkv",
-                &["Sintel"][..],
-                Some(2010),
-                false,
-            ),
-            ("Sintel (2010) [1080p]", &["Sintel"], Some(2010), false),
-            ("Sintel", &["Sintel"], None, false),
-            ("Sintel.mk3d", &["Sintel"], None, false),
-            (
-                "Big_Buck_Bunny_1080p.mp4.torrent",
-                &["Big Buck Bunny"],
-                None,
-                false,
-            ),
-            // Numbers in titles.
-            (
-                "Blade.Runner.2049.2017.2160p.UHD.mkv",
-                &["Blade Runner 2049"],
-                Some(2017),
-                false,
-            ),
-            (
-                "Blade Runner 2049 1080p",
-                &["Blade Runner 2049"],
-                None,
-                false,
-            ),
-            ("2012.2009.BDRip.avi", &["2012"], Some(2009), false),
-            ("1917 (2019)", &["1917"], Some(2019), false),
-            // Words that are tags elsewhere.
-            (
-                "Charlottes.Web.2006.DVDRip",
-                &["Charlottes Web"],
-                Some(2006),
-                false,
-            ),
-            (
-                "Open.Season.2006.1080p",
-                &["Open Season"],
-                Some(2006),
-                false,
-            ),
-            ("Dr. No 1962 720p", &["Dr. No"], Some(1962), false),
-            // Series.
-            (
-                "Some.Show.S01E02.1080p.WEB-DL.mkv",
-                &["Some Show"],
-                None,
-                true,
-            ),
-            (
-                "Some Show S01-S03 (2008-2011)",
-                &["Some Show"],
-                Some(2008),
-                true,
-            ),
-            ("Some Show 1x02", &["Some Show"], None, true),
-            ("Some Show Season 2 1080p", &["Some Show"], None, true),
-            (
-                "[Group] Some Anime - 01 [1080p].mkv",
-                &["Some Anime"],
-                None,
-                false,
-            ),
-            // Russian trackers.
-            (
-                "Синтел / Sintel (Колин Леви / Colin Levy) [2010, Нидерланды, BDRip]",
-                &["Синтел", "Sintel"],
-                Some(2010),
-                false,
-            ),
-            (
-                "Некий сериал / Some Show / Сезон: 5 / Серии: 1-8 из 16 [2012, США, HDRip]",
-                &["Некий сериал", "Some Show"],
-                Some(2012),
-                true,
-            ),
-            ("Некий сериал 2 сезон", &["Некий сериал"], None, true),
-            ("", &[], None, false),
-        ] {
-            let expected = (titles.iter().map(|&t| t.to_owned()).collect(), year, series);
-            assert_eq!(release(name), expected, "{name}");
         }
     }
 
@@ -881,8 +605,6 @@ pub(crate) mod tests {
             Wanted::of(&Fields::default(), "Show.S02", 2026).kind,
             Kind::Series
         );
-        assert_eq!(without_year("(2010)"), ("(2010)", None));
-        assert_eq!(without_year("Film (Cut)"), ("Film (Cut)", None));
     }
 
     #[test]
@@ -905,9 +627,42 @@ pub(crate) mod tests {
         }
     }
 
+    /// As a torrent without a saved title is shown.
     #[test]
-    fn the_year_is_near_enough() {
-        assert!((2026..2100).contains(&this_year()), "{}", this_year());
+    fn suggested_titles_keep_the_season() {
+        let suggest = |name: &str, title: &str, series| {
+            Wanted::of(&Fields::default(), name, 2026).title_from(&Poster {
+                title: title.to_owned(),
+                year: Some(2010),
+                series,
+                path: String::new(),
+            })
+        };
+        let season = "Show.S02.1080p.WEB-DL";
+        assert_eq!(suggest(season, "Сериал", true), "Сериал S02");
+        assert_eq!(suggest(season, "Film", false), "Film (2010)");
+        assert_eq!(suggest("Show.2010.1080p", "Show", true), "Show");
+        assert_eq!(suggest(season, "", true), "");
+        // The link says nothing: the season is the one entered.
+        let fields = Fields {
+            title: "Some Show s02".to_owned(),
+            ..Fields::default()
+        };
+        let wanted = Wanted::of(&fields, "", 2026);
+        assert_eq!(
+            (wanted.titles[0].as_str(), wanted.mark.as_str()),
+            ("Some Show", "S02")
+        );
+        // A film has no season, whatever its title says.
+        let fields = Fields {
+            category: "movie".to_owned(),
+            ..Fields::default()
+        };
+        let wanted = Wanted::of(&fields, "Open.Season.2.2008.1080p", 2026);
+        assert_eq!(
+            (wanted.titles[0].as_str(), wanted.mark.as_str()),
+            ("Open Season 2", "")
+        );
     }
 
     /// The key goes in the URL only when it is an API key; a token goes in a
@@ -944,16 +699,17 @@ pub(crate) mod tests {
             ]}"#,
         )
         .expect("an answer");
-        let poster = |title: &str, year, path: &str| Poster {
+        let poster = |title: &str, year, series, path: &str| Poster {
             title: title.to_owned(),
             year,
+            series,
             path: path.to_owned(),
         };
         assert_eq!(
             found,
             [
-                poster("Sintel", Some(2010), "/a-B_1.jpg"),
-                poster("Show", None, "/s.jpg")
+                poster("Sintel", Some(2010), false, "/a-B_1.jpg"),
+                poster("Show", None, true, "/s.jpg")
             ]
         );
         assert_eq!(posters_in(br#"{"results":[]}"#), Some(Vec::new()));
@@ -1147,11 +903,13 @@ pub(crate) mod tests {
                 {
                     "title": "Синтел",
                     "year": 2010,
+                    "suggested_title": "Синтел (2010)",
                     "poster_url": "https://image.tmdb.org/t/p/w500/s.jpg",
                     "thumbnail_url": "https://image.tmdb.org/t/p/w342/s.jpg",
                 },
                 {
                     "title": "Other",
+                    "suggested_title": "Other",
                     "poster_url": "https://image.tmdb.org/t/p/w500/o.jpg",
                     "thumbnail_url": "https://image.tmdb.org/t/p/w342/o.jpg",
                 },

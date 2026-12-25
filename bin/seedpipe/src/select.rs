@@ -17,6 +17,9 @@ const LISTED: usize = 10;
 pub(crate) struct Candidate {
     pub(crate) info_hash: String,
     pub(crate) name: String,
+    /// As `seedpipe list` shows it.
+    #[serde(default)]
+    pub(crate) display_title: Option<String>,
     #[serde(default)]
     pub(crate) title: Option<String>,
     #[serde(default)]
@@ -31,6 +34,8 @@ impl Candidate {
             .unwrap_or(&self.name)
     }
 
+    /// What the torrent is called itself; a [`Self::display_title`] made from
+    /// its name may be another release's too.
     fn names(&self) -> impl Iterator<Item = &str> {
         [
             Some(self.name.as_str()),
@@ -85,15 +90,32 @@ pub(crate) fn pick_torrent<'a>(
         } else {
             Vec::new()
         };
-    let exact = list
+    let mut exact: Vec<&Candidate> = list
         .iter()
-        .filter(|c| c.names().any(|n| n.to_lowercase() == q));
+        .filter(|c| c.names().any(|n| n.to_lowercase() == q))
+        .collect();
+    if exact.is_empty() {
+        let shown = |c: &&Candidate| {
+            c.display_title
+                .as_ref()
+                .is_some_and(|n| n.to_lowercase() == q)
+        };
+        exact = list.iter().filter(shown).collect();
+    }
     let words = fold(&q);
     let part = || {
         list.iter()
             .filter(|c| {
                 !words.is_empty()
-                    && search_matches(&fold(&c.names().collect::<Vec<_>>().join(" ")), &words)
+                    && search_matches(
+                        &fold(
+                            &c.names()
+                                .chain(c.display_title.as_deref())
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                        ),
+                        &words,
+                    )
             })
             .collect::<Vec<_>>()
     };
@@ -109,7 +131,7 @@ pub(crate) fn pick_torrent<'a>(
     if let Some(found) = unique(prefix) {
         return found;
     }
-    if let Some(found) = unique(exact.collect()) {
+    if let Some(found) = unique(exact) {
         return found;
     }
     unique(part()).unwrap_or_else(|| {
@@ -262,8 +284,26 @@ mod tests {
         Candidate {
             info_hash: hash.to_owned(),
             name: name.to_owned(),
+            display_title: None,
             title: title.map(str::to_owned),
             original_title: None,
+        }
+    }
+
+    #[test]
+    fn a_torrents_own_name_goes_before_a_title_made_from_one() {
+        let mut list = [
+            candidate(&"1".repeat(40), "Sintel (2010)", None),
+            candidate(&"2".repeat(40), "Sintel.2010.2160p.UHD.mkv", None),
+        ];
+        for torrent in &mut list {
+            torrent.display_title = Some("Sintel (2010)".to_owned());
+        }
+        for naming in [Naming::Loose, Naming::Exact] {
+            let picked = pick_torrent("sintel (2010)", &list, naming).map(|c| c.name.as_str());
+            assert_eq!(picked, Ok("Sintel (2010)"));
+            let picked = pick_torrent("sintel (2010)", &list[1..], naming).map(|c| c.name.as_str());
+            assert_eq!(picked, Ok("Sintel.2010.2160p.UHD.mkv"));
         }
     }
 

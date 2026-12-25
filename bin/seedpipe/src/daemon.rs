@@ -292,13 +292,13 @@ pub(crate) struct ServeOptions {
     #[cfg(feature = "web-ui")]
     #[arg(long, value_name = "ORIGIN", value_parser = seedpipe_httpd::parse_web_playback_origin, help_heading = "Web console")]
     web_ui_playback_origin: Option<String>,
-    /// TMDB key that lets the web console and the TV app search for posters.
+    /// TMDB key that lets the web console and the TV app search for posters and titles.
     ///
     /// An API key or API Read Access Token from your account at
-    /// https://www.themoviedb.org/settings/api. Find poster in the console's Add
-    /// and Edit dialogs and the TV app's Edit then sends the title to TMDB. Without
-    /// a key nothing is sent. Prefer setting SEEDPIPE_TMDB_KEY or "tmdb_key" in the config file
-    /// (other users of this machine can see command lines). The console's
+    /// https://www.themoviedb.org/settings/api. Find poster and title in the
+    /// console's Add and Edit dialogs and the TV app's Edit then sends the title to
+    /// TMDB. Without a key nothing is sent. Prefer setting SEEDPIPE_TMDB_KEY or
+    /// "tmdb_key" in the config file (other users of this machine can see command lines). The console's
     /// Settings page can save a key instead; this one wins over it.
     #[cfg(feature = "web-ui")]
     #[arg(
@@ -1945,6 +1945,8 @@ impl AddDetails {
 struct TorrentSummary {
     info_hash: String,
     name: String,
+    /// Absent before 1.6.0.
+    display_title: Option<String>,
     title: Option<String>,
     original_title: Option<String>,
     #[serde(default)]
@@ -1968,7 +1970,8 @@ impl TorrentSummary {
         } else {
             ""
         };
-        let title = self.title.as_deref().unwrap_or(&self.name);
+        let title = self.display_title.as_deref().or(self.title.as_deref());
+        let title = title.unwrap_or(&self.name);
         let original = self
             .original_title
             .as_deref()

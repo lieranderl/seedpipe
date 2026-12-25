@@ -153,14 +153,20 @@ A torrent played without being kept is temporary: from [Lampa](lampa.md) with **
 
 The default binary includes the console assets and the API docs page. Use `cargo build --release -p seedpipe --no-default-features --features persist` to build the daemon with persistence and omit both (add `api-docs` to keep the docs page without the console). To rebuild the bundled stylesheet after editing the UI, run `npm ci && npm run build` in `crates/httpd/src/web_ui/assets`.
 
+#### Titles
+
+A film or series without a title of its own is shown by what its torrent name says: `Sintel.2010.1080p.BluRay.x264-GRP.mkv` as **Sintel (2010)**, `Some.Show.S01E02.720p` as **Some Show S01E02**, a daily show with its date. Of `Синтел / Sintel [2010, BDRip]`, the first title is taken. The console, the TV app, smart TVs (DLNA), the Lampa plugin and `seedpipe ls` all show the same title, and the list sorts by it. The torrent's own name, with its format, is on the torrent's page, and a search finds both.
+
+This applies to torrents in **Movie** and **Series**, and to those without a category whose name is clearly a video's (a resolution, `BDRip`, `S01`, `.mkv`). **Music** and **Other** keep their names. Where the name says it wrong, enter a title under **Edit**: that one is always shown as it is.
+
 #### Posters from TMDB
 
-The Add and Edit dialogs, and **Edit** in the TV app, can search [TMDB](https://www.themoviedb.org) for a poster. This is off until you add your own key, as seedpipe has none built in:
+The Add and Edit dialogs, and **Edit** in the TV app, can search [TMDB](https://www.themoviedb.org) for a poster and a title. This is off until you add your own key, as seedpipe has none built in:
 
 1. Get a free key from [your TMDB account's API settings](https://www.themoviedb.org/settings/api): the **API Key** or the **API Read Access Token**, either works.
 2. Enter it under **Settings > Posters**. It applies at once and survives restarts when daemon state is enabled. Or give it at launch with `--tmdb-key`, `SEEDPIPE_TMDB_KEY` or `tmdb_key` in the config file; that one wins, and the page then cannot change it. The page never shows the key, and `seedpipe config show` says only that it is set.
 
-**Find poster** then looks for the title you typed, or else the one in the torrent's name, with its year and the category (Movie or Series). Choose a poster and save. Nothing is chosen for you, and TMDB is asked only when you select the button. The server asks, through its `--proxy` or interface if it has one; where TMDB is blocked, the search needs such a proxy, while posters already chosen load from a mirror.
+**Find poster and title** then looks for the title you typed, or else the one in the torrent's name, with its year and the category (Movie or Series). Choose a poster and save. It fills in the title too, with the year for a film (`Sintel (2010)`) or the season the torrent holds for a series (`Some Show S02`); the console has a switch for that, and the TV app asks. Nothing is chosen for you, and TMDB is asked only when you select the button. The server asks, through its `--proxy` or interface if it has one; where TMDB is blocked, the search needs such a proxy, while posters already chosen load from a mirror.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
@@ -455,7 +461,7 @@ seedpipe serve --dlna --listen 0.0.0.0:7373
 The TV sees a read-only library:
 
 - **Continue watching**, while anything is in progress: the files with a resume mark, most recent first.
-- One folder per torrent, newest first, with its title from the console if you set one, holding its video and audio files in episode order (`S01E2` before `S01E10`).
+- One folder per torrent, newest first, with its [title](#titles), holding its video and audio files in episode order (`S01E2` before `S01E10`).
 
 Torrents are added, removed and renamed as usual (the console, the CLI, the API, Lampa); the TV only browses and plays. A stored torrent loads when the TV opens a file, as with any player. A video with an SRT subtitle named like it (`Movie.srt`, `Movie.en.srt`) gets it offered to the TV: Samsung TVs show it under the subtitle menu; others may ignore it.
 

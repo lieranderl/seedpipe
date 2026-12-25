@@ -74,13 +74,6 @@ pub struct ResumeItem {
     pub mark: Resume,
 }
 
-impl ResumeItem {
-    /// The title the user gave, else the torrent's name.
-    pub fn title(&self) -> &str {
-        self.details.title.as_deref().unwrap_or(&self.name)
-    }
-}
-
 /// A torrent the engine knows: running, or stored and not loaded yet.
 #[derive(Clone)]
 pub enum Entry {
@@ -254,14 +247,13 @@ impl Engine {
         out
     }
 
-    /// A torrent's title (the user's, else its name) and how many of its
-    /// real (non-padding) files `keep` accepts by file name, without copying
-    /// its file list.
+    /// A torrent's name, its details and how many of its real (non-padding)
+    /// files `keep` accepts by file name, without copying its file list.
     pub fn file_summary(
         &self,
         info_hash: &Id20,
         keep: impl Fn(&str) -> bool,
-    ) -> Option<(String, usize)> {
+    ) -> Option<(String, TorrentDetails, usize)> {
         let kept = |name: Option<&String>| name.is_some_and(|name| keep(name));
         if let Some(t) = self.get(info_hash) {
             let meta = t.meta();
@@ -270,8 +262,7 @@ impl Engine {
                 .iter()
                 .filter(|f| !f.padding && kept(f.path.last()))
                 .count();
-            let title = lock(&t.inner.details).title.clone();
-            return Some((title.unwrap_or_else(|| meta.name.clone()), count));
+            return Some((meta.name.clone(), lock(&t.inner.details).clone(), count));
         }
         let records = lock(&self.inner.records);
         let rec = &records.get(info_hash)?.rec;
@@ -280,8 +271,7 @@ impl Engine {
             .iter()
             .filter(|f| !f.padding && kept(f.path.last()))
             .count();
-        let title = rec.details.title.clone();
-        Some((title.unwrap_or_else(|| rec.name.clone()), count))
+        Some((rec.name.clone(), rec.details.clone(), count))
     }
 
     /// When `entry` was added, in Unix seconds: its record's time when it has

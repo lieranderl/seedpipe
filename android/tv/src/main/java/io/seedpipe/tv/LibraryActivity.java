@@ -63,6 +63,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -2583,6 +2584,14 @@ public final class LibraryActivity extends Activity {
         heading.setMaxLines(2);
         heading.setEllipsize(TextUtils.TruncateAt.END);
         body.addView(heading, margins(-1, -2, 0, dp(6), 0, 0));
+        String own = str(torrent, "name");
+        if (own != null && !own.equals(name)) {
+            // The format and the release group are only in the torrent's own name.
+            TextView line = label(own, 15, MUTED);
+            line.setMaxLines(2);
+            line.setEllipsize(TextUtils.TruncateAt.END);
+            body.addView(line, margins(-1, -2, 0, dp(4), 0, 0));
+        }
         String magnet = str(torrent, "magnet_uri");
         boolean temporary = temporary(torrent);
         detailTemporary = temporary;
@@ -2869,7 +2878,8 @@ public final class LibraryActivity extends Activity {
                 Video source = resumeVideo(item);
                 if (!source.resumable() || source.durationMs <= source.resumeMs) continue;
                 choices.add(source);
-                labels.add(item.optString("display_title", source.name) + " · " + source.resumeClock());
+                // The torrent's own name: two releases of a film may be shown alike.
+                labels.add(item.optString("name", source.name) + " · " + source.resumeClock());
             }
             if (choices.isEmpty()) {
                 showError(I18n.t("No saved positions in other releases"));
@@ -2910,7 +2920,7 @@ public final class LibraryActivity extends Activity {
         String name = title(torrent);
         new AlertDialog.Builder(this).setTitle(I18n.f("Edit “%s”", name))
                 .setItems(new String[]{I18n.f("Category: %s", categoryNames[categoryIndex(torrent.optString("category"))]),
-                        I18n.f("Title: %s", name), I18n.t("Find poster")}, (dialog, which) -> {
+                        I18n.f("Title: %s", name), I18n.t("Find poster and title")}, (dialog, which) -> {
                     // Back or Cancel in any of them returns here.
                     Runnable back = () -> editDetails(hash);
                     if (which == 0) chooseCategory(hash, I18n.t("Category"), I18n.t("Cancel"), back);
@@ -2944,7 +2954,7 @@ public final class LibraryActivity extends Activity {
     private void editTitle(String hash, Runnable back) {
         JSONObject torrent = byHash.get(hash);
         if (torrent == null) return;
-        EditText input = field(I18n.t("Title (empty: the torrent's name)"));
+        EditText input = field(I18n.t("Title (empty: taken from the torrent's name)"));
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         input.setText(title(torrent));
         input.setSelection(input.getText().length());
@@ -2982,7 +2992,7 @@ public final class LibraryActivity extends Activity {
 
     /** Why there is nothing to choose from, with what to do about it. */
     private void posterProblem(String text, String action, Runnable run, Runnable back) {
-        new AlertDialog.Builder(this).setTitle(I18n.t("Find poster")).setMessage(text)
+        new AlertDialog.Builder(this).setTitle(I18n.t("Find poster and title")).setMessage(text)
                 .setPositiveButton(action, (dialog, which) -> run.run())
                 .setNegativeButton(I18n.t("Cancel"), (dialog, which) -> back.run())
                 .setOnCancelListener(dialog -> back.run()).show();
@@ -3019,7 +3029,7 @@ public final class LibraryActivity extends Activity {
             card.setOnFocusChangeListener((view, focused) -> zoom(poster, focused));
             card.setOnClickListener(view -> {
                 dialog.dismiss();
-                saveDetails(hash, "poster_url", url);
+                savePoster(hash, url, str(choice, "suggested_title"), back);
             });
             LinearLayout entry = column();
             entry.addView(card, new LinearLayout.LayoutParams(dp(CARD_W + 2 * RING), dp(CARD_H + 2 * RING)));
@@ -3034,6 +3044,20 @@ public final class LibraryActivity extends Activity {
         dialog.show();
     }
 
+    /** Saves the poster chosen, and its title too if the user wants that one. */
+    private void savePoster(String hash, String url, String title, Runnable back) {
+        JSONObject torrent = byHash.get(hash);
+        if (title == null || torrent == null || title.equals(title(torrent))) {
+            saveDetails(hash, "poster_url", url);
+            return;
+        }
+        AlertDialog ask = new AlertDialog.Builder(this).setTitle(I18n.t("Title")).setMessage(I18n.f("Change the title to “%s” too?", title))
+                .setPositiveButton(I18n.t("Change title"), (dialog, which) -> saveDetails(hash, Map.of("poster_url", url, "title", title)))
+                .setNegativeButton(I18n.t("Poster only"), (dialog, which) -> saveDetails(hash, "poster_url", url))
+                .setOnCancelListener(dialog -> back.run()).create();
+        showOn(ask, AlertDialog.BUTTON_POSITIVE);
+    }
+
     /** Text under a poster to choose; the poster's own description says the same to a screen reader. */
     private TextView caption(String text, int lines, int color) {
         TextView caption = label(text, 14, color);
@@ -3043,11 +3067,15 @@ public final class LibraryActivity extends Activity {
         return caption;
     }
 
-    /** PATCH one detail, then redraw Home and, if it shows this torrent, Detail. */
     private void saveDetails(String hash, String key, Object value) {
+        saveDetails(hash, Map.of(key, value));
+    }
+
+    /** PATCH the details given, then redraw Home and, if it shows this torrent, Detail. */
+    private void saveDetails(String hash, Map<String, Object> changes) {
         request(I18n.t("Saving…"), () -> {
             SeedpipeApi client = api();
-            client.edit(hash, new JSONObject().put(key, value));
+            client.edit(hash, new JSONObject(changes));
             return client.torrents();
         }, list -> {
             showLibrary(list);
@@ -3135,9 +3163,14 @@ public final class LibraryActivity extends Activity {
 
     /** Shows a question starting on Cancel: a stray OK should never delete, nor let other apps in. */
     static void showOnCancel(AlertDialog dialog) {
+        showOn(dialog, AlertDialog.BUTTON_NEGATIVE);
+    }
+
+    /** Shows a question starting on one of its buttons: else OK on a remote does nothing until an arrow is pressed. */
+    private static void showOn(AlertDialog dialog, int button) {
         dialog.setOnShowListener(ignored -> {
-            Button cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
-            if (cancel != null) cancel.requestFocus();
+            Button first = dialog.getButton(button);
+            if (first != null) first.requestFocus();
         });
         dialog.show();
     }
@@ -3840,20 +3873,19 @@ public final class LibraryActivity extends Activity {
             warningBox = box;
             content.addView(box, margins(-1, -2, 0, dp(16), 0, 0));
 
-            LinearLayout actions = new LinearLayout(LibraryActivity.this);
-            actions.setClipChildren(false);
+            ButtonRows actions = new ButtonRows(LibraryActivity.this, dp(12), dp(48));
             whenReady = button(I18n.t("Play when ready"), PRIMARY,
                     () -> whenReady.announceForAccessibility(I18n.t("Opens automatically at 100%")));
             now = button(I18n.t("Play now"), SECONDARY, this::launch);
             cancelButton = button(I18n.t("Cancel"), SECONDARY, this::cancel);
-            actions.addView(whenReady, margins(-2, dp(48), 0, 0, dp(12), 0));
-            actions.addView(now, margins(-2, dp(48), 0, 0, dp(12), 0));
-            actions.addView(cancelButton, new LinearLayout.LayoutParams(-2, dp(48)));
+            actions.add(whenReady);
+            actions.add(now);
+            actions.add(cancelButton);
             content.addView(actions, margins(-2, -2, 0, dp(22), 0, 0));
             footer = label(I18n.t("Opens in your player automatically at 100%."), 15, MUTED);
             content.addView(footer, margins(-2, -2, 0, dp(14), 0, 0));
 
-            FrameLayout.LayoutParams centre = new FrameLayout.LayoutParams(dp(570), -2, Gravity.CENTER);
+            FrameLayout.LayoutParams centre = new FrameLayout.LayoutParams(dp(640), -2, Gravity.CENTER);
             screen.addView(content, centre);
             return screen;
         }
@@ -5224,8 +5256,10 @@ public final class LibraryActivity extends Activity {
         return value.isEmpty() ? null : value;
     }
 
+    /** As the server shows it ("Sintel (2010)"); before 1.6.0 it sent only the saved title and the name. */
     private static String title(JSONObject torrent) {
-        String title = str(torrent, "title");
+        String title = str(torrent, "display_title");
+        if (title == null) title = str(torrent, "title");
         if (title == null) title = str(torrent, "name");
         return title == null ? I18n.t("Untitled") : title;
     }

@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use seedpipe_engine::{Engine, Entry};
 use seedpipe_wire::Id20;
 
-use crate::{api::fold, natural_cmp, problem::Problem};
+use crate::{api::fold, natural_cmp, problem::Problem, release::display_title};
 
 /// Largest `limit`.
 pub(crate) const MAX_LIMIT: usize = 500;
@@ -25,8 +25,7 @@ const INVALID_PAGE: Problem = Problem::new(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sort {
     Hash,
-    /// The display title (the user's title, else the torrent's name),
-    /// [`fold`]ed (no case, accents or separators), in natural order, as the
+    /// The title shown ([`display_title`]), [`fold`]ed (no case, accents or separators), in natural order, as the
     /// console and the TV app sort.
     Name,
     Added,
@@ -80,13 +79,7 @@ impl Key {
     fn of(engine: &Engine, entry: &Entry, sort: Sort) -> Self {
         match sort {
             Sort::Hash => Self::None,
-            Sort::Name => Self::Text(fold(
-                entry
-                    .details()
-                    .title
-                    .as_deref()
-                    .unwrap_or_else(|| entry.name()),
-            )),
+            Sort::Name => Self::Text(fold(&display_title(&entry.details(), entry.name()))),
             Sort::Added => Self::Number(engine.added_at(entry)),
             Sort::Size => Self::Number(entry.total_len()),
         }

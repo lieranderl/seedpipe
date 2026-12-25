@@ -668,6 +668,7 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("{b} in {n} files", "{0}, {1} {1:файл|файла|файлов}"),
     ("{b} in {n} file", "{0}, {1} {1:файл|файла|файлов}"),
     ("Added", "Добавлен"),
+    ("Torrent name", "Имя торрента"),
     ("Info hash", "Инфо-хеш"),
     ("Magnet link", "Magnet-ссылка"),
     ("Back to the library", "Назад в библиотеку"),
@@ -726,13 +727,14 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Поиск постеров выключен, пока вы не добавите ключ.",
     ),
     (
-        "With a key, the Add and Edit dialogs and the TV app can look for a poster on TMDB. The title is sent to TMDB only when you select Find poster.",
-        "С ключом в окнах добавления и изменения и в приложении на телевизоре можно искать постер на TMDB. Название отправляется в TMDB, только когда вы нажимаете «Найти постер».",
+        "With a key, the Add and Edit dialogs and the TV app can look for a poster and a title on TMDB. The title is sent to TMDB only when you select Find poster and title.",
+        "С ключом в окнах добавления и изменения и в приложении на телевизоре можно искать постер и название на TMDB. Название отправляется в TMDB, только когда вы нажимаете «Найти постер и название».",
     ),
     ("Get a key from TMDB", "Получить ключ на TMDB"),
     ("Save key", "Сохранить ключ"),
     ("Remove key", "Удалить ключ"),
-    ("Find poster", "Найти постер"),
+    ("Find poster and title", "Найти постер и название"),
+    ("Fill in the title too", "Заполнить и название"),
     ("Searching…", "Поиск…"),
     (
         "Choose a poster. Results from TMDB.",
@@ -775,8 +777,8 @@ pub(super) const UI: &[(&str, &str)] = &[
         "TMDB ответил ошибкой. Повторите позже.",
     ),
     (
-        "Key saved. The Add and Edit dialogs now offer Find poster.",
-        "Ключ сохранён. В окнах добавления и изменения появилась кнопка «Найти постер».",
+        "Key saved. The Add and Edit dialogs now offer Find poster and title.",
+        "Ключ сохранён. В окнах добавления и изменения появилась кнопка «Найти постер и название».",
     ),
     (
         "Key removed. Poster search is off.",
@@ -988,8 +990,8 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Название и обложка (необязательно)",
     ),
     (
-        "Defaults to the torrent name",
-        "По умолчанию — имя торрента",
+        "If empty, taken from the torrent name",
+        "Если пусто — из имени торрента",
     ),
     (
         "Could not get its details from peers. Add it again later, or upload the .torrent file.",

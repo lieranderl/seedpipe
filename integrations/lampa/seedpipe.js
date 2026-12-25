@@ -1796,7 +1796,7 @@
         api('GET', '/api/v1/torrents?sort=added&order=desc&limit=200', undefined, function (torrents) {
             var items = (torrents || []).filter(function (torrent) { return !torrent.temporary; }).map(function (torrent) {
                 // Lampa renders Select items through a template: markup.
-                return { title: escapeHtml(torrent.title || torrent.name), subtitle: escapeHtml(Lampa.Utils.bytesToSize(torrent.size_bytes)), torrent: torrent };
+                return { title: escapeHtml(torrent.title || torrent.display_title || torrent.name), subtitle: escapeHtml(Lampa.Utils.bytesToSize(torrent.size_bytes)), torrent: torrent };
             });
             if (!items.length) items.push({ title: t('seedpipe_empty'), empty: true });
             Lampa.Select.show({

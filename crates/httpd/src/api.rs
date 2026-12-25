@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Authenticator, DEFAULT_PLAYBACK_TTL_SECS, MAX_PLAYBACK_TTL_SECS, entry_stream_path,
-    problem::Problem,
+    problem::Problem, release::display_title,
 };
 
 /// Largest accepted add request body. axum's 2 MB default rejects the .torrent
@@ -155,6 +155,8 @@ struct TorrentSummary {
     file_count: usize,
     /// The worst playback verdict of the open streams ("unknown" when none).
     health: &'static str,
+    /// The title to show ([`display_title`]).
+    display_title: String,
     magnet_uri: String,
     /// Why the torrent failed and serves nothing (remove and add it again).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -194,17 +196,19 @@ pub(crate) fn torrent_rates(entry: &Entry) -> (u64, u64) {
 fn summary(engine: &Engine, entry: &Entry) -> TorrentSummary {
     let status = entry.status();
     let (download_bytes_per_sec, upload_bytes_per_sec) = torrent_rates(entry);
+    let details = entry.details();
     TorrentSummary {
         added_at: engine.added_at(entry),
         download_bytes_per_sec,
         upload_bytes_per_sec,
         file_count: entry.file_count(),
+        display_title: display_title(&details, entry.name()).into_owned(),
         magnet_uri: magnet_uri(entry),
         info_hash: status.info_hash.as_string(),
         name: status.name,
         size_bytes: entry.total_len(),
         connected_seeders: status.connected_seeders.min(status.peers),
-        details: entry.details(),
+        details,
         asleep: status.asleep,
         loaded: entry.is_loaded(),
         persisted: engine.persisted(&status.info_hash),
@@ -245,13 +249,16 @@ pub(crate) fn search_text(entry: &Entry, details: &TorrentDetails) -> String {
     )
 }
 
-/// The torrent's name, title and original title, [`fold`]ed. The console's
+/// The torrent's name, the title shown if it is another and the original
+/// title, [`fold`]ed. The console's
 /// cards carry this and search their info hash (in their id) too.
 pub(crate) fn search_names(entry: &Entry, details: &TorrentDetails) -> String {
+    let title = display_title(details, entry.name());
+    let title = if title == entry.name() { "" } else { &title };
     fold(
         &[
             entry.name(),
-            details.title.as_deref().unwrap_or_default(),
+            title,
             details.original_title.as_deref().unwrap_or_default(),
         ]
         .join(" "),
@@ -701,7 +708,7 @@ struct ResumeEntry {
     /// The title the user gave the torrent, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     title: Option<String>,
-    /// `title`, else `name`.
+    /// The title to show ([`display_title`]).
     display_title: String,
     category: seedpipe_engine::TorrentCategory,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -733,7 +740,7 @@ impl From<seedpipe_engine::ResumeItem> for ResumeEntry {
         Self {
             info_hash: item.info_hash.as_string(),
             file_index: item.file,
-            display_title: item.title().to_owned(),
+            display_title: display_title(&item.details, &item.name).into_owned(),
             name: item.name,
             title: item.details.title,
             category: item.details.category,

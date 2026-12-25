@@ -45,7 +45,12 @@ final class ButtonRows extends ViewGroup {
         }
         lines = Wrap.lines(widths, gap, room);
         int count = widths.length == 0 ? 0 : lines[widths.length - 1] + 1;
-        setMeasuredDimension(resolveSize(room, widthSpec), count * buttonHeight + Math.max(0, count - 1) * gap);
+        int widest = 0;
+        for (int i = 0, x = 0; i < widths.length; i++) {
+            x = i > 0 && lines[i] == lines[i - 1] ? x + gap + widths[i] : widths[i];
+            widest = Math.max(widest, x);
+        }
+        setMeasuredDimension(resolveSize(widest, widthSpec), count * buttonHeight + Math.max(0, count - 1) * gap);
     }
 
     @Override
