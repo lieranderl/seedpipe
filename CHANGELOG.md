@@ -23,6 +23,12 @@ date when cutting the release.
 
 ### Fixed
 
+- The web console stays signed in when a link on another site or in another
+  app opens it. The browser left the sign-in out of such a visit, so the
+  console asked for the management token again, for example after a restart of
+  the browser. A browser that is already signed in gets the fix within a day
+  of opening the console by its address, or at the next sign-in.
+
 - The Android app's buffering screen opens the player as soon as the video is
   ready. It no longer waits for the peer and speed numbers first, which could
   take seconds on a slow server.

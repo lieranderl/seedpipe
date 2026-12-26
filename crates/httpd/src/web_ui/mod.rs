@@ -570,10 +570,14 @@ fn cookie_name(secure: bool) -> &'static str {
 
 /// A signed session cookie for `host` that expires at `expiry` (Unix
 /// seconds); over TLS (`secure`) under its own name and sent only over TLS.
+/// `Lax`, not `Strict`: a browser leaves a `Strict` cookie out when a link on
+/// another site or in another app opens the console, so it would ask a signed-in
+/// person for the token. `Lax` adds it to such page loads only, and every
+/// request that changes something also needs this console's own `Origin`.
 fn session_cookie(key: &hmac::Key, host: &str, expiry: u64, secure: bool) -> String {
     let signature = hmac::sign(key, format!("{host}:{expiry}").as_bytes());
     format!(
-        "{}={expiry}.{}; Path=/ui; HttpOnly; SameSite=Strict; Max-Age={SESSION_SECONDS}{}",
+        "{}={expiry}.{}; Path=/ui; HttpOnly; SameSite=Lax; Max-Age={SESSION_SECONDS}{}",
         cookie_name(secure),
         hex::encode(signature.as_ref()),
         if secure { "; Secure" } else { "" }
@@ -737,7 +741,7 @@ async fn pair(
 
 async fn logout(Extension(session): Extension<BrowserSession>) -> impl IntoResponse {
     let cookie = format!(
-        "{}=; Path=/ui; HttpOnly; SameSite=Strict; Max-Age=0{}",
+        "{}=; Path=/ui; HttpOnly; SameSite=Lax; Max-Age=0{}",
         cookie_name(session.secure),
         if session.secure { "; Secure" } else { "" }
     );
@@ -1424,6 +1428,63 @@ mod tests {
             renewed.starts_with(&format!("{SESSION_COOKIE}={}.", now + SESSION_SECONDS))
                 || renewed.starts_with(&format!("{SESSION_COOKIE}={}.", now + 1 + SESSION_SECONDS)),
             "{renewed}"
+        );
+        engine.shutdown().await;
+    }
+
+    /// A link on another site or in another app opens the console signed in
+    /// (browsers send a `Lax` cookie with it, not a `Strict` one), but a form
+    /// another site posts changes nothing, even with the cookie.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn links_open_signed_in_and_foreign_posts_do_nothing() {
+        use tower::ServiceExt;
+        let engine = Engine::start(seedpipe_engine::EngineConfig::default()).await;
+        let store = Arc::new(seedpipe_engine::MemStore::default());
+        let app = console(&engine, &store).await;
+        let post = |uri: &str, origin: &str, cookie: &str, body: &str| {
+            let request = axum::http::Request::builder()
+                .method(Method::POST)
+                .uri(uri)
+                .header(header::HOST, "192.168.0.9:7373")
+                .header(header::ORIGIN, origin)
+                .header(header::COOKIE, cookie)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(axum::body::Body::from(body.to_owned()))
+                .unwrap_or_default();
+            let app = app.clone();
+            async move {
+                match app.oneshot(request).await {
+                    Ok(response) => response,
+                    Err(never) => match never {},
+                }
+            }
+        };
+        let set_cookie = |response: &Response| {
+            response
+                .headers()
+                .get(header::SET_COOKIE)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let own = "http://192.168.0.9:7373";
+        let signed_in = post("/ui/session", own, "", "token=AURJ-78DD").await;
+        assert_eq!(signed_in.status(), StatusCode::SEE_OTHER);
+        let cookie = set_cookie(&signed_in);
+        assert!(cookie.contains("; SameSite=Lax;"), "{cookie}");
+        let cookie = cookie.split(';').next().unwrap_or_default().to_owned();
+        for uri in ["/ui/sign-out", "/ui/library/remove", "/ui/settings"] {
+            for origin in ["https://evil.example", "null"] {
+                let foreign = post(uri, origin, &cookie, "").await;
+                assert_eq!(foreign.status(), StatusCode::FORBIDDEN, "{uri} {origin}");
+                assert_eq!(set_cookie(&foreign), "", "{uri} {origin}");
+            }
+        }
+        // Signing out replaces the same cookie.
+        let signed_out = set_cookie(&post("/ui/sign-out", own, &cookie, "").await);
+        assert!(
+            signed_out.starts_with("seedpipe_ui=;") && signed_out.contains("; SameSite=Lax;"),
+            "{signed_out}"
         );
         engine.shutdown().await;
     }
