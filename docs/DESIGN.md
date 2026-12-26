@@ -130,7 +130,7 @@ Dependency rules, checked in CI by `testkit/tests/source_rules.rs` (direct depen
 
 **Third-party protocol leaf crates** (Apache-2.0, exact pinned versions): `librqbit-core` (magnet, metainfo, Id20, Lengths), `librqbit-bencode`, `librqbit-peer-protocol` (messages, handshakes, ut_metadata, ut_pex), `librqbit-dht`, `librqbit-tracker-comms` (we supply `TorrentStatsProvider`, so `left` is honest), `librqbit-utp`. `librqbit-lsd` (an optional feature) is planned and not a dependency.
 
-The Cargo override enables checked bencode number and length parsing. A second override (`vendor/librqbit-dualstack-sockets`) makes interface binding compile on FreeBSD and the other BSDs, where it reports "not supported". The uTP transport handles transient UDP receive errors. DHT checks that the local worker responds and rebinds after it stops responding.
+The Cargo override enables checked bencode number and length parsing. A second override (`vendor/librqbit-dualstack-sockets`) makes interface binding compile on FreeBSD and the other BSDs, where it reports "not supported", and makes a UDP socket on `[::]` an IPv4 one where the system has no IPv6 or no dual-stack sockets: librqbit-tracker-comms binds only `[::]`, and without its client no tracker is asked, HTTP ones included. The uTP transport handles transient UDP receive errors. DHT checks that the local worker responds and rebinds after it stops responding.
 
 Piece SHA-1 comes from aws-lc-rs, through `librqbit-sha1-wrapper`'s `sha1-ring` feature (aws-lc despite its name). TLS (rustls and reqwest) and the HMAC signing of playback links and console sessions use ring, so a build links both. The planned criterion comparison of SHA-1 backends on ARM has not been run.
 

@@ -34,6 +34,7 @@ proxy = ["seedpipe-wire/proxy", "reqwest/socks"]
 blocklist = []
 
 [dev-dependencies]
+libc.workspace = true
 librqbit-sha1-wrapper.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt"] }

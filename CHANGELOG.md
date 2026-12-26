@@ -34,6 +34,11 @@ date when cutting the release.
 
 ### Fixed
 
+- Trackers work on a computer without IPv6. Seedpipe asked none there, HTTP
+  trackers included, so a magnet link that needs its trackers did not start.
+  Where IPv6 is switched off by a system setting (`disable_ipv6` on Linux),
+  Seedpipe no longer restarts the DHT every 5 seconds.
+
 - In Lampa's Android app, a film started from Seedpipe's own page goes to the
   player with its full card once Lampa has loaded it, so Just+ shows its logo
   and background as it does from the film's page in Lampa.

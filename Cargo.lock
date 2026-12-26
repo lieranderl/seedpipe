@@ -2349,6 +2349,7 @@ name = "seedpipe-discovery"
 version = "1.6.0"
 dependencies = [
  "futures",
+ "libc",
  "librqbit-core",
  "librqbit-dht",
  "librqbit-dualstack-sockets",

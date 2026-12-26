@@ -5,6 +5,13 @@ mod blocklist;
 mod lsd;
 mod magnet;
 mod network;
+#[cfg(all(
+    test,
+    target_os = "linux",
+    target_pointer_width = "64",
+    target_endian = "little"
+))]
+mod no_ipv6;
 mod peer_book;
 mod tls;
 
