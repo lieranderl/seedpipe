@@ -19,7 +19,7 @@ date when cutting the release.
 - Under **Now streaming**, the web console says how much video was "sent to
   player" instead of "served". In Russian, «отдано» read as if it were uploaded
   to peers; it is now «передано плееру», and the other languages name the player
-  too.
+  too. The Russian status beside it is «Передача» instead of «Отдача».
 
 ## [1.6.1] - 2026-12-26
 

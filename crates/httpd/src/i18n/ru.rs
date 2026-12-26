@@ -963,7 +963,7 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("Reader paused", "Чтение приостановлено"),
     ("Stalled", "Нет данных"),
     ("Waiting", "Ожидание"),
-    ("Serving", "Отдача"),
+    ("Serving", "Передача"),
     ("Playback link for {}", "Ссылка для воспроизведения: {0}"),
     ("Playback link", "Ссылка для воспроизведения"),
     (
