@@ -994,6 +994,39 @@ async fn settings_change_generated_links_and_persist_alongside_api_reference() {
     assert_eq!(view["saved"]["cache_mib"], 128, "{view}");
     assert_eq!(view["saved"]["upload_limit_kib"], 64, "{view}");
     assert_eq!(view["saved"]["stall_timeout_secs"], 45, "{view}");
+    // Uploading off greys out the upload limit, but not with `disabled`: a browser
+    // leaves a disabled field out of the form, and the save would clear the limit.
+    let saved = engine(
+        "orig_upload_limit_kib=64&upload_limit_kib=64&orig_no_upload=&no_upload=on\
+         &orig_dht=on&dht=on",
+    )
+    .send()
+    .await
+    .unwrap()
+    .text()
+    .await
+    .unwrap();
+    let field = saved
+        .split_once(r#"name="upload_limit_kib""#)
+        .and_then(|(_, rest)| rest.split_once('>'))
+        .unwrap()
+        .0;
+    assert!(field.contains(r#"value="64""#), "{field}");
+    assert!(field.contains(" readonly "), "{field}");
+    assert!(!field.contains(" disabled"), "{field}");
+    // The field reads the switch's signal, so the form declares it first.
+    let declared = saved.find(r#"data-signals:_engine-no-upload="true""#);
+    let read = saved.find("$_engineNoUpload");
+    assert!(declared.is_some() && declared < read, "{saved}");
+    let view = api(reqwest::Method::GET, "/api/v1/settings")
+        .send()
+        .await
+        .unwrap()
+        .json::<serde_json::Value>()
+        .await
+        .unwrap();
+    assert_eq!(view["saved"]["no_upload"], true, "{view}");
+    assert_eq!(view["saved"]["upload_limit_kib"], 64, "{view}");
     let rejected = api(reqwest::Method::PUT, "/api/v1/settings")
         .json(&serde_json::json!({"cache_mib": 8}))
         .send()

@@ -310,7 +310,8 @@ final class SettingsScreen {
         row.setClickable(true);
         row.setBackground(app.states(LibraryActivity.SURFACE, LibraryActivity.SURFACE_FOCUSED, 12, false));
         LinearLayout texts = app.column();
-        texts.addView(LibraryActivity.bold(app.label(title(key), 18, LibraryActivity.TEXT)));
+        TextView title = LibraryActivity.bold(app.label(title(key), 18, LibraryActivity.TEXT));
+        texts.addView(title);
         TextView hint = app.label(hint(key), 15, LibraryActivity.MUTED);
         hint.setSingleLine(true);
         hint.setEllipsize(TextUtils.TruncateAt.END);
@@ -321,6 +322,12 @@ final class SettingsScreen {
         TextView value = LibraryActivity.bold(app.label(valueText(key), 18, LibraryActivity.TEXT));
         value.setGravity(Gravity.END);
         values.addView(value);
+        boolean unused = unused(key);
+        if (unused) {
+            // Greyed out, but the remote still reaches it and the hint under it says why.
+            title.setAlpha(UNUSED_ALPHA);
+            value.setAlpha(UNUSED_ALPHA);
+        }
         String pending = pendingText(key);
         if (pending != null) {
             TextView note = app.label(pending, 14, LibraryActivity.WARNING_SOFT);
@@ -328,7 +335,8 @@ final class SettingsScreen {
             values.addView(note, LibraryActivity.margins(-2, -2, 0, app.dp(2), 0, 0));
         }
         row.addView(values, LibraryActivity.margins(-2, -2, app.dp(16), 0, 0, 0));
-        row.setContentDescription(title(key) + ", " + valueText(key) + (pending == null ? "" : ", " + pending));
+        row.setContentDescription(title(key) + ", " + valueText(key) + (pending == null ? "" : ", " + pending)
+                + (unused ? ". " + I18n.t(UNUSED) : ""));
         row.setOnFocusChangeListener((view, focused) -> app.lift(view, focused));
         row.setOnClickListener(view -> { if (!app.busy) edit(key); });
         return row;
@@ -698,6 +706,15 @@ final class SettingsScreen {
 
     private static final String LOCKED = "Fixed by the options that server was started with. Change it there.";
 
+    /** Under the upload limit, and shown when it is pressed, while uploading is off. */
+    private static final String UNUSED = "Uploading is off, so this limit does nothing.";
+    private static final float UNUSED_ALPHA = 0.45f;
+
+    /** Whether `key` does nothing as things are: the upload limit while {@link #NO_UPLOAD} is on. */
+    private boolean unused(String key) {
+        return key.equals(UPLOAD_LIMIT) && (draft.has(NO_UPLOAD) ? draft : defaults).optBoolean(NO_UPLOAD);
+    }
+
     private String title(String key) {
         return I18n.t(switch (key) {
             case "cache_mib" -> "Memory cache for video";
@@ -716,6 +733,7 @@ final class SettingsScreen {
     }
 
     private String hint(String key) {
+        if (unused(key)) return I18n.t(UNUSED);
         if (locked.contains(key)) return I18n.t(LOCKED);
         if (remote && key.equals("upnp")) return I18n.t("Ask the router to forward the BitTorrent port so more peers can reach that server.");
         return I18n.t(switch (key) {
@@ -833,6 +851,10 @@ final class SettingsScreen {
     }
 
     private void edit(String key) {
+        if (unused(key)) {
+            app.showError(I18n.t(UNUSED));
+            return;
+        }
         if (locked.contains(key)) {
             app.showError(I18n.t(LOCKED));
             return;

@@ -690,6 +690,7 @@ final class I18nFr {
         "Most seedpipe downloads per second, over all torrents. Blocks a stream needs right away are let through first.",
                 "Débit maximal de téléchargement de seedpipe, tous torrents confondus. Les blocs nécessaires à la lecture immédiate sont prioritaires.",
         "Most seedpipe uploads per second, over all torrents.", "Débit maximal d’envoi de seedpipe, tous torrents confondus.",
+        "Uploading is off, so this limit does nothing.", "L’envoi est désactivé : cette limite ne s’applique pas.",
         "Disable uploading", "Désactiver l’envoi",
         "Send nothing to other peers. Torrents with few seeders may start slower and buffer more, and your ratio on private trackers drops.",
         "Ne rien envoyer aux autres pairs. Les torrents qui ont peu de sources peuvent démarrer plus lentement et se mettre plus souvent en mémoire tampon, et votre ratio sur les trackers privés baisse.",

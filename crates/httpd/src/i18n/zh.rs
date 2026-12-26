@@ -1236,6 +1236,7 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Most seedpipe uploads per second, over all torrents.",
         "seedpipe 所有种子的每秒上传总量上限。",
     ),
+    ("Uploading is off", "上传已禁用"),
     ("Disable uploading", "禁用上传"),
     (
         "Send nothing to other peers. Torrents with few seeders may start slower and buffer more, and your ratio on private trackers drops.",

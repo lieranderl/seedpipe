@@ -676,6 +676,7 @@ final class I18nRu {
         "Most seedpipe downloads per second, over all torrents. Blocks a stream needs right away are let through first.",
                 "Сколько seedpipe загружает в секунду, по всем торрентам. Блоки, нужные потоку немедленно, пропускаются первыми.",
         "Most seedpipe uploads per second, over all torrents.", "Сколько seedpipe отдаёт в секунду, по всем торрентам.",
+        "Uploading is off, so this limit does nothing.", "Отдача отключена, поэтому ограничение не действует.",
         "Disable uploading", "Отключить отдачу",
         "Send nothing to other peers. Torrents with few seeders may start slower and buffer more, and your ratio on private trackers drops.",
         "Ничего не отдавать другим пирам. Торренты с малым числом сидов могут запускаться медленнее и чаще буферизоваться, а рейтинг на приватных трекерах снизится.",

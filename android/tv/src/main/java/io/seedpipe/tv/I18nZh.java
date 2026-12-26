@@ -640,6 +640,7 @@ final class I18nZh {
         "Most seedpipe downloads per second, over all torrents. Blocks a stream needs right away are let through first.",
                 "seedpipe 所有种子的每秒下载总量上限。串流急需的数据块会优先放行。",
         "Most seedpipe uploads per second, over all torrents.", "seedpipe 所有种子的每秒上传总量上限。",
+        "Uploading is off, so this limit does nothing.", "上传已禁用，此限速不生效。",
         "Disable uploading", "禁用上传",
         "Send nothing to other peers. Torrents with few seeders may start slower and buffer more, and your ratio on private trackers drops.",
         "不向其他节点上传任何数据。做种者较少的种子可能启动更慢、缓冲更频繁，您在私有 Tracker 上的分享率也会下降。",

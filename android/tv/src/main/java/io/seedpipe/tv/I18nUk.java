@@ -675,6 +675,7 @@ final class I18nUk {
         "Most seedpipe downloads per second, over all torrents. Blocks a stream needs right away are let through first.",
                 "Максимальна сумарна швидкість завантаження для всіх торентів у seedpipe. Пріоритет мають блоки, потрібні для негайного відтворення.",
         "Most seedpipe uploads per second, over all torrents.", "Максимальна сумарна швидкість віддачі для всіх торентів у seedpipe.",
+        "Uploading is off, so this limit does nothing.", "Віддачу вимкнено, тому обмеження не діє.",
         "Disable uploading", "Вимкнути віддачу",
         "Send nothing to other peers. Torrents with few seeders may start slower and buffer more, and your ratio on private trackers drops.",
         "Нічого не віддавати іншим пірам. Торенти з малою кількістю сідів можуть запускатися повільніше й частіше буферизуватися, а рейтинг на приватних трекерах знизиться.",
