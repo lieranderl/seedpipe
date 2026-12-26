@@ -1380,6 +1380,7 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Most seedpipe uploads per second, over all torrents.",
         "Сколько seedpipe отдаёт в секунду, по всем торрентам.",
     ),
+    ("Uploading is off", "Отдача отключена"),
     ("Disable uploading", "Отключить отдачу"),
     (
         "Send nothing to other peers. Torrents with few seeders may start slower and buffer more, and your ratio on private trackers drops.",

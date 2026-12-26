@@ -674,6 +674,7 @@ final class I18nBe {
         "Most seedpipe downloads per second, over all torrents. Blocks a stream needs right away are let through first.",
                 "Колькі даных seedpipe можа загрузіць за секунду па ўсіх торэнтах разам. Блокі, патрэбныя патоку неадкладна, маюць прыярытэт.",
         "Most seedpipe uploads per second, over all torrents.", "Колькі даных seedpipe можа раздаць за секунду па ўсіх торэнтах разам.",
+        "Uploading is off, so this limit does nothing.", "Раздача адключана, таму ліміт не дзейнічае.",
         "Disable uploading", "Адключыць раздачу",
         "Send nothing to other peers. Torrents with few seeders may start slower and buffer more, and your ratio on private trackers drops.",
         "Нічога не раздаваць іншым пірам. Торэнты з малой колькасцю сідаў могуць запускацца павольней і часцей буферызавацца, а рэйтынг на прыватных трэкерах знізіцца.",

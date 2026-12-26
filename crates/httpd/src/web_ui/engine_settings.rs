@@ -340,6 +340,11 @@ fn form(
             views::escape(running)
         )
     };
+    // `unused` is the switch that makes the field do nothing while it is on: its
+    // signal, whether it is on now, and what the badge then says. The field
+    // follows the switch before it is saved. It is greyed out and read-only, not
+    // disabled: a browser leaves a disabled field out of the form, and the save
+    // would clear its value.
     let number = |id: &str,
                   label: &str,
                   value: &str,
@@ -349,24 +354,45 @@ fn form(
                   hint: String,
                   running: String,
                   is_locked: bool,
-                  live: bool| {
+                  live: bool,
+                  unused: Option<(&str, bool, &str)>| {
+        let mut badge = badge(is_locked, live).to_owned();
+        let mut disabled = disabled(is_locked).to_owned();
+        let mut greyed = String::new();
+        if let Some((signal, on, why)) = unused {
+            let when = |yes: bool, text: &'static str| if yes { text } else { "" };
+            badge = format!(
+                r#"<span class="{}" data-class:hidden="${signal}">{badge}</span><span class="badge badge-xs badge-ghost border-base-300 {}" data-class:hidden="!${signal}">{why}</span>"#,
+                when(on, "hidden"),
+                when(!on, "hidden"),
+            );
+            // A field disabled for another reason stays so whatever the switch says.
+            if disabled.is_empty() {
+                greyed = format!(
+                    r#"{} data-attr:disabled="${signal}""#,
+                    when(on, " disabled")
+                );
+                disabled = format!(
+                    r#"{} data-attr:readonly="${signal}" data-attr:aria-disabled="${signal} ? 'true' : 'false'""#,
+                    when(on, r#" readonly aria-disabled="true""#)
+                );
+            }
+        }
         format!(
             r#"<fieldset class="fieldset min-w-0">
   <label class="fieldset-legend" for="engine-{id}">{label} {badge}{pending}</label>
-  <label class="input w-full">
+  <label class="input w-full"{greyed}>
     <input id="engine-{id}" name="{id}" class="grow" type="number" inputmode="numeric" min="{min}" max="{max}" step="1"
            value="{value}" placeholder="{placeholder}" aria-describedby="engine-{id}-hint"{disabled}>
     <span class="text-base-content/70">{unit}</span>
   </label>
   <p id="engine-{id}-hint" class="text-xs/normal text-base-content/72">{hint}{values}</p>
 </fieldset>"#,
-            badge = badge(is_locked, live),
             pending = pending(id, live),
             min = range.0,
             max = range.1,
             value = views::escape(value),
             values = values(is_locked, &default, &running),
-            disabled = disabled(is_locked),
             // A locked field is empty and disabled: show what runs, not "Default".
             placeholder = if is_locked {
                 views::escape(&running)
@@ -423,6 +449,7 @@ fn form(
         in_mib(mib(running.cache_mib)),
         locked.cache,
         false,
+        None,
     ));
     // At or under the cache it never grows: off.
     let burst = |total: u64, cache: u64| {
@@ -446,6 +473,7 @@ fn form(
         burst(mib(running.cache_burst_mib), mib(running.cache_mib)),
         locked.cache_burst,
         false,
+        None,
     ));
     fields.push_str(&number(
         "peers",
@@ -465,6 +493,7 @@ fn form(
         running.peers.unwrap_or_default().to_string(),
         locked.peers,
         false,
+        None,
     ));
     let default_port = defaults.listen.map_or(0, |a| a.port());
     fields.push_str(&number(
@@ -494,6 +523,7 @@ fn form(
         },
         locked.bt_port,
         false,
+        None,
     ));
     fields.push_str(&number(
         "stall_timeout_secs",
@@ -512,6 +542,7 @@ fn form(
         format!("{} seconds", running.stall_timeout_secs.unwrap_or_default()),
         locked.stall_timeout,
         false,
+        None,
     ));
     let rate = |bytes: u64| {
         if bytes == 0 {
@@ -520,7 +551,13 @@ fn form(
             format!("{} KiB/s", bytes.div_ceil(1024))
         }
     };
-    for (id, label, value, default, running, is_locked, flag, what) in [
+    // A switch fixed at launch is disabled, so a form does not send it.
+    let no_upload = if locked.no_upload {
+        defaults.no_upload
+    } else {
+        input.no_upload.is_some()
+    };
+    for (id, label, value, default, running, is_locked, flag, what, unused) in [
         (
             "download_limit_kib",
             "Download limit",
@@ -530,6 +567,7 @@ fn form(
             locked.download_limit,
             "--download-limit",
             "Most seedpipe downloads per second, over all torrents. Blocks a stream needs right away are let through first.",
+            None,
         ),
         (
             "upload_limit_kib",
@@ -540,6 +578,7 @@ fn form(
             locked.upload_limit,
             "--upload-limit",
             "Most seedpipe uploads per second, over all torrents.",
+            Some(("_engineNoUpload", no_upload, "Uploading is off")),
         ),
     ] {
         fields.push_str(&number(
@@ -557,6 +596,7 @@ fn form(
             rate(running),
             is_locked,
             true,
+            unused,
         ));
     }
     let on_off = |on: bool| if on { "on" } else { "off" };
@@ -564,7 +604,7 @@ fn form(
         "no_upload",
         "_engineNoUpload",
         "Disable uploading",
-        input.no_upload.is_some(),
+        no_upload,
         format!(
             "Send nothing to other peers. Torrents with few seeders may start slower and buffer more, and your ratio on private trackers drops.{}{}",
             lock_note(locked.no_upload, "--no-upload"),
@@ -726,10 +766,14 @@ fn form(
             views::escape(message)
         )
     };
+    // The upload limit reads the uploading switch's signal, and comes before the
+    // switch that would create it: an undeclared signal starts as "", which
+    // disables the field and turns the switch off.
     let mut html = String::new();
     let _ = write!(
         html,
         r#"<form id="engine-settings" class="flex flex-col gap-4" method="post" action="/ui/settings/engine"
+      data-signals:_engine-no-upload="{no_upload}"
       data-indicator:_engine-saving data-on:submit__prevent="@post('/ui/settings/engine', {{contentType: 'form', retryMaxCount: 0}})">
   <p class="text-sm text-base-content/75">Profile: <strong>{profile}</strong>. Leave a number blank to use the default.</p>
   {shown_fields}{not_listening}<div class="grid gap-x-6 gap-y-2 sm:grid-cols-2">{fields}</div>

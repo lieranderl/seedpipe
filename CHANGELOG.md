@@ -32,6 +32,10 @@ date when cutting the release.
   to peers; it is now «передано плееру», and the other languages name the player
   too. The Russian status beside it is «Передача» instead of «Отдача».
 
+- While **Disable uploading** is on, **Upload limit** is greyed out in the web
+  console and the TV app, with a note that uploading is off. It keeps its value
+  for when you turn uploading back on.
+
 ## [1.6.1] - 2026-12-26
 
 If you use the Lampa plugin, restart Lampa after updating Seedpipe: until then
