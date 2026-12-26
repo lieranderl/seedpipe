@@ -76,7 +76,7 @@ fn percent(cpu: f64, elapsed: Duration, cores: usize) -> u8 {
     ((cpu / whole * 100.0).round() as u8).min(100)
 }
 
-/// "Seedpipe: CPU 12% · RAM 180.0 MiB · 1.2 GiB free", without the figures
+/// "Seedpipe: CPU 12% · RAM 180.0 MB · 1.2 GB free", without the figures
 /// this platform does not report.
 fn render(cpu: Option<u8>, used: Option<u64>, free: Option<u64>) -> String {
     let figures: Vec<String> = [

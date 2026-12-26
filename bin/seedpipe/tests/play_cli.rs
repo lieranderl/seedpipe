@@ -723,7 +723,7 @@ async fn doctor_checks_the_daemon() {
         check("disk")["detail"]
             .as_str()
             .unwrap()
-            .contains("1.0 MiB free")
+            .contains("1.0 MB free")
     );
     assert!(
         report["checks"]

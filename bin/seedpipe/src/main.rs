@@ -1921,7 +1921,7 @@ fn print_info(meta: &Meta, json: bool) {
         units::size(g.total_len()),
         g.total_len(),
         g.num_pieces(),
-        units::size(u64::from(g.piece_len()))
+        units::memory(u64::from(g.piece_len()))
     );
     println!("files:");
     for (i, f) in meta.files.iter().enumerate().filter(|(_, f)| !f.padding) {

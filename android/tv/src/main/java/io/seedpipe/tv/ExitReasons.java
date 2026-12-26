@@ -64,7 +64,7 @@ final class ExitReasons {
         format.setTimeZone(zone);
         StringBuilder line = new StringBuilder(format.format(new Date(atMs))).append(" · ")
                 .append(firmwareKill(description) ? I18n.t("Closed by the TV's cleaner (TCL)") : name(reason, status));
-        if (rssKb > 0) line.append(" · ").append(rssKb / 1024).append(' ').append(I18n.t("MB"));
+        if (rssKb > 0) line.append(" · ").append(rssKb * 1024 / 1_000_000).append(' ').append(I18n.t("MB"));
         line.append(" · ").append(rank(importance));
         if (description != null && !description.trim().isEmpty()) line.append('\n').append("  ").append(description.trim());
         return line.toString();

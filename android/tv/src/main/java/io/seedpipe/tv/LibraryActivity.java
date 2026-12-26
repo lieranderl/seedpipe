@@ -5307,7 +5307,8 @@ public final class LibraryActivity extends Activity {
         return Math.round(value * density);
     }
 
-    private String size(long bytes) {
+    /** "6.1 GB": decimal, as Android 8 and newer count, and as the web console does. */
+    String size(long bytes) {
         return Formatter.formatShortFileSize(this, Math.max(0, bytes));
     }
 

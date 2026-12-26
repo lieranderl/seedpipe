@@ -73,7 +73,13 @@
       "Reading media tracks…": "Чтение дорожек…",
       "Track details unavailable.": "Сведения о дорожках недоступны.",
       "The next file starts in 5 seconds.": "Следующий файл начнётся через 5 секунд.",
-      "Cancel": "Отмена"
+      "Cancel": "Отмена",
+      "B": "Б",
+      "KB": "КБ",
+      "MB": "МБ",
+      "GB": "ГБ",
+      "TB": "ТБ",
+      "/s": "/с"
     },
     "uk": {
       "Play": "Відтворити",
@@ -107,7 +113,13 @@
       "Reading media tracks…": "Читання медіадоріжок…",
       "Track details unavailable.": "Відомості про доріжки недоступні.",
       "The next file starts in 5 seconds.": "Наступний файл почне відтворюватися за 5 секунд.",
-      "Cancel": "Скасувати"
+      "Cancel": "Скасувати",
+      "B": "Б",
+      "KB": "КБ",
+      "MB": "МБ",
+      "GB": "ГБ",
+      "TB": "ТБ",
+      "/s": "/с"
     },
     "be": {
       "Play": "Прайграць",
@@ -141,7 +153,13 @@
       "Reading media tracks…": "Чытанне медыядарожак…",
       "Track details unavailable.": "Звесткі пра дарожкі недаступныя.",
       "The next file starts in 5 seconds.": "Прайграванне наступнага файла пачнецца праз 5 секунд.",
-      "Cancel": "Скасаваць"
+      "Cancel": "Скасаваць",
+      "B": "Б",
+      "KB": "КБ",
+      "MB": "МБ",
+      "GB": "ГБ",
+      "TB": "ТБ",
+      "/s": "/с"
     },
     "fr": {
       "Play": "Lire",
@@ -175,7 +193,13 @@
       "Reading media tracks…": "Lecture des pistes…",
       "Track details unavailable.": "Détails des pistes indisponibles.",
       "The next file starts in 5 seconds.": "Le fichier suivant démarre dans 5 secondes.",
-      "Cancel": "Annuler"
+      "Cancel": "Annuler",
+      "B": "o",
+      "KB": "ko",
+      "MB": "Mo",
+      "GB": "Go",
+      "TB": "To",
+      "/s": "/s"
     },
     "zh-Hans": {
       "Play": "播放",
@@ -209,7 +233,13 @@
       "Reading media tracks…": "正在读取媒体轨道…",
       "Track details unavailable.": "无法获取轨道详情。",
       "The next file starts in 5 seconds.": "将在 5 秒后播放下一个文件。",
-      "Cancel": "取消"
+      "Cancel": "取消",
+      "B": "B",
+      "KB": "KB",
+      "MB": "MB",
+      "GB": "GB",
+      "TB": "TB",
+      "/s": "/s"
     }
   };
   const messages = catalogs[document.documentElement.lang];
@@ -265,14 +295,15 @@
     return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
   }
 
+  // Decimal, as views.rs writes sizes; what would round to 1000 is 1 of the next unit.
   function bytes(size) {
-    const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+    const units = ["B", "KB", "MB", "GB", "TB"];
     let unit = 0;
-    while (size >= 1024 && unit < units.length - 1) {
-      size /= 1024;
+    while (size >= 999.95 && unit < units.length - 1) {
+      size /= 1000;
       ++unit;
     }
-    return `${formatSize.format(size)} ${units[unit]}`;
+    return `${formatSize.format(size)} ${t(units[unit])}`;
   }
 
   async function refreshStats() {
@@ -287,8 +318,8 @@
       const stats = await response.json();
       if (controller.signal.aborted) return;
       const fields = {
-        download_bytes_per_sec: `${bytes(stats.download_bytes_per_sec)}/s`,
-        upload_bytes_per_sec: `${bytes(stats.upload_bytes_per_sec)}/s`,
+        download_bytes_per_sec: bytes(stats.download_bytes_per_sec) + t("/s"),
+        upload_bytes_per_sec: bytes(stats.upload_bytes_per_sec) + t("/s"),
         connected_seeders: formatCount.format(stats.connected_seeders),
         peers: formatCount.format(stats.peers),
         file_size: bytes(stats.file_size),

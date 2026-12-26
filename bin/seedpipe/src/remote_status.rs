@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::{
     daemon::{Failure, Remote, response_error},
-    units::{rate, size},
+    units::{memory, rate, size},
 };
 
 const REFRESH: Duration = Duration::from_secs(1);
@@ -182,12 +182,17 @@ fn bytes(value: &Value) -> String {
     value.as_u64().map_or_else(|| "—".into(), size)
 }
 
+/// The cache, in the binary units `--cache` takes.
+fn cached(value: &Value) -> String {
+    value.as_u64().map_or_else(|| "—".into(), memory)
+}
+
 /// A count, or `—` when the daemon does not report it.
 fn count(value: &Value) -> String {
     value.as_u64().map_or_else(|| "—".into(), |n| n.to_string())
 }
 
-/// A stream's health, rates and buffered seconds: `  too slow  needs 2.5 MiB/s
+/// A stream's health, rates and buffered seconds: `  too slow  needs 2.5 MB/s
 /// buffer 3.2 s` (each part only when known and worth showing).
 fn stream_health(stream: &Value) -> String {
     let mut out = String::new();
@@ -215,9 +220,9 @@ fn daemon_text(s: &Value) -> String {
         s["profile"].as_str().unwrap_or("embedded"),
         s["uptime_ms"].as_u64().unwrap_or_default() / 1000,
         s["torrents"],
-        bytes(&cache["charged_bytes"]),
-        bytes(&cache["budget_bytes"]),
-        bytes(&cache["live_bytes"]),
+        cached(&cache["charged_bytes"]),
+        cached(&cache["budget_bytes"]),
+        cached(&cache["live_bytes"]),
         streams["active"],
         streams["paused"],
         streams["waiting"],
@@ -235,8 +240,8 @@ fn daemon_text(s: &Value) -> String {
         let _ = writeln!(
             out,
             "  cache burst {state}: target {} of at most {}",
-            bytes(&burst["target_bytes"]),
-            bytes(&burst["limit_bytes"]),
+            cached(&burst["target_bytes"]),
+            cached(&burst["limit_bytes"]),
         );
     }
     // A newer release, when the daemon's update check found one.
@@ -275,7 +280,7 @@ fn torrent_text(s: &Value) -> Result<String, String> {
         bytes(&transfer["upload_bytes_per_sec"]),
         requests["on_wire"],
         requests["target_depth"],
-        bytes(&cache["reserved_bytes"]),
+        cached(&cache["reserved_bytes"]),
         cache["pieces_verified_resident"],
         cache["pieces_total"],
         cache["pieces_partial"],
@@ -365,9 +370,9 @@ mod tests {
         );
         assert_eq!(
             stream_health(
-                &json!({"health": "too_slow", "needed_bytes_per_sec": 2_621_440, "buffer_seconds": 3.25})
+                &json!({"health": "too_slow", "needed_bytes_per_sec": 2_500_000, "buffer_seconds": 3.25})
             ),
-            "  too slow  needs 2.5 MiB/s  buffer 3.2 s"
+            "  too slow  needs 2.5 MB/s  buffer 3.2 s"
         );
         assert_eq!(stream_health(&json!({"health": "marginal"})), "  marginal");
     }
@@ -469,12 +474,12 @@ mod tests {
             "name": "x", "info_hash": "ab", "state": "active",
             "streams": [{"id": 1, "file_path": ["a.mkv"], "read_offset_bytes": 0,
                 "buffer_ready_bytes": 4_000_000, "target_window_bytes": 8_000_000,
-                "health": "ok", "needed_bytes_per_sec": 1_048_576, "buffer_seconds": 4.0,
+                "health": "ok", "needed_bytes_per_sec": 1_000_000, "buffer_seconds": 4.0,
                 "prebuffer": true}]
         });
         let text = torrent_text(&s).unwrap_or_default();
         assert!(
-            text.contains("prebuffer  ok  needs 1.0 MiB/s  buffer 4.0 s"),
+            text.contains("prebuffer  ok  needs 1.0 MB/s  buffer 4.0 s"),
             "{text}"
         );
     }

@@ -2074,7 +2074,7 @@ impl Cards {
     }
 }
 
-/// "2 torrents · 1.0 GiB"; while a filter is on, console.js says "1 of 2
+/// "2 torrents · 1.0 GB"; while a filter is on, console.js says "1 of 2
 /// torrents" instead and restores this (`data-all`) after.
 fn summary(count: usize, total: u64) -> String {
     let plural = if count == 1 { "" } else { "s" };
@@ -2547,12 +2547,24 @@ fn magnet_tail(entry: &Entry) -> String {
         .map_or_else(|| uri.clone(), str::to_owned)
 }
 
-pub(super) fn bytes(value: u64) -> String {
-    match value {
-        n if n >= 1 << 30 => format!("{:.1} GiB", n as f64 / (1_u64 << 30) as f64),
-        n if n >= 1 << 20 => format!("{:.1} MiB", n as f64 / (1_u64 << 20) as f64),
-        n if n >= 1 << 10 => format!("{:.1} KiB", n as f64 / (1_u64 << 10) as f64),
-        n => format!("{n} B"),
+/// A size in decimal units, `6.1 GB`, as the TV app's library and most systems
+/// show it. The translator localizes the unit. Settings stay in the binary
+/// units they are set in.
+fn bytes(value: u64) -> String {
+    let mut size = value as f64;
+    let mut unit = "B";
+    for next in ["KB", "MB", "GB", "TB"] {
+        // What would round to 1000.0 is 1.0 of the next unit.
+        if size < 999.95 {
+            break;
+        }
+        size /= 1000.0;
+        unit = next;
+    }
+    if unit == "B" {
+        format!("{value} B")
+    } else {
+        format!("{size:.1} {unit}")
     }
 }
 
@@ -2570,6 +2582,22 @@ pub(super) fn escape(value: &str) -> String {
 mod tests {
     use super::*;
     use crate::api::Prebuffer;
+
+    #[test]
+    fn sizes_are_decimal() {
+        for (value, text) in [
+            (0, "0 B"),
+            (999, "999 B"),
+            (1000, "1.0 KB"),
+            (1 << 20, "1.0 MB"),
+            (999_949_999, "999.9 MB"),
+            (999_950_000, "1.0 GB"),
+            (6_120_328_397, "6.1 GB"),
+            (1_200_000_000_000, "1.2 TB"),
+        ] {
+            assert_eq!(bytes(value), text);
+        }
+    }
 
     fn progress(ready: bool, health: StreamHealth, needed: Option<u64>) -> Prebuffer {
         Prebuffer {
@@ -2605,7 +2633,7 @@ mod tests {
         };
         let chose = prebuffer_progress(id, 2, Some(&chose), false);
         assert!(
-            chose.contains("Buffering 25% · 2.0 MiB of 8.0 MiB · Auto: 12 s · about 6 s left"),
+            chose.contains("Buffering 25% · 2.1 MB of 8.4 MB · Auto: 12 s · about 6 s left"),
             "{chose}"
         );
         assert!(
@@ -2650,9 +2678,9 @@ mod tests {
         assert!(warming.starts_with(r#"<div id="prebuffer-progress""#));
         assert!(warming.contains(&format!("@get('/ui/torrents/{hash}/prebuffer?file=2'")));
         assert!(warming.contains("data-on-interval__duration.1s"));
-        assert!(warming.contains("Buffering 25% · 2.0 MiB of 8.0 MiB · about 6 s left"));
+        assert!(warming.contains("Buffering 25% · 2.1 MB of 8.4 MB · about 6 s left"));
         assert!(warming.contains(r#"value="25""#));
-        assert!(warming.contains("Download 1.0 MiB/s · needs 2.0 MiB/s"));
+        assert!(warming.contains("Download 1.0 MB/s · needs 2.1 MB/s"));
         assert!(warming.contains(SLOW_WARNING));
         assert!(warming.contains("Wait for buffering to finish for smooth start."));
         assert!(!warming.contains(NO_PEERS_WARNING));
@@ -3149,7 +3177,7 @@ mod tests {
         );
         assert!(!html.contains("data-on:") && !html.contains("@post") && !html.contains("@get"));
         // A stored torrent has not started: no seeder count to show.
-        assert!(html.contains(r#"title="Saved in the library. It starts when you press play."><span class="status bg-base-content/40" aria-hidden="true"></span>Not started</span><span>1.0 MiB</span></p>"#));
+        assert!(html.contains(r#"title="Saved in the library. It starts when you press play."><span class="status bg-base-content/40" aria-hidden="true"></span>Not started</span><span>1.0 MB</span></p>"#));
         assert!(!html.contains("seeder"));
         // The quick action copies the stream link; the magnet is in the menu only.
         assert!(html.contains(r#"title="Copy stream link" aria-label="Copy stream link for Name &amp; &lt;More&gt;" data-act="link" data-file="0">"#));
@@ -3393,7 +3421,7 @@ mod tests {
             prebuffer: None,
             start_ms: None,
         });
-        assert_eq!(link.matches("1.0 MiB").count(), 1, "{link}");
+        assert_eq!(link.matches("1.0 MB").count(), 1, "{link}");
         assert!(link.contains(r#"href="vlc://http://x/stream/a?t=1&amp;s=2""#));
         assert!(link.contains("data-show=\"!!navigator.share\""));
         assert!(link.contains(r#"data-on:focus="el.select()""#));
@@ -3419,7 +3447,7 @@ mod tests {
             TorrentCategory::OPTIONS.len() + 1
         );
         let summary = summary(2, 3 << 20);
-        assert!(summary.ends_with(r#" data-all="2 torrents · 3.0 MiB">2 torrents · 3.0 MiB</p>"#));
+        assert!(summary.ends_with(r#" data-all="2 torrents · 3.1 MB">2 torrents · 3.1 MB</p>"#));
     }
 
     fn item(id: &str, html: &str, added: u64, name: &str, size: u64) -> Item {

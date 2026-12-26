@@ -23,6 +23,17 @@ date when cutting the release.
 
 ### Changed
 
+- File sizes and speeds are in KB, MB and GB, counted by 1000, in the web
+  console and its player, in the `seedpipe` commands and in the Android app's
+  update texts, which all counted by 1024. The app's library already counted by
+  1000, so a file now has the same size on the TV and in the browser. The
+  console writes the units in its own language (КБ, МБ, ГБ in Russian). The
+  memory cache and the speed limits stay in MiB and KiB/s, the units they are
+  set in, and the API still gives bytes.
+
+- The memory figure in the Android app's **Recent stops** is in megabytes of
+  1000 too, as its label (MB) says.
+
 - Under **Now streaming**, the web console says how much video was "sent to
   player" instead of "served". In Russian, «отдано» read as if it were uploaded
   to peers; it is now «передано плееру», and the other languages name the player
