@@ -1042,6 +1042,14 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Up to {n} minutes. Applies when token authentication is enabled.",
         "最长 {0} 分钟。仅在启用令牌验证时生效。",
     ),
+    ("Playback links", "播放链接"),
+    ("New link each time", "每次生成新链接"),
+    ("Permanent", "永久"),
+    (
+        "A permanent link never changes, so a player that remembers your position by link can resume. This covers the links every app gets, except over DLNA, and they have no lifetime. A link you have shared works whenever this is on, until you change the token. Applies when token authentication is enabled.",
+        "永久链接始终不变，因此按链接记住播放位置的播放器可以继续播放。此设置适用于所有应用获取的链接（DLNA 除外），这些链接没有有效期。只要此设置开启，已分享的链接就有效，直到您更改令牌。仅在启用令牌验证时生效。",
+    ),
+    ("This link does not expire.", "此链接不会过期。"),
     ("Buffer before play", "播放前缓冲"),
     (
         "How much video to load before the player opens. Auto waits just long enough for your connection: a few seconds when it is fast, longer when it is slow. Off starts at once but may pause early.",
@@ -1051,12 +1059,12 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("{n} s", "{0} 秒"),
     ("Save playback settings", "保存播放设置"),
     (
-        "Changes apply to newly generated console links and are saved across restarts.",
-        "更改适用于控制台新生成的链接，重启后仍会保留。",
+        "The address and lifetime apply to new console links. Changes are saved across restarts.",
+        "地址和有效期适用于控制台新生成的链接。更改在重启后仍会保留。",
     ),
     (
-        "Changes apply to newly generated console links and reset when the daemon restarts.",
-        "更改适用于控制台新生成的链接，守护进程重启后将重置。",
+        "The address and lifetime apply to new console links. Changes reset when the daemon restarts.",
+        "地址和有效期适用于控制台新生成的链接。更改在守护进程重启后将重置。",
     ),
     (
         "Link lifetime must be between 1 and {n} minutes.",
@@ -1108,8 +1116,8 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("on", "已开启"),
     ("off", "已关闭"),
     (
-        ". Sign-in is required and playback links are signed and expire.",
-        "。必须登录，播放链接带有签名且有时效。",
+        ". Sign-in is required and playback links are signed.",
+        "。必须登录，播放链接带有签名。",
     ),
     (
         ". Anyone who can reach this console can manage it; links do not expire. Start the daemon with",

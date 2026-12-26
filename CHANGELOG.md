@@ -14,6 +14,14 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Added
+
+- Permanent playback links: set **Settings > Playback links** in the web
+  console to **Permanent**, and every client gets the same link for a file each
+  time, so players that remember the position by link can resume. It is off by
+  default. A permanent link works whenever the setting is on, until you change
+  the token, so leave it off if you share links. DLNA links still expire.
+
 ### Changed
 
 - **Support Seedpipe** is the first row of the Android app's **Settings**, in
@@ -22,6 +30,9 @@ date when cutting the release.
   phone or tablet also gets an **Open page** button.
 
 ### Fixed
+
+- `SECURITY.md` said that a server without a token plays to every device that
+  can reach it. It plays to its own machine only, as before.
 
 - The web console stays signed in when a link on another site or in another
   app opens it. The browser left the sign-in out of such a visit, so the

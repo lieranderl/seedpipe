@@ -1485,6 +1485,7 @@ struct PlaybackInput {
 #[derive(Serialize)]
 pub(crate) struct PlaybackLink {
     pub path: String,
+    /// `None` when it does not expire: no token, or permanent links.
     pub expires_in_seconds: Option<u64>,
 }
 
@@ -1554,7 +1555,10 @@ pub(crate) fn playback_link(
             detail,
         )
     })?;
-    let expires_in_seconds = query.as_ref().map(|_| ttl);
+    let expires_in_seconds = query
+        .as_ref()
+        .filter(|_| !auth.permanent_links())
+        .map(|_| ttl);
     if let Some(query) = query {
         path.push('?');
         path.push_str(&query);

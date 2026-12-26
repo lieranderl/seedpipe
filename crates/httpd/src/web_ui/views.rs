@@ -1368,9 +1368,12 @@ pub(super) struct PlaybackDialog<'a> {
     /// The file for a stream link; `None` for the torrent's M3U playlist.
     pub file: Option<u32>,
     pub expires_in: Option<u64>,
+    /// The link never expires, by the server's setting for it.
+    pub permanent: bool,
     pub loopback: bool,
     pub prebuffer: Option<&'a str>,
-    /// Resume here: the link carries a media fragment, and the dialog says where.
+    /// Resume here: the dialog says where, and so does the link (a media
+    /// fragment) unless it is permanent.
     pub start_ms: Option<u64>,
 }
 
@@ -1433,6 +1436,12 @@ pub(super) fn playback_link(dialog: &PlaybackDialog) -> String {
             };
             let plural = if quantity == 1 { "" } else { "s" };
             format!(r#"<p class="text-xs text-base-content/75">Expires in {quantity} {unit}{plural}.</p>"#)
+        })
+        .or_else(|| {
+            dialog.permanent.then(|| {
+                r#"<p class="text-xs text-base-content/75">This link does not expire.</p>"#
+                    .to_owned()
+            })
         })
         .unwrap_or_default();
     let prebuffer = dialog.prebuffer.unwrap_or_default();
@@ -2700,6 +2709,7 @@ mod tests {
             entry: &entry,
             file: Some(0),
             expires_in: None,
+            permanent: false,
             loopback: false,
             prebuffer: None,
             start_ms: None,
@@ -2782,6 +2792,7 @@ mod tests {
             entry: &entry,
             file: Some(0),
             expires_in: Some(7200),
+            permanent: false,
             loopback: true,
             prebuffer: Some(PREBUFFER_STARTING),
             start_ms: None,
@@ -3258,6 +3269,7 @@ mod tests {
             entry: &entry,
             file: Some(0),
             expires_in: None,
+            permanent: false,
             loopback: false,
             prebuffer: None,
             start_ms: Some(2_470_000),
@@ -3356,6 +3368,7 @@ mod tests {
             entry: &entry,
             file: Some(0),
             expires_in: None,
+            permanent: false,
             loopback: false,
             prebuffer: None,
             start_ms: None,

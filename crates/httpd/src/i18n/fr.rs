@@ -1212,6 +1212,14 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Up to {n} minutes. Applies when token authentication is enabled.",
         "Jusqu’à {0} {0:minute|minutes}. S’applique si l’authentification par jeton est activée.",
     ),
+    ("Playback links", "Liens de lecture"),
+    ("New link each time", "Nouveau lien à chaque fois"),
+    ("Permanent", "Permanent"),
+    (
+        "A permanent link never changes, so a player that remembers your position by link can resume. This covers the links every app gets, except over DLNA, and they have no lifetime. A link you have shared works whenever this is on, until you change the token. Applies when token authentication is enabled.",
+        "Un lien permanent ne change jamais : un lecteur qui mémorise votre position d’après le lien peut donc reprendre. Ce réglage concerne les liens fournis à toutes les applications, sauf par DLNA, et ils n’ont pas de durée de validité. Un lien partagé fonctionne chaque fois que ce réglage est activé, jusqu’à ce que vous changiez le jeton. S’applique si l’authentification par jeton est activée.",
+    ),
+    ("This link does not expire.", "Ce lien n’expire pas."),
     ("Buffer before play", "Préchargement avant lecture"),
     (
         "How much video to load before the player opens. Auto waits just long enough for your connection: a few seconds when it is fast, longer when it is slow. Off starts at once but may pause early.",
@@ -1224,12 +1232,12 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Enregistrer les paramètres de lecture",
     ),
     (
-        "Changes apply to newly generated console links and are saved across restarts.",
-        "Les changements s’appliquent aux nouveaux liens créés dans la console et sont conservés après redémarrage.",
+        "The address and lifetime apply to new console links. Changes are saved across restarts.",
+        "L’adresse et la durée de validité s’appliquent aux nouveaux liens créés dans la console. Les changements sont conservés après redémarrage.",
     ),
     (
-        "Changes apply to newly generated console links and reset when the daemon restarts.",
-        "Les changements s’appliquent aux nouveaux liens créés dans la console et sont réinitialisés au redémarrage du service.",
+        "The address and lifetime apply to new console links. Changes reset when the daemon restarts.",
+        "L’adresse et la durée de validité s’appliquent aux nouveaux liens créés dans la console. Les changements sont réinitialisés au redémarrage du service.",
     ),
     (
         "Link lifetime must be between 1 and {n} minutes.",
@@ -1293,8 +1301,8 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("on", "activé"),
     ("off", "désactivé"),
     (
-        ". Sign-in is required and playback links are signed and expire.",
-        ". La connexion est obligatoire. Les liens de lecture sont signés et ont une durée de validité limitée.",
+        ". Sign-in is required and playback links are signed.",
+        ". La connexion est obligatoire. Les liens de lecture sont signés.",
     ),
     (
         ". Anyone who can reach this console can manage it; links do not expire. Start the daemon with",

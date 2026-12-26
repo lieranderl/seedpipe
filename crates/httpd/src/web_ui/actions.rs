@@ -683,8 +683,10 @@ pub(super) async fn playback(
             (start_ms, start)
         }
     };
-    // A media fragment: browsers and several players seek to it on open.
-    let url = match start_ms {
+    let permanent = ui.auth.permanent_links();
+    // A media fragment: browsers and several players seek to it on open. A
+    // permanent link goes without: it must not change with the position.
+    let url = match start_ms.filter(|_| !permanent) {
         Some(ms) => format!("{origin}{}#t={}", link.path, ms / 1000),
         None => format!("{origin}{}", link.path),
     };
@@ -698,6 +700,7 @@ pub(super) async fn playback(
         entry: &entry,
         file: input.file,
         expires_in: link.expires_in_seconds,
+        permanent,
         loopback,
         prebuffer: buffering.map(|_| views::PREBUFFER_STARTING),
         start_ms,

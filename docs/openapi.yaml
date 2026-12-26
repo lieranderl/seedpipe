@@ -1811,7 +1811,7 @@ components:
   securitySchemes:
     bearer: {type: http, scheme: bearer}
     seedpipeToken: {type: apiKey, in: header, name: X-Seedpipe-Token}
-    playback: {type: apiKey, in: query, name: playback, description: Expiring credential from a signed playback URL.}
+    playback: {type: apiKey, in: query, name: playback, description: Credential from a signed playback URL.}
   parameters:
     AccessRequestId:
       name: id
@@ -2053,7 +2053,7 @@ components:
       type: object
       properties:
         file: {type: [integer, 'null'], minimum: 0, maximum: 4294967295, description: Omit for the torrent playlist.}
-        ttl_seconds: {type: [integer, 'null'], minimum: 1, maximum: 43200, default: 14400}
+        ttl_seconds: {type: [integer, 'null'], minimum: 1, maximum: 43200, default: 14400, description: 'Lifetime of the link. No effect while the console''s permanent links are on.'}
     PlayRequest:
       type: object
       additionalProperties: false
@@ -2063,7 +2063,7 @@ components:
         file: {type: integer, minimum: 0, maximum: 4294967295, description: 'Zero-based file index. Default: the file stopped part-way most recently, else the one after the last watched, else the first episode or the film; without media, the largest file.'}
         start_bytes: {$ref: '#/components/schemas/Count', description: 'File-relative offset to warm from. Default: where a player that starts at the returned resume_position_ms reads from (for a reported time in a file of unknown duration, the offset streamed last, or 0 if it was not streamed here); 0 without resume_position_ms.'}
         prebuffer_seconds: {$ref: '#/components/schemas/BufferSeconds', description: 'Seconds of media to warm (values above 600 are capped), or auto; 0 starts no session. Default auto.'}
-        ttl_seconds: {type: integer, minimum: 1, maximum: 43200, default: 14400, description: Lifetime of the signed URLs.}
+        ttl_seconds: {type: integer, minimum: 1, maximum: 43200, default: 14400, description: 'Lifetime of the signed URLs. No effect while the console''s permanent links are on.'}
         temporary: {type: boolean, default: false, description: 'Register a torrent this call adds as temporary (see AddTorrentJson). A torrent already registered is left as it is, kept or temporary, with or without the flag.'}
         wait_seconds: {type: [integer, 'null'], minimum: 0, maximum: 120, default: 65, description: 'How long to wait for a new magnet''s metadata before answering 503 (null means the default); the wait ends as soon as it arrives. The default is 5 s past the metadata timeout, so a play that waits it out gets 504 metadata-timeout.'}
     Play:
@@ -2077,7 +2077,7 @@ components:
         size_bytes: {$ref: '#/components/schemas/Count', description: The file's size.}
         url: {type: string, format: uri-reference, description: 'The file''s stream URL with its signed credential: absolute on the origin /playlist would use, root-relative without a usable host.'}
         playlist: {type: string, format: uri-reference, description: The torrent's M3U playlist with a signed credential, absolute like url.}
-        expires_in_seconds: {type: [integer, 'null'], minimum: 1, description: Null when token auth is disabled.}
+        expires_in_seconds: {type: [integer, 'null'], minimum: 1, description: 'Null when the link does not expire: token auth is disabled, or the console''s permanent links are on.'}
         start_bytes: {$ref: '#/components/schemas/Count', description: Where warming starts.}
         resume_position_ms: {$ref: '#/components/schemas/Count', description: 'Where to start the player. Absent when that is the beginning: the file did not stop part-way, no time is known, or an estimate is within the first 10 s. An estimate is already 10 s earlier here, unlike in the file list: do not rewind it again.'}
         prebuffer: {$ref: '#/components/schemas/Prebuffer', description: The warming session; absent with prebuffer_seconds 0.}
@@ -2086,7 +2086,7 @@ components:
       required: [path, expires_in_seconds]
       properties:
         path: {type: string, format: uri-reference, description: Root-relative URL with the signed playback credential in its query.}
-        expires_in_seconds: {type: [integer, 'null'], minimum: 1, description: Null when token auth is disabled.}
+        expires_in_seconds: {type: [integer, 'null'], minimum: 1, description: 'Null when the link does not expire: token auth is disabled, or the console''s permanent links are on.'}
     TorrentDetailsEdit:
       type: object
       additionalProperties: false

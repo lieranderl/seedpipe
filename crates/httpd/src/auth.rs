@@ -3,7 +3,10 @@
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv6Addr, SocketAddr},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -22,6 +25,9 @@ use seedpipe_wire::Id20;
 /// the lifetime bounds the whole viewing session, not just the first request.
 pub const DEFAULT_PLAYBACK_TTL_SECS: u64 = 14400;
 pub const MAX_PLAYBACK_TTL_SECS: u64 = 43200;
+/// What a permanent playback link carries in place of its expiry time. A build
+/// that does not know it refuses the link.
+const PERMANENT: &str = "permanent";
 
 /// Decides whether a request may proceed. Implementations live in modules
 /// (accounts, ...); the core ships [`NoAuth`] and [`TokenAuth`].
@@ -45,6 +51,16 @@ pub trait Authenticator: Send + Sync + 'static {
     /// keeps sessions.
     fn session_binding(&self) -> Option<[u8; 32]> {
         None
+    }
+
+    /// Give out playback links that never expire and are the same every time
+    /// (`on`), whatever lifetime is asked for, or links with a lifetime. Links
+    /// given out as permanent are honored only while this is on.
+    fn set_permanent_links(&self, _on: bool) {}
+
+    /// Whether playback links are permanent now.
+    fn permanent_links(&self) -> bool {
+        false
     }
 
     /// Query string for a torrent playlist or one file, when supported.
@@ -101,6 +117,7 @@ impl Authenticator for NoAuth {
 pub struct TokenAuth {
     token: Vec<u8>,
     playback_key: Option<hmac::Key>,
+    permanent: AtomicBool,
     guesses: LoginThrottle,
 }
 
@@ -110,6 +127,7 @@ impl TokenAuth {
         Self {
             token: token.into().into_bytes(),
             playback_key: hmac::Key::generate(hmac::HMAC_SHA256, &SystemRandom::new()).ok(),
+            permanent: AtomicBool::new(false),
             guesses: LoginThrottle::default(),
         }
     }
@@ -127,6 +145,7 @@ impl TokenAuth {
         Self {
             token,
             playback_key: Some(hmac::Key::new(hmac::HMAC_SHA256, derived.as_ref())),
+            permanent: AtomicBool::new(false),
             guesses: LoginThrottle::default(),
         }
     }
@@ -173,6 +192,14 @@ impl Authenticator for TokenAuth {
             .is_some_and(|header| self.matches(header.as_bytes()))
     }
 
+    fn set_permanent_links(&self, on: bool) {
+        self.permanent.store(on, Ordering::Relaxed);
+    }
+
+    fn permanent_links(&self) -> bool {
+        self.permanent.load(Ordering::Relaxed)
+    }
+
     fn playback_query(
         &self,
         hash: Id20,
@@ -187,9 +214,13 @@ impl Authenticator for TokenAuth {
             .as_ref()
             .filter(|_| !self.token.is_empty())
             .ok_or("playback signing key is unavailable")?;
-        let expires = unix_seconds().ok_or("server clock is unavailable")? + ttl_secs;
+        let expires = if self.permanent_links() {
+            PERMANENT.to_owned()
+        } else {
+            (unix_seconds().ok_or("server clock is unavailable")? + ttl_secs).to_string()
+        };
         let scope = file.map_or_else(|| "all".to_owned(), |file| file.0.to_string());
-        let payload = signed_data(hash, &scope, expires);
+        let payload = signed_data(hash, &scope, &expires);
         let tag = hmac::sign(key, payload.as_bytes());
         Ok(Some(format!(
             "playback={expires}.{scope}.{}",
@@ -213,10 +244,14 @@ impl Authenticator for TokenAuth {
         else {
             return false;
         };
-        let Ok(expires) = expires.parse::<u64>() else {
-            return false;
+        let current = if expires == PERMANENT {
+            self.permanent_links()
+        } else {
+            expires
+                .parse::<u64>()
+                .is_ok_and(|expires| unix_seconds().is_some_and(|now| now < expires))
         };
-        if unix_seconds().is_none_or(|now| expires <= now)
+        if !current
             || (scope != "all" && file.is_none_or(|file| scope.parse::<u32>() != Ok(file.0)))
         {
             return false;
@@ -236,7 +271,8 @@ pub(crate) fn unix_seconds() -> Option<u64> {
     Some(SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs())
 }
 
-fn signed_data(hash: Id20, scope: &str, expires: u64) -> String {
+/// `expires` is Unix seconds or [`PERMANENT`].
+fn signed_data(hash: Id20, scope: &str, expires: &str) -> String {
     format!(
         "seedpipe-playback-v1\n{}\n{scope}\n{expires}",
         hash.as_string()
@@ -1457,7 +1493,7 @@ mod tests {
     fn rejects_expired_playback() {
         let auth = TokenAuth::new("secret");
         let hash = Id20::new([1; 20]);
-        let signed = signed_data(hash, "0", 1);
+        let signed = signed_data(hash, "0", "1");
         let Some(key) = auth.playback_key.as_ref() else {
             panic!("no signing key")
         };
@@ -1466,6 +1502,56 @@ mod tests {
             &parts(&format!("/stream/{}/0", hash.as_string()), &[]),
             &format!("1.0.{tag}")
         ));
+    }
+
+    /// Permanent links are the same every time and across restarts, cover only
+    /// what they were made for, and stop when the setting is turned off or the
+    /// token changes. Links with a lifetime work either way.
+    #[test]
+    fn permanent_links_stay_the_same_until_turned_off_or_the_token_changes() {
+        let server = |token: &str| TokenAuth::with_playback_secret(token, &[7; 32]);
+        let auth = server("secret");
+        let hash = Id20::new([3; 20]);
+        let link = |auth: &TokenAuth, file: Option<u32>, ttl: u64| {
+            let query = auth.playback_query(hash, file.map(FileIdx), ttl);
+            query
+                .ok()
+                .flatten()
+                .and_then(|query| query.strip_prefix("playback=").map(str::to_owned))
+                .unwrap_or_default()
+        };
+        let opens = |auth: &TokenAuth, hash: Id20, file: u32, credential: &str| {
+            let path = format!("/stream/{}/{file}/a.mkv", hash.as_string());
+            auth.validate_playback(&parts(&path, &[]), credential)
+        };
+        assert!(!auth.permanent_links(), "off unless turned on");
+        let timed = link(&auth, Some(0), 60);
+        assert!(opens(&auth, hash, 0, &timed));
+
+        auth.set_permanent_links(true);
+        let permanent = link(&auth, Some(0), 60);
+        assert_eq!(permanent, link(&auth, Some(0), 14400), "whatever the ttl");
+        assert!(permanent.starts_with("permanent.0."), "{permanent}");
+        assert!(opens(&auth, hash, 0, &permanent) && opens(&auth, hash, 0, &timed));
+        assert!(!opens(&auth, hash, 1, &permanent), "another file");
+        assert!(!opens(&auth, Id20::new([4; 20]), 0, &permanent));
+        assert!(!opens(&auth, hash, 1, &permanent.replacen(".0.", ".1.", 1)));
+        assert!(
+            opens(&auth, hash, 1, &link(&auth, None, 60)),
+            "a playlist's"
+        );
+        // A timed link's signature does not make a permanent one.
+        let tag = timed.rsplit('.').next().unwrap_or_default();
+        assert!(!opens(&auth, hash, 0, &format!("permanent.0.{tag}")));
+
+        let restarted = server("secret");
+        assert!(!opens(&restarted, hash, 0, &permanent), "turned off");
+        restarted.set_permanent_links(true);
+        assert_eq!(link(&restarted, Some(0), 60), permanent);
+        assert!(opens(&restarted, hash, 0, &permanent));
+        let rotated = server("another");
+        rotated.set_permanent_links(true);
+        assert!(!opens(&rotated, hash, 0, &permanent), "a new token");
     }
 
     #[test]

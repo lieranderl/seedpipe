@@ -21,6 +21,11 @@
       <select id="settings-prebuffer-secs" name="prebuffer_secs" class="select w-full" aria-describedby="prebuffer-hint">{{prebuffer_options}}</select>
       <p id="prebuffer-hint" class="text-xs/normal text-base-content/72">How much video to load before the player opens. Auto waits just long enough for your connection: a few seconds when it is fast, longer when it is slow. Off starts at once but may pause early.<span class="block">Default: Auto</span></p>
     </fieldset>
+    <fieldset class="fieldset min-w-0">
+      <label class="fieldset-legend" for="settings-permanent-links">Playback links <span class="badge badge-xs badge-success badge-soft">Live</span></label>
+      <select id="settings-permanent-links" name="permanent_links" class="select w-full" aria-describedby="permanent-hint"><option value="off">New link each time</option><option value="on"{{permanent}}>Permanent</option></select>
+      <p id="permanent-hint" class="text-xs/normal text-base-content/72">A permanent link never changes, so a player that remembers your position by link can resume. This covers the links every app gets, except over DLNA, and they have no lifetime. A link you have shared works whenever this is on, until you change the token. Applies when token authentication is enabled.<span class="block">Default: New link each time</span></p>
+    </fieldset>
   </div>
   <p class="text-sm text-base-content/75">{{hint}}</p>
   <div class="flex flex-wrap items-center gap-3">
