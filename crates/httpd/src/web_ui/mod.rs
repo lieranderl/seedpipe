@@ -253,6 +253,13 @@ pub async fn with_web_ui(
         Some(posters) => posters,
         None => crate::PosterSearch::load(None, options.store.clone()).await,
     };
+    let settings = settings::Settings::load(
+        options.playback_origin,
+        options.store,
+        playback_hosts.clone(),
+        auth.clone(),
+    )
+    .await;
     let state = Ui {
         network_access: options.network_access,
         #[cfg(not(target_os = "android"))]
@@ -266,12 +273,7 @@ pub async fn with_web_ui(
         update: options.update,
         engine_settings,
         posters,
-        settings: settings::Settings::load(
-            options.playback_origin,
-            options.store,
-            playback_hosts.clone(),
-        )
-        .await,
+        settings,
         snapshots,
         viewers,
         sampling,
@@ -3101,6 +3103,148 @@ mod tests {
             .expect("marked");
         let (_, page) = get(clip).await;
         assert!(page.contains(">3.mp3</a></p>"), "{page}");
+        engine.shutdown().await;
+    }
+
+    /// **Playback links: Permanent** in the console's settings covers the API's
+    /// links too: every client gets the same link each time, whatever lifetime
+    /// it asks for, also after a restart. Turning it off stops those links.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn permanent_links_cover_every_client_until_turned_off() {
+        use tower::ServiceExt;
+        let engine = Engine::start(seedpipe_engine::EngineConfig {
+            dht: false,
+            upnp: false,
+            listen: None,
+            ..Default::default()
+        })
+        .await;
+        let mut torrent =
+            b"d4:infod6:lengthi1048576e4:name5:a.mkv12:piece lengthi262144e6:pieces80:".to_vec();
+        torrent.extend_from_slice(&[7; 80]);
+        torrent.extend_from_slice(b"ee");
+        let meta = seedpipe_engine::Meta::from_torrent(&torrent).expect("valid torrent");
+        let hash = meta.info_hash.as_string();
+        engine
+            .add(meta, seedpipe_engine::AddOptions::default())
+            .expect("added");
+        let store = Arc::new(seedpipe_engine::MemStore::default());
+        // A server with the same stored secrets, as each start of `serve` makes.
+        let start = || {
+            let (engine, store) = (engine.clone(), store.clone());
+            async move {
+                let auth: Arc<dyn Authenticator> = Arc::new(
+                    crate::TokenAuth::with_playback_secret("AURJ-78DD", &[9; 32]),
+                );
+                let options = WebUiOptions {
+                    token_required: true,
+                    store: Some(store),
+                    lan: true,
+                    ..WebUiOptions::default()
+                };
+                let api = crate::router_with(engine.clone(), auth.clone());
+                with_web_ui(api, engine, auth, options)
+                    .await
+                    .unwrap_or_default()
+                    .layer(Extension(LoopbackPeer(false)))
+            }
+        };
+        let app = start().await;
+        let cookie = signed_in(&store);
+        let call = |app: &Router, method: Method, uri: String, form: bool, body: &str| {
+            let mut request = axum::http::Request::builder()
+                .method(method)
+                .uri(uri)
+                .header(header::HOST, "192.168.0.9:7373");
+            request = if form {
+                request
+                    .header(header::ORIGIN, "http://192.168.0.9:7373")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            } else {
+                request.header(header::CONTENT_TYPE, "application/json")
+            };
+            if body.starts_with('{') {
+                request = request.header("x-seedpipe-token", "AURJ-78DD");
+            }
+            let request = request
+                .body(axum::body::Body::from(body.to_owned()))
+                .unwrap_or_default();
+            let app = app.clone();
+            async move {
+                let response = match app.oneshot(request).await {
+                    Ok(response) => response,
+                    Err(never) => match never {},
+                };
+                let status = response.status();
+                let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+                    .await
+                    .unwrap_or_default();
+                (status, String::from_utf8_lossy(&body).into_owned())
+            }
+        };
+        // The API's link and lifetime when `ttl` seconds are asked for.
+        let link = |app: &Router, ttl: u64| {
+            let body = format!(r#"{{"file":0,"ttl_seconds":{ttl}}}"#);
+            let uri = format!("/api/v1/torrents/{hash}/playback");
+            let answer = call(app, Method::POST, uri, false, &body);
+            async move {
+                let (_, body) = answer.await;
+                let body: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+                let path = body["path"].as_str().unwrap_or_default().to_owned();
+                (path, body["expires_in_seconds"].clone())
+            }
+        };
+        let plays = |app: &Router, path: &str| {
+            let answer = call(app, Method::HEAD, path.to_owned(), false, "");
+            async move { answer.await.0 }
+        };
+        let save = |app: &Router, choice: &str| {
+            let form = format!("origin=&ttl_minutes=240{choice}");
+            let answer = call(app, Method::POST, "/ui/settings".into(), true, &form);
+            async move {
+                let (_, body) = answer.await;
+                assert!(body.contains("Playback settings saved."), "{body}");
+                body.contains(r#"<option value="on" selected>"#)
+            }
+        };
+
+        let (timed, expires) = link(&app, 60).await;
+        assert_eq!(expires, 60);
+        assert_eq!(plays(&app, &timed).await, StatusCode::OK);
+
+        assert!(save(&app, "&permanent_links=on").await);
+        let (permanent, expires) = link(&app, 60).await;
+        assert!(expires.is_null(), "{expires}");
+        assert!(permanent.contains("?playback=permanent.0."), "{permanent}");
+        assert_eq!(link(&app, 7200).await.0, permanent);
+        let copy = format!("/ui/torrents/{hash}/link?file=0");
+        let (_, copied) = call(&app, Method::GET, copy, true, "").await;
+        assert_eq!(copied, format!("http://192.168.0.9:7373{permanent}"));
+        let dialog = format!("/ui/torrents/{hash}/playback?file=0");
+        let (_, dialog) = call(&app, Method::POST, dialog, true, "").await;
+        assert!(dialog.contains("This link does not expire."), "{dialog}");
+        // Resume gives the same link too, and leaves the time to the dialog.
+        let resume = format!("/ui/torrents/{hash}/playback?file=0&start_ms=61000");
+        let (_, resume) = call(&app, Method::POST, resume, true, "").await;
+        assert!(
+            resume.contains("Resumes at <strong>1:01</strong>"),
+            "{resume}"
+        );
+        assert!(resume.contains(&permanent), "{resume}");
+        assert!(!resume.contains("#t="), "{resume}");
+        // A form from before the setting existed keeps it.
+        assert!(save(&app, "").await);
+        assert_eq!(plays(&app, &permanent).await, StatusCode::OK);
+
+        let app = start().await;
+        assert_eq!(plays(&app, &permanent).await, StatusCode::OK);
+        assert_eq!(link(&app, 60).await.0, permanent, "after a restart");
+
+        assert!(!save(&app, "&permanent_links=off").await);
+        assert_eq!(plays(&app, &permanent).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(plays(&app, &timed).await, StatusCode::OK);
+        assert_eq!(link(&app, 60).await.1, 60);
         engine.shutdown().await;
     }
 

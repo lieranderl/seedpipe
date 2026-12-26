@@ -68,6 +68,8 @@ struct PlaybackSettings {
     origin: Option<String>,
     ttl_minutes: u16,
     prebuffer: BufferChoice,
+    /// Playback links never expire and stay the same, for every client.
+    permanent_links: bool,
 }
 
 /// [`PlaybackSettings`] as the store keeps it.
@@ -85,6 +87,9 @@ struct SavedPlayback {
     /// a choice), and as their fixed seconds otherwise.
     #[serde(default)]
     prebuffer_auto: Option<bool>,
+    /// Absent in records saved before it existed.
+    #[serde(default)]
+    permanent_links: bool,
 }
 
 fn default_prebuffer_secs() -> u8 {
@@ -104,6 +109,7 @@ impl From<SavedPlayback> for PlaybackSettings {
             } else {
                 BufferChoice::Secs(saved.prebuffer_secs)
             },
+            permanent_links: saved.permanent_links,
         }
     }
 }
@@ -119,6 +125,7 @@ impl From<PlaybackSettings> for SavedPlayback {
             ttl_minutes: settings.ttl_minutes,
             prebuffer_secs: secs,
             prebuffer_auto: Some(auto),
+            permanent_links: settings.permanent_links,
         }
     }
 }
@@ -129,6 +136,7 @@ impl Default for PlaybackSettings {
             origin: None,
             ttl_minutes: 240,
             prebuffer: BufferChoice::Auto,
+            permanent_links: false,
         }
     }
 }
@@ -148,10 +156,14 @@ pub(super) struct SettingsInput {
     /// send the first two fields keep the saved value.
     #[serde(default)]
     prebuffer_secs: Option<String>,
+    /// "on" or "off"; optional like `prebuffer_secs`.
+    #[serde(default)]
+    permanent_links: Option<String>,
 }
 
 impl SettingsInput {
-    fn validate(&self, current: BufferChoice) -> Result<PlaybackSettings, String> {
+    /// The settings in the form; a field it lacks keeps its `current` value.
+    fn validate(&self, current: &PlaybackSettings) -> Result<PlaybackSettings, String> {
         let origin = match self.origin.trim() {
             "" => None,
             value => Some(parse_web_playback_origin(value)?),
@@ -163,7 +175,7 @@ impl SettingsInput {
             .filter(|value| (1..=MAX_MINUTES).contains(value))
             .ok_or_else(|| format!("Link lifetime must be between 1 and {MAX_MINUTES} minutes."))?;
         let prebuffer = match self.prebuffer_secs.as_deref() {
-            None => current,
+            None => current.prebuffer,
             Some(value) => BufferChoice::parse(value).ok_or_else(|| {
                 format!(
                     "Buffer before play must be Auto or between 0 and {MAX_PREBUFFER_SECS} seconds."
@@ -174,6 +186,10 @@ impl SettingsInput {
             origin,
             ttl_minutes,
             prebuffer,
+            permanent_links: self
+                .permanent_links
+                .as_deref()
+                .map_or(current.permanent_links, |value| value == "on"),
         })
     }
 }
@@ -184,6 +200,7 @@ impl From<&PlaybackSettings> for SettingsInput {
             origin: value.origin.clone().unwrap_or_default(),
             ttl_minutes: value.ttl_minutes.to_string(),
             prebuffer_secs: Some(value.prebuffer.value()),
+            permanent_links: Some(if value.permanent_links { "on" } else { "off" }.to_owned()),
         }
     }
 }
@@ -212,6 +229,8 @@ pub(super) struct Settings {
     store: Option<Arc<dyn MetaStore>>,
     /// Kept answering the playback origin's host without a token.
     hosts: crate::PlaybackHosts,
+    /// Signs the links, permanent or not.
+    auth: Arc<dyn crate::Authenticator>,
 }
 
 impl Settings {
@@ -219,6 +238,7 @@ impl Settings {
         default_origin: Option<String>,
         store: Option<Arc<dyn MetaStore>>,
         hosts: crate::PlaybackHosts,
+        auth: Arc<dyn crate::Authenticator>,
     ) -> Self {
         let mut values = PlaybackSettings::default();
         if let Some(store) = store.clone() {
@@ -235,14 +255,17 @@ impl Settings {
             default_origin: default_origin.map(Arc::from),
             store,
             hosts,
+            auth,
         };
-        settings.publish_origin(&*settings.values.lock().await);
+        settings.publish(&*settings.values.lock().await);
         settings
     }
 
     /// Let tokenless playback answer the origin links are given under (the
-    /// browser's own origin, when none is set, already passes the Host check).
-    fn publish_origin(&self, values: &PlaybackSettings) {
+    /// browser's own origin, when none is set, already passes the Host check),
+    /// and make the server's links permanent or not.
+    fn publish(&self, values: &PlaybackSettings) {
+        self.auth.set_permanent_links(values.permanent_links);
         self.hosts
             .set_console_origin(values.origin.as_deref().or(self.default_origin.as_deref()));
     }
@@ -280,7 +303,7 @@ impl Settings {
                     .map_err(|error| error.to_string())?
                     .map_err(|error| error.to_string())?;
             }
-            settings.publish_origin(&values);
+            settings.publish(&values);
             *current = values;
             Ok(())
         })
@@ -298,7 +321,7 @@ async fn read_saved(store: Arc<dyn MetaStore>) -> Result<Option<PlaybackSettings
         .map(|bytes| {
             let saved = serde_json::from_slice::<PlaybackSettings>(&bytes)
                 .map_err(|error| error.to_string())?;
-            SettingsInput::from(&saved).validate(saved.prebuffer)
+            SettingsInput::from(&saved).validate(&saved)
         })
         .transpose()
 }
@@ -359,9 +382,9 @@ pub(super) async fn save(
     Extension(session): Extension<BrowserSession>,
     input: Result<Form<SettingsInput>, FormRejection>,
 ) -> Response {
-    let current = ui.settings.prebuffer().await;
+    let current = ui.settings.values.lock().await.clone();
     let (input, message, failed) = match input {
-        Ok(Form(input)) => match input.validate(current) {
+        Ok(Form(input)) => match input.validate(&current) {
             Ok(values) => match ui.settings.update(values.clone()).await {
                 Ok(()) => (
                     SettingsInput::from(&values),
@@ -402,9 +425,9 @@ fn form(
     failed: bool,
 ) -> String {
     let hint = if settings.store.is_some() {
-        "Changes apply to newly generated console links and are saved across restarts."
+        "The address and lifetime apply to new console links. Changes are saved across restarts."
     } else {
-        "Changes apply to newly generated console links and reset when the daemon restarts."
+        "The address and lifetime apply to new console links. Changes reset when the daemon restarts."
     };
     include_str!("assets/settings-form.html")
         .replace("{{hint}}", hint)
@@ -421,6 +444,14 @@ fn form(
             &PlaybackSettings::default().ttl_minutes.to_string(),
         )
         .replace("{{prebuffer_options}}", &prebuffer_options(input))
+        .replace(
+            "{{permanent}}",
+            if input.permanent_links.as_deref() == Some("on") {
+                " selected"
+            } else {
+                ""
+            },
+        )
 }
 
 /// The select's options: Auto, Off and the fixed seconds, the submitted value
@@ -586,7 +617,7 @@ fn access(ui: &Ui, persisted: bool) -> String {
     let (token, token_text) = if ui.session_key.is_some() {
         (
             "alert-info",
-            "Management token is <strong>on</strong>. Sign-in is required and playback links are signed and expire.",
+            "Management token is <strong>on</strong>. Sign-in is required and playback links are signed.",
         )
     } else {
         (
@@ -679,10 +710,15 @@ mod tests {
             origin: String::new(),
             ttl_minutes: "240".into(),
             prebuffer_secs: value.map(str::to_owned),
+            permanent_links: None,
+        };
+        let current = PlaybackSettings {
+            prebuffer: BufferChoice::Secs(30),
+            ..PlaybackSettings::default()
         };
         let read = |value| {
             input(value)
-                .validate(BufferChoice::Secs(30))
+                .validate(&current)
                 .map(|settings| settings.prebuffer)
         };
         assert_eq!(read(Some("auto")), Ok(BufferChoice::Auto));
@@ -728,6 +764,32 @@ mod tests {
             super::prebuffer_options(&input(Some("0")))
                 .contains(r#"<option value="0" selected>Off</option>"#)
         );
+    }
+
+    /// Permanent links are off in records and forms from before they existed;
+    /// a form without the field keeps what is saved.
+    #[test]
+    fn permanent_links_are_off_until_chosen() {
+        let old = json!({"origin": null, "ttl_minutes": 240});
+        let mut settings: PlaybackSettings = serde_json::from_value(old).unwrap();
+        assert!(!settings.permanent_links);
+        let read = |value: Option<&str>, current: &PlaybackSettings| {
+            SettingsInput {
+                permanent_links: value.map(str::to_owned),
+                ..SettingsInput::from(current)
+            }
+            .validate(current)
+            .map(|settings| settings.permanent_links)
+        };
+        assert_eq!(read(None, &settings), Ok(false));
+        assert_eq!(read(Some("on"), &settings), Ok(true));
+        settings.permanent_links = true;
+        assert_eq!(read(None, &settings), Ok(true));
+        assert_eq!(read(Some("off"), &settings), Ok(false));
+        let record = serde_json::to_value(&settings).unwrap();
+        assert_eq!(record["permanent_links"], true);
+        let kept: PlaybackSettings = serde_json::from_value(record).unwrap();
+        assert!(kept.permanent_links);
     }
 
     /// About ends with where to donate, in Russian too.

@@ -1185,6 +1185,14 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Up to {n} minutes. Applies when token authentication is enabled.",
         "Да {0} хвілін. Дзейнічае, калі ўключана аўтэнтыфікацыя праз токен.",
     ),
+    ("Playback links", "Спасылкі для прайгравання"),
+    ("New link each time", "Кожны раз новая"),
+    ("Permanent", "Пастаянная"),
+    (
+        "A permanent link never changes, so a player that remembers your position by link can resume. This covers the links every app gets, except over DLNA, and they have no lifetime. A link you have shared works whenever this is on, until you change the token. Applies when token authentication is enabled.",
+        "Пастаянная спасылка не змяняецца, таму плэер, які запамінае месца па спасылцы, працягне з яго. Налада дзейнічае для спасылак, якія атрымліваюць усе праграмы, акрамя DLNA, і тэрміну дзеяння яны не маюць. Спасылка, якой вы падзяліліся, працуе заўсёды, калі гэта налада ўключана, пакуль вы не зменіце токен. Дзейнічае, калі ўключана аўтэнтыфікацыя праз токен.",
+    ),
+    ("This link does not expire.", "Гэта спасылка бестэрміновая."),
     ("Buffer before play", "Буфер перад прайграваннем"),
     (
         "How much video to load before the player opens. Auto waits just long enough for your connection: a few seconds when it is fast, longer when it is slow. Off starts at once but may pause early.",
@@ -1194,12 +1202,12 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("{n} s", "{0} с"),
     ("Save playback settings", "Захаваць налады прайгравання"),
     (
-        "Changes apply to newly generated console links and are saved across restarts.",
-        "Змены дзейнічаюць для новых спасылак кансолі і захоўваюцца пасля перазапуску.",
+        "The address and lifetime apply to new console links. Changes are saved across restarts.",
+        "Адрас і тэрмін дзеяння прымяняюцца да новых спасылак кансолі. Змены захоўваюцца пасля перазапуску.",
     ),
     (
-        "Changes apply to newly generated console links and reset when the daemon restarts.",
-        "Змены дзейнічаюць для новых спасылак кансолі і скідаюцца пры перазапуску дэмана.",
+        "The address and lifetime apply to new console links. Changes reset when the daemon restarts.",
+        "Адрас і тэрмін дзеяння прымяняюцца да новых спасылак кансолі. Змены скідаюцца пры перазапуску дэмана.",
     ),
     (
         "Link lifetime must be between 1 and {n} minutes.",
@@ -1257,8 +1265,8 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("on", "ўключаны"),
     ("off", "выключаны"),
     (
-        ". Sign-in is required and playback links are signed and expire.",
-        ". Патрабуецца ўваход. Спасылкі для прайгравання падпісваюцца і маюць абмежаваны тэрмін дзеяння.",
+        ". Sign-in is required and playback links are signed.",
+        ". Патрабуецца ўваход. Спасылкі для прайгравання падпісваюцца.",
     ),
     (
         ". Anyone who can reach this console can manage it; links do not expire. Start the daemon with",

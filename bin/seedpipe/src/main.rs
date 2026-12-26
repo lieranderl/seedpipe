@@ -361,7 +361,8 @@ enum Cmd {
         ///
         /// Players re-check the URL on every seek, so it must outlast viewing.
         ///
-        /// Applies when the daemon uses token authentication. Unsigned URLs have no expiry.
+        /// Applies when the daemon uses token authentication. Unsigned URLs have no
+        /// expiry, nor have those given while the console's permanent links are on.
         #[arg(long, value_name = "SECONDS")]
         ttl: Option<u64>,
         /// HTTP(S) address reachable by the player. Defaults to --server.
@@ -496,6 +497,8 @@ enum Cmd {
         #[arg(long, value_name = "COMMAND", env = "SEEDPIPE_PLAYER")]
         exec: Option<String>,
         /// Signed playback URL lifetime in seconds (default 14400, range 1–43200).
+        ///
+        /// No effect while the console's permanent links are on.
         #[arg(long, value_name = "SECONDS")]
         ttl: Option<u64>,
         /// HTTP(S) address reachable by the player. Defaults to --server.
