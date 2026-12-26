@@ -153,13 +153,13 @@ final class Updates {
         return now - RETRY_INTERVAL_MS + 60 * 60 * 1000L;
     }
 
-    /** "12.3 MiB of 40.1 MiB" or "12.3 MiB" when the total is unknown. */
+    /** "12.3 MB of 40.1 MB" or "12.3 MB" when the total is unknown: decimal, as the library's sizes. */
     static String progress(long done, long total) {
-        String got = mib(done);
-        return total > 0 ? I18n.f("%1$s of %2$s", got, mib(total)) : got;
+        String got = mb(done);
+        return total > 0 ? I18n.f("%1$s of %2$s", got, mb(total)) : got;
     }
 
-    private static String mib(long bytes) {
-        return String.format(Locale.ROOT, "%.1f MiB", bytes / (1024.0 * 1024.0));
+    private static String mb(long bytes) {
+        return String.format(Locale.ROOT, "%.1f %s", bytes / 1e6, I18n.t("MB"));
     }
 }

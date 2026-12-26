@@ -105,7 +105,13 @@ final class UpdatesTest {
     }
 
     static void testProgress() {
-        eq("1.5 MiB of 40.0 MiB", Updates.progress(1536 * 1024, 40L * 1024 * 1024));
-        eq("0.0 MiB", Updates.progress(0, -1));
+        eq("1.5 MB of 40.0 MB", Updates.progress(1_500_000, 40_000_000));
+        eq("0.0 MB", Updates.progress(0, -1));
+        java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ru"));
+        try {
+            eq("1.5 МБ из 40.0 МБ", Updates.progress(1_500_000, 40_000_000));
+        } finally {
+            java.util.Locale.setDefault(java.util.Locale.ENGLISH);
+        }
     }
 }

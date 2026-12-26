@@ -11,7 +11,7 @@ final class ExitReasonsTest {
 
     static void testLineSaysWhenWhyAndHowMuchMemory() {
         eq("2026-12-16 21:14 · Android ran low on memory · 212 MB · service running",
-                ExitReasons.line(1797455640000L, UTC, ExitReasons.LOW_MEMORY, 0, 212 * 1024 + 5, 125, null));
+                ExitReasons.line(1797455640000L, UTC, ExitReasons.LOW_MEMORY, 0, 207_100, 125, null));
         eq("2026-12-16 21:14 · Engine crash · on screen\n  SIGSEGV in libseedpipe.so",
                 ExitReasons.line(1797455640000L, UTC, 5, 11, 0, 100, " SIGSEGV in libseedpipe.so "));
     }

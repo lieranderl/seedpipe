@@ -4,9 +4,10 @@
 //!
 //! Catalogs map English to translated text. A key with holes is a
 //! pattern: `{}` captures any text, `{n}` a number or clock (`12`, `1.5`,
-//! `~12:34`), `{b}` a size (`1.5 GiB`). The translation puts captures back as
-//! `{0}`, `{1}`, …, as `{0t}` translated by the table, or as the plural form
-//! for its number, `{0:файл|файла|файлов}`. A text node or attribute that
+//! `~12:34`), `{b}` a size (`1.5 GB`). The translation puts captures back as
+//! `{0}`, `{1}`, …, a size with its unit from the table (`1.5 ГБ`), as `{0t}`
+//! translated by the table, or as the plural form for its number,
+//! `{0:файл|файла|файлов}`. A text node or attribute that
 //! matches no key whole is tried again part by part between ` · `
 //! separators. Markup inside `translate="no"` (torrent and file names) is
 //! left alone.
@@ -142,7 +143,7 @@ enum Hole {
     Text,
     /// A number or clock: digits with `.,:~≥`.
     Number,
-    /// A size: a number and a unit (`512 B`, `1.5 GiB`).
+    /// A size: a number and a decimal unit (`512 B`, `≥ 1.5 GB`).
     Size,
 }
 
@@ -157,8 +158,8 @@ impl Hole {
         match self {
             Self::Text => true,
             Self::Number => number(capture),
-            Self::Size => capture.split_once(' ').is_some_and(|(value, unit)| {
-                number(value) && ["B", "KiB", "MiB", "GiB", "TiB"].contains(&unit)
+            Self::Size => capture.rsplit_once(' ').is_some_and(|(value, unit)| {
+                number(value) && ["B", "KB", "MB", "GB", "TB"].contains(&unit)
             }),
         }
     }
@@ -292,9 +293,10 @@ fn whole(lang: Lang, text: &str) -> Option<String> {
     if let Some(translation) = exact(lang, text) {
         return Some(translation.to_owned());
     }
-    table(lang).patterns.iter().find_map(|pattern| {
-        captures(text, pattern).map(|caps| fill(lang, pattern.translation, &caps))
-    })
+    table(lang)
+        .patterns
+        .iter()
+        .find_map(|pattern| captures(text, pattern).map(|caps| fill(lang, pattern, &caps)))
 }
 
 /// What the `{}` of a pattern split at them (`parts`) capture in `text`:
@@ -325,9 +327,16 @@ fn captures<'a>(text: &'a str, pattern: &Pattern) -> Option<Vec<&'a str>> {
         .then_some(caps)
 }
 
-/// Fill a translated template with captures and plural forms. A `{0t}` capture
-/// uses the same language's catalog when it has a matching entry.
-fn fill(lang: Lang, translation: &str, caps: &[&str]) -> String {
+/// `1.5 GB` with the unit in the language's letters. The number stays as it is.
+fn size(lang: Lang, capture: &str) -> Option<String> {
+    let (value, unit) = capture.rsplit_once(' ')?;
+    Some(format!("{value} {}", exact(lang, unit)?))
+}
+
+/// Fill a pattern's translation with captures and plural forms. A size gets its
+/// unit, and a `{0t}` capture its translation, from the same language's catalog.
+fn fill(lang: Lang, pattern: &Pattern, caps: &[&str]) -> String {
+    let translation = pattern.translation;
     let mut out = String::with_capacity(translation.len() + 16);
     let mut rest = translation;
     while let Some(open) = rest.find('{') {
@@ -344,13 +353,17 @@ fn fill(lang: Lang, translation: &str, caps: &[&str]) -> String {
         match index
             .parse::<usize>()
             .ok()
-            .and_then(|index| caps.get(index))
+            .and_then(|index| caps.get(index).zip(pattern.holes.get(index)))
         {
-            Some(cap) if !forms.is_empty() => out.push_str(plural(lang, cap, forms)),
-            Some(cap) => match translated.then(|| phrase(lang, cap)).flatten() {
-                Some(translation) => out.push_str(&translation),
-                None => out.push_str(cap),
-            },
+            Some((cap, _)) if !forms.is_empty() => out.push_str(plural(lang, cap, forms)),
+            Some((cap, hole)) => {
+                let translation = match hole {
+                    Hole::Size => size(lang, cap),
+                    _ if translated => phrase(lang, cap),
+                    _ => None,
+                };
+                out.push_str(translation.as_deref().unwrap_or(cap));
+            }
             None => out.push_str(&rest[open..=close]),
         }
         rest = &rest[close + 1..];
@@ -522,7 +535,8 @@ mod page {
     }
 
     /// The text of `html` that [`html`] leaves English, but for `allowed` words
-    /// (names, units, commands) and anything without a word of three letters.
+    /// (names, units, commands) and anything with neither a word of three letters
+    /// nor the unit of a file size.
     #[cfg(test)]
     pub fn untranslated(html: &str, allowed: &[&str]) -> Vec<String> {
         MISSED.with_borrow_mut(Vec::clear);
@@ -537,8 +551,11 @@ mod page {
             for word in allowed {
                 rest = rest.replace(word, " ");
             }
-            rest.split(|c: char| c.is_whitespace() || ".,:;()".contains(c))
-                .any(|word| word.len() >= 3 && word.chars().all(|c| c.is_ascii_alphabetic()))
+            rest.split(|c: char| c.is_whitespace() || ".,:;()/".contains(c))
+                .any(|word| {
+                    ["KB", "MB", "GB", "TB"].contains(&word)
+                        || word.len() >= 3 && word.chars().all(|c| c.is_ascii_alphabetic())
+                })
         });
         missed.sort();
         missed.dedup();
@@ -938,18 +955,24 @@ mod tests {
     #[cfg(feature = "web-ui")]
     fn patterns_capture_translate_and_pluralize() {
         assert_eq!(
-            text(Lang::Ru, "3 torrents · 1.5 GiB").as_deref(),
-            Some("3 торрента · 1.5 GiB")
+            text(Lang::Ru, "3 torrents · 1.5 GB").as_deref(),
+            Some("3 торрента · 1.5 ГБ")
         );
         assert_eq!(
             text(Lang::Ru, "21 torrent · 512 B").as_deref(),
-            Some("21 торрент · 512 B")
+            Some("21 торрент · 512 Б")
         );
         assert_eq!(
-            text(Lang::Ru, "Movie · 1.0 GiB · 2 seeders").as_deref(),
-            Some("Фильм · 1.0 GiB · 2 сида")
+            text(Lang::Ru, "Movie · 1.0 GB · 2 seeders").as_deref(),
+            Some("Фильм · 1.0 ГБ · 2 сида")
         );
-        assert_eq!(text(Lang::Ru, "1.0 MiB ·").as_deref(), None);
+        assert_eq!(text(Lang::Ru, "1.0 MB ·").as_deref(), Some("1.0 МБ ·"));
+        // Settings keep the binary units they are set in.
+        assert_eq!(text(Lang::Ru, "64.0 MiB"), None);
+        assert_eq!(
+            text(Lang::Ru, "Default: 64 MiB (auto) · Running: 96.0 MiB").as_deref(),
+            Some("По умолчанию: 64 MiB (авто) · Сейчас: 96.0 MiB")
+        );
         assert_eq!(
             text(Lang::Ru, "· no trackers").as_deref(),
             Some("· нет трекеров")
@@ -957,10 +980,10 @@ mod tests {
         assert_eq!(
             text(
                 Lang::Ru,
-                "Buffering 40% · 1.0 MiB of 5.0 MiB · about 3 s left"
+                "Buffering 40% · 1.0 MB of 5.0 MB · about 3 s left"
             )
             .as_deref(),
-            Some("Буферизация 40% · 1.0 MiB из 5.0 MiB · осталось около 3 с")
+            Some("Буферизация 40% · 1.0 МБ из 5.0 МБ · осталось около 3 с")
         );
         assert_eq!(
             text(Lang::Ru, "Stopped at ~1:02:03 of 1:30:00").as_deref(),
@@ -994,6 +1017,46 @@ mod tests {
             text(Lang::Ru, "Expires in 1 minute.").as_deref(),
             Some("Истекает через 1 минуту.")
         );
+    }
+
+    /// Alone, in a pattern and inside a `{}` hole, sizes and speeds take the
+    /// language's own units.
+    #[test]
+    #[cfg(feature = "web-ui")]
+    fn sizes_take_the_languages_units() {
+        let line = "Download 1.2 MB/s · needs 900.0 KB/s · server buffer ≥ 12.3 MB (≥ 4.0 s) / 32.0 MB target";
+        for (lang, sizes, translated) in [
+            (
+                Lang::Ru,
+                "7 Б, 1.0 КБ, 1.0 МБ, 1.0 ГБ, 1.0 ТБ",
+                "Загрузка 1.2 МБ/с · нужно 900.0 КБ/с · буфер сервера ≥ 12.3 МБ (≥ 4.0 с) / цель 32.0 МБ",
+            ),
+            (
+                Lang::Uk,
+                "7 Б, 1.0 КБ, 1.0 МБ, 1.0 ГБ, 1.0 ТБ",
+                "Завантаження 1.2 МБ/с · потрібно 900.0 КБ/с · буфер сервера ≥ 12.3 МБ (≥ 4.0 с) / ціль 32.0 МБ",
+            ),
+            (
+                Lang::Be,
+                "7 Б, 1.0 КБ, 1.0 МБ, 1.0 ГБ, 1.0 ТБ",
+                "Загрузка 1.2 МБ/с · патрэбна 900.0 КБ/с · буфер сервера ≥ 12.3 МБ (≥ 4.0 с) / мэта 32.0 МБ",
+            ),
+            (
+                Lang::Fr,
+                "7 o, 1.0 ko, 1.0 Mo, 1.0 Go, 1.0 To",
+                "Réception à 1.2 Mo/s · débit requis de 900.0 ko/s · tampon du serveur ≥ 12.3 Mo (≥ 4.0 s) / objectif 32.0 Mo",
+            ),
+            (
+                Lang::Zh,
+                "7 B, 1.0 KB, 1.0 MB, 1.0 GB, 1.0 TB",
+                "下载速度 1.2 MB/s · 需要 900.0 KB/s · 服务器已缓冲 ≥ 12.3 MB（≥ 4.0 秒） / 目标 32.0 MB",
+            ),
+        ] {
+            let alone = ["7 B", "1.0 KB", "1.0 MB", "1.0 GB", "1.0 TB"]
+                .map(|size| text(lang, size).unwrap_or_default());
+            assert_eq!(alone.join(", "), sizes, "{lang:?}");
+            assert_eq!(text(lang, line).as_deref(), Some(translated), "{lang:?}");
+        }
     }
 
     #[test]

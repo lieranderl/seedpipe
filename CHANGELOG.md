@@ -14,6 +14,19 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Changed
+
+- File sizes and speeds are in KB, MB and GB, counted by 1000, in the web
+  console and its player, in the `seedpipe` commands and in the Android app's
+  update texts, which all counted by 1024. The app's library already counted by
+  1000, so a file now has the same size on the TV and in the browser. The
+  console writes the units in its own language (КБ, МБ, ГБ in Russian). The
+  memory cache and the speed limits stay in MiB and KiB/s, the units they are
+  set in, and the API still gives bytes.
+
+- The memory figure in the Android app's **Recent stops** is in megabytes of
+  1000 too, as its label (MB) says.
+
 ## [1.6.1] - 2026-12-26
 
 If you use the Lampa plugin, restart Lampa after updating Seedpipe: until then

@@ -401,6 +401,8 @@ fn form(
         )
     };
     let in_field = |value: &str| value.trim().parse::<u64>().unwrap_or(0);
+    // The cache in the unit of its field, not the decimal one of file sizes.
+    let in_mib = |bytes: u64| format!("{:.1} MiB", bytes as f64 / f64::from(1 << 20));
     let mut fields = String::new();
     fields.push_str(&number(
         "cache_mib",
@@ -418,14 +420,14 @@ fn form(
             "How far ahead seedpipe can buffer. More smooths out slow peers but uses more RAM.{}",
             lock_note(locked.cache, "--cache")
         ),
-        views::bytes(mib(running.cache_mib)),
+        in_mib(mib(running.cache_mib)),
         locked.cache,
         false,
     ));
     // At or under the cache it never grows: off.
     let burst = |total: u64, cache: u64| {
         if total > cache {
-            views::bytes(total)
+            in_mib(total)
         } else {
             "off".to_owned()
         }
