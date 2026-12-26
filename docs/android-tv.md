@@ -56,7 +56,7 @@ A torrent played from another app, or added from [Lampa](lampa.md) with **Keep t
 
 ### Playing
 
-Select a video with the remote and choose an installed player that accepts HTTP video URLs. Pick **Always** to make it the default or **Just once**; **Cancel** or Back drops the buffered video at once instead of holding it until its lease lapses. Change the default later under **Settings > Playback > Video player** (**Ask every time** clears it). Android TV's placeholder package `com.android.tv.frameworkpackagestubs` is not offered as a player.
+Select a video with the remote and choose an installed player that accepts HTTP video URLs. Pick **Always** to make it the default or **Just once**; **Cancel** or Back drops the buffered video at once instead of holding it until its lease lapses. Change the default later under **Settings > Playback > Video player** (**Ask every time** clears it). Android TV's placeholder package `com.android.tv.frameworkpackagestubs` is not offered as a player. Just+ also gets the torrent's poster and shows it beside the title.
 
 Before opening the player the app buffers just long enough for your connection: by default (**Auto**) a few seconds when the download is faster than the video and up to 30 when it is slower, and the buffering screen shows Auto's choice (`Auto: 12 s`, or `Auto: measuring` while it reads the file). Change this under **Settings > Playback > Buffer before play**: **Auto**, **Off** (opens the player at once, may pause early) or a fixed 5 to 60 seconds. **Prepare for playback** uses Auto when the setting is Off. This setting applies to playback started with the remote; the web console's own buffer setting applies to links it hands out. Playback links stay valid for 4 hours.
 

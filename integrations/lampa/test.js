@@ -1079,6 +1079,72 @@ check('older Lampa: the plain list has every kept torrent', function () {
     routes[path] = list;
 });
 
+// Played from Seedpipe's own page, the player gets the film's full card (logo,
+// background), as from the film's page in Lampa. It never waits for it.
+(function () {
+    var path = 'GET /api/v1/torrents?sort=added&order=desc', list = routes[path];
+    var film = { info_hash: 'dd', title: 'Film', description_url: 'https://www.themoviedb.org/movie/42' };
+    routes['GET /api/v1/torrents/dd/files'] = {
+        json: [{ index: 0, path: ['Film.mkv'], bytes: 1, stream: '/stream/dd/0?k=v' }]
+    };
+    var asked = [];
+    var added = [];
+    var answer = null;
+    var is = Lampa.Platform.is, add = Lampa.Favorite.add;
+    var android = true;
+    Lampa.Platform.is = function (name) { return android && name === 'android'; };
+    Lampa.Favorite.add = function (where, card) { added.push(card); };
+    Lampa.Api = {
+        sources: { tmdb: {}, cub: {} },
+        full: function (params, done, failed) {
+            asked.push([params.method, params.id, params.source]);
+            if (answer instanceof Error) throw answer;
+            if (answer) done(answer);
+            else failed();
+        }
+    };
+    var full = { id: 42, title: 'Film', images: { logos: [{ file_path: '/logo.png' }] } };
+    /** Open the torrent, choose its file, and return the card the player got. */
+    var played = function (torrent) {
+        routes[path] = { json: [torrent || film] };
+        rows = [];
+        menuOpen();
+        select.last.onSelect(select.last.items[0]);
+        rows[0].handlers['hover:enter']();
+        assert.strictEqual(player.playlist[0].card, player.data.card);
+        return player.data.card;
+    };
+    check('a film from Seedpipe\'s page goes to the player with its full card', function () {
+        answer = { movie: full };
+        assert.strictEqual(played(), full);
+        assert.deepStrictEqual(asked, [['movie', 42, 'tmdb']]);
+        played(Object.assign({}, film, { description_url: 'http://lampa/?card=42&media=tv&source=cub' }));
+        assert.deepStrictEqual(asked[1], ['tv', 42, 'cub']);
+    });
+    check('without the full card the player gets the one seedpipe kept', function () {
+        [null, {}, { movie: { id: 7, title: 'Another film' } }, new Error('no catalog')].forEach(function (reply) {
+            answer = reply;
+            var card = played();
+            assert.strictEqual(card.id, 42);
+            assert.strictEqual(card.seedpipe_partial, true);
+        });
+        assert.deepStrictEqual(added, [], 'not in Lampa\'s history');
+    });
+    check('the full card is asked for only where a player can use it', function () {
+        asked = [];
+        answer = { movie: full };
+        played(Object.assign({}, film, { description_url: 'http://lampa/?card=42&media=movie&source=other' }));
+        played({ info_hash: 'dd', title: 'Film' });
+        android = false;
+        played();
+        assert.deepStrictEqual(asked, []);
+    });
+    Lampa.Platform.is = is;
+    Lampa.Favorite.add = add;
+    delete Lampa.Api;
+    routes[path] = list;
+}());
+
 // A series lists its episodes as Lampa's own torrent list does; a file whose
 // episode the catalog does not know, or an answer that never comes, keeps names.
 (function () {

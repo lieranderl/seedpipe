@@ -1,6 +1,6 @@
 # Privacy policy
 
-Effective date: 2026-12-24
+Effective date: 2026-12-26
 
 This policy covers seedpipe: the `seedpipe` command line and daemon, its web console, the Seedpipe Android TV app, the Lampa plugin it serves and the Seedpipe browser extension.
 
@@ -116,11 +116,11 @@ The Watch Next row holds the titles, posters and positions of the files you are 
 
 Voice search uses the system's speech recognizer (usually Google's). seedpipe receives only the recognized text, and the audio is handled under the provider's own policy.
 
-When you choose an external player, the app hands it a link to the video on the TV itself (`127.0.0.1`) or, while another server is in use (**Settings > Server**), on that server, which the player then connects to directly. That player may keep the link and the title in its own history.
+When you choose an external player, the app hands it a link to the video on the TV itself (`127.0.0.1`) or, while another server is in use (**Settings > Server**), on that server, which the player then connects to directly. That player may keep the link and the title in its own history. Just+ also gets the address of the torrent's poster and loads the picture itself, from the same host as the app.
 
 ## Lampa plugin
 
-The plugin talks only to the seedpipe address you enter in Lampa. It requests error messages in Lampa’s language when available. Once you allow it in Seedpipe, it keeps the management token in Lampa's storage. Before playback it writes seedpipe's address into Lampa's **Other torrent server** setting, on the same device, so Lampa counts the video as a torrent. It sends seedpipe the torrents you choose with their title and poster, and your playback position. For a series, it asks Lampa for the episodes' names and pictures, which Lampa loads from the catalog it uses for its own pages. Lampa itself, its indexers and image hosts work under their own policies.
+The plugin talks only to the seedpipe address you enter in Lampa. It requests error messages in Lampa’s language when available. Once you allow it in Seedpipe, it keeps the management token in Lampa's storage. Before playback it writes seedpipe's address into Lampa's **Other torrent server** setting, on the same device, so Lampa counts the video as a torrent. It sends seedpipe the torrents you choose with their title and poster, and your playback position. For a series, it asks Lampa for the episodes' names and pictures, which Lampa loads from the catalog it uses for its own pages. In Lampa's Android app, opening a film or series from Seedpipe's page also makes Lampa load its full card, from the catalog and services that its own page of it uses. Lampa itself, its indexers and image hosts work under their own policies.
 
 ## Deleting your data
 

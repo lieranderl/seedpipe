@@ -22,6 +22,9 @@ date when cutting the release.
   default. A permanent link works whenever the setting is on, until you change
   the token, so leave it off if you share links. DLNA links still expire.
 
+- The Android app gives the Just+ player the torrent's poster, which it shows
+  beside the title. The player loads it itself, and the privacy policy says so.
+
 ### Changed
 
 - **Support Seedpipe** is the first row of the Android app's **Settings**, in
@@ -30,6 +33,10 @@ date when cutting the release.
   phone or tablet also gets an **Open page** button.
 
 ### Fixed
+
+- In Lampa's Android app, a film started from Seedpipe's own page goes to the
+  player with its full card once Lampa has loaded it, so Just+ shows its logo
+  and background as it does from the film's page in Lampa.
 
 - `SECURITY.md` said that a server without a token plays to every device that
   can reach it. It plays to its own machine only, as before.
