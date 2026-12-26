@@ -27,6 +27,11 @@ date when cutting the release.
 - The memory figure in the Android app's **Recent stops** is in megabytes of
   1000 too, as its label (MB) says.
 
+- Under **Now streaming**, the web console says how much video was "sent to
+  player" instead of "served". In Russian, «отдано» read as if it were uploaded
+  to peers; it is now «передано плееру», and the other languages name the player
+  too. The Russian status beside it is «Передача» instead of «Отдача».
+
 ## [1.6.1] - 2026-12-26
 
 If you use the Lampa plugin, restart Lampa after updating Seedpipe: until then

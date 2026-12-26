@@ -961,7 +961,7 @@ pub(super) const UI: &[(&str, &str)] = &[
         "буфер сервера {0t} / ціль {1t}",
     ),
     ("server buffer {}", "буфер сервера {0t}"),
-    ("{b} served", "передано {0}"),
+    ("{b} sent to player", "передано програвачу {0}"),
     (
         "Server buffer {n} percent of target",
         "Буфер сервера заповнено на {0}% від цілі",
