@@ -260,7 +260,7 @@ function check(name, steps) {
     console.log('ok - ' + name);
 }
 
-routes['GET /api/v1/torrents?sort=added&order=desc&limit=200'] = {
+routes['GET /api/v1/torrents?sort=added&order=desc'] = {
     json: [{ info_hash: 'aa', title: HOSTILE, size_bytes: 1 }]
 };
 routes['GET /api/v1/torrents/aa'] = { json: { info_hash: 'aa' } };
@@ -1012,11 +1012,21 @@ function topLevel(list, separator) {
     return parts;
 }
 
+check('older Lampa: the plain list has every kept torrent', function () {
+    var path = 'GET /api/v1/torrents?sort=added&order=desc', list = routes[path];
+    var many = [];
+    for (var i = 0; i < 620; i++) many.push({ info_hash: 'm' + i, title: 'Film ' + i, temporary: i % 10 === 0 });
+    routes[path] = { json: many };
+    menuOpen();
+    assert.strictEqual(select.last.items.length, 558);
+    routes[path] = list;
+});
+
 // A series lists its episodes as Lampa's own torrent list does; a file whose
 // episode the catalog does not know, or an answer that never comes, keeps names.
 (function () {
-    var list = routes['GET /api/v1/torrents?sort=added&order=desc&limit=200'];
-    routes['GET /api/v1/torrents?sort=added&order=desc&limit=200'] = {
+    var list = routes['GET /api/v1/torrents?sort=added&order=desc'];
+    routes['GET /api/v1/torrents?sort=added&order=desc'] = {
         json: [{ info_hash: 'cc', title: 'Show', description_url: 'https://www.themoviedb.org/tv/42' }]
     };
     routes['GET /api/v1/torrents/cc/files'] = {
@@ -1082,7 +1092,7 @@ function topLevel(list, separator) {
     });
     sandbox.setTimeout = timer;
     delete Lampa.Api;
-    routes['GET /api/v1/torrents?sort=added&order=desc&limit=200'] = list;
+    routes['GET /api/v1/torrents?sort=added&order=desc'] = list;
 }());
 
 // Every Template.get value and Noty.show message is escaped or a translated
@@ -1424,7 +1434,7 @@ console.log('ok - every Template.get value and Noty.show message (' + sites + ' 
 // closes whatever modal is open: the question must come after it.
 (function () {
     var ajax = $.ajax, modal = Lampa.Modal.open, close = Lampa.Modal.close, active = Lampa.Activity.active;
-    var ask = 'POST /api/v1/access/ask', list = 'GET /api/v1/torrents?sort=added&order=desc&limit=500';
+    var ask = 'POST /api/v1/access/ask', list = 'GET /api/v1/torrents?sort=added&order=desc';
     var url = store.seedpipe_url, open = null, later = [], result = null, handlers = null;
     var pages = {};
     var saved = { Maker: Lampa.Maker, add: Lampa.Component.add };
@@ -1516,7 +1526,7 @@ console.log('ok - every Template.get value and Noty.show message (' + sites + ' 
         'https://example.test/poster.jpg': undefined
     };
     routes['GET /api/v1/resume'] = { json: [] };
-    routes['GET /api/v1/torrents?sort=added&order=desc&limit=500'] = {
+    routes['GET /api/v1/torrents?sort=added&order=desc'] = {
         json: Object.keys(posters).map(function (url, i) { return { info_hash: 'h' + i, title: 'Film', poster_url: url }; })
     };
     var pages = {};
@@ -1539,6 +1549,19 @@ console.log('ok - every Template.get value and Noty.show message (' + sites + ' 
     assert.strictEqual(built[0].movie.poster_path, '/a-B_1.jpg');
     checks++;
     console.log('ok - posters: no email sent, TMDB ones load through Lampa');
+
+    // More than a page of the API (500): every kept one shows, the one being watched first and once.
+    var many = [];
+    for (var i = 0; i < 620; i++) many.push({ info_hash: 'm' + i, title: 'Film ' + i, temporary: i % 10 === 0 });
+    routes['GET /api/v1/torrents?sort=added&order=desc'] = { json: many };
+    routes['GET /api/v1/resume'] = { json: [{ info_hash: 'm619', file_index: 3 }] };
+    pages.seedpipe({});
+    assert.strictEqual(built.length, 558);
+    assert.strictEqual(built[0].hash, 'm619');
+    assert.strictEqual(built[0].file, 3);
+    assert.strictEqual(built[557].hash, 'm618');
+    checks++;
+    console.log('ok - posters: a library longer than one page of the API');
 }());
 
 // The raw source holds a placeholder that seedpipe's build fills in; run as

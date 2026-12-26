@@ -16,6 +16,9 @@ date when cutting the release.
 
 ### Fixed
 
+- The Lampa plugin's **Seedpipe** page lists the whole library. It stopped
+  after 500 torrents, or 200 in older versions of Lampa, without saying so.
+
 - With another Seedpipe in use, the Android app's questions before removing
   torrents, adding one from another app and turning on **Play at once** name
   that server instead of "this device", and say that a removal counts for
