@@ -301,12 +301,12 @@ impl Rates {
     }
 }
 
-/// A smoothed rate in bytes/s, as `1.2 MiB/s`.
+/// A smoothed rate in bytes/s, as `1.2 MB/s`.
 fn rate(bps: f64) -> String {
     units::rate(bps as u64)
 }
 
-/// `1.2 MiB/s, needs 2.5 MiB/s` (the second part only when the media rate is known).
+/// `1.2 MB/s, needs 2.5 MB/s` (the second part only when the media rate is known).
 fn rates_vs(download_bps: u64, needed_bps: Option<u64>) -> String {
     match needed_bps {
         Some(n) => format!("{}, needs {}", units::rate(download_bps), units::rate(n)),
@@ -332,7 +332,7 @@ pub fn auto_label(auto: bool, seconds: Option<f64>) -> Option<String> {
     })
 }
 
-/// `buffering 42% (3.1 of 7.5 MiB, 1.2 MiB/s, needs 2.5 MiB/s)`, with Auto's
+/// `buffering 42% (3.1 MB of 7.5 MB, 1.2 MB/s, needs 2.5 MB/s)`, with Auto's
 /// choice first when there is one (`auto`, from [`auto_label`]).
 pub fn prebuffer_line(
     auto: Option<&str>,
@@ -367,7 +367,7 @@ pub fn memory_line(
     ))
 }
 
-/// `connection too slow for smooth playback (1.2 MiB/s, needs 2.5 MiB/s)`.
+/// `connection too slow for smooth playback (1.2 MB/s, needs 2.5 MB/s)`.
 pub fn too_slow_line(download_bps: u64, needed_bps: Option<u64>) -> String {
     format!(
         "connection too slow for smooth playback ({})",
@@ -780,17 +780,17 @@ mod tests {
         assert_eq!(stream_state(&s).0, "paused");
         assert_eq!(health_note(&s, false), None);
         s.health = StreamHealth::TooSlow;
-        s.download_bps = 1_258_291;
-        s.needed_bps = Some(2_621_440);
+        s.download_bps = 1_200_000;
+        s.needed_bps = Some(2_500_000);
         assert_eq!(
             health_note(&s, false).as_deref(),
-            Some("too slow: 1.2 MiB/s, needs 2.5 MiB/s")
+            Some("too slow: 1.2 MB/s, needs 2.5 MB/s")
         );
         s.health = StreamHealth::Marginal;
         s.needed_bps = None;
         assert_eq!(
             health_note(&s, true).as_deref(),
-            Some("\x1b[33mmarginal: 1.2 MiB/s\x1b[0m")
+            Some("\x1b[33mmarginal: 1.2 MB/s\x1b[0m")
         );
         s.prebuffer = true;
         assert_eq!(stream_state(&s).0, "prebuffer");
@@ -803,12 +803,12 @@ mod tests {
         assert_eq!(percent(100, 100, false), 99, "100 only once ready");
         assert_eq!(percent(5, 100, true), 100);
         assert_eq!(
-            prebuffer_line(None, 42, 3_250_586, 7_864_320, 1_258_291, Some(2_621_440)),
-            "buffering 42% (3.1 MiB of 7.5 MiB, 1.2 MiB/s, needs 2.5 MiB/s)"
+            prebuffer_line(None, 42, 3_100_000, 7_500_000, 1_200_000, Some(2_500_000)),
+            "buffering 42% (3.1 MB of 7.5 MB, 1.2 MB/s, needs 2.5 MB/s)"
         );
         assert_eq!(
-            prebuffer_line(None, 0, 0, 1_048_576, 0, None),
-            "buffering 0% (0 B of 1.0 MiB, 0 B/s)"
+            prebuffer_line(None, 0, 0, 1_000_000, 0, None),
+            "buffering 0% (0 B of 1.0 MB, 0 B/s)"
         );
         assert_eq!(auto_label(false, Some(10.0)), None);
         assert_eq!(auto_label(true, Some(12.4)).as_deref(), Some("Auto: 12 s"));
@@ -817,16 +817,16 @@ mod tests {
             prebuffer_line(
                 Some("Auto: 12 s"),
                 42,
-                3_250_586,
-                7_864_320,
-                1_258_291,
+                3_100_000,
+                7_500_000,
+                1_200_000,
                 None
             ),
-            "buffering 42% (Auto: 12 s, 3.1 MiB of 7.5 MiB, 1.2 MiB/s)"
+            "buffering 42% (Auto: 12 s, 3.1 MB of 7.5 MB, 1.2 MB/s)"
         );
         assert_eq!(
-            too_slow_line(1_258_291, Some(2_621_440)),
-            "connection too slow for smooth playback (1.2 MiB/s, needs 2.5 MiB/s)"
+            too_slow_line(1_200_000, Some(2_500_000)),
+            "connection too slow for smooth playback (1.2 MB/s, needs 2.5 MB/s)"
         );
     }
 }

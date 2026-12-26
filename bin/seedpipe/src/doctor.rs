@@ -235,7 +235,7 @@ fn apply_saved(
     }
     if let (Some(mib), None) = (saved.cache_mib, given(serve, "cache")) {
         local.cache = u64::from(mib) << 20;
-        taken.push(format!("cache {}", units::size(local.cache)));
+        taken.push(format!("cache {}", units::memory(local.cache)));
     }
     for (value, key, on) in [
         (saved.dht, "no_dht", &mut local.dht),
@@ -481,7 +481,7 @@ fn check_limits(local: &Local, report: &mut Report) {
     let memory = seedpipe::host::sample().memory_available_bytes;
     let cache = format!(
         "{} payload cache ({} profile; raised to four pieces of a torrent with larger ones)",
-        units::size(local.cache),
+        units::memory(local.cache),
         match local.profile {
             Profile::Desktop => "desktop",
             Profile::Tv => "tv",
@@ -492,13 +492,13 @@ fn check_limits(local: &Local, report: &mut Report) {
             AREA,
             "memory",
             Level::Warn,
-            format!("{cache} is over half the {} available", units::size(free)),
+            format!("{cache} is over half the {} available", units::memory(free)),
         ),
         Some(free) => report.add(
             AREA,
             "memory",
             Level::Ok,
-            format!("{cache}; {} available", units::size(free)),
+            format!("{cache}; {} available", units::memory(free)),
         ),
         None => report.add(AREA, "memory", Level::Info, cache),
     }
