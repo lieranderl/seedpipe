@@ -21,6 +21,11 @@ date when cutting the release.
   that server instead of "this device", and say that a removal counts for
   everyone who uses it.
 
+- Two people who start the same file at different places no longer disturb
+  each other. The Android app, the Lampa plugin and the browser extension (with
+  a player of the system) each buffer for themselves; before, the second one
+  moved or cancelled what the first was waiting for.
+
 - The Android app no longer says that another Seedpipe did not come back after
   **Save and restart** when that server had itself started only seconds before.
 

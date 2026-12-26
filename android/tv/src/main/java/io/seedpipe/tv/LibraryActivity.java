@@ -3930,8 +3930,15 @@ public final class LibraryActivity extends Activity {
                     SeedpipeApi.Prebuffer status = null;
                     String error = null;
                     try {
-                        status = post ? client.prebuffer(hash, index, buffer, startBytes)
-                                : client.prebufferStatus(hash, index);
+                        status = post ? null : client.prebufferStatus(hash, index);
+                    } catch (SeedpipeApi.Refused ended) {
+                        // Gone when another viewer's player started inside it: open one again at once.
+                        if (ended.status != 404) error = failureText(ended);
+                    } catch (Exception failure) {
+                        error = failureText(failure);
+                    }
+                    try {
+                        if (status == null && error == null) status = client.prebuffer(hash, index, buffer, startBytes);
                     } catch (Exception failure) {
                         error = failureText(failure);
                     }

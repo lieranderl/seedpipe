@@ -1274,7 +1274,6 @@
 
     function prepareItem(ctx, item) {
         if (ctx.cancelled || ctx.starting || item.preparation) return;
-        var path = '/api/v1/torrents/' + ctx.hash + '/files/' + item.file.index + '/prebuffer';
         var preparation = {};
         var deadline = 0;
         item.preparation = preparation;
@@ -1300,7 +1299,7 @@
             var percent = Math.max(0, Math.min(100, Math.round(state.percent || 0)));
             prepareState(item, t('seedpipe_preparing') + ' ' + percent + '%');
             setTimeout(function () {
-                if (active()) api('GET', path, undefined, show, failed, 5000);
+                if (active()) api('GET', warmPath(ctx, item) + '/' + item.warm.id, undefined, show, failed, 5000);
             }, 1000);
         };
         var failed = function (problem) {
@@ -1321,9 +1320,45 @@
         api('GET', '/api/v1/torrents/' + ctx.hash, undefined, ask, failed);
     }
 
-    /** Stop the server warming a file the user no longer waits for. */
+    /** The path of the file's shared buffer; one of our own is under it by its id. */
+    function warmPath(ctx, item) {
+        return '/api/v1/torrents/' + ctx.hash + '/files/' + item.file.index + '/prebuffer';
+    }
+
+    /** Stop the server warming a file the user no longer waits for: `item`'s buffer, never another viewer's. */
     function cancelWarm(ctx, item) {
-        api('DELETE', '/api/v1/torrents/' + ctx.hash + '/files/' + item.file.index + '/prebuffer', undefined);
+        if (!item.warm) return;
+        api('DELETE', warmPath(ctx, item) + '/' + item.warm.id, undefined);
+        item.warm = null;
+    }
+
+    /**
+     * Buffer `item` from `start`: in the buffer Prepare or an earlier Play
+     * opened for it while that lasts, else in a new one of our own, which other
+     * viewers of the file do not move. The shared one when the torrent has no
+     * room for one more.
+     */
+    function warm(ctx, item, start, seconds, done, failed) {
+        var path = warmPath(ctx, item);
+        var post = function (to, own, refused) {
+            var body = { start_bytes: start || 0, seconds: seconds };
+            if (own) body.new_session = true;
+            api('POST', to, body, function (state) {
+                item.warm = { id: state.session_id, shared: state.shared };
+                done(state);
+            }, refused, 25000);
+        };
+        var open = function () {
+            post(path, true, function (problem) {
+                if (problem.status !== 503) return failed(problem);
+                post(path, false, failed);
+            });
+        };
+        if (!item.warm || item.warm.shared) return open();
+        post(path + '/' + item.warm.id, false, function (problem) {
+            if (problem.status !== 404) return failed(problem);
+            open();
+        });
     }
 
     /**
@@ -1355,7 +1390,8 @@
      * where Lampa will open it. `gone()` tells whether nobody waits any more.
      */
     function askPlay(ctx, item, resume, seconds, gone, done, failed) {
-        var body = { link: ctx.hash, file: item.file.index, prebuffer_seconds: seconds, ttl_seconds: LINK_TTL };
+        // Buffered apart (warm): /play would move the buffer all viewers of the file share.
+        var body = { link: ctx.hash, file: item.file.index, prebuffer_seconds: 0, ttl_seconds: LINK_TTL };
         body.start_bytes = startBytes(ctx, item, resume);
         var source = String(ctx.link || '');
         if (ctx.temporary) {
@@ -1365,7 +1401,14 @@
             if (/^magnet:/i.test(source)) body.link = source;
         }
         var send = function () {
-            if (!gone()) api('POST', '/api/v1/play', body, done, failed, 90000);
+            if (gone()) return;
+            api('POST', '/api/v1/play', body, function (play) {
+                if (gone() || !seconds) return done(play);
+                warm(ctx, item, play.start_bytes, seconds, function (state) {
+                    play.prebuffer = state;
+                    done(play);
+                }, failed);
+            }, failed, 90000);
         };
         if (!ctx.temporary || !/^https?:/i.test(source)) return send();
         // A .torrent URL is fetched again only when the temporary torrent
@@ -1422,11 +1465,12 @@
 
     function buffer(ctx, item, play, done, release) {
         var stopped = false;
+        var reopened = false;
         var timer = null;
         var warned = false;
         var lastReady = -1;
         var lastChange = Date.now();
-        var path = '/api/v1/torrents/' + ctx.hash + '/files/' + item.file.index + '/prebuffer/' + play.prebuffer.session_id;
+        var path = warmPath(ctx, item) + '/' + play.prebuffer.session_id;
         var stop = function () {
             stopped = true;
             clearTimeout(timer);
@@ -1481,8 +1525,18 @@
                 timer = setTimeout(tick, 1000);
             }, function (problem) {
                 if (stopped) return;
-                // The session ended (the player took over, or it lapsed), or the
-                // server stays unreachable: just play. A passing error retries.
+                // Another viewer's player took the buffer over, or it lapsed: once more.
+                if (problem.status === 404 && !reopened) {
+                    reopened = true;
+                    return warm(ctx, item, play.start_bytes, prebufferSeconds() || 'auto', function (state) {
+                        path = warmPath(ctx, item) + '/' + state.session_id;
+                        // Back was pressed meanwhile.
+                        if (stopped) return cancelWarm(ctx, item);
+                        timer = setTimeout(tick, 1000);
+                    }, function () { finish(); });
+                }
+                // It ended again, or the server stays unreachable: just play. A
+                // passing error retries.
                 if (problem.status === 404 || Date.now() - lastChange > 30000) return finish();
                 timer = setTimeout(tick, 1000);
             }, 5000);

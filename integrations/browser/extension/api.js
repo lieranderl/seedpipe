@@ -118,14 +118,15 @@ export async function carryOver(profile, torrent, added, details) {
 }
 
 /**
- * Signed links for where a registered torrent is best started, with that
- * file's prebuffer running. The server picks the file by the rule the TV app,
- * the web console and the CLI share.
+ * Signed links for where a registered torrent is best started. The server
+ * picks the file by the rule the TV app, the web console and the CLI share,
+ * and buffers it for whoever plays it with `buffer`: the console's page does,
+ * a player waits for `prebuffered` instead.
  */
-export async function play(profile, infoHash) {
+export async function play(profile, infoHash, buffer) {
   const { data } = await call(profile, '/api/v1/play', {
     method: 'POST',
-    json: { link: infoHash, wait_seconds: 20 },
+    json: { link: infoHash, wait_seconds: 20, ...(!buffer && { prebuffer_seconds: 0 }) },
   });
   return data;
 }
@@ -138,11 +139,21 @@ export async function playlist(profile, played) {
   return playlistFrom(await response.text(), played.info_hash, played.file_index, played.resume_position_ms);
 }
 
-/** Wait until the prebuffer is ready; a slow swarm plays after 90 s as it is. */
+/**
+ * Buffer where the player starts and wait until that is ready; a slow swarm
+ * plays after 90 s as it is. The session is this browser's own, so another
+ * viewer of the file does not move it; the shared one when the torrent has no
+ * room for one more.
+ */
 export async function prebuffered(profile, played, progress) {
-  const path = `/api/v1/torrents/${played.info_hash}/files/${played.file_index}/prebuffer`;
+  const shared = `/api/v1/torrents/${played.info_hash}/files/${played.file_index}/prebuffer`;
+  const start = async (own) => (await call(profile, shared, { method: 'POST', json: { start_bytes: played.start_bytes, ...own } })).data;
   const deadline = Date.now() + 90_000;
-  let state = played.prebuffer;
+  let state = await start({ new_session: true }).catch((error) => {
+    if (error.status !== 503) throw error;
+    return start();
+  });
+  const path = `${shared}/${state.session_id}`;
   while (state && !state.ready && Date.now() < deadline) {
     progress(state);
     await new Promise((done) => setTimeout(done, 1000));

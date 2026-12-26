@@ -17,6 +17,7 @@ import java.io.InterruptedIOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.net.ssl.SSLException;
 import org.json.JSONArray;
@@ -52,6 +53,8 @@ final class SeedpipeApi {
     private final boolean webApps;
     /** Another server ({@link RemoteServer}), not this device's engine. */
     private final boolean remote;
+    /** The prebuffer session this app last used for a file, by the path of the file's shared one: both are paths. */
+    private final Map<String, String> buffers = new ConcurrentHashMap<>();
     /** Another server's clock at its last answer (Unix ms) and this device's uptime then, for {@link #now}. */
     private volatile long[] answered;
 
@@ -408,20 +411,43 @@ final class SeedpipeApi {
     /**
      * Starts or refreshes a prebuffer from {@code startBytes} (where playback resumes): {@code buffer}
      * is a {@link BufferChoice}, {@link BufferChoice#AUTO} or seconds of playback. Idempotent per
-     * file: a repeat call refreshes the server-side lease. Always sends a JSON body with
-     * {@code Content-Type: application/json}, which the server requires.
+     * file: a repeat call refreshes the server-side lease. The session is this app's own, so another
+     * viewer of the file neither moves nor cancels it; while the torrent has no room for one more, it
+     * is the shared one. Always sends a JSON body with {@code Content-Type: application/json}, which
+     * the server requires.
      */
     Prebuffer prebuffer(String hash, int index, int buffer, long startBytes) throws Exception {
         JSONObject body = new JSONObject().put("seconds", BufferChoice.requestValue(buffer));
         if (startBytes > 0) body.put("start_bytes", startBytes);
-        byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
-        return new Prebuffer(new JSONObject(request("POST", prebufferPath(hash, index), payload,
-                "application/json", PREBUFFER_START_TIMEOUT)));
+        String shared = prebufferPath(hash, index), own = buffers.get(shared);
+        if (own != null && !own.equals(shared)) {
+            try {
+                return new Prebuffer(postPrebuffer(own, body));
+            } catch (Refused ended) {
+                if (ended.status != 404) throw ended;
+                // It ran out, or a player took it over: open another.
+            }
+        }
+        try {
+            JSONObject opened = postPrebuffer(shared, new JSONObject(body.toString()).put("new_session", true));
+            buffers.put(shared, shared + "/" + opened.getLong("session_id"));
+            return new Prebuffer(opened);
+        } catch (Refused full) {
+            if (full.status != 503) throw full;
+        }
+        buffers.put(shared, shared);
+        return new Prebuffer(postPrebuffer(shared, body));
+    }
+
+    private JSONObject postPrebuffer(String path, JSONObject body) throws Exception {
+        return new JSONObject(request("POST", path, body.toString().getBytes(StandardCharsets.UTF_8),
+                "application/json", PREBUFFER_START_TIMEOUT));
     }
 
     /** The progress of a running prebuffer; fails with "not found" once its lease has lapsed. */
     Prebuffer prebufferStatus(String hash, int index) throws Exception {
-        return new Prebuffer(new JSONObject(request("GET", prebufferPath(hash, index), null, null, POLL_TIMEOUT)));
+        String shared = prebufferPath(hash, index);
+        return new Prebuffer(new JSONObject(request("GET", buffers.getOrDefault(shared, shared), null, null, POLL_TIMEOUT)));
     }
 
     /** Live telemetry of one torrent: peers, transfer, cache and its streams. */
@@ -453,9 +479,10 @@ final class SeedpipeApi {
         else request("DELETE", path, null, null, POLL_TIMEOUT);
     }
 
-    /** Drops the prebuffer lease so the engine stops fetching ahead for this file. */
+    /** Drops the prebuffer this app started, so the engine stops fetching ahead for this file. */
     void cancelPrebuffer(String hash, int index) throws Exception {
-        request("DELETE", prebufferPath(hash, index), null, null, POLL_TIMEOUT);
+        String path = buffers.remove(prebufferPath(hash, index));
+        if (path != null) request("DELETE", path, null, null, POLL_TIMEOUT);
     }
 
     /**
