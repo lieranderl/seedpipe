@@ -299,6 +299,15 @@ impl TorrentHandle {
         Some(self.session_status(s))
     }
 
+    /// [`Self::prebuffer_peek`] for session `id` of `file` alone.
+    pub fn prebuffer_session_peek(&self, id: ReaderId, file: FileIdx) -> Option<PrebufferStatus> {
+        let sessions = lock(&self.inner.prebuffers);
+        let s = sessions
+            .iter()
+            .find(|s| s.file == file && s.id == id && !s.state.is_gone())?;
+        Some(self.session_status(s))
+    }
+
     /// End the shared session warming `file`, if any. What it fetched stays
     /// cached (and protected for the scheduler's linger) but is no longer kept
     /// warm.

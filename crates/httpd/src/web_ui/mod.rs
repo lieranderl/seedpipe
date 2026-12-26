@@ -1977,6 +1977,32 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert!(torrent.prebuffer_peek(seedpipe_types::FileIdx(0)).is_none());
         assert!(body.contains("data-streams-idle"), "{body}");
+
+        // With a session for each viewer, Stop ends the one on its row.
+        let own = |seconds: f64| {
+            torrent
+                .prebuffer_session(seedpipe_types::FileIdx(0), 0, seconds)
+                .expect("buffering")
+                .id
+        };
+        let (first, second) = (own(5.0), own(5.0));
+        let row =
+            |id: seedpipe_types::ReaderId| format!(r#"data-file="0" data-session="{}""#, id.0);
+        let stop = |id: seedpipe_types::ReaderId| {
+            let uri = format!("/ui/torrents/{hash}/prebuffer?file=0&session={}", id.0);
+            call(Method::DELETE, uri)
+        };
+        let (status, _, body) = stop(second).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            body.contains(&row(first)) && !body.contains(&row(second)),
+            "{body}"
+        );
+        let peek = |id| torrent.prebuffer_session_peek(id, seedpipe_types::FileIdx(0));
+        assert!(peek(first).is_some() && peek(second).is_none());
+        let (_, _, body) = stop(first).await;
+        assert!(peek(first).is_none());
+        assert!(body.contains("data-streams-idle"), "{body}");
         engine.shutdown().await;
     }
 

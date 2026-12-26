@@ -1194,6 +1194,16 @@ check('older Lampa: the plain list has every kept torrent', function () {
         assert.strictEqual(player.data.playlist, player.playlist);
     });
 
+    check('the player gets the pictures without the Lampa account\'s email', function () {
+        var img = Lampa.Api.img;
+        Lampa.Api.img = function (path, size) { return img(path, size) + '?email=user%40example'; };
+        open();
+        rows[0].handlers['hover:enter']();
+        Lampa.Api.img = img;
+        assert.strictEqual(player.data.thumbnail, 'http://image/w300/a.jpg');
+        assert.strictEqual(player.playlist[0].thumbnail, 'http://image/w300/a.jpg');
+    });
+
     check('an episode\'s row shows how its preparation goes', function () {
         var playRoute = routes['POST /api/v1/play'];
         routes['POST /api/v1/play'] = { json: { prebuffer: { ready: true } } };

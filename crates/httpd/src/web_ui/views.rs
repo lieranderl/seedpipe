@@ -5,6 +5,7 @@ use seedpipe_engine::{
     DEFAULT_PREBUFFER_SECS, Engine, Entry, Id20, StreamHealth, TorrentCategory, TorrentDetails,
     TorrentHandle,
 };
+use seedpipe_types::ReaderId;
 use tokio::sync::{Semaphore, watch};
 
 use super::{
@@ -1667,7 +1668,7 @@ fn health_badge(health: StreamHealth) -> &'static str {
 /// About what a prebuffer session warms: the engine's target rule for
 /// [`DEFAULT_PREBUFFER_SECS`] (`seconds` × media rate, 1 MB/s while unknown,
 /// at least 1 MiB, at most the protected readahead and the rest of the file).
-/// Only a fallback for the panel when [`TorrentHandle::prebuffer_peek`] finds
+/// Only a fallback for the panel when [`TorrentHandle::prebuffer_session_peek`] finds
 /// no session (it just ended), so neither its fixed length nor Auto's last
 /// choice can be read: 10 s is what Auto targets while it measures and holds
 /// when the probe fails, inside Auto's range, and the next sample replaces it.
@@ -2378,8 +2379,9 @@ pub(super) async fn playback(engine: &Engine) -> String {
                 );
                 let state = if reader.prebuffer {
                     // The session's own figures; peeking does not extend its lease.
-                    let (ready, ready_bytes, target, auto) =
-                        torrent.prebuffer_peek(reader.file).map_or_else(
+                    let (ready, ready_bytes, target, auto) = torrent
+                        .prebuffer_session_peek(reader.id, reader.file)
+                        .map_or_else(
                             || {
                                 let target = default_prebuffer_target(
                                     reader.needed_bps,
@@ -2462,7 +2464,7 @@ pub(super) async fn playback(engine: &Engine) -> String {
                     String::new()
                 };
                 let index = reader.file.0;
-                let actions = stream_actions(index, reader.prebuffer, &file);
+                let actions = stream_actions(index, reader.prebuffer.then_some(reader.id), &file);
                 // The file name reopens its playback dialog, where it already is.
                 let title = if single {
                     format!(
@@ -2499,13 +2501,14 @@ pub(super) async fn playback(engine: &Engine) -> String {
 }
 
 /// A panel row's buttons: Copy link, and Stop for a buffering session (a
-/// player's stream ends when the player stops reading). `file` is the
+/// player's stream ends when the player stops reading), whose id is
+/// `session`: a file has one for each viewer who buffers it. `file` is the
 /// escaped file name; the torrent is the row's article (`data-ih`).
-fn stream_actions(index: u32, prebuffer: bool, file: &str) -> String {
+fn stream_actions(index: u32, session: Option<ReaderId>, file: &str) -> String {
     const BUTTON: &str = "btn btn-sm btn-outline border-neutral-content/40 text-neutral-content hover:border-neutral-content hover:bg-neutral-content/10 hover:text-neutral-content touch:h-11";
-    let stop = if prebuffer {
+    let stop = if let Some(ReaderId(session)) = session {
         format!(
-            r#"<button type="button" class="{BUTTON}" aria-label="Stop buffering {file}" title="Stop buffering" data-act="stop" data-file="{index}">{}Stop</button>"#,
+            r#"<button type="button" class="{BUTTON}" aria-label="Stop buffering {file}" title="Stop buffering" data-act="stop" data-file="{index}" data-session="{session}">{}Stop</button>"#,
             icons::icon(icons::SQUARE, 14, true)
         )
     } else {

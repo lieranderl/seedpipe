@@ -2317,7 +2317,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "anstyle-query",
  "clap",
@@ -2346,7 +2346,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-discovery"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "futures",
  "libc",
@@ -2370,7 +2370,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-engine"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "bytes",
  "futures",
@@ -2399,7 +2399,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-httpd"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "axum",
  "datastar",
@@ -2432,7 +2432,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-persist-redb"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "redb",
  "rustix",
@@ -2442,7 +2442,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-sched"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "proptest",
  "seedpipe-types",
@@ -2451,7 +2451,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-store"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -2466,7 +2466,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-testkit"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "rand 0.10.5",
  "seedpipe-sched",
@@ -2476,7 +2476,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-types"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "librqbit-core",
  "proptest",
@@ -2484,7 +2484,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-wire"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "dontfrag",
  "futures",
