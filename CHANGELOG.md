@@ -14,7 +14,6 @@ date when cutting the release.
 
 ## [Unreleased]
 
-
 ### Fixed
 
 - The Android app's buffering screen opens the player as soon as the video is
