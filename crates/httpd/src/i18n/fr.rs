@@ -968,7 +968,7 @@ pub(super) const UI: &[(&str, &str)] = &[
         "tampon du serveur {0} / objectif {1}",
     ),
     ("server buffer {}", "tampon du serveur {0}"),
-    ("{b} served", "{0} transmis"),
+    ("{b} sent to player", "{0} transmis au lecteur"),
     (
         "Server buffer {n} percent of target",
         "Tampon du serveur à {0} % de l’objectif",
