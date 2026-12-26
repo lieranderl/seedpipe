@@ -26,6 +26,7 @@ public final class Tests {
         PlayerListsTest.class,
         PosterCacheTest.class,
         PosterHostsTest.class,
+        RestartedTest.class,
         SearchTest.class,
         ServerAddressTest.class,
         StartFileTest.class,
