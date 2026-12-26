@@ -3648,6 +3648,8 @@ public final class LibraryActivity extends Activity {
             } else {
                 item.putString("episode_title", Episodes.which(file, items.length));
             }
+            // The list has its own pictures: the launch's is for a single file.
+            if (launch.hasExtra("thumbnail")) item.putString("thumbnail", launch.getStringExtra("thumbnail"));
             PlayerSubs subs = list.subs.get(i);
             if (!subs.uris.isEmpty()) {
                 Bundle[] subtitles = new Bundle[subs.uris.size()];
@@ -3715,6 +3717,12 @@ public final class LibraryActivity extends Activity {
         boolean vlc = VLC.equals(player.component.getPackageName());
         // VLC does not say when it closes, and coming back from it looks like opening Seedpipe: stay.
         if (vlc) fromLink = false;
+        if (JUST_PLUS.equals(player.component.getPackageName())) {
+            // Shown beside the title; the player loads it itself, so from the mirror where TMDB is blocked.
+            JSONObject torrent = byHash.get(hash);
+            String poster = torrent == null ? null : posters.shownUrl(str(torrent, "poster_url"));
+            if (poster != null) launch.putExtra("thumbnail", poster);
+        }
         if (vlc) {
             // VLC's player is single-task: started for a result from another app, Android
             // answers at once, Seedpipe comes back over it and VLC stops. So start it
@@ -3735,7 +3743,15 @@ public final class LibraryActivity extends Activity {
         pendingList = null;
         Intent listed = null;
         if (list != null && list.hash.equals(hash) && list.indexes.get(list.start) == index) {
-            listed = listed(launch, player.component.getPackageName(), list);
+            String pkg = player.component.getPackageName();
+            listed = listed(launch, pkg, list);
+            // The poster is in every item of a list, on top of what playList counted: leave it out
+            // rather than the list.
+            if (listed != null && launch.hasExtra("thumbnail") && size(listed) > PlayerLists.MAX_BYTES) {
+                Intent bare = new Intent(launch);
+                bare.removeExtra("thumbnail");
+                listed = listed(bare, pkg, list);
+            }
             // Too much for Android to deliver (hundreds of long names): one file at a time.
             if (listed != null && size(listed) > PlayerLists.MAX_BYTES) listed = null;
         }

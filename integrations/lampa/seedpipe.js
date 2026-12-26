@@ -994,10 +994,29 @@
         closeSession();
         var ctx = { movie: movie || {}, hash: hash, back: back, cancelled: false, focusFile: fileIndex };
         session = ctx;
+        completeCard(ctx);
         loadingModal(ctx);
         whenRunning(ctx, function () {
             withAccess(ctx, function () { showFiles(ctx); });
         });
+    }
+
+    /**
+     * A card rebuilt from what seedpipe kept (`cardOf`) has a title and a poster only. In
+     * Lampa's Android app an outside player also gets the card's logo and background (Just+
+     * shows them), so ask the card's catalog for all of it, as Lampa's own page of the film
+     * does. Nothing waits for the answer: a file started before it goes with the card we have.
+     */
+    function completeCard(ctx) {
+        var movie = ctx.movie;
+        if (!movie.seedpipe_partial || !Lampa.Platform.is('android') || !Lampa.Api || !Lampa.Api.full) return;
+        // Lampa asks TMDB for a source it does not know, where the id is another film's.
+        if (!Lampa.Api.sources || !Lampa.Api.sources[movie.source]) return;
+        try {
+            Lampa.Api.full({ id: movie.id, method: isTv(movie) ? 'tv' : 'movie', source: movie.source }, function (data) {
+                if (data && data.movie && String(data.movie.id) === String(movie.id)) ctx.card = data.movie;
+            }, function () { /* the card stays as it is */ });
+        } catch (e) { /* the card stays as it is */ }
     }
 
     function showFiles(ctx) {
@@ -1590,7 +1609,7 @@
             var data = {
                 url: url,
                 title: plainText(it.title),
-                card: ctx.movie,
+                card: ctx.card || ctx.movie,
                 timeline: it === item ? selectedTimeline : copy(it.view),
                 torrent_hash: ctx.hash,
                 seedpipe: true,
