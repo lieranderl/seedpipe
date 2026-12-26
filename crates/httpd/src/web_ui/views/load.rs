@@ -16,8 +16,9 @@ const EVERY: u32 = 3;
 /// Measures the line for all viewers at once.
 pub(super) struct Meter {
     read: Option<HostSampler>,
-    /// The CPU cores this process may use (its affinity mask and a container's
-    /// CPU quota count), read when a viewer comes.
+    /// The CPU cores this process may use, read when a viewer comes. Its
+    /// affinity mask counts, and a container's CPU quota in whole cores: 0.5
+    /// counts as 1, and 1.5 as 1.
     cores: usize,
     /// The CPU seconds used by the last reading, and when it was taken.
     last: Option<(Instant, f64)>,
