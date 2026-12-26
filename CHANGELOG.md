@@ -14,6 +14,13 @@ date when cutting the release.
 
 ## [Unreleased]
 
+
+### Fixed
+
+- The Android app's buffering screen opens the player as soon as the video is
+  ready. It no longer waits for the peer and speed numbers first, which could
+  take seconds on a slow server.
+
 ## [1.6.0] - 2026-12-25
 
 ### Added
