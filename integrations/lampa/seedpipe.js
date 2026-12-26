@@ -1086,11 +1086,16 @@
         }
     }
 
+    /** The episode's picture, or undefined where the catalog has none. */
+    function still(item) {
+        if (!item.info) return undefined;
+        return (item.info.still_path ? Lampa.Api.img(item.info.still_path, 'w300') : item.info.img) || undefined;
+    }
+
     /** A row of the file list with the episode's picture, name and date, as Lampa shows its own. */
     function episodeRow(item) {
-        var still = item.info.still_path ? Lampa.Api.img(item.info.still_path, 'w300') : item.info.img;
         var row = Lampa.Template.get('torrent_file_serial', {
-            img: escapeHtml(still || './img/img_broken.svg'),
+            img: escapeHtml(still(item) || './img/img_broken.svg'),
             fname: escapeHtml(item.info.name || item.title),
             season: escapeHtml(item.ep.season),
             episode: escapeHtml(item.ep.episode),
@@ -1610,6 +1615,8 @@
                 url: url,
                 title: plainText(it.title),
                 card: ctx.card || ctx.movie,
+                // For the player's list of episodes, as in Lampa's own torrents.
+                thumbnail: still(it),
                 timeline: it === item ? selectedTimeline : copy(it.view),
                 torrent_hash: ctx.hash,
                 seedpipe: true,

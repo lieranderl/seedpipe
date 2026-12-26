@@ -23,7 +23,8 @@ date when cutting the release.
   the token, so leave it off if you share links. DLNA links still expire.
 
 - The Android app gives the Just+ player the torrent's poster, which it shows
-  beside the title. The player loads it itself, and the privacy policy says so.
+  in its list of episodes. The player loads it itself, and the privacy policy
+  says so.
 
 ### Changed
 
@@ -42,6 +43,9 @@ date when cutting the release.
 - In Lampa's Android app, a film started from Seedpipe's own page goes to the
   player with its full card once Lampa has loaded it, so Just+ shows its logo
   and background as it does from the film's page in Lampa.
+
+- A series played from Lampa gives the player each episode's picture, as
+  Lampa's own torrents do, so Just+ shows them in its list of episodes.
 
 - `SECURITY.md` said that a server without a token plays to every device that
   can reach it. It plays to its own machine only, as before.
