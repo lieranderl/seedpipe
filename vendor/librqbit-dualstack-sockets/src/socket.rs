@@ -1,5 +1,5 @@
 use std::{
-    net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
     task::Poll,
 };
 
@@ -330,9 +330,33 @@ pub mod axum {
     }
 }
 
+/// Whether a dual-stack bind failed because the system cannot do it: no IPv6
+/// sockets (disabled, or not allowed here), only IPv6-only ones (OpenBSD), or no
+/// IPv6 addresses. A port in use is not that.
+fn no_dualstack(error: &Error) -> bool {
+    match error {
+        Error::SocketNew(_) | Error::OnlyV6 { .. } => true,
+        Error::Bind(e) => e.kind() == std::io::ErrorKind::AddrNotAvailable,
+        _ => false,
+    }
+}
+
 impl MaybeDualstackSocket<tokio::net::UdpSocket> {
+    /// A dual-stack socket on `[::]` is IPv4 only where the system has no
+    /// IPv6, or no dual-stack sockets.
     pub fn bind_udp(addr: SocketAddr, opts: BindOpts) -> crate::Result<Self> {
-        let sock = MaybeDualstackSocket::bind(addr, opts, true)?;
+        let sock = match MaybeDualstackSocket::bind(addr, opts, true) {
+            Err(error)
+                if opts.request_dualstack
+                    && addr.ip() == IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+                    && no_dualstack(&error) =>
+            {
+                debug!(?addr, "no dual-stack UDP socket, using IPv4: {error:#}");
+                let ipv4 = SocketAddr::from((Ipv4Addr::UNSPECIFIED, addr.port()));
+                MaybeDualstackSocket::bind(ipv4, opts, true)?
+            }
+            bound => bound?,
+        };
 
         debug!(addr=?sock.bind_addr(), requested_addr=?addr, dualstack = sock.is_dualstack(), "listening on UDP");
 

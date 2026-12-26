@@ -7,5 +7,14 @@ every Unix but macOS, and socket2 has it only on Linux, Android and Fuchsia,
 so the crate did not compile for FreeBSD and the other BSDs. The patch limits
 that path to those three systems; elsewhere (Windows, the BSDs) binding to an
 interface returns `Error::BindDeviceNotSupported`, as it already did on
-Windows. Nothing else changes.
+Windows.
+
+`UdpSocket::bind_udp` on `[::]` failed where the system has no IPv6 (disabled in
+the kernel, or not allowed to the process) or no dual-stack sockets (OpenBSD).
+librqbit-tracker-comms binds its one UDP socket that way and offers no other, so
+seedpipe asked no tracker there, HTTP ones included. The patch binds `0.0.0.0`
+on the same port instead when a dual-stack socket was asked for and the error
+says the system has none. A port in use still fails.
+
+Nothing else changes.
 It also renames an unused parameter on Windows (`_name`), which warned once the crate became a path dependency.

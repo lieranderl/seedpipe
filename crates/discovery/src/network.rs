@@ -371,14 +371,24 @@ async fn supervise_dht(
 
 // The leaf crate spawns its worker internally. A local KRPC ping checks that the
 // worker can still receive and send datagrams through the socket it owns.
-async fn dht_alive(mut addr: SocketAddr) -> bool {
-    let loopback = match addr {
-        SocketAddr::V4(_) => std::net::Ipv4Addr::LOCALHOST.into(),
-        SocketAddr::V6(_) => std::net::Ipv6Addr::LOCALHOST.into(),
-    };
-    if addr.ip().is_unspecified() {
-        addr.set_ip(loopback);
+//
+// A socket on `[::]` takes IPv4 too, so a DHT that answers on either loopback
+// address is alive: with IPv6 switched off by a system setting `[::]` still
+// binds, but there is no `::1`.
+pub(crate) async fn dht_alive(addr: SocketAddr) -> bool {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+    let ipv4 = SocketAddr::from((Ipv4Addr::LOCALHOST, addr.port()));
+    if !addr.ip().is_unspecified() {
+        answers(addr).await
+    } else if addr.is_ipv4() {
+        answers(ipv4).await
+    } else {
+        answers((Ipv6Addr::LOCALHOST, addr.port()).into()).await || answers(ipv4).await
     }
+}
+
+/// Whether the DHT worker at `addr`, on this host, answers a ping.
+async fn answers(addr: SocketAddr) -> bool {
     timeout(Duration::from_secs(1), async {
         let bind: SocketAddr = match addr {
             SocketAddr::V4(_) => (std::net::Ipv4Addr::UNSPECIFIED, 0).into(),
