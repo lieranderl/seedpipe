@@ -1,8 +1,8 @@
 //! English → French. Keys are the English as it reaches the viewer (HTML
 //! entities kept, whitespace single); `{}` captures text, put back as `{0}`,
 //! `{1}`, … or as a plural form, `{0:singular|plural}`. Patterns are tried in
-//! order, so a narrower one comes before a wider one. Units (MiB, KiB/s) stay
-//! as they are.
+//! order, so a narrower one comes before a wider one. A size (`{b}`) takes its
+//! unit from this table; binary units (MiB, KiB/s) stay as they are.
 
 /// API problems: their HTTP status titles and details.
 pub(super) const API: &[(&str, &str)] = &[
@@ -923,6 +923,14 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Paste it into your media player’s network stream field.",
         "Collez ce lien dans le champ du flux réseau de votre lecteur multimédia.",
     ),
+    // Sizes, decimal as on the TV: the units, then a size alone or with its seconds.
+    ("B", "o"),
+    ("KB", "ko"),
+    ("MB", "Mo"),
+    ("GB", "Go"),
+    ("TB", "To"),
+    ("{b}", "{0}"),
+    ("{b} ({n} s)", "{0} ({1} s)"),
     // Buffering and stream statistics.
     ("Starting to buffer…", "Début de la mise en mémoire tampon…"),
     ("Buffering ended.", "Mise en mémoire tampon terminée."),
@@ -965,9 +973,9 @@ pub(super) const UI: &[(&str, &str)] = &[
     ),
     (
         "server buffer {} / {} target",
-        "tampon du serveur {0} / objectif {1}",
+        "tampon du serveur {0t} / objectif {1t}",
     ),
-    ("server buffer {}", "tampon du serveur {0}"),
+    ("server buffer {}", "tampon du serveur {0t}"),
     ("{b} sent to player", "{0} transmis au lecteur"),
     (
         "Server buffer {n} percent of target",

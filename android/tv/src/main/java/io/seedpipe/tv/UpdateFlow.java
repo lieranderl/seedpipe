@@ -13,7 +13,6 @@ import android.provider.Settings;
 import android.util.Log;
 import android.widget.Button;
 import java.io.File;
-import java.util.Locale;
 
 /**
  * The updater's screens: Settings > About > Check for updates, the offer of a newer release the
@@ -207,7 +206,7 @@ final class UpdateFlow {
             tell(release);
             return;
         }
-        String size = release.apkSize > 0 ? String.format(Locale.ROOT, " (%.0f MiB)", release.apkSize / (1024.0 * 1024.0)) : "";
+        String size = release.apkSize > 0 ? " (" + app.size(release.apkSize) + ")" : "";
         AlertDialog ask = new AlertDialog.Builder(app)
                 .setTitle(I18n.f("Seedpipe %s is available", release.version))
                 .setMessage(I18n.f("This device has %1$s. Update downloads the new version from GitHub%2$s, checks it,"

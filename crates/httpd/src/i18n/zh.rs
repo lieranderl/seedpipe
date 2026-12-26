@@ -1,6 +1,6 @@
 //! English → Simplified Chinese. Keys retain HTML entities and use single
 //! spaces. Chinese uses the same noun form for every count. Keep units
-//! such as MiB and KiB/s unchanged.
+//! such as MB, MiB and KiB/s unchanged.
 
 /// API problems: their HTTP status titles and details.
 pub(super) const API: &[(&str, &str)] = &[
@@ -825,6 +825,14 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Paste it into your media player’s network stream field.",
         "请将链接粘贴到媒体播放器的网络串流地址栏中。",
     ),
+    // Sizes, decimal as on the TV: the units, then a size alone or with its seconds.
+    ("B", "B"),
+    ("KB", "KB"),
+    ("MB", "MB"),
+    ("GB", "GB"),
+    ("TB", "TB"),
+    ("{b}", "{0}"),
+    ("{b} ({n} s)", "{0}（{1} 秒）"),
     // Buffering and stream statistics.
     ("Starting to buffer…", "开始缓冲…"),
     ("Buffering ended.", "缓冲已结束。"),
@@ -852,9 +860,9 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("↓ {b}/s torrent download", "↓ 种子下载速度 {0}/s"),
     (
         "server buffer {} / {} target",
-        "服务器已缓冲 {0} / 目标 {1}",
+        "服务器已缓冲 {0t} / 目标 {1t}",
     ),
-    ("server buffer {}", "服务器已缓冲 {0}"),
+    ("server buffer {}", "服务器已缓冲 {0t}"),
     ("{b} sent to player", "已传输到播放器 {0}"),
     (
         "Server buffer {n} percent of target",

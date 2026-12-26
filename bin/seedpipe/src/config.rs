@@ -278,13 +278,13 @@ fn serve_keys(profile: Profile) -> Vec<Key> {
         key(
             "cache",
             Some("SEEDPIPE_CACHE"),
-            &crate::units::size(cfg.cache_bytes),
+            &crate::units::memory(cfg.cache_bytes),
         ),
         key(
             "cache_burst",
             Some("SEEDPIPE_CACHE_BURST"),
             &if cfg.cache_burst_bytes > cfg.cache_bytes {
-                crate::units::size(cfg.cache_burst_bytes)
+                crate::units::memory(cfg.cache_burst_bytes)
             } else {
                 "off".to_owned()
             },

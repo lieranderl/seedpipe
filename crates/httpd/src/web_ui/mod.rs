@@ -2075,7 +2075,7 @@ mod tests {
     }
 
     /// Words a localized page keeps in Latin letters: names, units and commands.
-    const KEPT_LATIN: [&str; 31] = [
+    const KEPT_LATIN: [&str; 30] = [
         "seedpipe.example.net",
         "app.example.net",
         "http://",
@@ -2091,7 +2091,6 @@ mod tests {
         "--tmdb-key",
         "TMDB",
         "Ctrl",
-        "GiB",
         "MiB",
         "KiB",
         "DHT",
@@ -2807,7 +2806,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert!(csp.contains("media-src 'self'"), "{csp}");
         assert!(page.contains("<title>pack · seedpipe</title>"));
-        assert!(page.contains("1.0 MiB in 2 files"), "{page}");
+        assert!(page.contains("1.1 MB in 2 files"), "{page}");
         assert!(page.contains(&format!(r#"href="/ui/torrents/{hash}/watch?file=0" aria-label="Watch in browser: a.mp4">Watch in browser</a>"#)), "{page}");
         assert_eq!(
             page.matches("Watch in browser</a>").count(),

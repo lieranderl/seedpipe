@@ -1,8 +1,8 @@
 //! English → Ukrainian. Keys are the English as it reaches the viewer (HTML
 //! entities kept, whitespace single); `{}` captures text, put back as `{0}`,
 //! `{1}`, … or as a plural form, `{0:one|few|many}`. Patterns are tried in
-//! order, so a narrower one comes before a wider one. Units (MiB, KiB/s) stay
-//! as they are.
+//! order, so a narrower one comes before a wider one. A size (`{b}`) takes its
+//! unit from this table; binary units (MiB, KiB/s) stay as they are.
 
 /// API problems: their HTTP status titles and details.
 pub(super) const API: &[(&str, &str)] = &[
@@ -917,6 +917,14 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Paste it into your media player’s network stream field.",
         "Вставте його в поле мережевого потоку свого програвача.",
     ),
+    // Sizes, decimal as on the TV: the units, then a size alone or with its seconds.
+    ("B", "Б"),
+    ("KB", "КБ"),
+    ("MB", "МБ"),
+    ("GB", "ГБ"),
+    ("TB", "ТБ"),
+    ("{b}", "{0}"),
+    ("{b} ({n} s)", "{0} ({1} с)"),
     // Buffering and stream statistics.
     ("Starting to buffer…", "Початок буферизації…"),
     ("Buffering ended.", "Буферизацію завершено."),
@@ -944,15 +952,15 @@ pub(super) const UI: &[(&str, &str)] = &[
     ),
     ("Buffering progress", "Перебіг буферизації"),
     ("Still loading the torrent…", "Торент ще завантажується…"),
-    ("Download {b}/s", "Завантаження {0}/s"),
-    ("needs {b}/s", "потрібно {0}/s"),
+    ("Download {b}/s", "Завантаження {0}/с"),
+    ("needs {b}/s", "потрібно {0}/с"),
     ("media rate not known yet", "бітрейт поки що невідомий"),
-    ("↓ {b}/s torrent download", "↓ {0}/s завантаження торента"),
+    ("↓ {b}/s torrent download", "↓ {0}/с завантаження торента"),
     (
         "server buffer {} / {} target",
-        "буфер сервера {0} / ціль {1}",
+        "буфер сервера {0t} / ціль {1t}",
     ),
-    ("server buffer {}", "буфер сервера {0}"),
+    ("server buffer {}", "буфер сервера {0t}"),
     ("{b} sent to player", "передано програвачу {0}"),
     (
         "Server buffer {n} percent of target",

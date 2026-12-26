@@ -561,7 +561,7 @@ async fn web_ui_manages_torrents_with_a_browser_session() {
     assert!(rendered.contains("datastar-patch-elements"));
     assert!(rendered.contains("A &lt;Film&gt;"));
     assert!(rendered.contains("data-category=\"music\""));
-    assert!(rendered.contains("2.0 MiB"));
+    assert!(rendered.contains("2.1 MB"));
     let mut open_stream = None;
     for (query, prefix) in [("?file=0", "/stream/"), ("", "/playlist/")] {
         let response = client
@@ -770,7 +770,7 @@ async fn add_flags_persist_torrent_details_and_list_sizes() {
     assert!(human.status.success());
     let human = String::from_utf8(human.stdout).unwrap();
     assert!(human.contains("A <Film>"));
-    assert!(human.contains("2.0 MiB"), "{human}");
+    assert!(human.contains("2.1 MB"), "{human}");
     assert!(human.contains("Movie"));
     assert!(!human.contains(&legacy.info_hash.as_string()));
     // `files` asks the daemon (no swarm lookup) for the index playback --file takes.
@@ -787,7 +787,7 @@ async fn add_flags_persist_torrent_details_and_list_sizes() {
     assert!(lines.next().unwrap().starts_with("INDEX"));
     let first = lines.next().unwrap();
     assert!(first.trim_start().starts_with("0 "), "{files}");
-    assert!(first.contains("2.0 MiB"), "{files}");
+    assert!(first.contains("2.1 MB"), "{files}");
     d.sigterm();
 }
 
