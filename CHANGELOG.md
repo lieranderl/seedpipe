@@ -21,6 +21,13 @@ date when cutting the release.
   seconds, and only while someone has the page open. In the Android app it
   counts the whole app, its screens included.
 
+### Changed
+
+- Under **Now streaming**, the web console says how much video was "sent to
+  player" instead of "served". In Russian, «отдано» read as if it were uploaded
+  to peers; it is now «передано плееру», and the other languages name the player
+  too. The Russian status beside it is «Передача» instead of «Отдача».
+
 ## [1.6.1] - 2026-12-26
 
 If you use the Lampa plugin, restart Lampa after updating Seedpipe: until then

@@ -863,7 +863,7 @@ pub(super) const UI: &[(&str, &str)] = &[
         "服务器已缓冲 {0} / 目标 {1}",
     ),
     ("server buffer {}", "服务器已缓冲 {0}"),
-    ("{b} served", "已传输 {0}"),
+    ("{b} sent to player", "已传输到播放器 {0}"),
     (
         "Server buffer {n} percent of target",
         "服务器缓冲量已达目标的 {0}%",

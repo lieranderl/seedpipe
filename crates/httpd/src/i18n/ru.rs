@@ -946,7 +946,7 @@ pub(super) const UI: &[(&str, &str)] = &[
         "буфер сервера {0} / цель {1}",
     ),
     ("server buffer {}", "буфер сервера {0}"),
-    ("{b} served", "отдано {0}"),
+    ("{b} sent to player", "передано плееру {0}"),
     (
         "Server buffer {n} percent of target",
         "Буфер сервера: {0}% от цели",
@@ -971,7 +971,7 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("Reader paused", "Чтение приостановлено"),
     ("Stalled", "Нет данных"),
     ("Waiting", "Ожидание"),
-    ("Serving", "Отдача"),
+    ("Serving", "Передача"),
     ("Playback link for {}", "Ссылка для воспроизведения: {0}"),
     ("Playback link", "Ссылка для воспроизведения"),
     (

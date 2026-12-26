@@ -2501,7 +2501,7 @@ pub(super) async fn playback(engine: &Engine) -> String {
                 } else {
                     let _ = write!(
                         html,
-                        r#"<li class="flex flex-col gap-2 rounded-box bg-black/20 p-3 text-sm"><div class="flex flex-wrap items-center gap-2">{title}<span class="badge badge-sm badge-ghost">{state}</span>{verdict}<span class="flex-1"></span>{actions}</div>{meter}<p class="text-xs text-neutral-content/80">{rates} · server buffer {at_least}{ready}{seconds}{target} · {} served</p>{warning}</li>"#,
+                        r#"<li class="flex flex-col gap-2 rounded-box bg-black/20 p-3 text-sm"><div class="flex flex-wrap items-center gap-2">{title}<span class="badge badge-sm badge-ghost">{state}</span>{verdict}<span class="flex-1"></span>{actions}</div>{meter}<p class="text-xs text-neutral-content/80">{rates} · server buffer {at_least}{ready}{seconds}{target} · {} sent to player</p>{warning}</li>"#,
                         bytes(reader.served),
                         rates = rates(reader.download_bps, reader.needed_bps),
                     );
