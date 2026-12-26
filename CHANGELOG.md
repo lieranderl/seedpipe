@@ -43,6 +43,13 @@ date when cutting the release.
   console and the TV app, with a note that uploading is off. It keeps its value
   for when you turn uploading back on.
 
+- `seedpipe serve` prints its routine messages, such as the config file in use,
+  the address on the network and the number of stored torrents, to standard
+  output instead of standard error. OpenWrt's system log records everything on
+  standard error as an error, so an ordinary start looked like a failure there.
+  Warnings and errors stay on standard error, and the first line on standard
+  output is still the HTTP address.
+
 ## [1.6.1] - 2026-12-26
 
 If you use the Lampa plugin, restart Lampa after updating Seedpipe: until then

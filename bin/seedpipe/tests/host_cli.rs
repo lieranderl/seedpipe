@@ -53,17 +53,22 @@ fn stream(torrent: &PathBuf, args: &[&str]) -> (Child, String, mpsc::Receiver<St
     BufReader::new(child.stdout.take().unwrap())
         .read_line(&mut url)
         .unwrap();
+    let err = lines(child.stderr.take().unwrap());
+    (child, url, err)
+}
+
+/// The lines of a child's pipe as they come.
+fn lines(pipe: impl std::io::Read + Send + 'static) -> mpsc::Receiver<String> {
     let (tx, rx) = mpsc::channel();
-    let err = child.stderr.take().unwrap();
     std::thread::spawn(move || {
-        for line in BufReader::new(err).lines().map_while(Result::ok) {
+        for line in BufReader::new(pipe).lines().map_while(Result::ok) {
             let _ = tx.send(line);
         }
     });
-    (child, url, rx)
+    rx
 }
 
-/// Stderr lines until one contains `want`, or `None` after 30 s.
+/// Lines until one contains `want`, or `None` after 30 s.
 fn wait_for(lines: &mpsc::Receiver<String>, want: &str) -> Option<String> {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -386,9 +391,13 @@ mod unix {
     }
 }
 
-/// `serve --web-hls` with a worker whose `--check` runs `check` (shell).
+/// `serve --web-hls` with a worker whose `--check` runs `check` (shell), and
+/// the lines of its stdout and stderr.
 #[cfg(all(unix, feature = "web-ui"))]
-fn serve_with_worker(name: &str, check: &str) -> (Child, mpsc::Receiver<String>) {
+fn serve_with_worker(
+    name: &str,
+    check: &str,
+) -> (Child, mpsc::Receiver<String>, mpsc::Receiver<String>) {
     use std::os::unix::fs::PermissionsExt;
     let worker = temp_path(name);
     std::fs::write(&worker, format!("#!/bin/sh\n{check}\n")).unwrap();
@@ -402,18 +411,13 @@ fn serve_with_worker(name: &str, check: &str) -> (Child, mpsc::Receiver<String>)
         .env_remove("SEEDPIPE_TOKEN")
         .env_remove("SEEDPIPE_LAN_CONTROL")
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let (tx, rx) = mpsc::channel();
-    let err = child.stderr.take().unwrap();
-    std::thread::spawn(move || {
-        for line in BufReader::new(err).lines().map_while(Result::ok) {
-            let _ = tx.send(line);
-        }
-    });
-    (child, rx)
+    let out = lines(child.stdout.take().unwrap());
+    let err = lines(child.stderr.take().unwrap());
+    (child, out, err)
 }
 
 /// GStreamer's first plugin scan can take minutes: `serve` says what it waits
@@ -421,8 +425,8 @@ fn serve_with_worker(name: &str, check: &str) -> (Child, mpsc::Receiver<String>)
 #[cfg(all(unix, feature = "web-ui"))]
 #[test]
 fn a_slow_hls_worker_check_is_announced_and_can_be_stopped() {
-    let (mut child, lines) = serve_with_worker("slow-hls-worker", "exec sleep 60");
-    let notice = wait_for(&lines, "scan its plugins");
+    let (mut child, out, _err) = serve_with_worker("slow-hls-worker", "exec sleep 60");
+    let notice = wait_for(&out, "scan its plugins");
     assert!(notice.is_some(), "no notice; exit: {:?}", child.try_wait());
     let asked = Instant::now();
     let pid = child.id().to_string();
@@ -444,11 +448,11 @@ fn a_slow_hls_worker_check_is_announced_and_can_be_stopped() {
 #[cfg(all(unix, feature = "web-ui"))]
 #[test]
 fn a_failing_hls_worker_check_stops_the_start() {
-    let (mut child, lines) = serve_with_worker(
+    let (mut child, _out, err) = serve_with_worker(
         "broken-hls-worker",
         "echo 'missing GStreamer element: hlssink2' >&2; exit 1",
     );
-    let error = wait_for(&lines, "seedpipe: web HLS: GStreamer lacks a plugin")
+    let error = wait_for(&err, "seedpipe: web HLS: GStreamer lacks a plugin")
         .expect("the reason is printed");
     assert!(error.contains("(hlssink2)"), "{error}");
     assert!(error.contains("nstall"), "{error}");
