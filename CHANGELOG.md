@@ -14,6 +14,11 @@ date when cutting the release.
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-26
+
+If you use the Lampa plugin, restart Lampa after updating Seedpipe: until then
+it runs the plugin of the old version.
+
 ### Added
 
 - Permanent playback links: set **Settings > Playback links** in the web
@@ -32,6 +37,9 @@ date when cutting the release.
   place of **Donate** at the end of **About**. It shows a QR code that opens
   Ko-fi or ЮMoney directly, and one for the page with the crypto addresses. A
   phone or tablet also gets an **Open page** button.
+
+- The numbers of streams and buffering sessions, as in `seedpipe status` and
+  the API, no longer start at 1.
 
 ### Fixed
 
