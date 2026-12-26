@@ -353,6 +353,25 @@ async fn a_polled_session_of_ones_own_outlives_another_viewers_player() {
     eng.shutdown().await;
 }
 
+/// A client may keep a session id after the torrent went; once it is loaded again, that
+/// id must not reach the session another viewer opened since.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_id_from_before_a_reload_names_nobody_elses_session() {
+    let fx = Fixture::new(256 * 1024, &[24 * MIB], 19);
+    let eng = engine(Duration::from_secs(60)).await;
+    let file = FileIdx(0);
+    let t = add(&eng, &fx).await;
+    let stale = t.prebuffer_session(file, 0, 5.0).unwrap().id;
+    eng.remove(&t.info_hash()).await.unwrap();
+
+    let t = add(&eng, &fx).await;
+    let other = t.prebuffer_session(file, 0, 5.0).unwrap().id;
+    assert!(t.prebuffer_session_status(stale, file).is_none());
+    assert!(!t.cancel_prebuffer_session(stale, file));
+    assert!(t.prebuffer_session_status(other, file).is_some());
+    eng.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn peek_does_not_hold_the_lease_and_a_repost_clears_the_handoff() {
     let fx = Fixture::new(256 * 1024, &[24 * MIB, 24 * MIB], 13);

@@ -1721,7 +1721,9 @@ impl Engine {
                 failed: std::sync::Mutex::new(None),
                 ctl: tx,
                 counters,
-                next_reader: AtomicU64::new(1),
+                // Not 1: clients keep the id of a prebuffer session across an unload or a
+                // restart, and there it must not name another viewer's.
+                next_reader: AtomicU64::new(rand::random::<u32>().into()),
                 closing: AtomicBool::new(false),
                 banned,
                 peer_target: self.inner.cfg.peer_target,
