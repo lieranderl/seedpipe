@@ -666,8 +666,11 @@ public final class LibraryActivity extends Activity {
         }
         String what = name != null ? I18n.f("“%s”", name) : I18n.t(magnet ? "a magnet link" : "a .torrent file");
         AlertDialog ask = new AlertDialog.Builder(this).setTitle(I18n.t("Add torrent?"))
-                .setMessage(I18n.f("Another app asked Seedpipe to add %s."
-                        + " Add and Play both start downloading it and sharing it from this device. Add saves it in the library; Play only plays it.", what))
+                .setMessage(RemoteServer.inUse()
+                        ? I18n.f("Another app asked Seedpipe to add %1$s. After Add or Play, Seedpipe at %2$s downloads and shares it."
+                                + " Add saves it in the library there; Play only plays it.", what, RemoteServer.name())
+                        : I18n.f("Another app asked Seedpipe to add %s."
+                                + " Add and Play both start downloading it and sharing it from this device. Add saves it in the library; Play only plays it.", what))
                 .setNegativeButton(I18n.t("Cancel"), null)
                 .setNeutralButton(I18n.t("Add"), (ignored, which) -> confirmed(intent, false))
                 .setPositiveButton(I18n.t("Play"), (ignored, which) -> confirmed(intent, true))
@@ -3108,7 +3111,10 @@ public final class LibraryActivity extends Activity {
 
     private void confirmRemove(String hash, String name) {
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(I18n.f("Remove “%s”?", name))
-                .setMessage(I18n.t("It leaves the Seedpipe library on this device."))
+                .setMessage(RemoteServer.inUse()
+                        ? I18n.f("It leaves the library of Seedpipe at %s, with its saved progress, for everyone who uses it. Anything playing from it stops.",
+                                RemoteServer.name())
+                        : I18n.t("It leaves the Seedpipe library on this device."))
                 .setNegativeButton(I18n.t("Cancel"), null)
                 .setPositiveButton(I18n.t("Remove"), (ignored, which) -> request(I18n.t("Removing torrent…"), () -> {
                     SeedpipeApi client = api();
@@ -3125,7 +3131,10 @@ public final class LibraryActivity extends Activity {
     private void confirmRemoveAll(List<String> hashes) {
         showOnCancel(new AlertDialog.Builder(this)
                 .setTitle(I18n.plural(hashes.size(), "Remove %d torrent?", "Remove %d torrents?"))
-                .setMessage(I18n.t("They leave the Seedpipe library on this device, and anything playing from them stops."))
+                .setMessage(RemoteServer.inUse()
+                        ? I18n.f("They leave the library of Seedpipe at %s, with their saved progress, for everyone who uses it. Anything playing from them stops.",
+                                RemoteServer.name())
+                        : I18n.t("They leave the Seedpipe library on this device, and anything playing from them stops."))
                 .setNegativeButton(I18n.t("Cancel"), null)
                 .setPositiveButton(I18n.t("Remove all"), (ignored, which) -> removeAll(hashes)).create());
     }
