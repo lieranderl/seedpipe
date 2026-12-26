@@ -574,6 +574,14 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("{n} seeder", "{0} {0:сід|сіды|сідаў}"),
     ("{n} peers", "{0} {0:пір|піры|піраў}"),
     ("New", "Новае"),
+    // The load line.
+    ("CPU {n}%", "ЦП {0}%"),
+    ("RAM {b}", "АЗП {0}"),
+    ("{b} free", "вольна {0}"),
+    (
+        "What Seedpipe itself uses. 100% CPU is every core it may use, all busy; free is the memory still available to it.",
+        "Колькі выкарыстоўвае сам Seedpipe. ЦП 100% — занятыя ўсе даступныя яму ядры; «вольна» — колькі памяці яму яшчэ даступна.",
+    ),
     ("Continue watching", "Працягнуць прагляд"),
     (", play from the start", ", прайграць з пачатку"),
     (

@@ -333,7 +333,7 @@ pub fn daemon_sample() -> HostSample {
 /// The cache limit is reported only where [`cache_limit`] reads it (Linux and
 /// Android), since only the TV app applies it; see [`daemon_sample`].
 pub fn sample() -> HostSample {
-    let sample = HostSample {
+    platform_sample(HostSample {
         open_fds: open_fds(),
         max_fds: fd_limit(),
         start_time_seconds: STARTED
@@ -341,7 +341,27 @@ pub fn sample() -> HostSample {
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_secs_f64()),
         ..HostSample::default()
+    })
+}
+
+/// The figures of the web console's load line
+/// ([`seedpipe_httpd::WebUiOptions::load`]): CPU time, resident memory and the
+/// memory available, without the descriptor scan of [`sample`]. The memory
+/// available is [`memory`]'s, so a container's limit counts and macOS has a
+/// figure too. On Android it is MemAvailable alone, since an app may not read
+/// the cgroup limits.
+pub fn load() -> HostSample {
+    let sample = platform_sample(HostSample::default());
+    #[cfg(not(target_os = "android"))]
+    let sample = HostSample {
+        memory_available_bytes: memory().1,
+        ..sample
     };
+    sample
+}
+
+/// `sample` with what this platform reports of the process and the memory.
+fn platform_sample(sample: HostSample) -> HostSample {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     let sample = proc_sample(sample);
     #[cfg(target_os = "macos")]
@@ -708,6 +728,17 @@ mod tests {
         assert_eq!(sampler(None)().state_free_bytes, None);
         let gone = dir.path().join("missing");
         assert_eq!(sampler(Some(gone))().state_free_bytes, None);
+    }
+
+    #[test]
+    fn the_load_line_has_its_figures() {
+        let load = load();
+        let known = cfg!(any(target_os = "linux", target_os = "macos", windows));
+        assert_eq!(load.cpu_seconds.is_some(), known, "{load:?}");
+        assert_eq!(load.resident_memory_bytes.is_some(), known, "{load:?}");
+        if cfg!(any(target_os = "macos", windows)) {
+            assert!(load.memory_available_bytes.is_some(), "{load:?}");
+        }
     }
 
     #[test]

@@ -46,8 +46,8 @@ pub struct HostSample {
     pub state_free_bytes: Option<u64>,
 }
 
-/// Reads a [`HostSample`]; it runs in the `/metrics` handler, so it must be
-/// cheap and must not block.
+/// Reads a [`HostSample`]; it runs in the `/metrics` handler and for the web
+/// console's load line, so it must be cheap and must not block.
 pub type HostSampler = Arc<dyn Fn() -> HostSample + Send + Sync>;
 
 #[derive(Clone)]

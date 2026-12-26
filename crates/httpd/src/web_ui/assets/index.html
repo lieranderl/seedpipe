@@ -17,6 +17,7 @@
     </section>
 
     <section class="flex flex-col gap-4" aria-labelledby="library-heading">
+      <div>
       <div class="flex flex-wrap items-end justify-between gap-3">
         <h1 id="library-heading" tabindex="-1" class="text-3xl font-bold tracking-tight outline-none">Library</h1>
         <div class="flex gap-2">
@@ -30,6 +31,9 @@
           Add torrent
         </button>
         </div>
+      </div>
+      <!-- Filled by live updates. It has its own row and height, so the page does not move then. -->
+      <p class="mt-1 h-4 truncate text-xs text-base-content/75" title="What Seedpipe itself uses. 100% CPU is every core it may use, all busy; free is the memory still available to it.">{{load}}</p>
       </div>
       <p id="message" role="status" class="text-sm empty:hidden"></p>
       <div role="alert" class="alert alert-warning alert-soft hidden" data-class:hidden="!$_liveLost">

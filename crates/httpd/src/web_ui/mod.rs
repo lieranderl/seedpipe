@@ -186,6 +186,10 @@ pub struct WebUiOptions {
     /// The daemon's update check, shown as a notice when a newer release is
     /// out; `None` shows none.
     pub update: Option<crate::update::UpdateCheck>,
+    /// Reads what the library page's load line shows: the process's CPU time
+    /// and resident memory, and the memory available. It runs every few
+    /// seconds, only while someone watches the page. `None` shows no line.
+    pub load: Option<crate::HostSampler>,
     /// The poster search and its TMDB key, for the Add and Edit dialogs and the
     /// Settings page. Give the same one to [`crate::with_posters_api`]. `None`
     /// uses one of the console's own, with the key saved in `store`, if any.
@@ -240,6 +244,7 @@ pub async fn with_web_ui(
         sampling.clone(),
         adding.clone(),
         access.clone(),
+        options.load,
     ));
     let engine_settings = options.engine_settings.unwrap_or_else(|| {
         Arc::new(crate::SettingsService::new(
@@ -848,7 +853,7 @@ async fn events(
                 rx.changed().await.ok()?;
             }
             let current = rx.borrow_and_update().clone();
-            let mut patches = Vec::with_capacity(5);
+            let mut patches = Vec::with_capacity(6);
             // Only the items that changed, came or went.
             let library = match &previous {
                 Some(old) if Arc::ptr_eq(&old.library, &current.library) => Some(Vec::new()),
@@ -879,6 +884,9 @@ async fn events(
                 .is_none_or(|old| old.access != current.access)
             {
                 patches.push(PatchElements::new(&current.access).write_as_axum_sse_event());
+            }
+            if previous.as_ref().is_none_or(|old| old.load != current.load) {
+                patches.push(PatchElements::new(&current.load).write_as_axum_sse_event());
             }
             // A subscriber can skip updates that change away and back before it polls.
             Some((
@@ -2170,6 +2178,12 @@ mod tests {
         update.record("999.0.0");
         let options = WebUiOptions {
             update: Some(update),
+            load: Some(Arc::new(|| crate::HostSample {
+                cpu_seconds: Some(1.0),
+                resident_memory_bytes: Some(180 << 20),
+                memory_available_bytes: Some(3 << 29),
+                ..crate::HostSample::default()
+            })),
             network_access: Some(Arc::downgrade(&network)),
             // The poster search is in the Add and Edit dialogs.
             posters: Some(
@@ -2188,6 +2202,8 @@ mod tests {
         let call = |method: Method, uri: String, lang: &'static str| {
             let app = app.clone();
             async move {
+                // The load line comes a second after the first update.
+                let quiet = Duration::from_millis(if uri == "/ui/events" { 4000 } else { 1500 });
                 let request = axum::http::Request::builder()
                     .method(method)
                     .uri(uri)
@@ -2204,9 +2220,7 @@ mod tests {
                 // Update streams do not end: take what they send at once.
                 let mut body = String::new();
                 let mut frames = response.into_body().into_data_stream();
-                while let Ok(Some(Ok(frame))) =
-                    tokio::time::timeout(Duration::from_millis(1500), frames.next()).await
-                {
+                while let Ok(Some(Ok(frame))) = tokio::time::timeout(quiet, frames.next()).await {
                     body.push_str(&String::from_utf8_lossy(&frame));
                 }
                 // An event's elements are its `data: elements` lines.
@@ -2259,6 +2273,9 @@ mod tests {
         for (method, uri) in pages {
             let html = call(method, uri.clone(), "en").await;
             assert!(html.len() > 80, "{uri}: {html}");
+            if uri == "/ui/events" {
+                assert!(html.contains("</span> CPU 0% · RAM "), "{html}");
+            }
             for text in crate::i18n::untranslated(&html, &KEPT_LATIN) {
                 missed.push(format!("{uri}: {text}"));
             }
@@ -2590,6 +2607,73 @@ mod tests {
                 "{sort}: {events}"
             );
         }
+        engine.shutdown().await;
+    }
+
+    /// The load line costs nothing while no page is open: its figures are read
+    /// for a viewer only, who gets them within a few seconds.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_load_line_is_measured_only_for_a_viewer() {
+        use tower::ServiceExt;
+        let engine = Engine::start(seedpipe_engine::EngineConfig::default()).await;
+        let auth: Arc<dyn Authenticator> = Arc::new(crate::TokenAuth::new("k"));
+        let reads = Arc::new(AtomicU64::new(0));
+        let options = WebUiOptions {
+            load: Some({
+                let reads = reads.clone();
+                Arc::new(move || {
+                    reads.fetch_add(1, Ordering::Relaxed);
+                    crate::HostSample {
+                        cpu_seconds: Some(1.0),
+                        resident_memory_bytes: Some(180 << 20),
+                        ..crate::HostSample::default()
+                    }
+                })
+            }),
+            ..WebUiOptions::default()
+        };
+        let app = with_web_ui(Router::new(), engine.clone(), auth, options)
+            .await
+            .unwrap_or_default()
+            .layer(Extension(LoopbackPeer(true)));
+        let get = |uri: &'static str| {
+            let request = axum::http::Request::builder()
+                .uri(uri)
+                .header(header::HOST, "127.0.0.1:7373")
+                .header("datastar-request", "true")
+                .body(axum::body::Body::empty())
+                .unwrap_or_default();
+            let app = app.clone();
+            async move {
+                match app.oneshot(request).await {
+                    Ok(response) => response.into_body(),
+                    Err(never) => match never {},
+                }
+            }
+        };
+        let page = axum::body::to_bytes(get("/ui").await, 1 << 20)
+            .await
+            .unwrap_or_default();
+        assert!(
+            String::from_utf8_lossy(&page).contains(r#"<span id="load"></span>"#),
+            "the page has the element that live updates fill"
+        );
+        // Two of the sampler's ticks, the ones that would read.
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(reads.load(Ordering::Relaxed), 0, "read for nobody");
+
+        let mut updates = get("/ui/events").await.into_data_stream();
+        let mut events = String::new();
+        let read = tokio::time::timeout(Duration::from_secs(10), async {
+            while !events.contains("</span> CPU 0% · RAM ") {
+                let Some(Ok(chunk)) = updates.next().await else {
+                    break;
+                };
+                events.push_str(&String::from_utf8_lossy(&chunk));
+            }
+        });
+        assert!(read.await.is_ok(), "no load line: {events}");
+        assert_eq!(reads.load(Ordering::Relaxed), 2);
         engine.shutdown().await;
     }
 
