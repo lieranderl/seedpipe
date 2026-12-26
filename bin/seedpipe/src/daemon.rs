@@ -695,6 +695,38 @@ fn short_token_warning(
     })
 }
 
+/// Print a routine line of `serve` on stdout: service managers such as
+/// OpenWrt's procd log every line on stderr as an error. A caller may close
+/// stdout once it has read the address, so a failed write is ignored.
+macro_rules! say {
+    ($($line:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stdout(), $($line)*);
+    }};
+}
+
+/// Routine lines from before `serve` has its address, which callers read as
+/// the first line on stdout. When the start fails they go to stderr instead,
+/// next to the error.
+#[derive(Default)]
+struct EarlyLines(Vec<String>);
+
+impl EarlyLines {
+    fn print(mut self) {
+        for line in std::mem::take(&mut self.0) {
+            say!("{line}");
+        }
+    }
+}
+
+impl Drop for EarlyLines {
+    fn drop(&mut self) {
+        for line in &self.0 {
+            eprintln!("{line}");
+        }
+    }
+}
+
 /// Which surfaces a `serve` runs, for the startup report.
 struct Surfaces {
     console: bool,
@@ -703,7 +735,7 @@ struct Surfaces {
 }
 
 impl Surfaces {
-    /// One line for stderr: what is on, and who may manage it.
+    /// One line for stdout: what is on, and who may manage it.
     fn report(&self) -> String {
         let api = if self.lan_control {
             "API on (plain HTTP management: loopback, or LAN with the token)"
@@ -728,6 +760,7 @@ impl Surfaces {
 }
 
 pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
+    let mut early = EarlyLines::default();
     // --config or SEEDPIPE_CONFIG, else the per-user default when it exists.
     let config = options
         .config
@@ -736,7 +769,7 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
     let file: FileConfig = match config.as_deref() {
         Some(path) => {
             if options.config.is_none() {
-                eprintln!("seedpipe: config {}", path.display());
+                early.0.push(format!("seedpipe: config {}", path.display()));
             }
             parse_config(path, &crate::config::read(path)?)?
         }
@@ -826,7 +859,9 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
     egress.apply(&mut cfg)?;
     #[cfg(feature = "proxy")]
     if let Some(egress) = &cfg.egress {
-        eprintln!("seedpipe: peer and tracker traffic only through {egress}");
+        early.0.push(format!(
+            "seedpipe: peer and tracker traffic only through {egress}"
+        ));
     }
     let stall_timeout = options.stall_timeout.or(file.stall_timeout).unwrap_or(30);
     crate::config::stall_secs(stall_timeout).map_err(|e| format!("stall_timeout {e}"))?;
@@ -1041,9 +1076,16 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
     // Before the address line: callers wait for it, then may signal at once.
     let shutdown = shutdown_signal();
     println!("http://{http_addr}");
+    if let Some((listener, _)) = &https {
+        say!(
+            "https://{}",
+            listener.local_addr().map_err(|e| e.to_string())?
+        );
+    }
+    early.print();
     #[cfg(not(feature = "web-ui"))]
     let web_ui = false;
-    eprintln!(
+    say!(
         "{}",
         Surfaces {
             console: web_ui,
@@ -1053,7 +1095,7 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
         .report()
     );
     if let Some(line) = lan_line(http_addr, lan_address(http_addr.ip()), web_ui, lan_control) {
-        eprintln!("seedpipe: {line}");
+        say!("seedpipe: {line}");
     }
     if lan_control && http_addr.ip().is_loopback() {
         eprintln!(
@@ -1061,20 +1103,14 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
             http_addr.port()
         );
     }
-    if let Some((listener, _)) = &https {
-        println!(
-            "https://{}",
-            listener.local_addr().map_err(|e| e.to_string())?
-        );
-    }
     // The HTTP listener's network address is in the line above.
     if let Some(addr) = https.as_ref().and_then(|(l, _)| l.local_addr().ok())
         && let Some(hint) = lan_hint("https", addr, lan_address(addr.ip()))
     {
-        eprintln!("{hint}");
+        say!("{hint}");
     }
     if let Some((fingerprint, created)) = pinned {
-        eprintln!(
+        say!(
             "seedpipe: HTTPS uses a {} self-signed certificate, SHA-256 fingerprint {}",
             if created { "new" } else { "kept" },
             seedpipe_httpd::fingerprint_colons(&fingerprint)
@@ -1189,7 +1225,7 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
                 let engine = Engine::start_with_store(cfg, store.clone()).await;
                 match engine.restore().await {
                     Ok(0) => {}
-                    Ok(n) => eprintln!("seedpipe: {n} stored torrent(s)"),
+                    Ok(n) => say!("seedpipe: {n} stored torrent(s)"),
                     Err(e) => eprintln!("seedpipe: could not read stored torrents: {e}"),
                 }
                 engine
@@ -1383,7 +1419,7 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
                     }
                     restart
                 });
-                eprintln!("seedpipe: restarting the engine with the saved settings");
+                say!("seedpipe: restarting the engine with the saved settings");
             }
             next => {
                 // A stop that was asked for exits 0 even when slow, so a
@@ -1418,7 +1454,7 @@ async fn check_hls<T>(
             result = &mut check => break result,
             () = &mut notice, if !noticed => {
                 noticed = true;
-                eprintln!(
+                say!(
                     "seedpipe: web HLS: waiting for GStreamer to scan its plugins; the first start after installing or upgrading it can take a few minutes"
                 );
             }
@@ -1671,7 +1707,7 @@ fn start_mdns(http: SocketAddr, console: bool) -> Option<crate::mdns::Responder>
     let advert = crate::mdns::Advert::new(&crate::mdns::hostname(), ip, http.port(), console);
     match crate::mdns::start(advert.clone()) {
         Ok(responder) => {
-            eprintln!("seedpipe: advertised on the LAN as {}", advert.url());
+            say!("seedpipe: advertised on the LAN as {}", advert.url());
             Some(responder)
         }
         Err(e) => {
@@ -1713,7 +1749,7 @@ fn start_dlna(
         },
     };
     let ssdp = seedpipe_httpd::start_ssdp(server.clone(), http.port(), address);
-    eprintln!(
+    say!(
         "seedpipe: DLNA media server \"{name}\" on port {}{}; any device on the LAN can browse and play the library",
         http.port(),
         match address() {

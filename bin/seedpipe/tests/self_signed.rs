@@ -45,11 +45,10 @@ async fn the_self_signed_listener_serves_its_kept_certificate() {
     stdout.read_line(&mut https).unwrap();
     let https = https.trim().to_owned();
     assert!(https.starts_with("https://127.0.0.1:"), "{https:?}");
-    let mut stderr = BufReader::new(child.0.stderr.take().unwrap());
     let fingerprint = loop {
         let mut line = String::new();
         assert!(
-            stderr.read_line(&mut line).unwrap() > 0,
+            stdout.read_line(&mut line).unwrap() > 0,
             "no fingerprint line"
         );
         if let Some((_, fingerprint)) = line.split_once("SHA-256 fingerprint ") {
