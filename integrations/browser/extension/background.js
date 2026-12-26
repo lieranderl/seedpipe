@@ -219,7 +219,7 @@ async function fetched(job) {
 async function playIt(profile, torrent, say) {
   const hash = torrent.info_hash;
   if (profile.player === 'system' && !chrome.downloads) throw new Failure(t('errorNoDownloads'));
-  const played = await play(profile, hash);
+  const played = await play(profile, hash, profile.player === 'browser');
   if (profile.player === 'browser') {
     const { data: status } = await call(profile, '/api/v1/status');
     const webUi = await fetch(`${profile.server}/ui`, { credentials: 'omit', signal: AbortSignal.timeout(10_000) }).catch(() => null);

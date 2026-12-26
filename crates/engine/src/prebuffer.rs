@@ -6,7 +6,7 @@
 //! A session ends when its lease runs out (no prebuffer call for 60 s), when it is
 //! cancelled, or when a player opens the file: at once if the player starts inside
 //! the warm range (the player inherits the plan through the scheduler's linger),
-//! else 5 s later.
+//! else 5 s later, unless it is a caller's own and that caller still polls it.
 //!
 //! Each file has one shared session, which every caller of
 //! [`TorrentHandle::prebuffer`] refreshes and moves. A caller that must not be
@@ -258,9 +258,17 @@ impl TorrentHandle {
         self.status_where(|s| s.file == file && s.shared)
     }
 
-    /// Progress of session `id` of `file`, if it is live; refreshes its lease.
+    /// Progress of session `id` of `file`, if it is live; refreshes its lease. Its
+    /// owner still waits, so a player that opened the file elsewhere is another
+    /// viewer's and does not end it (one of a caller's own, not the shared one).
     pub fn prebuffer_session_status(&self, id: ReaderId, file: FileIdx) -> Option<PrebufferStatus> {
-        self.status_where(|s| s.file == file && s.id == id)
+        self.status_where(|s| {
+            let found = s.file == file && s.id == id;
+            if found && !s.shared {
+                s.state.handoff_by.store(0, Ordering::Release);
+            }
+            found
+        })
     }
 
     fn status_where(&self, matches: impl Fn(&Session) -> bool) -> Option<PrebufferStatus> {

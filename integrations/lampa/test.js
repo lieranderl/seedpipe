@@ -116,7 +116,12 @@ function $(selector) {
 
 $.ajax = function (options) {
     if (options.headers) assert.strictEqual(options.headers['Accept-Language'], 'zh-Hans');
-    var route = routes[options.type + ' ' + options.url.replace(store.seedpipe_url, '')];
+    var name = options.type + ' ' + options.url.replace(store.seedpipe_url, '');
+    var route = routes[name];
+    // The buffer a Play opens after its answer: the one the answer in `routes` names.
+    if (!route && /^POST .*\/prebuffer(\/s1)?$/.test(name)) {
+        route = { json: Object.assign({ session_id: 's1' }, routes['POST /api/v1/play'].json.prebuffer || { ready: true }) };
+    }
     assert.ok(route, 'no route for ' + options.type + ' ' + options.url);
     if (route.status) {
         options.error({
@@ -317,7 +322,7 @@ check('media details escape embedded track names', function () {
 check('preparing a selected file does not start the player', function () {
     var playRoute = routes['POST /api/v1/play'];
     routes['POST /api/v1/play'] = { json: Object.assign({}, playRoute.json, { prebuffer: { ready: false, percent: 0 } }) };
-    routes['GET /api/v1/torrents/aa/files/0/prebuffer'] = { json: { ready: true } };
+    routes['GET /api/v1/torrents/aa/files/0/prebuffer/s1'] = { json: { ready: true } };
     var previous = player.data;
     var timer = sandbox.setTimeout;
     var next = null;
@@ -345,12 +350,16 @@ check('preparing a selected file does not start the player', function () {
     var play = function (choice) {
         if (choice === undefined) delete store.seedpipe_prebuffer;
         else store.seedpipe_prebuffer = choice;
+        delete sent[warm];
         rows[0].handlers['hover:enter']();
-        return sent['/api/v1/play'].prebuffer_seconds;
+        // Never with the play itself: that would move the buffer other viewers of the file share.
+        assert.strictEqual(sent['/api/v1/play'].prebuffer_seconds, 0);
+        return sent[warm] && sent[warm].seconds;
     };
+    var warm = '/api/v1/torrents/aa/files/0/prebuffer/s1';
     assert.strictEqual(play(undefined), 'auto');
     assert.strictEqual(play('20s'), 20);
-    assert.strictEqual(play('off'), 0);
+    assert.strictEqual(play('off'), undefined);
     // Prepare asks as Play does, so that Play finds its buffer. With Off it
     // still warms one: Auto's, as the other apps do.
     var playRoute = routes['POST /api/v1/play'];
@@ -361,13 +370,14 @@ check('preparing a selected file does not start the player', function () {
     rows[0].handlers['hover:long']();
     select.last.onSelect(select.last.items.find(function (item) { return item.prepare; }));
     assert.notStrictEqual(sent['/api/v1/play'], played, 'nothing prepared');
-    assert.deepStrictEqual(sent['/api/v1/play'], Object.assign({}, played, { prebuffer_seconds: 'auto' }));
+    assert.deepStrictEqual(sent['/api/v1/play'], played);
+    assert.strictEqual(sent[warm].seconds, 'auto');
     routes['POST /api/v1/play'] = playRoute;
     sandbox.setTimeout = timer;
     delete store.seedpipe_prebuffer;
     $.ajax = ajax;
     checks++;
-    console.log('ok - play sends Auto by default, a fixed choice as seconds, Off as 0');
+    console.log('ok - play buffers with Auto by default, a fixed choice as seconds, not at all with Off');
 }());
 
 (function () {
@@ -447,7 +457,13 @@ check('preparing a selected file does not start the player', function () {
     var shown = loadingText.length;
     next();
     assert.strictEqual(loadingText.length, shown, 'the same choice set again');
-    routes['GET ' + session].json.ready = true;
+    // Another viewer's player ended it: opened again, once.
+    var held = routes['GET ' + session];
+    routes['GET ' + session] = { status: 404, problem: { type: 'urn:seedpipe:problem:prebuffer-not-found' } };
+    next();
+    assert.strictEqual(player.data, null, 'played without a buffer');
+    routes['GET ' + session] = held;
+    held.json.ready = true;
     next();
     assert.ok(player.data, 'nothing played once ready');
     sandbox.setTimeout = timer;
@@ -795,12 +811,15 @@ check('a start given up on leaves its buffer to who asked for the file since', f
         Lampa.Loading.start = function (onBack) { back = onBack; };
         Lampa.Modal.open = function (params) { leave = params.onBack; };
         routes['POST /api/v1/play'] = { json: { url: 'http://tv:7373/stream/aa/0?k=v', playlist: 'http://tv:7373/playlist/aa?k=v', prebuffer: { ready: true } } };
-        routes['DELETE /api/v1/torrents/aa/files/0/prebuffer'] = { json: null };
+        routes['DELETE /api/v1/torrents/aa/files/0/prebuffer/s1'] = { json: null };
         var cancelled = function (then) {
             var row = open([{}, {}], [])[0];
             var ajax = $.ajax;
             var late = null;
-            $.ajax = function (options) { late = function () { ajax(options); }; };
+            $.ajax = function (options) {
+                if (/play$/.test(options.url)) return ajax(options);
+                late = function () { ajax(options); };
+            };
             row.handlers['hover:enter']();
             $.ajax = ajax;
             back();
@@ -822,6 +841,43 @@ check('a start given up on leaves its buffer to who asked for the file since', f
         });
         Lampa.Loading.start = loading;
         Lampa.Modal.open = modal;
+        markup.push('');
+    });
+});
+
+check('a buffer of our own: kept for the file, opened again once gone, the shared one when there is no room', function () {
+    withTorrent(function (open) {
+        var path = '/api/v1/torrents/aa/files/0/prebuffer';
+        var row = open([{}], [])[0];
+        var ajax = $.ajax;
+        var posts = [];
+        var answers = {};
+        $.ajax = function (options) {
+            var to = options.url.replace(store.seedpipe_url, '');
+            if (options.type !== 'POST' || to.indexOf(path) !== 0) return ajax(options);
+            var own = !!JSON.parse(options.data).new_session;
+            posts.push(to.slice(path.length) + (own ? ' new' : ''));
+            var answer = answers[posts[posts.length - 1]];
+            if (typeof answer === 'number') {
+                return options.error({ status: answer, responseText: '{}', getResponseHeader: function () { return null; } });
+            }
+            options.success(JSON.stringify(answer), 'success', {});
+        };
+        var play = function (given) {
+            answers = given;
+            posts = [];
+            player.data = null;
+            row.handlers['hover:enter']();
+            assert.ok(player.data, 'nothing played');
+            return posts;
+        };
+        var own = function (id) { return { session_id: id, shared: false, ready: true }; };
+        assert.deepStrictEqual(play({ ' new': own(7) }), [' new']);
+        assert.deepStrictEqual(play({ '/7': own(7) }), ['/7']);
+        assert.deepStrictEqual(play({ '/7': 404, ' new': own(8) }), ['/7', ' new']);
+        assert.deepStrictEqual(play({ '/8': 404, ' new': 503, '': { session_id: 1, shared: true, ready: true } }), ['/8', ' new', '']);
+        assert.deepStrictEqual(play({ ' new': own(9) }), [' new']);
+        $.ajax = ajax;
         markup.push('');
     });
 });
@@ -907,6 +963,7 @@ check('continue a manually selected release after confirming its cut', function 
     rows[rows.length - 1].handlers['hover:enter']();
     assert.strictEqual(sent['/api/v1/play'].link, 'magnet:?xt=urn:btih:aa&tr=udp://t');
     // A .torrent URL: fetched again only once the temporary torrent is gone.
+    var WARM = 'POST /api/v1/torrents/aa/files/0/prebuffer';
     var calls = [];
     var record = $.ajax;
     $.ajax = function (options) {
@@ -917,12 +974,12 @@ check('continue a manually selected release after confirming its cut', function 
     Lampa.Torrent.start({ Link: 'http://indexer/dl/1' }, { id: 7, title: 'Film' });
     calls = [];
     rows[rows.length - 1].handlers['hover:enter']();
-    assert.deepStrictEqual(calls, ['GET /api/v1/torrents/aa', 'POST /api/v1/play']);
+    assert.deepStrictEqual(calls, ['GET /api/v1/torrents/aa', 'POST /api/v1/play', WARM]);
     routes['GET /api/v1/torrents/aa'] = { status: 404, problem: { type: 'urn:seedpipe:problem:not-found' } };
     calls = [];
     sent = {};
     rows[rows.length - 1].handlers['hover:enter']();
-    assert.deepStrictEqual(calls, ['GET /api/v1/torrents/aa', 'POST /api/v1/torrents', 'POST /api/v1/play']);
+    assert.deepStrictEqual(calls, ['GET /api/v1/torrents/aa', 'POST /api/v1/torrents', 'POST /api/v1/play', WARM + '/s1']);
     assert.strictEqual(sent['/api/v1/torrents'].link, 'http://indexer/dl/1');
     assert.strictEqual(sent['/api/v1/torrents'].temporary, true);
     assert.strictEqual(sent['/api/v1/play'].link, 'aa');
@@ -933,7 +990,7 @@ check('continue a manually selected release after confirming its cut', function 
     sandbox.setTimeout = function () {};
     calls = [];
     choose(rows[rows.length - 1], 'prepare');
-    assert.deepStrictEqual(calls, ['GET /api/v1/torrents/aa', 'POST /api/v1/torrents', 'POST /api/v1/play']);
+    assert.deepStrictEqual(calls, ['GET /api/v1/torrents/aa', 'POST /api/v1/torrents', 'POST /api/v1/play', WARM + '/s1']);
     sandbox.setTimeout = timer;
     routes['POST /api/v1/play'] = playRoute;
     $.ajax = record;

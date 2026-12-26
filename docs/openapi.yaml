@@ -569,7 +569,9 @@ paths:
         /api/v1/torrents/{ih}/files/{file}/prebuffer/{session} with its
         session_id (at most four per torrent: 503 prebuffer-sessions-full). The session ends 60 seconds after the last POST or
         GET, about 5 seconds after a player opens the file (the player inherits the
-        warmed data), or on DELETE. A stored torrent is loaded first.
+        warmed data), or on DELETE. A session of the caller's own that the
+        caller still polls goes on when a player opens the file outside its
+        warm range. A stored torrent is loaded first.
         The request must send Content-Type application/json even when the body is
         empty (an empty body means all defaults), so a cross-site form or text/plain
         POST cannot start a download; any other or missing type gets 415.
