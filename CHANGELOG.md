@@ -14,6 +14,13 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Added
+
+- The web console's library page shows how much CPU and memory Seedpipe itself
+  uses, and how much memory is still available to it. The line updates every 3
+  seconds, and only while someone has the page open. In the Android app it
+  counts the whole app, its screens included.
+
 ### Changed
 
 - File sizes and speeds are in KB, MB and GB, counted by 1000, in the web

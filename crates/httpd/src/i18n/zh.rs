@@ -539,6 +539,14 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("{n} seeder", "{0} 个做种者"),
     ("{n} peers", "{0} 个节点"),
     ("New", "新增"),
+    // The load line.
+    ("CPU {n}%", "CPU {0}%"),
+    ("RAM {b}", "内存 {0}"),
+    ("{b} free", "可用 {0}"),
+    (
+        "What Seedpipe itself uses. 100% CPU is every core it may use, all busy; free is the memory still available to it.",
+        "Seedpipe 自身的占用。CPU 100% 表示它可用的所有核心都已占满；“可用”是它还能使用的内存。",
+    ),
     ("Continue watching", "继续观看"),
     (", play from the start", "，从头播放"),
     ("Removed from Continue watching.", "已从继续观看中移除。"),

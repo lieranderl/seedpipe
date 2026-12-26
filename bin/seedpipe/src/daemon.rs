@@ -1277,6 +1277,7 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
                     // other devices can reach it.
                     http_port: (!http_addr.ip().is_loopback()).then_some(http_addr.port()),
                     update: Some(update.clone()),
+                    load: Some(Arc::new(seedpipe::host::load)),
                     posters: Some(posters.clone()),
                 },
             )

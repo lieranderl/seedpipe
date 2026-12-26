@@ -1,3 +1,5 @@
+mod load;
+
 use std::{fmt::Write, sync::Arc, time::Duration};
 
 use futures::{StreamExt, stream};
@@ -50,6 +52,8 @@ pub(super) struct Snapshot {
     pub playback: String,
     /// The [`access_requests`].
     pub access: String,
+    /// The [`load::Meter`]'s line.
+    pub load: String,
 }
 
 impl Snapshot {
@@ -59,6 +63,7 @@ impl Snapshot {
             library_revision: 0,
             playback: EMPTY_PLAYBACK.to_owned(),
             access: access_requests(None),
+            load: load::EMPTY.to_owned(),
         }
     }
 }
@@ -176,11 +181,13 @@ pub(super) async fn sample(
     sampling: Arc<std::sync::atomic::AtomicBool>,
     adding: Arc<Adding>,
     requests: Option<Arc<crate::AccessRequests>>,
+    load: Option<crate::HostSampler>,
 ) {
     use std::sync::atomic::Ordering;
     let mut interval = tokio::time::interval(Duration::from_secs(1));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut cards = Cards::default();
+    let mut load = load::Meter::new(load);
     let mut tick = 0_u32;
     loop {
         tokio::select! {
@@ -190,12 +197,14 @@ pub(super) async fn sample(
         if viewers.available_permits() == super::MAX_VIEWERS {
             // Nobody watches: render everything afresh for the next viewer.
             tick = 0;
+            load.rest();
             sampling.store(false, Ordering::Release);
             continue;
         }
         let library = tick
             .is_multiple_of(LIBRARY_EVERY)
             .then(|| cards.render(&engine, &adding));
+        let load = load.line(tick);
         tick = tick.wrapping_add(1);
         let playback = playback(&engine).await;
         let access = access_requests(requests.as_deref());
@@ -205,7 +214,12 @@ pub(super) async fn sample(
         let woke = !sampling.swap(true, Ordering::AcqRel);
         snapshots.send_if_modified(|previous| {
             let library = library.filter(|(library, _)| *library != *previous.library);
-            if library.is_none() && previous.playback == playback && previous.access == access {
+            let load = load.filter(|line| *line != previous.load);
+            if library.is_none()
+                && load.is_none()
+                && previous.playback == playback
+                && previous.access == access
+            {
                 return woke;
             }
             let revision = previous.library_revision
@@ -214,11 +228,13 @@ pub(super) async fn sample(
                 Some((library, _)) => Arc::new(library),
                 None => previous.library.clone(),
             };
+            let load = load.unwrap_or_else(|| previous.load.clone());
             *previous = Arc::new(Snapshot {
                 library,
                 library_revision: revision,
                 playback,
                 access,
+                load,
             });
             true
         });
@@ -422,6 +438,7 @@ pub(super) fn page(
         .replace("{{sorts}}", &sort_options(sort))
         .replace("{{sort}}", sort.as_str())
         .replace("{{events}}", super::EVENTS)
+        .replace("{{load}}", load::EMPTY)
         .replace("{{add-form}}", &add_form(find_posters))
         .replace("{{categories}}", &category_filters())
         .replace("{{playback}}", playback)

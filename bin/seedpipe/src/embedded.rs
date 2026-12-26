@@ -296,6 +296,7 @@ impl Server {
                         session_secret: None,
                         http_port: None,
                         update: Some(update.clone()),
+                        load: Some(Arc::new(crate::host::load)),
                         network_access: Some(Arc::downgrade(&network)),
                         posters: Some(posters),
                     },
