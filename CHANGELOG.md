@@ -16,6 +16,10 @@ date when cutting the release.
 
 ### Fixed
 
+- The Android app's buffering screen opens the player as soon as the video is
+  ready. It no longer waits for the peer and speed numbers first, which could
+  take seconds on a slow server.
+
 - With another Seedpipe in use, the Android app's questions before removing
   torrents, adding one from another app and turning on **Play at once** name
   that server instead of "this device", and say that a removal counts for
