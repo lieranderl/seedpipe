@@ -143,6 +143,8 @@ public final class LibraryActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     /** Background polls (library, Detail stats, buffering progress), one at a time. */
     private final ExecutorService poller = Executors.newSingleThreadExecutor();
+    /** The buffering screen's extra numbers, which the poller must not wait for. Its thread ends when idle. */
+    private final ExecutorService sampler = Executors.newCachedThreadPool();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable autoRefresh = this::autoRefresh;
     private final Runnable hideMessage = () -> showMessage("");
@@ -839,6 +841,7 @@ public final class LibraryActivity extends Activity {
         }
         worker.shutdownNow();
         poller.shutdownNow();
+        sampler.shutdownNow();
         posters.shutdown();
         super.onDestroy();
     }
@@ -3803,6 +3806,9 @@ public final class LibraryActivity extends Activity {
         private Button cancelButton;
         private boolean done;
         private boolean inFlight;
+        private boolean sampling;
+        /** Polls until the next {@link #sample}. */
+        private int untilSample;
         /** The Seedpipe service stopped: there is no server for the stream URL any more. */
         private boolean serviceGone;
         /** After a failed poll or a pause, ask again with POST, which also restores a lapsed lease. */
@@ -3937,28 +3943,49 @@ public final class LibraryActivity extends Activity {
                     } catch (Exception failure) {
                         error = failureText(failure);
                     }
-                    JSONObject telemetry = null;
-                    try {
-                        telemetry = client.torrentStatus(hash);
-                    } catch (Exception statsError) {
-                        Log.d(TAG, "Buffering stats poll failed", statsError);
-                        // Stats are extra; buffering goes on without them.
-                    }
                     SeedpipeApi.Prebuffer answer = status;
                     String problem = error;
-                    JSONObject live = telemetry;
                     main.post(() -> {
                         inFlight = false;
                         if (done || isDestroyed()) return;
-                        if (live != null) stats.update(live, index);
                         if (RemoteServer.client() == null) stoppedService();
                         else if (answer != null) update(answer);
                         else failed(problem);
+                        // Ready started the player: nobody reads the numbers any more.
+                        if (done) return;
+                        sample(client);
                         schedule();
                     });
                 });
             } catch (RejectedExecutionException closing) {
                 inFlight = false;
+            }
+        }
+
+        /**
+         * Every second poll, the numbers under the progress, one request at a time. They are extra:
+         * a slow or failed answer never holds up the next poll, so the player starts once ready.
+         */
+        private void sample(SeedpipeApi client) {
+            if (sampling || stopped || serviceGone || untilSample-- > 0) return;
+            untilSample = 1;
+            sampling = true;
+            try {
+                sampler.execute(() -> {
+                    JSONObject telemetry = null;
+                    try {
+                        telemetry = client.torrentStatus(hash);
+                    } catch (Exception error) {
+                        Log.d(TAG, "Buffering stats poll failed", error);
+                    }
+                    JSONObject live = telemetry;
+                    main.post(() -> {
+                        sampling = false;
+                        if (live != null && !done && !isDestroyed()) stats.update(live, index);
+                    });
+                });
+            } catch (RejectedExecutionException closing) {
+                sampling = false;
             }
         }
 

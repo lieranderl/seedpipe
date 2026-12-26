@@ -1645,7 +1645,8 @@
     /**
      * Seedpipe's torrents as a page of posters, like Lampa's own torrent
      * list: what is being watched first (it opens on that file), then the
-     * rest, newest first.
+     * rest, newest first. Asked for without a limit: all of them, as a page
+     * would end the list without saying so.
      */
     function TorrentsPage(object) {
         object.params = object.params || {};
@@ -1672,7 +1673,7 @@
                 };
                 var load = function () {
                     api('GET', '/api/v1/resume', undefined, function (resume) {
-                        api('GET', '/api/v1/torrents?sort=added&order=desc&limit=500', undefined, function (torrents) {
+                        api('GET', '/api/v1/torrents?sort=added&order=desc', undefined, function (torrents) {
                             var byHash = {};
                             (torrents || []).forEach(function (torrent) { byHash[torrent.info_hash] = torrent; });
                             var seen = {};
@@ -1793,7 +1794,7 @@
             return connectModal(false, function () { torrentList(true); });
         }
         var enabled = Lampa.Controller.enabled().name;
-        api('GET', '/api/v1/torrents?sort=added&order=desc&limit=200', undefined, function (torrents) {
+        api('GET', '/api/v1/torrents?sort=added&order=desc', undefined, function (torrents) {
             var items = (torrents || []).filter(function (torrent) { return !torrent.temporary; }).map(function (torrent) {
                 // Lampa renders Select items through a template: markup.
                 return { title: escapeHtml(torrent.title || torrent.display_title || torrent.name), subtitle: escapeHtml(Lampa.Utils.bytesToSize(torrent.size_bytes)), torrent: torrent };

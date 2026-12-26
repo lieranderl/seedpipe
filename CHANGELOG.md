@@ -23,6 +23,10 @@ date when cutting the release.
 
 ### Fixed
 
+- The Android app's buffering screen opens the player as soon as the video is
+  ready. It no longer waits for the peer and speed numbers first, which could
+  take seconds on a slow server.
+
 - With another Seedpipe in use, the Android app's questions before removing
   torrents, adding one from another app and turning on **Play at once** name
   that server instead of "this device", and say that a removal counts for
@@ -30,6 +34,9 @@ date when cutting the release.
 
 - The Android app no longer says that another Seedpipe did not come back after
   **Save and restart** when that server had itself started only seconds before.
+
+- The Lampa plugin's **Seedpipe** page lists the whole library. It stopped
+  after 500 torrents, or 200 in older versions of Lampa, without saying so.
 
 ## [1.6.0] - 2026-12-25
 
