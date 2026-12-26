@@ -403,3 +403,22 @@ The developers collect nothing: seedpipe has no accounts, analytics, telemetry o
 seedpipe is licensed under the [Apache License, Version 2.0](LICENSE); see also [NOTICE](NOTICE). It includes modified copies of librqbit-bencode and librqbit-dualstack-sockets (Apache-2.0). The web console bundles [Lucide](https://lucide.dev) icons (ISC) and [Datastar](https://data-star.dev), [DaisyUI](https://daisyui.com) and [Tailwind CSS](https://tailwindcss.com) output (MIT); their license texts are in [`crates/httpd/src/web_ui/assets`](crates/httpd/src/web_ui/assets). Release archives, the Docker image and the TV app also carry `THIRD-PARTY-LICENSES.txt`, the licenses and copyright notices of every Rust crate and asset built into them (`make licenses` writes it; see [docs/release.md](docs/release.md)). Contributions are accepted under the same license (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 The license covers the code, not the name (section 6). You may say that your project uses or is based on seedpipe, but do not call a modified version seedpipe, or present it as official or endorsed by this project. This is about the name only and does not change the terms of the license.
+
+### Using seedpipe in your app
+
+You can use seedpipe in free, paid and closed-source products without asking. What you need to include depends on how you use it:
+
+- **Your app talks to a seedpipe that the user installed**, for example over the [HTTP API](docs/http-api.md): nothing.
+- **You ship a seedpipe binary, or build its code into your app:** include these three files, on a licenses screen or as files that come with the app:
+  - [`LICENSE`](LICENSE)
+  - [`NOTICE`](NOTICE)
+  - `THIRD-PARTY-LICENSES.txt`, the notices of the libraries inside seedpipe. It is in every release archive and attached to [each release](https://github.com/lieranderl/seedpipe/releases/latest); if you build from source, `make licenses` writes it.
+- **You change seedpipe's code and share the result:** include the same files, say in each file you changed that you changed it, and give your version another name.
+
+To credit seedpipe in your README or on your licenses screen, you can copy this line. It does not replace the three files.
+
+```text
+This app uses Seedpipe (https://github.com/lieranderl/seedpipe), Copyright 2026 The seedpipe authors, licensed under the Apache License 2.0.
+```
+
+This is a summary; the terms are those of the [license](LICENSE).
