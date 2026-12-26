@@ -81,17 +81,19 @@ final class RemoteServer {
 
     /**
      * Restarts the other server's engine and waits until it answers again. Its uptime starts over
-     * then; until that, the old engine may still answer. Returns the settings it runs with.
+     * then ({@link Restarted}); until that, the old engine may still answer. Returns the settings it runs with.
      */
     static JSONObject restart() throws Exception {
         SeedpipeApi server = client();
         long before = server.status().getLong("uptime_ms");
+        long since = SystemClock.elapsedRealtime();
         server.restartEngine();
         long deadline = SystemClock.uptimeMillis() + LibraryActivity.RESTART_WAIT_MS;
         while (true) {
             Thread.sleep(250);
             try {
-                if (server.status().getLong("uptime_ms") < before) return server.settings();
+                long elapsed = SystemClock.elapsedRealtime() - since;
+                if (Restarted.is(before, elapsed, server.status().getLong("uptime_ms"))) return server.settings();
             } catch (IOException restarting) {
                 Log.d(LibraryActivity.TAG, "Waiting for the other server", restarting);
             }

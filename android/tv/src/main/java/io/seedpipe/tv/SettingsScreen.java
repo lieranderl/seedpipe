@@ -368,7 +368,10 @@ final class SettingsScreen {
             return;
         }
         LibraryActivity.showOnCancel(new AlertDialog.Builder(app).setTitle(I18n.t("Play links without asking?"))
-                .setMessage(I18n.t("Any app on this device can then start a torrent, which downloads and is shared from this device. Links a browser marks as opened from a web page still ask."))
+                .setMessage(remote
+                        ? I18n.f("Any app on this device can then start a torrent, which Seedpipe at %s downloads and shares. Links a browser marks as opened from a web page still ask.",
+                                RemoteServer.name())
+                        : I18n.t("Any app on this device can then start a torrent, which downloads and is shared from this device. Links a browser marks as opened from a web page still ask."))
                 .setNegativeButton(I18n.t("Cancel"), null)
                 .setPositiveButton(I18n.t("Play at once"), (dialog, which) -> set.run())
                 .create());

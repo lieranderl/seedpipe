@@ -21,6 +21,16 @@ date when cutting the release.
   Ko-fi or ЮMoney directly, and one for the page with the crypto addresses. A
   phone or tablet also gets an **Open page** button.
 
+### Fixed
+
+- With another Seedpipe in use, the Android app's questions before removing
+  torrents, adding one from another app and turning on **Play at once** name
+  that server instead of "this device", and say that a removal counts for
+  everyone who uses it.
+
+- The Android app no longer says that another Seedpipe did not come back after
+  **Save and restart** when that server had itself started only seconds before.
+
 ## [1.6.0] - 2026-12-25
 
 ### Added

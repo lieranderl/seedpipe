@@ -11,7 +11,7 @@ search="$app/../../crates/httpd/testdata/search_fold.txt"
 # The donation links the app shows must be the READMEs'.
 readmes="$app/../../README.md:$app/../../README.ru.md"
 main="$app/src/main/java/io/seedpipe/tv"
-plain=(BufferChoice CacheBurst Canvas Donate Episodes ExitReasons Format I18n I18nRu I18nUk I18nBe I18nFr I18nZh Links MediaTypes MemoryPressure PlayerLists PosterCache PosterHosts Search ServerAddress StartFile StreamWatch Subtitle Updates Video WatchNextPlan Wrap)
+plain=(BufferChoice CacheBurst Canvas Donate Episodes ExitReasons Format I18n I18nRu I18nUk I18nBe I18nFr I18nZh Links MediaTypes MemoryPressure PlayerLists PosterCache PosterHosts Restarted Search ServerAddress StartFile StreamWatch Subtitle Updates Video WatchNextPlan Wrap)
 java_bin=${JAVA_HOME:+$JAVA_HOME/bin/}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
