@@ -493,13 +493,16 @@ final class I18nUk {
         "The licenses are missing from this build.", "У цій збірці немає ліцензій.",
         "Privacy", "Конфіденційність",
         "What stays on this device and what others can see.", "Що залишається на цьому пристрої й що можуть бачити інші.",
-        "Donate", "Підтримати",
+        "Support Seedpipe", "Підтримати Seedpipe",
+        "Russian bank cards and ЮMoney wallets, in roubles.", "Картки російських банків і гаманці ЮMoney, у рублях.",
+        "Does not take Russian bank cards.", "Не приймає картки російських банків.",
+        "Crypto", "Криптовалюта",
+        "USDT, USDC or BTC. Opens the page with the addresses.", "USDT, USDC або BTC. Відкриється сторінка з адресами.",
+        "Open page", "Відкрити сторінку",
+        "No app on this device can open the page. Scan the code instead.", "На цьому пристрої немає застосунку, який відкриє сторінку. Відскануйте код.",
         "Seedpipe is free. Donations pay for development time and test devices.",
         "Seedpipe безкоштовний. Внески покривають витрати на розробку та пристрої для тестування.",
-        "Ways to donate", "Способи підтримки",
         "QR code that opens the ways to donate", "QR-код для переходу до способів підтримки",
-        "Open the page and choose how to donate.", "Відкрийте сторінку й виберіть спосіб підтримки.",
-        "Or open this address", "Або відкрийте цю адресу",
         "Seedpipe's developers collect nothing: no accounts, analytics or crash reports."
                 + " Your library, settings and where you stopped stay on this device."
                 + " BitTorrent peers and trackers see your IP address and the torrents you download and share."

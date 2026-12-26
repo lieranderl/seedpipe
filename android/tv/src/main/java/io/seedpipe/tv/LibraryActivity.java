@@ -77,7 +77,7 @@ import org.json.JSONObject;
  */
 public final class LibraryActivity extends Activity {
     static final String TAG = "Seedpipe";
-    private static final int BACKGROUND = 0xff0f1114;
+    static final int BACKGROUND = 0xff0f1114;
     static final int SURFACE = 0x12ffffff;
     static final int SURFACE_FOCUSED = 0x2effffff;
     static final int TEXT = 0xfff2f1ee;
@@ -150,6 +150,8 @@ public final class LibraryActivity extends Activity {
     private float density;
     /** On a TV the layout runs as built; a phone or tablet fits it ({@link #attachBaseContext}). */
     private boolean tv;
+
+    boolean isTv() { return tv; }
     /** The display's own density, and the one the layout runs at, on a phone or tablet. */
     private int ownDpi, fittedDpi;
     /** Detail's scrolling files and actions, kept across a redraw on a touch screen. */
@@ -4284,8 +4286,37 @@ public final class LibraryActivity extends Activity {
      * Web apps on, or a large font size), so no line and no button is ever off screen.
      */
     /** A full-screen panel that Back and Done close. */
-    private interface Panel {
+    interface Panel {
         void close();
+    }
+
+    /** Shows a panel of its own class; returns the focus to restore, for {@link #closePanel}. */
+    View openPanel(Panel screen, View view, View focus) {
+        panel = screen;
+        return openOverlay(view, focus);
+    }
+
+    void closePanel(Panel screen, View view, View previous) {
+        if (panel != screen) return;
+        panel = null;
+        closeOverlay(view, previous);
+    }
+
+    /** The white square a QR code needs around it, with {@code image} for {@link #showCode} in it. */
+    FrameLayout qrSquare(ImageView image, String description) {
+        FrameLayout square = new FrameLayout(this);
+        square.setBackground(round(Color.WHITE, 16));
+        square.setPadding(dp(14), dp(14), dp(14), dp(14));
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setContentDescription(description);
+        square.addView(image, new FrameLayout.LayoutParams(-1, -1));
+        return square;
+    }
+
+    void showCode(ImageView image, Bitmap code) {
+        BitmapDrawable modules = new BitmapDrawable(getResources(), code);
+        modules.setFilterBitmap(false);
+        image.setImageDrawable(modules);
     }
 
     private final class QrPanel implements Panel {
@@ -4311,17 +4342,9 @@ public final class LibraryActivity extends Activity {
             if (code != null) {
                 codeColumn = column();
                 codeColumn.setClipChildren(false);
-                FrameLayout square = new FrameLayout(LibraryActivity.this);
-                square.setBackground(round(Color.WHITE, 16));
-                square.setPadding(dp(14), dp(14), dp(14), dp(14));
                 ImageView image = new ImageView(LibraryActivity.this);
-                BitmapDrawable modules = new BitmapDrawable(getResources(), code);
-                modules.setFilterBitmap(false);
-                image.setImageDrawable(modules);
-                image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                image.setContentDescription(description);
-                square.addView(image, new FrameLayout.LayoutParams(-1, -1));
-                codeColumn.addView(square, new LinearLayout.LayoutParams(-1, dp(255)));
+                showCode(image, code);
+                codeColumn.addView(qrSquare(image, description), new LinearLayout.LayoutParams(-1, dp(255)));
                 page.addView(codeColumn, margins(dp(255), -2, 0, 0, dp(48), 0));
             }
             text.setClipChildren(false);
@@ -4614,23 +4637,8 @@ public final class LibraryActivity extends Activity {
         screen.show();
     }
 
-    /** Where the ways to donate are listed; the web console's About links to the same place. */
-    private static final String DONATE_URL = "https://github.com/lieranderl/seedpipe#support-the-project";
-
-    /** Settings > About > Donate: a TV has no browser to count on, so the page goes to a phone. */
-    void showDonate() {
-        Bitmap code = qrBitmap(DONATE_URL);
-        QrPanel screen = new QrPanel(code, I18n.t("QR code that opens the ways to donate"), I18n.t("Donate"), I18n.t("Ways to donate"), false);
-        if (code != null) {
-            screen.steps(I18n.t("Open your phone camera and point it at the code."),
-                    I18n.t("Open the page and choose how to donate."));
-        }
-        screen.value(I18n.t("Or open this address"), DONATE_URL, 2);
-        screen.show();
-    }
-
     /** The QR modules for `text` with a 2-module border (the white square adds the rest), or null. */
-    private static Bitmap qrBitmap(String text) {
+    static Bitmap qrBitmap(String text) {
         String encoded;
         try {
             // This device's engine may never have started ({@link RemoteServer}).
@@ -4673,7 +4681,7 @@ public final class LibraryActivity extends Activity {
         openSettings(null);
     }
 
-    /** Opens Settings with the row for {@code focusKey} focused (the first row for null). */
+    /** Opens Settings with the row for {@code focusKey} focused (Video player for null). */
     private void openSettings(String focusKey) {
         openSettings(focusKey, null);
     }

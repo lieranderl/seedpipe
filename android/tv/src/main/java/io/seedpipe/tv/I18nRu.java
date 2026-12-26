@@ -494,13 +494,16 @@ final class I18nRu {
         "The licenses are missing from this build.", "В этой сборке нет файлов лицензий.",
         "Privacy", "Конфиденциальность",
         "What stays on this device and what others can see.", "Что хранится на этом устройстве и что видят другие.",
-        "Donate", "Поддержать проект",
+        "Support Seedpipe", "Поддержать Seedpipe",
+        "Russian bank cards and ЮMoney wallets, in roubles.", "Карты российских банков и кошельки ЮMoney, в рублях.",
+        "Does not take Russian bank cards.", "Не принимает карты российских банков.",
+        "Crypto", "Криптовалюта",
+        "USDT, USDC or BTC. Opens the page with the addresses.", "USDT, USDC или BTC. Откроется страница с адресами.",
+        "Open page", "Открыть страницу",
+        "No app on this device can open the page. Scan the code instead.", "На этом устройстве нет приложения, которое откроет страницу. Отсканируйте код.",
         "Seedpipe is free. Donations pay for development time and test devices.",
         "Seedpipe бесплатен. Пожертвования идут на время разработки и тестовые устройства.",
-        "Ways to donate", "Способы поддержать",
         "QR code that opens the ways to donate", "QR-код, который открывает способы поддержать проект",
-        "Open the page and choose how to donate.", "Откройте страницу и выберите способ.",
-        "Or open this address", "Или откройте этот адрес",
         "Seedpipe's developers collect nothing: no accounts, analytics or crash reports."
                 + " Your library, settings and where you stopped stay on this device."
                 + " BitTorrent peers and trackers see your IP address and the torrents you download and share."

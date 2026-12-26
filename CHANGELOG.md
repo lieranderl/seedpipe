@@ -14,6 +14,13 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Changed
+
+- **Support Seedpipe** is the first row of the Android app's **Settings**, in
+  place of **Donate** at the end of **About**. It shows a QR code that opens
+  Ko-fi or ЮMoney directly, and one for the page with the crypto addresses. A
+  phone or tablet also gets an **Open page** button.
+
 ## [1.6.0] - 2026-12-25
 
 ### Added

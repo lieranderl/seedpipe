@@ -96,7 +96,7 @@ The management token (also of the form `XXXX-XXXX`) is the API credential. The *
 
 ## Settings
 
-**Settings** (the gear button on Home) has six sections.
+**Settings** (the gear button on Home) has six sections. Above them, **Support Seedpipe** shows a QR code for each way to donate: Ko-fi, ЮMoney and, for crypto, the page with the [addresses](../README.md#support-the-project). Up and Down change the code; scan it with your phone. The addresses themselves are not in the app, so an old version never shows one that is no longer used.
 
 **Playback.** **Video player** and **Buffer before play**, as described in [Playing](#playing). They apply at once.
 
@@ -120,7 +120,7 @@ The management token (also of the form `XXXX-XXXX`) is the API credential. The *
 
 With **Web console**, **Control from network** and **DLNA for smart TVs** all off and no HTTPS under **Network access**, the app listens on `127.0.0.1` only, so nothing on the network (`/metrics` included) can reach it.
 
-**About.** **Version** (include it when you report a problem), **Check for updates** and **Check automatically** (see [Updating and uninstalling](#updating-and-uninstalling)), **Recent stops** (since when the app runs, and when and why Android says it last stopped: low memory, a crash, an update, which Android 11 and later record; then the engine's warnings and the app's notes from this run and the previous one, which says whether that run stopped cleanly; photograph it for a problem report), **Open-source licenses** (Seedpipe's license and the third-party notices), **Privacy** (what stays on the TV and what others can see; see also [PRIVACY.md](../PRIVACY.md)) and **Donate** (a QR code that opens the [ways to support the project](../README.md#support-the-project) on your phone).
+**About.** **Version** (include it when you report a problem), **Check for updates** and **Check automatically** (see [Updating and uninstalling](#updating-and-uninstalling)), **Recent stops** (since when the app runs, and when and why Android says it last stopped: low memory, a crash, an update, which Android 11 and later record; then the engine's warnings and the app's notes from this run and the previous one, which says whether that run stopped cleanly; photograph it for a problem report), **Open-source licenses** (Seedpipe's license and the third-party notices) and **Privacy** (what stays on the TV and what others can see; see also [PRIVACY.md](../PRIVACY.md)).
 
 The TV app has no setting for fetching `.torrent` links from private addresses: it fetches them only from public addresses, so a Jackett or Prowlarr on the LAN cannot serve it `.torrent` links; magnet links work either way (see `--fetch-private` in the [guide](guide.md#configuration-and-lifecycle)).
 

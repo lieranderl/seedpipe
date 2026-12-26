@@ -483,13 +483,16 @@ final class I18nZh {
         "The licenses are missing from this build.", "此版本缺少许可证。",
         "Privacy", "隐私",
         "What stays on this device and what others can see.", "哪些信息保留在这台设备上，哪些信息对他人可见。",
-        "Donate", "捐赠",
+        "Support Seedpipe", "支持 Seedpipe",
+        "Russian bank cards and ЮMoney wallets, in roubles.", "俄罗斯银行卡和 ЮMoney 钱包，以卢布支付。",
+        "Does not take Russian bank cards.", "不接受俄罗斯银行卡。",
+        "Crypto", "加密货币",
+        "USDT, USDC or BTC. Opens the page with the addresses.", "USDT、USDC 或 BTC。打开列有地址的页面。",
+        "Open page", "打开页面",
+        "No app on this device can open the page. Scan the code instead.", "这台设备上没有可以打开该页面的应用。请扫描二维码。",
         "Seedpipe is free. Donations pay for development time and test devices.",
         "Seedpipe 免费提供。捐款用于支持开发工作和购买测试设备。",
-        "Ways to donate", "捐赠方式",
         "QR code that opens the ways to donate", "打开捐赠方式页面的二维码",
-        "Open the page and choose how to donate.", "打开页面并选择捐赠方式。",
-        "Or open this address", "或打开此地址",
         "Seedpipe's developers collect nothing: no accounts, analytics or crash reports."
                 + " Your library, settings and where you stopped stay on this device."
                 + " BitTorrent peers and trackers see your IP address and the torrents you download and share."

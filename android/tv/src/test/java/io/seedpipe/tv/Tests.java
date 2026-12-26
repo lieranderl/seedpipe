@@ -17,6 +17,7 @@ public final class Tests {
         BufferChoiceTest.class,
         CanvasTest.class,
         CacheBurstTest.class,
+        DonateTest.class,
         EpisodesTest.class,
         ExitReasonsTest.class,
         FormatTest.class,
