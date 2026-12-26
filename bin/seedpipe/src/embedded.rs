@@ -537,6 +537,7 @@ mod tests {
 
     use super::*;
     use seedpipe_engine::CACHE_MIB_RANGE;
+    use std::sync::atomic::{AtomicU16, Ordering};
 
     fn secret(server: &Server) -> Vec<u8> {
         playback_secret(server.store.as_ref()).expect("playback secret")
@@ -1069,9 +1070,16 @@ mod tests {
         (cert, read(seedpipe_httpd::SELF_SIGNED_KEY_FILE), client)
     }
 
+    /// A port for a server to bind later. Below the ranges systems pick from for port 0
+    /// (32768 up): the tests beside this one bind those, and could get it meanwhile.
     fn free_port() -> u16 {
-        let socket = std::net::TcpListener::bind("0.0.0.0:0").expect("free port");
-        socket.local_addr().expect("address").port()
+        static NEXT: AtomicU16 = AtomicU16::new(0);
+        let first = std::process::id() % 10_000;
+        (0..10_000)
+            .map(|_| u32::from(NEXT.fetch_add(1, Ordering::SeqCst)))
+            .map(|n| (20_000 + (first + n) % 10_000) as u16)
+            .find(|port| std::net::TcpListener::bind(("0.0.0.0", *port)).is_ok())
+            .expect("free port")
     }
 
     /// "Network access": HTTPS beside the plain listener, for the listed web

@@ -13,6 +13,7 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -111,7 +112,7 @@ final class SettingsScreen {
         return focused != null && focused.getTag() instanceof String key ? key : null;
     }
 
-    /** Rebuild the screen; focus the row for `focusKey`, or the first row. */
+    /** Rebuild the screen; focus the row for `focusKey`, or Video player. */
     void render(String focusKey) {
         // A touch screen focuses nothing, so the page would start at the top again after every
         // change: keep where it was scrolled (a remote's focus brings its row into view itself).
@@ -128,7 +129,14 @@ final class SettingsScreen {
         page.setClipChildren(false);
         page.setPadding(app.dp(56), app.dp(27), app.dp(56), app.dp(36));
         page.addView(LibraryActivity.caps(app.label(I18n.t("Settings"), 15, LibraryActivity.ACCENT_SOFT)));
-        page.addView(LibraryActivity.bold(app.label(I18n.t("Playback"), 32, LibraryActivity.TEXT)), LibraryActivity.margins(-1, -2, 0, app.dp(6), 0, app.dp(14)));
+        // Above the first section, one press up from the row in focus.
+        LinearLayout support = actionRow("support", I18n.t("Support Seedpipe"),
+                I18n.t("Seedpipe is free. Donations pay for development time and test devices."), "", () -> new DonateScreen(app).show());
+        ImageView heart = new ImageView(app);
+        heart.setImageResource(R.drawable.support);
+        support.addView(heart, 0, LibraryActivity.margins(app.dp(24), app.dp(24), 0, 0, app.dp(16), 0));
+        page.addView(support, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(10), 0, 0));
+        page.addView(LibraryActivity.bold(app.label(I18n.t("Playback"), 32, LibraryActivity.TEXT)), LibraryActivity.margins(-1, -2, 0, app.dp(20), 0, app.dp(14)));
         String current = app.preferredPlayerName();
         View player = actionRow("player", I18n.t("Video player"), I18n.t("Which app opens videos. Ask every time shows a list when you press Play."),
                 current, this::choosePreferredPlayer);
@@ -291,8 +299,6 @@ final class SettingsScreen {
                 LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
         page.addView(actionRow("privacy", I18n.t("Privacy"), I18n.t("What stays on this device and what others can see."), "", this::showPrivacy),
                 LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
-        page.addView(actionRow("donate", I18n.t("Donate"), I18n.t("Seedpipe is free. Donations pay for development time and test devices."), "", app::showDonate),
-                LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
     }
 
     private View row(String key) {
@@ -329,7 +335,7 @@ final class SettingsScreen {
     }
 
     /** A row that applies at once (no engine restart): a title, a hint and the current value. */
-    private View actionRow(String key, String name, String hintText, String current, Runnable action) {
+    private LinearLayout actionRow(String key, String name, String hintText, String current, Runnable action) {
         LinearLayout row = new LinearLayout(app);
         row.setTag(key);
         row.setGravity(Gravity.CENTER_VERTICAL);
