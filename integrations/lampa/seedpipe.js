@@ -1611,12 +1611,13 @@
         var mainUrl = /^\//.test(play.url) ? server() + play.url : play.url;
         var query = credential(play.playlist);
         var entry = function (it, url) {
+            var picture = still(it);
             var data = {
                 url: url,
                 title: plainText(it.title),
                 card: ctx.card || ctx.movie,
                 // For the player's list of episodes, as in Lampa's own torrents.
-                thumbnail: still(it),
+                thumbnail: picture && withoutEmail(picture),
                 timeline: it === item ? selectedTimeline : copy(it.view),
                 torrent_hash: ctx.hash,
                 seedpipe: true,

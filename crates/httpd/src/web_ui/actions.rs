@@ -11,6 +11,7 @@ use axum::{
 use datastar::prelude::{ElementPatchMode, PatchElements, PatchSignals};
 use futures::{Stream, StreamExt, stream};
 use seedpipe_engine::{BufferAsk, Id20, TorrentDetails};
+use seedpipe_types::{FileIdx, ReaderId};
 use serde::Deserialize;
 
 use super::{BrowserSession, Ui, views};
@@ -755,19 +756,29 @@ pub(super) async fn link(
     }
 }
 
-/// `DELETE /ui/torrents/{ih}/prebuffer?file=N`: end the buffering session for
-/// a file (the panel's Stop). What it fetched stays cached.
+#[derive(Deserialize)]
+pub(super) struct BufferingSession {
+    file: u32,
+    /// Absent from a page opened before the update that added it: the file's
+    /// shared session.
+    #[serde(default)]
+    session: Option<u64>,
+}
+
+/// `DELETE /ui/torrents/{ih}/prebuffer?file=N&session=ID`: end a buffering
+/// session of a file (the panel's Stop). What it fetched stays cached.
 pub(super) async fn stop_prebuffer(
     State(ui): State<Ui>,
     Path(ih): Path<String>,
-    Query(input): Query<PlaybackFile>,
+    Query(input): Query<BufferingSession>,
 ) -> Response {
-    let Some(file) = input.file else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
+    let file = FileIdx(input.file);
     // A stored torrent is not loaded, so it buffers nothing.
     if let Ok(seedpipe_engine::Entry::Active(torrent)) = api::get_entry(&ui.engine, &ih) {
-        torrent.cancel_prebuffer(seedpipe_types::FileIdx(file));
+        match input.session {
+            Some(id) => _ = torrent.cancel_prebuffer_session(ReaderId(id), file),
+            None => torrent.cancel_prebuffer(file),
+        }
     }
     // The panel without the session, at once rather than at the next sample.
     let panel = views::playback(&ui.engine).await;
@@ -795,9 +806,9 @@ fn resume_start_bytes(ui: &Ui, hash: Id20, file: u32, start_ms: Option<u64>) -> 
 fn reopen_start(ui: &Ui, entry: &seedpipe_engine::Entry, file: u32) -> (Option<u64>, u64) {
     let resume = resume_mark(ui, entry.info_hash(), file).and_then(|(mark, len)| mark.start(len));
     let session = match entry {
-        seedpipe_engine::Entry::Active(torrent) => torrent
-            .prebuffer_peek(seedpipe_types::FileIdx(file))
-            .map(|p| p.start),
+        seedpipe_engine::Entry::Active(torrent) => {
+            torrent.prebuffer_peek(FileIdx(file)).map(|p| p.start)
+        }
         seedpipe_engine::Entry::Stored(_) => None,
     };
     match session {

@@ -182,7 +182,9 @@
         case "stop":
           // The row goes away; keep focus somewhere sensible.
           document.getElementById("library-heading")?.focus();
-          return file === null ? null : request("delete", `${base}/prebuffer${query}`, false);
+          return file === null
+            ? null
+            : request("delete", `${base}/prebuffer${query}&session=${button.dataset.session}`, false);
         case "link":
           return {
             copy: copy(link(`${base}/link${query}`), button),
