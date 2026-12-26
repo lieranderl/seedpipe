@@ -3718,7 +3718,8 @@ public final class LibraryActivity extends Activity {
         // VLC does not say when it closes, and coming back from it looks like opening Seedpipe: stay.
         if (vlc) fromLink = false;
         if (JUST_PLUS.equals(player.component.getPackageName())) {
-            // Shown beside the title; the player loads it itself, so from the mirror where TMDB is blocked.
+            // Its list of episodes shows it (2.22.2 shows none for a single file). The player loads it
+            // itself, so from the mirror where TMDB is blocked.
             JSONObject torrent = byHash.get(hash);
             String poster = torrent == null ? null : posters.shownUrl(str(torrent, "poster_url"));
             if (poster != null) launch.putExtra("thumbnail", poster);

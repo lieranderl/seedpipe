@@ -1185,6 +1185,15 @@ check('older Lampa: the plain list has every kept torrent', function () {
         rows[0].handlers.visible();
     });
 
+    check('the player gets the episodes\' pictures', function () {
+        open();
+        rows[0].handlers['hover:enter']();
+        assert.strictEqual(player.data.thumbnail, 'http://image/w300/a.jpg');
+        assert.deepStrictEqual(Array.from(player.playlist, function (one) { return one.thumbnail; }),
+            ['http://image/w300/a.jpg', undefined, undefined]);
+        assert.strictEqual(player.data.playlist, player.playlist);
+    });
+
     check('an episode\'s row shows how its preparation goes', function () {
         var playRoute = routes['POST /api/v1/play'];
         routes['POST /api/v1/play'] = { json: { prebuffer: { ready: true } } };
