@@ -53,7 +53,7 @@ LG updates many TVs from 2022 on to webOS 26, so yours can be newer than its yea
 3. Use an e-mail address and a password. An account made with Google, a social network or only a phone number does not work on the TV. You type the password with the remote later, so avoid rare characters.
 4. Confirm the e-mail that LG sends you, and sign in once on that website.
 
-An LG account with e-mail and password that you have already works too, if its country is the TV's. Sign in with it once on that website first. One account serves one TV: for a second TV, make a second account.
+An LG account with e-mail and password that you have already works too, if its country is the TV's. If you do not know its country, try it: the TV [tells you](#while-installing) when it is the wrong one. Sign in with it once on that website first. One account serves one TV: for a second TV, make a second account.
 
 ### 2. Sign in to Developer Mode on the TV
 
@@ -114,7 +114,7 @@ The installation is done. Dev Manager has saved the TV, so you do not need **Key
 
 ## Check that it works
 
-1. Connect a phone to the same Wi-Fi, point its camera at the QR code and open the link. The web console opens and is already signed in. The browser may call the page not secure. That is normal: it is plain HTTP inside your home.
+1. Connect a phone to the same Wi-Fi, point its camera at the QR code and open the link. The web console opens and is already signed in. The browser may call the page not secure. That is normal: it is plain HTTP inside your home. On a computer it works too: see [Every day](#every-day).
 2. Get a magnet link, a link that begins with `magnet:` and names a film. [WebTorrent's free torrents](https://webtorrent.io/free-torrents) has some that anyone may share: hold your finger on one and copy it.
 3. In the web console choose **Add torrent**, paste the link and choose **Add torrent** again.
 4. Within a minute the film's name and size appear. This shows that the TV reaches other people's computers, so it can download. **On LG this is the step that failed before**: please [tell us](#report-a-problem) whether it works for you.
@@ -212,7 +212,7 @@ Dev Manager 1.99.22 has no button to remove Seedpipe.
 | **Another program uses port 7373** | An older Seedpipe is still running. Unplug the TV for 10 seconds and open the app again |
 | **The server does not answer** | **Stop**, then **Start**. If that does not help, unplug the TV for 10 seconds |
 | **The server did not start** | Read the lines below it. If the storage is full, delete apps. Otherwise unplug the TV for 30 seconds and try again, then make a [report](#report-a-problem) |
-| **The app can not keep its data on this TV** | You can watch, but the library is gone after the TV was off. Delete apps that you do not need, switch the TV off and on, and make a [report](#report-a-problem) if it stays |
+| **The app can not keep its data on this TV** | You can watch, but the library is gone after the TV was off. Delete apps that you do not need, unplug the TV for 30 seconds, and make a [report](#report-a-problem) if it stays |
 | **no network** instead of an address | Connect the TV to your network. The address and the QR code then appear by themselves |
 
 ### On the phone
@@ -236,7 +236,7 @@ Dev Manager 1.99.22 has no button to remove Seedpipe.
 
 ## Report a problem
 
-The app makes a report for us. It works also when the server did not start.
+The app can make a report, also when the server did not start.
 
 1. In Seedpipe choose **Report**, right after watching or after the error, and wait up to a minute.
 2. Take a photo of every screen of it. **Down** goes on, **Back** closes it. It names the TV's model and the versions. It leaves out the codes, your films' names and other people's addresses, but look through it before you post it.
@@ -246,7 +246,7 @@ The app makes a report for us. It works also when the server did not start.
 
 ## What has been tried
 
-- On a real TV, an LG G5 with webOS 26: a tester installed an earlier build with our first guide, which names webOS Dev Manager too. The app started, and Lampa connected to it. It found no peers, so nothing played.
+- On a real TV, an LG G5 with webOS 26: a tester installed an earlier build by our first guide, which also used webOS Dev Manager. The app started, and Lampa connected to it. It found no peers, so nothing played.
 - In LG's TV simulator and in tests on a computer, with the present version: downloading, playing, seeking, updating over the old version and the QR code.
 
 Nobody has done these yet. We wrote those steps from the tools' own instructions and program code, and from what other people report:

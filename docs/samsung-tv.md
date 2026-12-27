@@ -30,13 +30,14 @@ Samsung's store does not have the app. You install it through the TV's Developer
 | **B** | 2022 | **Works** on a QE65S95B |
 | C, D, F, H | 2023, 2024, 2025, 2026 | Should work, not tried. You need a Samsung account to install |
 
-From 2025 on, Crystal UHD models have the letter at the end, as in U8000**F**. Models from 2009 to 2014, such as UE46**F**6800, have the same letters right after the size: they are too old. In that place only AU, BU, CU and DU mean 2021 to 2024, as in UE55**B**U8000. Go by the letter, not by the Tizen version on the screen or by the year you bought the TV: Samsung updates Tizen on TVs from 2023 on.
+From 2025 on, Crystal UHD and Full HD models have the letter at the end, as in U8000**F** and F6000**F**. If the only letter is right after the size, only AU, BU, CU and DU mean 2021 to 2024, as in UE55**B**U8000. Others, such as UE46**F**6800, are from 2009 to 2014 and too old. Go by the letter, not by the Tizen version on the screen or by the year you bought the TV: Samsung updates Tizen on TVs from 2023 on.
 
 **You also need:**
 
 - to install: a computer with Windows, macOS or Linux, or an Android phone. For a TV from 2021 or 2022 a computer is easier: it can install without a Samsung account, and an Android phone never can. Use the same computer or phone for every update later;
 - the TV and that computer or phone on the same home network. Guest Wi-Fi often keeps devices apart. Switch a VPN off;
-- to add films later: any phone, an iPhone too, or a computer.
+- to add films later: any phone, an iPhone too, or a computer;
+- to watch: a Samsung account on the TV, because Samsung's store wants one for the app that opens Lampa.
 
 > [!WARNING]
 > Where this page says **restart**, it means holding the power button or pulling the plug. Never choose **Reset** in the TV's menus (**Factory Data Reset**, **Reset Smart Hub**). A factory reset deletes all your apps and accounts and can make you pair the remote again.
@@ -53,7 +54,7 @@ From 2025 on, Crystal UHD models have the letter at the end, as in U8000**F**. M
 | Mac with an Apple chip | `macos-arm64.dmg` | Drag the app to **Applications** and open it. If macOS refuses, choose **Done**, not **Move to Trash**. Then open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. Allow it to find devices on the local network. It needs macOS 15 or newer |
 | Mac with an Intel chip | `macos-x64.dmg` | The same |
 | Linux | `linux-x64.deb`, `.rpm` or `.AppImage` | Make the AppImage executable |
-| Android phone | `android.apk` | Allow the browser to install apps when Android asks |
+| Android phone | `android.apk` | Open the downloaded file. When Android asks, allow the browser to install apps |
 
 ### 2. Find the address of your computer or phone
 
@@ -62,7 +63,7 @@ The TV accepts apps from one device only. In step 4 you enter that device's netw
 1. Switch the TV on and start Apps2Samsung. After a while it shows your TV and says that it is not ready. That is right: Developer Mode is still off.
 2. Choose **Fix Developer Mode**. The guide that opens shows the address under **Enter this IP address**. The address at its top, beside the TV's name, is the TV's own: do not take that one. Leave the guide open.
 
-If your TV does not appear, or to check the address yourself:
+If your TV does not appear, first look under [While installing](#while-installing). To check the address yourself:
 
 - **Windows:** **Settings > Network & internet**, then your Wi-Fi's properties or **Ethernet**: the line **IPv4 address**.
 - **Mac:** **System Settings > Network**, your connection, **Details > TCP/IP**.
@@ -100,7 +101,7 @@ If it still asks for a restart, pull the TV's plug out of the wall, wait one to 
 2. Hand it to Apps2Samsung:
    - on a computer, choose **Install a file…** at the top right and pick the `.tpk`. The installation starts at once;
    - on an Android phone, go down to **Your own package**, tap **WGT / TPK** and pick the file.
-3. If it asks you to **Sign in with Samsung**, do. A TV from 2023 or newer takes only apps that are signed for it with a Samsung account, and Apps2Samsung makes that signature. Finish within 5 minutes. On a computer you sign in in the browser and then go back to Apps2Samsung. The account needs an e-mail address. On a phone **Sign in with Google** does not work: if you use it, first add a password to the account at [account.samsung.com](https://account.samsung.com) under **Security and privacy**, then sign in with the e-mail address and that password.
+3. If it asks you to **Sign in with Samsung**, do. A TV from 2023 or newer takes only apps that are signed for it with a Samsung account, and Apps2Samsung makes that signature. The account needs an e-mail address. On a phone **Sign in with Google** does not work: if you use it, first add a password to the account at [account.samsung.com](https://account.samsung.com) under **Security and privacy**, then sign in with the e-mail address and that password. On a computer you sign in in the browser and then go back to Apps2Samsung. Finish the sign-in within 5 minutes.
 4. Wait for the message that the app was installed.
 
 ### 7. Open Seedpipe
@@ -111,7 +112,7 @@ The installation is done. Leave Developer Mode on: you need it again for updates
 
 ## Check that it works
 
-1. Connect a phone to the same Wi-Fi, point its camera at the QR code and open the link. The web console opens and is already signed in. The browser may call the page not secure. That is normal: it is plain HTTP inside your home.
+1. Connect a phone to the same Wi-Fi, point its camera at the QR code and open the link. The web console opens and is already signed in. The browser may call the page not secure. That is normal: it is plain HTTP inside your home. On a computer it works too: see [Every day](#every-day).
 2. Get a magnet link, a link that begins with `magnet:` and names a film. [WebTorrent's free torrents](https://webtorrent.io/free-torrents) has some that anyone may share: hold your finger on one and copy it.
 3. In the web console choose **Add torrent**, paste the link and choose **Add torrent** again.
 4. Within a minute the film's name and size appear. This shows that the TV reaches other people's computers, so it can download.
@@ -133,7 +134,7 @@ If the address has changed already, see [Lampa's errors](#in-lampa).
 
 Lampa is a free app by other developers that shows your films as posters and plays them. It opens inside Media Station X, an app from Samsung's store. Lampa needs no account. Samsung's store needs one: sign in on the TV with a Samsung account if it asks.
 
-**Prepare:** on the phone, open the web console at **Library** and leave it open. On the TV, open Seedpipe and take a photo of **Plugin address for Lampa on this TV**. It looks like `http://192.168.1.50:7373/seedpipe.js`. You need exactly this address: `127.0.0.1` does not work on a Samsung TV, because there an app can reach only itself under it.
+**Prepare:** on the phone, open the web console at **Library** and leave it open. On the TV, open Seedpipe and take a photo of **Plugin address for Lampa on this TV**. It looks like `http://192.168.1.50:7373/seedpipe.js`. You need the address from your own screen: `127.0.0.1` does not work on a Samsung TV, because there an app can reach only itself under it.
 
 **Open Lampa:**
 
@@ -189,15 +190,15 @@ This deletes the library and the settings too. **Remove** on the Home screen onl
 
 | What you see | What to do |
 |---|---|
-| Nothing happens after `12345` | Go to the end of the Apps screen, open **App Settings** and type it there. Without number keys, open the number pad with the **123** button first |
-| The TV is not in Apps2Samsung | Switch the TV on, not only standby. Use the same network, not guest Wi-Fi, and switch the VPN off. On a Mac, allow the local network for it under **Privacy & Security > Local Network**. Then choose **⋯ > Rescan for TVs**, or **⋯ > Add TV by IP…** with the TV's address. The TV shows it under **Network > Network Status > IP Settings**, and **Network** is under **Connection** or **General** in **All Settings**. Only read it there |
+| Nothing happens after `12345` | Open **App Settings** at the end of the Apps screen (2021: the gear at the top) and type it there. Without number keys, open the number pad with the **123** button first |
+| The TV is not in Apps2Samsung | Switch the TV on, not only standby. Use the same network, not guest Wi-Fi, and switch the VPN off. On a Mac, allow the local network for it under **Privacy & Security > Local Network**. Then choose **⋯ > Rescan for TVs**, or **⋯ > Add TV by IP…** with the TV's address. To see it on the TV, open its settings, then **Connection** or **General**, then **Network > Network Status > IP Settings**. Only read it there |
 | **No devices found** after **Install a file…** | The TV is not ready yet: do what its card in Apps2Samsung asks |
 | "Developer Mode is on, but for …, not for this device" | The TV has another address in **Host PC IP**. Do steps 3 to 5 again with the address that Apps2Samsung shows |
 | It asks for a restart again and again, or "its debug port isn't responding" | Pull the plug for one to two minutes. If that does not help, update the TV, check that Developer mode is still **On** and pull the plug again. A big update can delete a Seedpipe that is already installed |
 | Installing worked before and does not now | Look for **Develop Mode** at the top of the Apps screen. If it is not there, do steps 3 to 5 again |
 | "Access Denied" on Samsung's sign-in page | Choose **Copy sign-in link** and open it in another browser |
 | "Replace seedpipe?", "Author certificate not match" or a different signing certificate | Choose **Cancel**: **Remove and install** deletes your library. The Seedpipe on the TV came from another computer or phone: install from that one, see [Update](#update). If you cannot, [remove](#remove) the app first. That deletes the library too |
-| The signing certificate has expired | Check the date and time on the TV. Leave Apps2Samsung's setting for signing as it was. If a TV from 2021 or 2022 still refuses, install from an Android phone with a Samsung account, and [remove](#remove) an older Seedpipe first |
+| The signing certificate has expired, or **The Tizen certificate has ended** | If Apps2Samsung offers **Try anyway**, choose it. If the TV refuses, check the date and time on the TV. Leave Apps2Samsung's setting for signing as it was. If a TV from 2021 or 2022 still refuses, install from an Android phone with a Samsung account, and [remove](#remove) an older Seedpipe first |
 | Insufficient space | Delete apps that you do not need |
 
 ### On Seedpipe's screen
@@ -251,4 +252,4 @@ Nobody has done these yet. We wrote those steps from the tools' own instructions
 - any other TV, and so installing with a Samsung account on a TV from 2023 or newer;
 - installing this package with Apps2Samsung. On our TV we used a script of our own;
 - watching a long film to its end, a night in standby and a night switched off;
-- installing after 1 January 2027. One of the certificates for TVs from 2021 and 2022 ends that day. By Tizen's published code the TV still accepts the app, and we will try it.
+- installing after 1 January 2027. One of the certificates for TVs from 2021 and 2022 ends that day. By Tizen's published code the TV should still accept the app, and we will try it.
