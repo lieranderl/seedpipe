@@ -95,5 +95,6 @@ processes and memory.
   signs in on another TV. The TV then removes every app installed through it.
 - webOS may end the server to free memory. The app says so when it is opened.
 - Removing the app leaves its data folder on the TV. The server ends about 30
-  seconds later.
+  seconds later. An update can end it as well: webOS mounts the service's folder,
+  and a replaced one looks empty to the running server.
 - The app speaks English and Russian only so far.

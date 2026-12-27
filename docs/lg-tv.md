@@ -175,7 +175,7 @@ When it has ended, the TV deletes Seedpipe and every other app that you installe
 
 Seedpipe does not update itself on an LG TV. The web console tells you when a new version is out. Its words about **Settings > About > Check for updates** on the TV are for the Android TV app.
 
-1. Download the new `.ipk` and install it as in [step 6](#6-install-seedpipe), over the old version. Do not delete the old app: your films, settings and Lampa's access stay.
+1. Download the new `.ipk` and install it as in [step 6](#6-install-seedpipe), over the old version, while no film is playing: the old server can stop. Do not delete the old app: your films, settings and Lampa's access stay.
 2. Open Seedpipe once, so that the new version starts. Dev Manager shows the version in its list **Installed**.
 
 If Dev Manager cannot reach the TV, switch the TV on and open **Developer Mode** there. If it asks you to sign in, it [has ended](#once-a-month-extend-developer-mode). If it shows another **IP Address** than before, turn **Key Server** on, and in Dev Manager open the gear, **Devices**, your TV, change **Address** and choose **Save**. Then close Dev Manager and open it again.
