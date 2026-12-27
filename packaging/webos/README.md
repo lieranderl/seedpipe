@@ -6,10 +6,11 @@ it. Every release carries it, next to the [package for Samsung TVs](../tizen).
 
 | TV | What has been tried |
 |---|---|
-| OLED G5, webOS 11.2 (sold as webOS 26) | An early build: the server starts, stays up after the app is left and answers Lampa. It looked up no host name, so no torrent started. Names are looked up in two other ways since; that has not run on a TV yet |
+| OLED G5, webOS 11.2 (sold as webOS 26) | The first build: the server starts, stays up after the app is left and answers Lampa. It looked up no host name, so no torrent started. Names are looked up in two other ways since |
+| Not named | A build before 1.7.0: a tester reports that everything works, with Lampa installed as an app of its own |
 
 The app has one screen: it starts the server when opened, shows how it is, the
-address for Lampa and for the web console, answers Lampa's request for access
+addresses for Lampa and for the web console, answers Lampa's request for access
 and makes a report to send back. A QR code opens the web console on a phone and
 signs it in, with the one-time code of `seedpipe pair`. The token is on the
 screen only when the server gives no code: people post photos of it. The library
@@ -93,5 +94,7 @@ processes and memory.
   also ends after about ten starts without a network, or when the same account
   signs in on another TV. The TV then removes every app installed through it.
 - webOS may end the server to free memory. The app says so when it is opened.
-- Removing the app leaves its data folder on the TV.
+- Removing the app leaves its data folder on the TV. The server ends about 30
+  seconds later. An update can end it as well: webOS mounts the service's folder,
+  and a replaced one looks empty to the running server.
 - The app speaks English and Russian only so far.

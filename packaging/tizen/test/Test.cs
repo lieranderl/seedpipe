@@ -175,6 +175,45 @@ namespace Seedpipe
             now = await Until(engine, "running");
             Check("replaces it", (string)now["state"] == "running" && Pid(data) != pid && !(bool)now["outdated"], now);
 
+            // The TV deletes the app and its data, and leaves the server running.
+            var token = (string)now["token"];
+            pid = Pid(data);
+            var away = Path.Combine(root, "away");
+            Directory.Move(data, away);
+            Directory.CreateDirectory(data);
+            engine = Make();
+            now = await engine.Status();
+            Check("sees a removed app's server", (string)now["state"] == "stopped" && (bool)now["outdated"] && Files.Signal(pid, 0), now);
+            await engine.Start();
+            now = await Until(engine, "running");
+            Check("a new installation replaces it", (string)now["state"] == "running" && (string)now["token"] != token && Pid(data) != pid && !Files.Signal(pid, 0), now);
+            Directory.Delete(away, true);
+
+            pid = Pid(data);
+            Files.Signal(pid, 19); // SIGSTOP: it holds the port and answers nothing
+            Directory.Move(data, away);
+            Directory.CreateDirectory(data);
+            engine = Make();
+            await engine.Start();
+            now = await Until(engine, "running");
+            Check("even one that hangs", (string)now["state"] == "running" && Pid(data) != pid && !Files.Signal(pid, 0), now);
+            Directory.Delete(away, true);
+
+            pid = Pid(data);
+            Directory.Move(data, away);
+            await Task.Delay(12000);
+            Directory.Move(away, data);
+            await Task.Delay(6000);
+            Check("the server outlives an update", (string)(await engine.Status())["state"] == "running" && Files.Signal(pid, 0));
+            Directory.Move(data, away);
+            var seconds = 0;
+            for (; seconds < 60 && Files.Signal(pid, 0); seconds++) await Task.Delay(1000);
+            Check("but not its app", seconds > 20 && seconds < 45, seconds + " s");
+            if (Directory.Exists(data)) Directory.Delete(data, true);
+            Directory.Move(away, data);
+            await engine.Start();
+            now = await Until(engine, "running");
+
             var stopped = await engine.Stop();
             Check("stops", (string)stopped["state"] == "stopped", stopped);
 

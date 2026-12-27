@@ -120,5 +120,8 @@ and 6.5.
 ## Limits
 
 - Nothing starts at power-on: open the app once after the TV was off.
-- Removing the app does not end a running server; switching the TV off does.
+- The TV does not end the server with the app it removes. The server's launcher
+  does, about 30 seconds later, and an app installed before that stops it first.
+  On a TV that keeps `/bin/sh` from apps there is no launcher: the server then
+  goes on until the TV is switched off or the app is installed again.
 - The app speaks English and Russian only so far.

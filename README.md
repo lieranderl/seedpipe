@@ -117,7 +117,7 @@ The [full feature list](docs/features.md) has every detail.
 seedpipe is young: the first release was in December 2026, and it has one developer.
 
 - **1.x is stable.** From 1.0.0 the `/api/v1` REST API, the CLI flags, the configuration and the storage format stay compatible across 1.x releases; the [changelog](CHANGELOG.md) lists every change.
-- **It has run on few devices.** So far it has been tried by hand on a Mac, two Android TV boxes and one Samsung TV (its app, and DLNA); Linux and Windows are covered by the automated tests. If you run it on something else, please [tell us how it went](https://github.com/lieranderl/seedpipe/discussions).
+- **It has run on few devices.** So far it has been tried by hand on a Mac, two Android TV boxes and one Samsung TV (its app, and DLNA), and by a tester on an LG TV; Linux and Windows are covered by the automated tests. If you run it on something else, please [tell us how it went](https://github.com/lieranderl/seedpipe/discussions).
 - **What it is not.** seedpipe is not a download client: there is no disk cache, and a file larger than the cache streams through it. It has no built-in search or catalog (Lampa's parsers, Jackett or Prowlarr find torrents), no transcoding in the engine, and no BitTorrent v2 yet.
 
 ## Install

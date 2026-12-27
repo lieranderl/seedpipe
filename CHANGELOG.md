@@ -22,9 +22,8 @@ date when cutting the release.
   from a computer. This is their first release:
   - [Samsung](docs/samsung-tv.md), 2021 and newer, also from an Android phone:
     tried on one TV from 2022. TVs from 2023 on are untested.
-  - [LG](docs/lg-tv.md), webOS 4.0 and newer: **it has not played a torrent on a
-    real TV yet.** An earlier build started on one but found no peers, which
-    this one should fix.
+  - [LG](docs/lg-tv.md), webOS 4.0 and newer: a tester reports that an earlier
+    build works on their TV. This version has run only in tests on a computer.
 
 - The web console's library page shows how much CPU and memory Seedpipe itself
   uses, and how much memory is still available to it. The line updates every 3
