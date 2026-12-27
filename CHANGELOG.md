@@ -45,6 +45,8 @@ date when cutting the release.
   other films and the last good ones of the same film, which could stop playback
   for some seconds. Now it does so only when no data arrives any more, or when the
   network really changed.
+- With hundreds of megabytes a second, or a peer that sends a flood of small
+  messages, a stream could in rare cases wait for good, without an error.
 
 ## [1.7.0] - 2026-12-27
 

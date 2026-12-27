@@ -112,10 +112,8 @@ pub(crate) enum ActorMsg {
         pos: u64,
         state: Arc<ReaderState>,
     },
-    ReaderMoved {
-        id: ReaderId,
-        pos: u64,
-    },
+    /// Where to is in its [`ReaderState`], which may be newer than the message.
+    ReaderMoved(ReaderId),
     ReaderWaiting {
         id: ReaderId,
         piece: PieceIdx,
@@ -850,21 +848,30 @@ impl Actor {
                     state.window.store(info.readahead_bytes, Ordering::Relaxed);
                 }
             }
-            ActorMsg::ReaderMoved { id, pos } => {
+            ActorMsg::ReaderMoved(id) => {
                 if let Some(st) = self.readers.get(&id).cloned() {
                     self.awaken();
                     if st.prebuffer {
-                        // It may have moved again since the message was sent.
                         self.replan_prebuffer(id, &st);
                     } else {
+                        // Not where it was when it sent this: the sweep may have
+                        // taken a newer wait since, and a move back would end it.
+                        let pos = st.pos.load(Ordering::Acquire);
                         self.feed(Event::ReaderMoved { id, pos });
                     }
                 }
             }
             ActorMsg::ReaderWaiting { id, piece } => {
-                if self.readers.contains_key(&id) {
+                if let Some(st) = self.readers.get(&id) {
+                    let pos = st.pos.load(Ordering::Acquire);
+                    let here = self.meta.geometry.piece_at(pos) == Some(piece);
                     self.awaken();
-                    self.feed(Event::ReaderWaiting { id, piece });
+                    self.feed(if here {
+                        Event::ReaderWaiting { id, piece }
+                    } else {
+                        // It got that piece and went on.
+                        Event::ReaderMoved { id, pos }
+                    });
                 }
             }
             ActorMsg::ReaderClosed(id) => self.close_reader(id),
@@ -2701,6 +2708,12 @@ pub(crate) fn ready_from(
 
 #[cfg(test)]
 mod tests {
+    use std::task::Poll;
+
+    use futures::StreamExt;
+    use seedpipe_types::BLOCK_LEN;
+    use seedpipe_wire::{Capabilities, Control, Frame, Handshake, Id20, Message, Role};
+
     use super::*;
 
     #[test]
@@ -2756,6 +2769,128 @@ mod tests {
         assert!(log.due(1700 * S).is_none(), "nothing new");
         log.add(pause(1, 5), stall(4));
         assert_eq!(log.due(1701 * S).unwrap().0, pause(1, 5));
+    }
+
+    const PIECE: usize = 64 << 10;
+
+    fn sha1(data: &[u8]) -> [u8; 20] {
+        use librqbit_sha1_wrapper::ISha1;
+        let mut h = librqbit_sha1_wrapper::Sha1::new();
+        h.update(data);
+        h.finish()
+    }
+
+    /// A torrent of 64 pieces, all alike, whose only peer has the first `held`. A
+    /// wait fails after 2 s.
+    async fn torrent(held: u32) -> (crate::Engine, crate::TorrentHandle) {
+        let mut info = format!("d6:lengthi{}e4:name1:f", 64 * PIECE).into_bytes();
+        info.extend(format!("12:piece lengthi{PIECE}e6:pieces{}:", 64 * 20).bytes());
+        info.extend(sha1(&[7; PIECE]).repeat(64));
+        info.push(b'e');
+        let ih = Id20::new(sha1(&info));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let caps = Capabilities {
+                extended: false,
+                fast: false,
+                dht: false,
+            };
+            let local = Handshake::new(ih, Id20::new([7; 20]), caps);
+            let sock = listener.accept().await.unwrap().0;
+            let mut c = PeerConnection::open(sock, &local, Role::Inbound)
+                .await
+                .unwrap();
+            let has = (!0u64).checked_shl(64 - held).unwrap_or(0).to_be_bytes();
+            let has = Message::Bitfield(librqbit_bencode::ByteBuf(&has));
+            c.send(&has).await.unwrap();
+            loop {
+                match c.receive().await {
+                    Ok(Frame::Control(Control::Base(Message::Interested))) => {
+                        c.send(&Message::Unchoke).await.unwrap();
+                    }
+                    Ok(Frame::Control(Control::Base(Message::Request(r)))) => {
+                        let block = [7; BLOCK_LEN as usize];
+                        c.send_piece(r.index, r.begin, &block).await.unwrap();
+                    }
+                    Ok(_) => {}
+                    Err(_) => return,
+                }
+            }
+        });
+        let mut cfg = crate::EngineConfig {
+            dht: false,
+            lsd: false,
+            listen: None,
+            upnp: false,
+            watch_network: false,
+            encryption: seedpipe_wire::Encryption::Off,
+            hash_threads: Some(1),
+            ..crate::EngineConfig::default()
+        };
+        cfg.sched.stall_ladder = [250, 500, 1000, 2000].map(ticks::ms);
+        let eng = crate::Engine::start(cfg).await;
+        let opts = crate::AddOptions {
+            peers: vec![addr],
+            ..crate::AddOptions::default()
+        };
+        let meta = Meta::from_info(ih, &info, vec![]).unwrap();
+        let t = eng.add(meta, opts).unwrap();
+        (eng, t)
+    }
+
+    /// The inbox is full when a reader waits, so the sweep takes that wait ahead of
+    /// a move still queued. The move must not take the reader back and forget the
+    /// wait: nothing would end it. One thread, so the actor runs only at an await.
+    #[tokio::test]
+    async fn a_move_from_before_a_swept_wait_does_not_end_it() {
+        let (eng, t) = torrent(4).await;
+        let ctl = &t.inner.ctl;
+        let mut r = t.open(FileIdx(0), 0).unwrap();
+        // One piece is one frame. The first tells the actor of the move.
+        r.next().await.unwrap().unwrap();
+        while !(0..4).all(|p| t.inner.shared().has(PieceIdx(p))) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        // Moves are told at most every 50 ms.
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        // More than the actor takes in one turn.
+        for _ in 0..2 * TURN_BATCH {
+            ctl.try_send(ActorMsg::Wake).ok().unwrap();
+        }
+        let before = ctl.capacity();
+        for piece in 1..4 {
+            let frame = futures::poll!(r.next());
+            assert!(matches!(frame, Poll::Ready(Some(Ok(_)))), "piece {piece}");
+            assert_eq!(ctl.capacity(), before - 1, "one move, then the full inbox");
+            if piece == 3 {
+                while ctl.try_send(ActorMsg::Wake).is_ok() {}
+            }
+        }
+        assert!(futures::poll!(r.next()).is_pending(), "nobody has piece 4");
+        let end = tokio::time::timeout(Duration::from_secs(10), r.next()).await;
+        let end = end.expect("the wait never ends");
+        assert!(
+            matches!(end, Some(Err(crate::ReadError::Stalled(_)))),
+            "{end:?}"
+        );
+        eng.shutdown().await;
+    }
+
+    /// The same for a wait still queued, whose piece the cache has dropped since.
+    #[tokio::test]
+    async fn a_wait_the_reader_has_left_does_not_take_it_back() {
+        let (eng, t) = torrent(0).await;
+        let mut r = t.open(FileIdx(0), 9 * PIECE as u64).unwrap();
+        assert!(futures::poll!(r.next()).is_pending());
+        let left = ActorMsg::ReaderWaiting {
+            id: r.id(),
+            piece: PieceIdx(2),
+        };
+        t.inner.ctl.try_send(left).ok().unwrap();
+        let report = t.debug_report().await.unwrap();
+        assert!(report.contains(" pos9 "), "{report}");
+        eng.shutdown().await;
     }
 
     #[test]
