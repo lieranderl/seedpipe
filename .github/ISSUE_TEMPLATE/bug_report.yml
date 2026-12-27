@@ -29,7 +29,7 @@ body:
     id: version
     attributes:
       label: seedpipe version
-      description: The output of `seedpipe --version` (version, commit, date and platform).
+      description: The output of `seedpipe --version` (version, commit, date and platform). On a Samsung TV it is in the title of the app, on an LG TV in the first line of its report.
       placeholder: seedpipe 0.1.0 (3f2a9c1d0b7e 2026-12-01, linux-x86_64)
     validations:
       required: true
@@ -48,6 +48,8 @@ body:
         - macOS
         - Windows
         - Android TV app
+        - Samsung TV app
+        - LG TV app
         - Android (command line)
         - Docker image
         - Lampa plugin

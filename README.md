@@ -245,7 +245,7 @@ use.
 You enter one address in Lampa and press **Allow** once; there is no token to
 type.
 
-1. In Lampa, open **Settings > Extensions > Add plugin** and enter the address
+1. In Lampa, open **Settings > Extensions > Add Plugin** and enter the address
    of your seedpipe:
 
    | Seedpipe runs on | Plugin address |

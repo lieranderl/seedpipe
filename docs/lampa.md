@@ -12,12 +12,14 @@ You enter one address in Lampa, once. You do not type the token: the first time 
 
 **Lampa on the same Android TV as the Seedpipe TV app.**
 
-1. Open Seedpipe once. In Lampa, open **Settings > Extensions > Add plugin** and enter `http://127.0.0.1:7373/seedpipe.js` (the **Phone** screen in Seedpipe shows the exact address).
+1. Open Seedpipe once. In Lampa, open **Settings > Extensions > Add Plugin** and enter `http://127.0.0.1:7373/seedpipe.js` (the **Phone** screen in Seedpipe shows the exact address).
 2. Select a torrent in Lampa. Seedpipe's question opens over Lampa: press **OK** on **Allow**, and Lampa goes on.
 
 Nothing has to be turned on first: allowing turns on **Web apps**.
 
 If Seedpipe stops, selecting a torrent in the Android Lampa app starts the engine and continues in Lampa. This works with a loopback address and a Lampa version that supports opening external apps. Press **Back** to cancel while waiting. The plugin must already be loaded or cached. After an update or clearing Lampa's cache, open Seedpipe once before starting Lampa so it can load the latest plugin.
+
+**Lampa on a Samsung or LG TV that runs Seedpipe itself.** [Samsung TV](samsung-tv.md#watch-in-lampa) and [LG TV](lg-tv.md#watch-in-lampa) have the steps, from installing Lampa on.
 
 **Lampa on another device (a Tizen or webOS TV, a phone, a browser) and the Seedpipe TV app on an Android TV box on the LAN.**
 
