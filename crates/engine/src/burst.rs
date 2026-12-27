@@ -196,7 +196,8 @@ impl Controller {
         let slab = SLAB_LEN as u64;
         let stats = pool.stats();
         let (cap, used) = (stats.cap * slab, stats.used * slab);
-        let want = self.policy.tick(now, demand, cap, used);
+        // In whole slabs, as the pool counts: an odd base would never be reached.
+        let want = self.policy.tick(now, demand, cap, used) / slab * slab;
         if want > cap {
             pool.set_cap(want);
             self.raised = true;
@@ -688,6 +689,19 @@ mod tests {
             Applied::Changed
         );
         assert_eq!(pool.cap_bytes(), 192 * SL, "one step, not back to 400");
+    }
+
+    /// A configured cache that is no whole number of slabs is reached all the same:
+    /// the ticks then stop, instead of waking every actor each time.
+    #[test]
+    fn a_cache_of_odd_size_is_reached() {
+        let cache = 8 * SL + 1000;
+        let pool = pool(8);
+        let mut ctl = Controller::new(cache, 0, 0);
+        ctl.set_base(32 * SL, &pool);
+        assert_eq!(ctl.set_base(cache, &pool), (8 * SL, Applied::Changed));
+        assert_eq!(ctl.step(0, BurstDemand::NONE, &pool), Applied::Unchanged);
+        assert!(!ctl.floored());
     }
 
     #[test]
