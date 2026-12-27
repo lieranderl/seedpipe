@@ -246,7 +246,7 @@ The app makes a report for us. It works also when the server did not start.
 
 ## What has been tried
 
-- On a real TV, an LG G5 with webOS 26: an earlier build installed and started, and Lampa connected to it. It found no peers, so nothing played.
+- On a real TV, an LG G5 with webOS 26: a tester installed an earlier build with our first guide, which names webOS Dev Manager too. The app started, and Lampa connected to it. It found no peers, so nothing played.
 - In LG's TV simulator and in tests on a computer, with the present version: downloading, playing, seeking, updating over the old version and the QR code.
 
 Nobody has done these yet. We wrote those steps from the tools' own instructions and program code, and from what other people report:
