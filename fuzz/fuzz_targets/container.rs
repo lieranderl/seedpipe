@@ -42,7 +42,7 @@ fuzz_target!(|data: &[u8]| {
         };
         if let Ok(places) = index.read(len, &read) {
             for ms in [0, 1000, u64::from(u32::MAX), u64::MAX] {
-                assert!(places.byte_at(ms) < len, "{ms} ms is past {len}");
+                assert!(places.at(ms).start < len, "{ms} ms is past {len}");
             }
         }
     }
