@@ -1,0 +1,356 @@
+//! The warnings a problem report is read from: what stopped a stream, how it
+//! ended, and nothing that names a film or a peer.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod support;
+
+use std::{
+    fmt::Write as _,
+    sync::{Mutex, Once},
+    time::Duration,
+};
+
+use futures::StreamExt;
+use seedpipe_engine::{AddOptions, Engine, EngineConfig, FileReader, TorrentHandle};
+use seedpipe_types::{FileIdx, ticks};
+use support::{Faults, Fixture, paused_seeder, seeder};
+use tracing::{Level, field::Field};
+
+/// Every warning and error of this process, as the hosts keep them: the target,
+/// the message, then the fields.
+static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+struct Capture;
+
+struct Text(String, String);
+
+impl tracing::field::Visit for Text {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        let _ = match field.name() {
+            "message" => write!(self.0, "{value:?}"),
+            name => write!(self.1, " {name}={value:?}"),
+        };
+    }
+}
+
+impl tracing::Subscriber for Capture {
+    fn enabled(&self, meta: &tracing::Metadata<'_>) -> bool {
+        *meta.level() <= Level::WARN && meta.target().starts_with("seedpipe")
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::Id {
+        tracing::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::Id, _: &tracing::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut text = Text(format!("{}: ", event.metadata().target()), String::new());
+        event.record(&mut text);
+        LINES.lock().unwrap().push(text.0 + &text.1);
+    }
+    fn enter(&self, _: &tracing::Id) {}
+    fn exit(&self, _: &tracing::Id) {}
+}
+
+fn lines(with: &str) -> Vec<String> {
+    let lines = LINES.lock().unwrap();
+    lines.iter().filter(|l| l.contains(with)).cloned().collect()
+}
+
+/// The lines about one stream.
+fn of(id: u64) -> Vec<String> {
+    let end = format!(" stream={id}");
+    let lines = LINES.lock().unwrap();
+    lines
+        .iter()
+        .filter(|l| l.ends_with(&end))
+        .cloned()
+        .collect()
+}
+
+/// Wait until a line has all of `parts`.
+async fn line(parts: &[&str], within: u64) -> String {
+    tokio::time::timeout(Duration::from_secs(within), async {
+        loop {
+            let found = lines(parts[0]);
+            if let Some(line) = found.iter().find(|l| parts.iter().all(|p| l.contains(p))) {
+                return line.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no line with {parts:?}: {:#?}", LINES.lock().unwrap()))
+}
+
+/// An engine whose watchdog warns after 80 ms and gives up after `fail` ms.
+async fn engine(fail: u64) -> Engine {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| tracing::subscriber::set_global_default(Capture).unwrap());
+    let mut cfg = EngineConfig {
+        dht: false,
+        listen: None,
+        upnp: false,
+        natpmp: false,
+        lsd: false,
+        hash_threads: Some(1),
+        ..EngineConfig::default()
+    };
+    cfg.sched.stall_ladder = [20, 40, 80, fail].map(ticks::ms);
+    Engine::start(cfg).await
+}
+
+fn add(eng: &Engine, fx: &Fixture, peers: Vec<std::net::SocketAddr>) -> TorrentHandle {
+    let options = AddOptions {
+        peers,
+        ..AddOptions::default()
+    };
+    eng.add(fx.meta(), options).unwrap()
+}
+
+/// Read `n` bytes, or to the end of the stream.
+async fn read(r: &mut FileReader, n: usize) {
+    let mut got = 0;
+    while got < n {
+        let frame = tokio::time::timeout(Duration::from_secs(30), r.next()).await;
+        match frame.expect("stream stalled") {
+            Some(frame) => got += frame.expect("stream error").len(),
+            None => return,
+        }
+    }
+}
+
+/// The part of a line from `holders` on, without the stream.
+fn fields(line: &str) -> &str {
+    let from = line.find("holders=").unwrap_or_else(|| panic!("{line}"));
+    &line[from..line.rfind(" stream=").unwrap()]
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stuck_stream_that_goes_on_says_so_once() {
+    let fx = Fixture::new(256 * 1024, &[64 * 1024, 1024 * 1024], 301);
+    let (peer, open) = paused_seeder(&fx).await;
+    let eng = engine(60_000).await;
+    let t = add(&eng, &fx, vec![peer]);
+    let mut r = t.open(FileIdx(1), 512 * 1024).unwrap();
+    let id = r.id().0;
+    let end = format!(" stream={id}");
+    let reading = tokio::spawn(async move {
+        read(&mut r, usize::MAX).await;
+        r
+    });
+    let stuck = line(&["stream stuck", &end], 10).await;
+    let fields = fields(&stuck);
+    assert!(
+        fields.starts_with("holders=1 unchoked=1 peers=1 known="),
+        "{stuck}"
+    );
+    assert!(
+        fields.contains(
+            " down=0.0MB/s need=? file=1 at=50% piece=2 piece_size=256KiB served=0.0MB cache="
+        ),
+        "{stuck}"
+    );
+    open.send(true).unwrap();
+    line(&["stream went on waited_s=", &end], 10).await;
+    drop(reading.await.unwrap());
+    let all = of(id);
+    assert_eq!(all.len(), 2, "one warning, one ending: {all:#?}");
+    eng.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stuck_stream_that_is_closed_says_so_once() {
+    let fx = Fixture::new(256 * 1024, &[1024 * 1024], 302);
+    let (peer, _shut) = paused_seeder(&fx).await;
+    let eng = engine(60_000).await;
+    let t = add(&eng, &fx, vec![peer]);
+    let mut r = t.open(FileIdx(0), 0).unwrap();
+    let id = r.id().0;
+    let end = format!(" stream={id}");
+    let waiting = tokio::spawn(async move { read(&mut r, 1).await });
+    line(&["stream stuck", &end], 10).await;
+    waiting.abort();
+    line(&["stream closed while waiting waited_s=", &end], 10).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let all = of(id);
+    assert_eq!(all.len(), 2, "one warning, one ending: {all:#?}");
+
+    // One closed before the warning leaves nothing to end.
+    let mut r = t.open(FileIdx(0), 0).unwrap();
+    let id = r.id().0;
+    assert!(futures::poll!(r.next()).is_pending());
+    drop(r);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(of(id), Vec::<String>::new());
+    eng.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_stream_says_why_and_ends_there() {
+    let fx = Fixture::new(256 * 1024, &[1024 * 1024], 303);
+    let eng = engine(160).await;
+    let t = add(&eng, &fx, vec![]);
+    let mut r = t.open(FileIdx(0), 0).unwrap();
+    let id = r.id().0;
+    let failed = tokio::time::timeout(Duration::from_secs(10), r.next()).await;
+    assert!(failed.unwrap().unwrap().is_err());
+    drop(r);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let all = of(id);
+    let [stuck, failed] = &all[..] else {
+        panic!("the failure is the ending: {all:#?}");
+    };
+    assert!(stuck.contains("stream stuck"), "{stuck}");
+    assert!(
+        failed.contains("stream failed: no data, giving up cause=no_holder holders=0"),
+        "{failed}"
+    );
+    assert_eq!(fields(stuck), fields(failed), "both say the same");
+    assert!(fields(stuck).starts_with("holders=0 unchoked=0 peers=0 known=0 down="));
+    eng.shutdown().await;
+}
+
+/// A stream waits for each piece. Its first wait is no pause, as every seek is a
+/// new stream. The later ones make one line, also when the player connects again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_film_that_keeps_pausing_makes_one_line() {
+    const PIECE: usize = 256 * 1024;
+    let fx = Fixture::new(PIECE as u32, &[8 * PIECE as u64], 304);
+    let slow = Faults {
+        rate_bps: Some(PIECE as u64),
+        ..Faults::default()
+    };
+    let peer = seeder(&fx, slow).await;
+    let eng = engine(60_000).await;
+    let t = add(&eng, &fx, vec![peer]);
+
+    let mut r = t.open(FileIdx(0), 0).unwrap();
+    let first = r.id().0;
+    read(&mut r, PIECE).await;
+    // The actor looks at the readers every second.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let paused = |id: u64| of(id).iter().filter(|l| l.contains("paused")).count();
+    assert_eq!(paused(first), 0, "the first wait: {:#?}", of(first));
+    read(&mut r, 4 * PIECE).await;
+    let said = line(&["stream paused", &format!(" stream={first}")], 5).await;
+    assert!(said.contains("waits over 3 s waits="), "{said}");
+    assert!(said.contains(" waited_s="), "{said}");
+    assert!(fields(&said).contains(" file=0 "), "{said}");
+    // The hosts keep 300 bytes of a line. This is the longest one, and larger
+    // numbers need some room.
+    assert!(said.len() < 250, "{} bytes: {said}", said.len());
+    drop(r);
+
+    let mut r = t.open(FileIdx(0), 5 * PIECE as u64).unwrap();
+    let second = r.id().0;
+    read(&mut r, usize::MAX).await;
+    drop(r);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let went_on = of(second).iter().filter(|l| l.contains("went on")).count();
+    assert!(went_on > 1, "it paused again: {:#?}", of(second));
+    assert_eq!((paused(first), paused(second)), (1, 0));
+    eng.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_film_is_named_by_its_stream() {
+    let named = [("Secret.Movie.2026.mkv".to_owned(), 2 << 20)];
+    let fx = Fixture::named(64 * 1024, &named, 305);
+    let slow = Faults {
+        rate_bps: Some(100 * 1024),
+        ..Faults::default()
+    };
+    let peer = seeder(&fx, slow).await;
+    let eng = engine(60_000).await;
+    let t = add(&eng, &fx, vec![peer]);
+    let mut r = t.open(FileIdx(0), 0).unwrap();
+    let id = r.id().0;
+    let reading = tokio::spawn(async move { read(&mut r, usize::MAX).await });
+    let slow = line(&["connection too slow", &format!(" stream={id}")], 40).await;
+    assert!(slow.contains("for smooth playback download_bps="), "{slow}");
+    assert!(slow.contains(" file=0 stream="), "{slow}");
+    assert!(!slow.contains("torrent="), "{slow}");
+    reading.abort();
+    eng.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_banned_peer_is_not_named() {
+    let fx = Fixture::new(64 * 1024, &[1024 * 1024], 306);
+    let bad = Faults {
+        corrupt_once: Some(3),
+        ..Faults::default()
+    };
+    let peer = seeder(&fx, bad).await;
+    let eng = engine(60_000).await;
+    let t = add(&eng, &fx, vec![peer]);
+    let mut r = t
+        .open_range(FileIdx(0), 3 * 64 * 1024, 4 * 64 * 1024)
+        .unwrap();
+    read(&mut r, usize::MAX).await;
+    let banned = line(&["peer banned"], 5).await;
+    assert!(banned.ends_with(" piece=3"), "{banned}");
+    assert!(!banned.contains("127.0.0.1"), "{banned}");
+    eng.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_actor_panic_names_the_torrent_last() {
+    let fx = Fixture::new(64 * 1024, &[64 * 1024], 307);
+    let eng = engine(60_000).await;
+    let t = add(&eng, &fx, vec![]);
+    t.inject_actor_panic();
+    let panicked = line(&["torrent actor panicked"], 5).await;
+    let start = "torrent actor panicked panic=injected actor panic restart=true torrent=";
+    assert!(panicked.contains(start), "{panicked}");
+    eng.shutdown().await;
+}
+
+/// Five of six peers leave at once, which the monitor takes for a network change:
+/// it drops the last one too, and says so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_network_change_during_playback_is_logged() {
+    let fx = Fixture::new(256 * 1024, &[1024 * 1024], 308);
+    let (stays, _shut) = paused_seeder(&fx).await;
+    let mut peers = vec![stays];
+    // On a runtime of their own, which takes them all away.
+    let leaving = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    for _ in 0..5 {
+        let fx = Fixture::new(256 * 1024, &[1024 * 1024], 308);
+        let choking = Faults {
+            never_unchoke: true,
+            ..Faults::default()
+        };
+        let started = leaving.spawn(async move { seeder(&fx, choking).await });
+        peers.push(started.await.unwrap());
+    }
+    let eng = engine(120_000).await;
+    let t = add(&eng, &fx, peers);
+    let mut r = t.open(FileIdx(0), 0).unwrap();
+    let waiting = tokio::spawn(async move { read(&mut r, 1).await });
+    let open = || {
+        let peers = &t.counters().peers_open;
+        peers.load(std::sync::atomic::Ordering::Relaxed)
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while open() < 6 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("six peers");
+    // The monitor looks every 5 s: let it see them.
+    tokio::time::sleep(Duration::from_millis(5500)).await;
+    leaving.shutdown_background();
+    let changed = line(&["network changed"], 15).await;
+    assert!(
+        changed.ends_with("network changed trigger=peer_loss dropped_peers=1"),
+        "{changed}"
+    );
+    waiting.abort();
+    eng.shutdown().await;
+}

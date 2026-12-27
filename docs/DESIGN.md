@@ -562,10 +562,17 @@ Removing (terminal, from any state)
 |---|---|
 | > 1 s | Urgent duplication widened to all holders, depth boost for holders |
 | > 3 s | `Discover(Poke)`: DHT get_peers now, ask the trackers again (not for a private torrent; at first 60 s after the first announce, then ever more rarely, §7), reset PeerBook backoff, send Interested to choked holders. The peer cap rises by max(target / 4, 4) for 30 s (at most one burst a minute); when the burst ends, the lowest-scoring peers above the target are dropped (`Replaced`) |
-| > 10 s | Warning log and `stall` metric |
+| > 10 s | Warning log (`stream stuck`) and `stall` metric |
 | > `stall_timeout` (30 s, configurable) without progress, or > `stall_hard_limit` (300 s, configurable, never below `stall_timeout`) | `Fail{StallTimeout{holders, peers, cause}}`, then connection reset |
 
 Progress is a block accepted for the waited piece or for a piece in the reader's critical range: it restarts the `stall_timeout` clock (`Reader::progress`), so a large piece that still arrives below the stall rate (a 16 MiB piece under about 550 KiB/s with a 30 s timeout) is not failed; TorrServer never ends a stream itself. A connected holder alone is not progress. `stall_hard_limit` (`--stall-hard-limit`) still ends a wait on one piece that crawls. The 1, 3 and 10 s steps still count from the start of the wait. The cause is `no_holder` (no connected peer holds the piece), `no_progress` (one does, but sent nothing) or `hard_limit`, counted in `seedpipe_stream_stall_failures_total{cause}`. Cost: one tick per reader and a loop over the readers per accepted block.
+
+**Stall warnings.** A report from a TV is often a photo of the last warnings, and has nothing below that level. So the lines carry the answer alone, without names or addresses, the numbers first and the stream last, within the 300 bytes that are kept of a line (`httpd/src/recent.rs`):
+
+- `stream stuck` (10 s) and `stream failed` have the same fields: `holders` (peers with the piece), `unchoked`, `peers`, `known` (addresses), `down` and `need` (rates), `file`, `at`, `piece`, `piece_size`, `served` and `cache`, which is that of all torrents. The failure's `cause` comes first. No peers and none known means that nobody was found; known ones only, that none could be reached; no holders, that nobody has this part; nobody unchoked, that all refuse; `down` below `need`, a slow swarm.
+- Each `stream stuck` has one ending: `stream went on`, `stream closed while waiting` (both with `waited_s`) or `stream failed`.
+- `stream paused` counts the waits that reached the 3 s step in streams that had served bytes: the first at once, then one line per torrent in 5 minutes at most, with what came since. Per torrent, as every range request is a new stream, and for the same reason a stream's first wait is no pause. The player may have covered such a wait from its own buffer.
+- `network changed` is a warning while a stream plays, at most once a minute, with the `trigger` (`route` or `peer_loss`) and how many peers were dropped; otherwise a debug line.
 
 **Network resilience**
 

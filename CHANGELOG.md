@@ -20,6 +20,17 @@ date when cutting the release.
   the player will start. The server finds the place of that time in the film's
   own index. A prebuffer session reports it back as `start_ms`.
 
+### Changed
+
+- **The recent warnings say why a film stopped.** When a stream waits for 10
+  seconds or gives up, the line now has the number of peers and how many of them
+  have the missing part, the speed and the speed the film needs, the place in the
+  film and the state of the cache. A second line says whether the film went on or
+  was closed. New lines report a film that keeps pausing, at most one in 5
+  minutes, and a network change that dropped the peers during playback.
+- These lines no longer name the film or show the address of a banned peer, so
+  they are safer to post. Only an error inside Seedpipe still names the torrent.
+
 ### Fixed
 
 - **A film that goes on where you stopped has that place in its buffer.** Before,

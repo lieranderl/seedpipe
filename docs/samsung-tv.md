@@ -256,7 +256,7 @@ Open an [issue](https://github.com/lieranderl/seedpipe/issues/new/choose) in Eng
 - if there is an error, a photo of Seedpipe's screen;
 - if the web console opens, the lines from **Settings > About > Recent warnings** and **Previous run**, at the very bottom of the page. Tap each to open it. If the server went away by itself, **Previous run** is the important one.
 
-**Before you post:** cover the QR code and the codes in a photo, and take the names of your films out of the lines.
+**Before you post:** cover the QR code and the codes in a photo. The lines seldom say what you watch. If one has `torrent=` or `info_hash=`, take out what follows it.
 
 ## What has been tried
 
