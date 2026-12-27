@@ -462,7 +462,7 @@ To reach a desktop or NAS daemon from a phone or another network, pick one:
 
 ### DLNA for smart TVs
 
-`serve --dlna` (or `"dlna": true` in the config file) turns the daemon into a DLNA / UPnP AV media server, so a smart TV that cannot run seedpipe itself (Samsung Tizen, LG webOS, Sony, Philips), Kodi, VLC or a phone's DLNA app lists **seedpipe on HOST** and plays from it with nothing installed. It is off until you turn it on, and needs the HTTP listener on the LAN:
+`serve --dlna` (or `"dlna": true` in the config file) turns the daemon into a DLNA / UPnP AV media server, so a smart TV that has no Seedpipe app (Sony, Philips, older Samsung and LG models), Kodi, VLC or a phone's DLNA app lists **seedpipe on HOST** and plays from it with nothing installed. It is off until you turn it on, and needs the HTTP listener on the LAN:
 
 ```bash
 seedpipe serve --dlna --listen 0.0.0.0:7373

@@ -20,7 +20,7 @@ It is meant for webOS 4.0 and newer, about 2018 and later, but has started only 
 
 ## Watch
 
-1. Point a phone's camera at the QR code on the TV's screen. The web console opens, already signed in; add a torrent there. The code is for one phone or computer and lasts up to 5 minutes, and **New code** makes another. On a computer, open the **Web console** address and type the code under **Or a pairing code**. Start with a film of up to 10–15 GB with AC3 or AAC sound: a TV has little memory, and many LG TVs do not play DTS.
+1. Point a phone's camera at the QR code on the TV's screen. The web console opens, already signed in; add a torrent there. The code is for one phone or computer and lasts up to 5 minutes, and **New code** makes another: select it if the phone says that the code was rejected. On a computer, open the **Web console** address and type the code under **Or a pairing code**. Start with a film of up to 10–15 GB with AC3 or AAC sound: a TV has little memory, and many LG TVs do not play DTS.
 2. Install **Media Station X** from LG's app store. In it, open **Settings > Start Parameter > Setup** and enter `lampa.mx`. Lampa opens.
 3. In Lampa open **Settings > Extensions > Add plugin**, enter `http://127.0.0.1:7373/seedpipe.js` and restart Lampa. If no **Seedpipe** section appears in its settings, use the web console's address with `/seedpipe.js` instead of `/ui`.
 4. In Lampa open **Settings > Seedpipe > Connect**, compare the number with the one in the web console and allow it there.
