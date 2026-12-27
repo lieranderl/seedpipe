@@ -138,7 +138,7 @@ pub(crate) async fn monitor(engine: Weak<EngineInner>, cancel: CancellationToken
     let mut addresses = AddressWatch::default();
     let mut previous = None;
     let mut log = ChangeLog::default();
-    let mut peer_counts = HashMap::<Id20, (usize, usize)>::new();
+    let mut losses = LossWatch::default();
     let mut dht = DhtSettle::default();
     loop {
         let next_probe = dht.next_probe(time::Instant::now());
@@ -183,7 +183,10 @@ pub(crate) async fn monitor(engine: Weak<EngineInner>, cancel: CancellationToken
             let route_changed = previous
                 .replace(routes)
                 .is_some_and(|old| moved(old, routes, here));
-            let bulk_loss = sample_peer_loss(&engine, &mut peer_counts);
+            let bulk_loss = losses.observe(
+                playing_peers(&engine),
+                engine.metrics().downloaded_bytes.load(Ordering::Relaxed),
+            );
             if route_changed || bulk_loss {
                 let trigger = if route_changed { "route" } else { "peer_loss" };
                 let (plays, peers) = playing_and_peers(&engine);
@@ -197,7 +200,7 @@ pub(crate) async fn monitor(engine: Weak<EngineInner>, cancel: CancellationToken
                     engine.reannounce();
                 }
                 engine.notify_peers_network_changed();
-                peer_counts.clear();
+                losses.peers.clear();
             }
             bulk_loss
         } else {
@@ -227,24 +230,42 @@ fn playing_and_peers(engine: &Engine) -> (bool, usize) {
     )
 }
 
-fn sample_peer_loss(engine: &Engine, peer_counts: &mut HashMap<Id20, (usize, usize)>) -> bool {
-    let mut bulk_loss = false;
-    let mut current = HashMap::new();
-    for torrent in engine.list() {
-        let counters = torrent.counters();
-        if !plays(counters) {
-            continue;
+/// The connected peers of each torrent that plays.
+fn playing_peers(engine: &Engine) -> HashMap<Id20, usize> {
+    let torrents = engine.list();
+    let playing = torrents.iter().filter(|t| plays(t.counters()));
+    playing
+        .map(|t| (t.info_hash(), t.counters().peers.load(Ordering::Relaxed)))
+        .collect()
+}
+
+/// What the last looks saw, to tell a dead network from a swarm that shrank.
+#[derive(Default)]
+struct LossWatch {
+    /// Peers of each playing torrent at the last look and the one before.
+    peers: HashMap<Id20, (usize, usize)>,
+    /// Payload bytes that all torrents had received.
+    received: u64,
+}
+
+impl LossWatch {
+    /// Whether a torrent lost most of its `peers` within two looks and nothing has
+    /// arrived for any torrent since the last one. Payload from anywhere means
+    /// that the network works: a reset would only cost the peers that are left.
+    fn observe(&mut self, peers: HashMap<Id20, usize>, received: u64) -> bool {
+        let silent = std::mem::replace(&mut self.received, received) == received;
+        let mut lost = false;
+        let mut current = HashMap::new();
+        for (hash, now) in peers {
+            let (last, older) = self.peers.get(&hash).copied().unwrap_or((now, now));
+            let before = last.max(older);
+            // Single-peer flaps use the connector's ordinary redial backoff.
+            lost |= before >= 5 && now <= before / 5;
+            current.insert(hash, (now, last));
         }
-        let peers = counters.peers.load(Ordering::Relaxed);
-        let hash = torrent.info_hash();
-        let (last, older) = peer_counts.get(&hash).copied().unwrap_or((peers, peers));
-        let before = last.max(older);
-        // Single-peer flaps use the connector's ordinary redial backoff.
-        bulk_loss |= before >= 5 && peers <= before / 5;
-        current.insert(hash, (peers, last));
+        self.peers = current;
+        lost && silent
     }
-    *peer_counts = current;
-    bulk_loss
 }
 
 /// The sampled routes to public hosts, with a link-local IPv6 source taken as no
@@ -322,6 +343,45 @@ mod tests {
         assert!(!log.warns(true, secs(64)));
         assert!(!log.warns(false, secs(65)));
         assert!(log.warns(true, secs(65)));
+    }
+
+    #[test]
+    fn a_bulk_loss_counts_only_while_nothing_arrives() {
+        let [a, b] = [1, 2].map(|n| Id20::new([n; 20]));
+        // Looks 5 s apart: the peers of A and B, the bytes received in all, and
+        // whether it is a loss.
+        type Looks<'a> = &'a [(usize, usize, u64, bool)];
+        let cases: &[(&str, Looks<'_>)] = &[
+            (
+                "B still receives, and A's loss is old when that ends",
+                &[
+                    (5, 5, 10, false),
+                    (1, 5, 20, false),
+                    (1, 5, 30, false),
+                    (1, 5, 30, false),
+                ],
+            ),
+            (
+                "A's last peer still sends",
+                &[(5, 0, 10, false), (1, 0, 20, false), (1, 0, 30, false)],
+            ),
+            ("nothing arrives", &[(5, 5, 10, false), (1, 5, 10, true)]),
+            (
+                "the last bytes came just before the loss",
+                &[(5, 5, 10, false), (1, 1, 20, false), (1, 1, 20, true)],
+            ),
+            (
+                "few peers, or not most of them",
+                &[(4, 10, 10, false), (0, 3, 10, false)],
+            ),
+        ];
+        for (what, looks) in cases {
+            let mut watch = LossWatch::default();
+            for (i, &(of_a, of_b, received, loss)) in looks.iter().enumerate() {
+                let peers = HashMap::from([(a, of_a), (b, of_b)]);
+                assert_eq!(watch.observe(peers, received), loss, "{what}, look {i}");
+            }
+        }
     }
 
     #[test]

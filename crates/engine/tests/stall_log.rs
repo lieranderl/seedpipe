@@ -313,8 +313,8 @@ async fn an_actor_panic_names_the_torrent_last() {
     eng.shutdown().await;
 }
 
-/// Five of six peers leave at once, which the monitor takes for a network change:
-/// it drops the last one too, and says so.
+/// Five of six peers leave at once and nothing arrives, which the monitor takes for
+/// a network change: it drops the last one too, and says so.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_network_change_during_playback_is_logged() {
     let fx = Fixture::new(256 * 1024, &[1024 * 1024], 308);

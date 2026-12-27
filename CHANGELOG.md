@@ -40,6 +40,11 @@ date when cutting the release.
   player opened the film at its beginning. So playback loaded from nothing after
   the jump. This applies to every player and to Lampa, for MKV, WebM, MP4 and MOV
   files, and also to positions saved by earlier versions.
+- **When one film loses most of its peers, the others keep theirs.** Seedpipe took
+  such a loss for a network change and dropped every connection, also those of the
+  other films and the last good ones of the same film, which could stop playback
+  for some seconds. Now it does so only when no data arrives any more, or when the
+  network really changed.
 
 ## [1.7.0] - 2026-12-27
 
