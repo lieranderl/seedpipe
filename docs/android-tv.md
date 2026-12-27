@@ -174,7 +174,7 @@ It shows every torrent's titles and file names to every device on the network, s
 
 ## Keep running in the background
 
-Some TVs close apps that work in the background, even while their service runs: TCL's built-in cleaner (Safety Guard) does, and **Settings > About > Recent stops** then reads **Closed by the TV's cleaner (TCL)** with `tguard-kill` under it. Seedpipe stops while another app, such as Lampa or a player, is on screen, and the TV does not start it again until you open the app.
+Some TVs close apps that work in the background, even while their service runs: TCL's built-in cleaner (Safety Guard) does, and **Settings > About > Recent stops** then reads **Closed by the TV's cleaner (TCL)** with `tguard-kill` under it. Seedpipe stops while another app, such as Lampa or a player, is on screen, and the TV does not start it again until you open the app. Up to 5 minutes of your progress in the film can then be missing.
 
 **Settings > Phone and service > Keep running in the background** explains this and opens the TV's accessibility settings. Select Seedpipe there and switch it on. Android keeps an app running while its accessibility service is on and starts it again if it stops, and such cleaners are reported to leave these apps alone. Android warns that an accessibility service can observe your actions; Seedpipe's asks for no events and cannot read the screen, it only starts the engine. Switch it off in the same place. After **Stop Seedpipe** it does not start the engine until you open the app, and when the TV turns on it follows **Start with the TV**.
 

@@ -27,7 +27,7 @@ Where it is kept:
 | Linux | `$XDG_STATE_HOME/seedpipe`, else `~/.local/state/seedpipe` | `$XDG_CONFIG_HOME/seedpipe`, else `~/.config/seedpipe` | the state directory |
 | macOS | `~/Library/Application Support/seedpipe` | `~/Library/Application Support/seedpipe` | `~/Library/Logs/seedpipe` |
 | Windows | `%LOCALAPPDATA%\seedpipe` | `%APPDATA%\seedpipe` | the state directory |
-| Android TV app | the app's private storage | the app's private settings | none (see [Logs](#logs)) |
+| Android TV app | the app's private storage | the app's private settings | none; the last warnings in `events.log` (see [Logs](#logs)) |
 | Samsung and LG TVs | the app's folder on the TV (see [Samsung and LG TVs](#samsung-and-lg-tvs)) | the same folder | the same folder |
 
 `--state-dir` or `SEEDPIPE_STATE_DIR` moves the state, and `--config` or `SEEDPIPE_CONFIG` the config. The Docker image keeps its state on the `/data` volume. The config file can hold the management token and a TMDB key in plain text, so keep it readable by you only. The TV app also keeps up to 8 MiB of poster images in its cache directory. Its data is excluded from Android backup (`allowBackup="false"`), so none of it goes to a cloud backup.
@@ -79,7 +79,7 @@ seedpipe does not proxy poster images, so they are fetched directly by whatever 
 
 ## Local network access
 
-The desktop daemon (`seedpipe serve`) listens on `127.0.0.1` only by default: nothing else on the network can reach it until you choose `--listen` on another address with `--lan-control`, the web console, HTTPS or a reverse proxy. There are two exceptions. The Docker image listens on all of the container's addresses with LAN control on, and refuses to start without a management token. The apps for Samsung and LG TVs listen on your home network from the first start, so that a phone can reach them, with a management token that the app makes on the TV.
+The desktop daemon (`seedpipe serve`) listens on `127.0.0.1` only by default: nothing else on the network can reach it until you choose `--listen` on another address with `--lan-control`, the web console, HTTPS or a reverse proxy. There are three exceptions. The Docker image listens on all of the container's addresses with LAN control on, and refuses to start without a management token. The OpenWrt and Entware packages listen on the router's addresses with LAN control on, with a management token that the installation makes. The apps for Samsung and LG TVs listen on your home network from the first start, so that a phone can reach them, with a management token that the app makes on the TV.
 
 With `serve --dlna`, or **DLNA for smart TVs** in the TV app, the library is shared on the local network the way DLNA servers share it: without a password, every device there (TVs, phones, computers, a guest's laptop) can list the torrents' titles and file names and play them, and see **Continue watching**: which files you are in the middle of, most recent first. That is part of your viewing history. It is off unless you turn it on, and it answers only devices on the local network (not loopback nor the machine's own advertised address, so not through a reverse proxy or tunnel on the same machine). Its SSDP announcements carry the name `seedpipe on <hostname>` (`seedpipe on <device name or model>` in the TV app), the address and HTTP port, a fixed device ID (UUID), and the operating system family and seedpipe version (for example `linux/1.0 UPnP/1.0 seedpipe/0.1.0`; `android/…` in the TV app, `macos/…` on a Mac), to every device on the network.
 
@@ -93,7 +93,7 @@ The web console sets two cookies, both strictly functional: `seedpipe_ui` keeps 
 
 By default seedpipe logs warnings and errors only, to the terminal. A warning can name a torrent, such as one whose peers are too slow for playback. With `-v` the log also records the names of the torrents you stream, and with `-vv` the IP addresses of peers and of devices the HTTP server turns away. A log file (`--log-file`, or `seedpipe.log` while `seedpipe stream` shows its live status) starts one level higher, so it records torrent names by default, and IP addresses already with `-v`. Tokens are not written to the log. With a size limit (`--log-max`) the log before the current one is kept beside it as `seedpipe.log.old`. `seedpipe serve` also keeps its last warnings in `events.log`, in the state directory or the one `--events-dir` names. The router packages keep these logs in RAM, so a reboot clears them. Logs stay on your device; remove torrent names, IP addresses, tokens and tracker addresses before you share one in a bug report.
 
-The TV app's engine is built without messages below warnings and writes them to the Android system log only.
+The TV app's engine is built without messages below warnings. It writes warnings to the Android system log and keeps the last ones, which can name a torrent, in `events.log` in the app's private storage. **Settings > About > Recent stops** and the web console show them, for this run and the one before. Removing a torrent does not remove them; clearing the app's storage does.
 
 `/metrics` reports counters and timings to whoever you let scrape it, such as your own Prometheus server; it contains no info hashes, peer addresses or titles. seedpipe itself sends it nowhere.
 

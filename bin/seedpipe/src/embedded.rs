@@ -183,6 +183,9 @@ impl Server {
             // the service; a new token still invalidates them.
             let secret = playback_secret(store.as_ref())?;
             let mut config = EngineConfig::tv();
+            // TVs end the app while a player is on screen, and what was not saved
+            // is lost. As often as the Samsung and LG packages.
+            config.save_every = Some(Duration::from_secs(5 * 60));
             // TVs often keep a 1024 descriptor limit; the daemon's peer cap applies.
             config.peer_target = peer_limit(config.peer_target);
             let defaults = config.clone();
