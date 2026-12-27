@@ -75,6 +75,11 @@ date when cutting the release.
   Warnings and errors stay on standard error, and the first line on standard
   output is still the HTTP address.
 
+- In the web console, **Recent warnings** and **Previous run** under
+  **Settings > About** are collapsed until you open them, and each says how many
+  entries it has. One you open stays open when the page reloads. They now come
+  after the other About rows.
+
 ### Fixed
 
 - Seeking works in Lampa on a Samsung TV. After a jump forward, its **Tizen**

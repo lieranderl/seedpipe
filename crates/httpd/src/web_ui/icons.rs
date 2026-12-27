@@ -14,6 +14,7 @@ pub(super) const MAGNET_ICON: &str = concat!(
 pub(super) const ROTATE_CCW: &str =
     r#"<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>"#;
 pub(super) const X: &str = r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#;
+pub(super) const CHEVRON_RIGHT: &str = r#"<path d="m9 18 6-6-6-6"/>"#;
 pub(super) const LINK: &str = r#"<path d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13"/><path d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11"/><path d="m9 15 6-6"/>"#;
 pub(super) const ELLIPSIS: &str = r#"<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>"#;
 pub(super) const SQUARE: &str = r#"<rect width="18" height="18" x="3" y="3" rx="2"/>"#;
