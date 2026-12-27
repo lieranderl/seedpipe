@@ -41,9 +41,9 @@ const SAVE_STOPPED: Duration = Duration::from_secs(30);
 /// stream between requests, and two viewers of a file take turns.
 const SAVES_APART: Duration = Duration::from_secs(2 * 60);
 /// A position this far behind the stored one, or this much further ahead of it
-/// than playing on gets in `save_every`, has jumped. Lampa takes the server's
-/// position when it is ahead of its own, so after a power cut an older save would
-/// undo a rewind there too.
+/// than playing on at normal speed gets in `save_every`, has jumped. Lampa takes
+/// the server's position when it is ahead of its own, so after a power cut an
+/// older save would undo a rewind there too.
 const JUMP: Duration = Duration::from_secs(60);
 
 /// Reports of a file closer together than this come from a player that reports
@@ -92,7 +92,7 @@ pub(crate) struct RecState {
     /// When this run last saved the marks.
     saved_at: Option<tokio::time::Instant>,
     /// Where each file resumes in the store.
-    saved_times: Vec<(u32, Duration)>,
+    saved_times: HashMap<u32, Duration>,
 }
 
 impl RecState {
@@ -183,21 +183,22 @@ impl RecState {
         self.saved_at.is_none_or(|at| at.elapsed() >= SAVES_APART)
     }
 
-    /// Whether a file resumes far from where the store has it ([`JUMP`]).
+    /// Whether an unsaved mark is far from what the store has ([`JUMP`]).
     fn jumped(&self, every: Duration) -> bool {
-        let far = |(file, now): (u32, Duration)| {
-            let saved = self.saved_times.iter().find(|(saved, _)| *saved == file);
-            saved.is_some_and(|&(_, saved)| {
-                saved.saturating_sub(now) > JUMP
+        let now = resume_times(&self.rec);
+        self.unsaved.iter().any(|u| {
+            // A file the store has no time for is at its beginning there.
+            let saved = self.saved_times.get(&u.file).copied().unwrap_or_default();
+            now.get(&u.file).is_some_and(|now| {
+                saved.saturating_sub(*now) > JUMP
                     || now.saturating_sub(saved).saturating_sub(JUMP) > every
             })
-        };
-        !self.unsaved.is_empty() && resume_times(&self.rec).into_iter().any(far)
+        })
     }
 }
 
 /// Where each file with a mark resumes, as far as its time is known.
-fn resume_times(rec: &TorrentRecord) -> Vec<(u32, Duration)> {
+fn resume_times(rec: &TorrentRecord) -> HashMap<u32, Duration> {
     let time = |mark: &Resume| {
         let len = rec.files.get(mark.file as usize)?.len;
         Some((mark.file, Duration::from_millis(mark.time_ms(len)?)))

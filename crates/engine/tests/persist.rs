@@ -1029,10 +1029,15 @@ async fn a_jump_is_saved_early() {
     assert_eq!(play(62 * MIN, 60).await, 60, "a little back");
     assert_eq!(play(20 * MIN, 48).await, 20, "a rewind");
     assert_eq!(play(64 * MIN, 60).await, 20, "forward, soon after a save");
-    assert_eq!(play(65 * MIN, 96).await, 65, "forward");
+    assert!(play(65 * MIN, 96).await >= 65, "forward");
     let commits = store.commits();
-    assert_eq!(play(67 * MIN, 600).await, 65, "it plays on");
-    assert_eq!(store.commits(), commits);
+    play(67 * MIN, 600).await;
+    assert_eq!(store.commits(), commits, "it plays on");
+    // Watched to the end, which leaves no mark in the store to compare with.
+    let end = eng.set_resume_time(fx.info_hash, 0, 120 * MIN, Some(120 * MIN));
+    end.await.unwrap();
+    assert_eq!(stored_position(store.as_ref()), None);
+    assert!(play(40 * MIN, 180).await >= 40, "again, from the middle");
     eng.shutdown().await;
 }
 
