@@ -448,6 +448,14 @@
     }).catch(() => {});
   }
 
+  // The server's own rule for a finished file (stopped_at_end in the engine):
+  // the last 2%, or under a minute left but no more than the last tenth. An end
+  // is seldom at `duration` itself: headers round, and a conversion ends with
+  // the picture while the sound may last seconds longer.
+  function nearEnd(seconds) {
+    return !duration || seconds >= 0.98 * duration || duration - seconds < Math.min(60, duration / 10);
+  }
+
   function setRate() {
     if (!session) return;
     return fetch(`${session}/rate`, {
@@ -996,6 +1004,11 @@
     }
   });
   media.addEventListener("ended", () => {
+    if (!nearEnd(position())) {
+      // The stream broke off: keep the place, and do not go on to the next file.
+      showError("Browser playback stopped. Try again or open the original stream.");
+      return;
+    }
     void report(true);
     iconButton("play", "again", "Replay");
     showControls();

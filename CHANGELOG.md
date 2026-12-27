@@ -28,6 +28,13 @@ date when cutting the release.
   the jump. This applies to every player and to Lampa, for MKV, WebM, MP4 and MOV
   files, and also to positions saved by earlier versions.
 
+- **An MKV that breaks off in the browser keeps your place.** With `--web-hls`,
+  a film whose peers were gone for a few minutes was marked watched and lost its
+  position, and Play all went on to the next episode. Other failures of the
+  conversion froze the picture without a word. Now the player says that playback
+  stopped, **Retry** goes on from the same place, and the log has a warning with
+  the reason.
+
 ## [1.7.0] - 2026-12-27
 
 ### Added
