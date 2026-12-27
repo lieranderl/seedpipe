@@ -989,6 +989,50 @@ async fn a_streams_position_is_saved_once_it_stops() {
     let moved = saved().unwrap();
     assert!(moved >= sampled.offset + 2 * MIB, "closed at {moved}");
     assert_eq!(eng.pending_records(), 0);
+
+    // With no save in the last two minutes, it is saved seconds after it closes:
+    // the device may be switched off next.
+    pass(120).await;
+    let mut stream = t.open(FileIdx(0), 8 * MIB).unwrap();
+    read(&mut stream, 5 * MIB).await;
+    pass(12).await;
+    assert_eq!(saved(), Some(moved), "it plays");
+    drop(stream);
+    pass(8).await;
+    let closed = saved().unwrap();
+    assert!(closed >= 13 * MIB, "closed at {closed}");
+    eng.shutdown().await;
+}
+
+/// A position that jumped is saved within half a minute, also while a player
+/// reports as it plays: Lampa takes the server's position over its own when that
+/// is ahead, as an older save would be after a rewind and a power cut. The way
+/// back is a jump too, or the store would stay behind until the next save.
+#[tokio::test]
+async fn a_jump_is_saved_early() {
+    const MIN: u64 = 60_000;
+    let fx = Fixture::new(64 * 1024, &[1024 * 1024], 29);
+    let store = Arc::new(GatedStore::default());
+    let eng = stored_engine(&fx, store.clone()).await;
+    tokio::time::pause();
+    // Play from there, with a report every 12 s; where the store has it then.
+    let play = async |from: u64, secs: u64| {
+        for at in (0..secs).step_by(12) {
+            eng.set_resume_time(fx.info_hash, 0, from + at * 1000, Some(120 * MIN))
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_secs(12)).await;
+        }
+        stored_position(store.as_ref()).unwrap() / MIN
+    };
+    assert_eq!(play(60 * MIN, 180).await, 60, "the first report");
+    assert_eq!(play(62 * MIN, 60).await, 60, "a little back");
+    assert_eq!(play(20 * MIN, 48).await, 20, "a rewind");
+    assert_eq!(play(64 * MIN, 60).await, 20, "forward, soon after a save");
+    assert_eq!(play(65 * MIN, 96).await, 65, "forward");
+    let commits = store.commits();
+    assert_eq!(play(67 * MIN, 600).await, 65, "it plays on");
+    assert_eq!(store.commits(), commits);
     eng.shutdown().await;
 }
 

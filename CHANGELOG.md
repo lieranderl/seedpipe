@@ -36,12 +36,12 @@ date when cutting the release.
 
 - Seedpipe writes far less to disk while you watch, to spare the flash of
   routers and TV boxes. It used to save your position every 30 seconds, and the
-  web player's every 12; now it does so every 15 minutes, soon after playback
-  stops or pauses, and when Seedpipe stops. Known peers are saved when playback
-  ends instead of every minute, and DHT nodes once a day instead of every 5
-  minutes. After a power cut during playback, up to 15 minutes of progress can
-  be missing. A player that reports its position only when it stops is still
-  saved at once.
+  web player's every 12; now it does so every 15 minutes, seconds after playback
+  stops, soon after it pauses or you skip far back or ahead, and when Seedpipe
+  stops. Known peers are saved when playback ends instead of every minute, and
+  DHT nodes once a day instead of every 5 minutes. After a power cut during
+  playback, up to 15 minutes of progress can be missing. A player that reports
+  its position only when it stops is still saved at once.
 
 - On routers the logs are in RAM, and a reboot clears them: `events.log` in
   `/tmp/log/seedpipe` with the OpenWrt package, and both logs in `/tmp/seedpipe`

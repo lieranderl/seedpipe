@@ -721,7 +721,8 @@ paths:
         same position again changes nothing while the file has a mark. The
         position is on disk when the answer comes, unless the last report for
         the file came under 3 minutes ago: a player that reports as it plays is
-        saved every 15 minutes (serve --save-every) and soon after it stops.
+        saved every 15 minutes (serve --save-every) and soon after it stops or
+        skips far back or ahead.
         With --save-every 0, positions and watched marks are saved only when the
         daemon stops.
       requestBody:

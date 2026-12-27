@@ -6,7 +6,7 @@
 //! loads its info dictionary from the store, verifies it and starts it.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Weak},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -27,7 +27,9 @@ const WRITE_EVERY: u32 = 15; // samples: 30 s
 
 // Each save is a synced commit of 20 KiB and more, and routers and TV boxes keep
 // the store on flash. So a changed position waits: for `EngineConfig::save_every`
-// while it keeps moving, and for one of these once it stands still.
+// while it keeps moving, and for one of these once it stands still. The end of
+// playback and a jump are saved early: whoever closes a film may switch the
+// device off next.
 
 /// With a stream open, a position that stood still this long is a pause: longer
 /// than a player goes between filling its buffer.
@@ -35,6 +37,14 @@ const SAVE_PAUSED: Duration = Duration::from_secs(2 * 60);
 /// With no stream open, one that stood still this long has stopped: longer than
 /// the web player goes between reports, or a seek takes to reconnect.
 const SAVE_STOPPED: Duration = Duration::from_secs(30);
+/// An early save comes no sooner after the last one: some players close their
+/// stream between requests, and two viewers of a file take turns.
+const SAVES_APART: Duration = Duration::from_secs(2 * 60);
+/// A position this far behind the stored one, or this much further ahead of it
+/// than playing on gets in `save_every`, has jumped. Lampa takes the server's
+/// position when it is ahead of its own, so after a power cut an older save would
+/// undo a rewind there too.
+const JUMP: Duration = Duration::from_secs(60);
 
 /// Reports of a file closer together than this come from a player that reports
 /// as it plays (the web player every 12 s, Lampa every 2 minutes), not from
@@ -64,7 +74,8 @@ pub(crate) struct RecState {
     pub persisted: bool,
     /// The files whose marks changed since the last write.
     pub unsaved: Vec<Unsaved>,
-    /// A write was started and never confirmed: the next is due at once.
+    /// The next write is due at once: one was started and never confirmed, or
+    /// playback ended.
     pub owed: bool,
     /// Streams that were open when their file's mark was cleared (finished or
     /// forgotten). The sampler skips them, or a player still draining its
@@ -78,11 +89,16 @@ pub(crate) struct RecState {
     pub last_report: Option<(u32, u64, Option<u64>)>,
     /// The files reported within [`REPORTS_APART`], and when each last was.
     pub reported_at: Vec<(u32, tokio::time::Instant)>,
+    /// When this run last saved the marks.
+    saved_at: Option<tokio::time::Instant>,
+    /// Where each file resumes in the store.
+    saved_times: Vec<(u32, Duration)>,
 }
 
 impl RecState {
     fn new(rec: Arc<TorrentRecord>, persisted: bool) -> Self {
         Self {
+            saved_times: resume_times(&rec),
             rec,
             persisted,
             unsaved: Vec::new(),
@@ -91,6 +107,7 @@ impl RecState {
             reporting: Vec::new(),
             last_report: None,
             reported_at: Vec::new(),
+            saved_at: None,
         }
     }
 
@@ -113,6 +130,8 @@ impl RecState {
     fn confirm(&mut self, saved: &TorrentRecord) {
         self.persisted = true;
         self.owed = false;
+        self.saved_at = Some(tokio::time::Instant::now());
+        self.saved_times = resume_times(saved);
         let rec = &self.rec;
         self.unsaved.retain_mut(|u| {
             u.since = u.last;
@@ -152,8 +171,38 @@ impl RecState {
             };
             u.since.elapsed() >= every || u.last.elapsed() >= still
         };
-        self.owed || every.is_some_and(|every| self.unsaved.iter().any(|u| rested(u, every)))
+        let due = |every| {
+            self.unsaved.iter().any(|u| rested(u, every))
+                || (self.may_save_early() && self.jumped(every))
+        };
+        self.owed || every.is_some_and(due)
     }
+
+    /// Whether the last save is long enough ago for an early one ([`SAVES_APART`]).
+    fn may_save_early(&self) -> bool {
+        self.saved_at.is_none_or(|at| at.elapsed() >= SAVES_APART)
+    }
+
+    /// Whether a file resumes far from where the store has it ([`JUMP`]).
+    fn jumped(&self, every: Duration) -> bool {
+        let far = |(file, now): (u32, Duration)| {
+            let saved = self.saved_times.iter().find(|(saved, _)| *saved == file);
+            saved.is_some_and(|&(_, saved)| {
+                saved.saturating_sub(now) > JUMP
+                    || now.saturating_sub(saved).saturating_sub(JUMP) > every
+            })
+        };
+        !self.unsaved.is_empty() && resume_times(&self.rec).into_iter().any(far)
+    }
+}
+
+/// Where each file with a mark resumes, as far as its time is known.
+fn resume_times(rec: &TorrentRecord) -> Vec<(u32, Duration)> {
+    let time = |mark: &Resume| {
+        let len = rec.files.get(mark.file as usize)?.len;
+        Some((mark.file, Duration::from_millis(mark.time_ms(len)?)))
+    };
+    rec.resume.iter().filter_map(time).collect()
 }
 
 /// Changes to a file's mark that the store does not have: when the first of
@@ -1060,6 +1109,29 @@ impl Engine {
         }
     }
 
+    /// Make the unsaved marks of torrents that fell asleep since the last call due
+    /// at once. `awake`: those that were not idle then. Returns whether any are.
+    fn playback_ended(&self, awake: &mut HashSet<Id20>) -> bool {
+        let loaded = self.list();
+        let now = loaded.iter().filter(|t| !t.is_idle());
+        let before = std::mem::replace(awake, now.map(TorrentHandle::info_hash).collect());
+        if self.inner.cfg.save_every.is_none() {
+            return false;
+        }
+        let mut records = lock(&self.inner.records);
+        let mut ended = false;
+        for ih in before.difference(awake) {
+            if let Some(s) = records.get_mut(ih)
+                && !s.unsaved.is_empty()
+                && s.may_save_early()
+            {
+                s.owed = true;
+                ended = true;
+            }
+        }
+        ended
+    }
+
     /// Retry failed adds and make changed resume records durable: `all` of
     /// them, or those due ([`RecState::due`]).
     pub(crate) async fn persist_pending(&self, all: bool) {
@@ -1282,6 +1354,7 @@ pub(crate) async fn run(inner: Weak<EngineInner>, cancel: CancellationToken) {
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut n = 0u32;
     let mut idle = HashMap::new();
+    let mut awake = HashSet::new();
     let mut dht_saved: Option<tokio::time::Instant> = None;
     let mut dht_ran = false;
     loop {
@@ -1296,7 +1369,7 @@ pub(crate) async fn run(inner: Weak<EngineInner>, cancel: CancellationToken) {
         engine.sample_resume();
         engine.probe_container_durations(None);
         n = n.wrapping_add(1);
-        if n.is_multiple_of(WRITE_EVERY) {
+        if engine.playback_ended(&mut awake) || n.is_multiple_of(WRITE_EVERY) {
             engine.persist_pending(false).await;
         }
         if n.is_multiple_of(DHT_CHECK_EVERY) {
