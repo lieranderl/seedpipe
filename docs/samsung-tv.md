@@ -27,7 +27,7 @@ Instead of downloading each file, you can add `lieranderl/seedpipe` in Apps2Sams
 
 ## Watch
 
-1. Point a phone's camera at the QR code on the TV's screen. The web console opens, already signed in; add a torrent there. The code is for one phone or computer and lasts up to 5 minutes, and **New code** makes another. On a computer, open the **Web console** address and type the code under **Or a pairing code**. Start with a film of up to 10–15 GB: a TV has little memory.
+1. Point a phone's camera at the QR code on the TV's screen. The web console opens, already signed in; add a torrent there. The code is for one phone or computer and lasts up to 5 minutes, and **New code** makes another: select it if the phone says that the code was rejected. On a computer, open the **Web console** address and type the code under **Or a pairing code**. Start with a film of up to 10–15 GB: a TV has little memory.
 2. Install **Media Station X** from the TV's app store. In it, open **Settings > Start Parameter > Setup** and enter `lampa.mx`. Lampa opens.
 3. In Lampa open **Settings > Extensions > Add plugin**, enter the **Lampa** address from Seedpipe's screen (it ends in `/seedpipe.js`), and restart Lampa. `127.0.0.1` does not work on a Samsung TV.
 4. In Lampa open **Settings > Seedpipe > Connect**, then open Seedpipe on the TV or the web console, compare the number and allow it.
