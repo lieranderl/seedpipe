@@ -39,7 +39,7 @@ The torrents are now in Lampa. [Lampa plugin](lampa.md) has the rest.
 - After the TV was switched off, open Seedpipe once. It does not start by itself.
 - Install every update from the same computer or phone, over the old version: the library and the token stay. A different certificate gives "Author certificate not match". Then the old app must be removed first, and its library and token go with it. Apps2Samsung can export its certificate to another device.
 - Certificates that Samsung issues last a year. Whether an installed app still opens after that is not known yet.
-- Seedpipe uploads while you watch, as BitTorrent does. To turn that off, use **Settings > Network and cache > Disable uploading** in the web console.
+- Seedpipe uploads while you watch, as BitTorrent does. To turn that off, use **Settings > Network & cache > Disable uploading** in the web console.
 
 ## Report a problem
 
@@ -48,4 +48,4 @@ Open an [issue](https://github.com/lieranderl/seedpipe/issues) with:
 - the TV's model and its Tizen version, which Apps2Samsung shows;
 - what you did and what happened;
 - a photo of Seedpipe's screen, when it shows an error;
-- if the web console opens, what **Settings > About > Recent warnings** shows.
+- if the web console opens, what **Settings > About > Recent warnings** shows. It can name your torrents: remove the names before you post it.

@@ -137,11 +137,18 @@ async function main() {
   const renewed = await until('running');
   assert.deepEqual([renewed.outdated, renewed.token, run().pid === old.pid], [false, first.token, false]);
 
+  console.log('a long log');
+  const log = path.join(data, 'seedpipe.log');
+  fs.appendFileSync(log, 'x'.repeat(1000001) + '\n');
+  assert.equal((await call('status')).state, 'running');
+  assert.ok(fs.statSync(log).size < 1000 && fs.statSync(log + '.old').size > 1000000);
+
   console.log('killed, as by a TV short of memory');
+  fs.appendFileSync(log, 'WARN slow torrent=Some Film (2024) file=0 peer=203.0.113.9:6881\n');
   process.kill(run().pid, 'SIGKILL');
   await until('crashed');
   await sleep(500); // the shell writes how it ended
-  assert.match((await call('status')).log, /--- ended: 137, /);
+  assert.match((await call('status')).log, /WARN slow torrent=… file=0 peer=x\.x\.x\.x:6881\n(Killed\n)?--- ended: 137, /);
   assert.equal((await call('start')).crashed, true);
   assert.equal((await until('running')).token, first.token);
 

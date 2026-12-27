@@ -375,8 +375,22 @@ module.exports = function (options) {
     return found;
   }
 
-  // The log's last lines. A line that came back, but for its time, is there
-  // once, where it was last, with how many times.
+  // Starts a long log over, with the old one beside it. A running server goes on
+  // in the same file: it only ever appends.
+  function trimLog(dir) {
+    var log = path.join(dir, 'seedpipe.log');
+    try {
+      if (fs.statSync(log).size <= LOG_LIMIT) return;
+      try {
+        fs.writeFileSync(log + '.old', fs.readFileSync(log), { mode: 384 }); // 0600
+      } catch (_) { /* a full TV: better none than no room for the library */ }
+      fs.truncateSync(log, 0);
+    } catch (_) { /* no log yet */ }
+  }
+
+  // The log's last lines, without what is nobody else's business: people post
+  // photos of them. A line that came back, but for its time, is there once, where
+  // it was last, with how many times.
   function logTail(dir, lines, token) {
     var text = read(path.join(dir, 'seedpipe.log')) || '';
     if (token) text = text.split(token).join('XXXX-XXXX');
@@ -391,9 +405,9 @@ module.exports = function (options) {
         last.unshift(seen[key]);
       }
     });
-    return last.map(function (entry) {
+    return anonymous(last.map(function (entry) {
       return (entry.times > 1 ? '(' + entry.times + ' times) ' : '') + entry.line;
-    }).join('\n');
+    }).join('\n'));
   }
 
   // `state` is stopped, starting, running, stuck (its process does not
@@ -414,6 +428,7 @@ module.exports = function (options) {
     call('GET', '/api/v1/status', config && config.token, function (problem, code, body) {
       var answer = { port: port, dataDir: dir };
       if (!problem && code === 200 && config) {
+        trimLog(dir);
         answer.state = 'running';
         answer.token = config.token;
         answer.lan = lanAddresses();
@@ -479,12 +494,10 @@ module.exports = function (options) {
     var config = settings(dir, true);
     if (!fs.existsSync(config.state_dir)) fs.mkdirSync(config.state_dir, 448); // 0700
     var log = path.join(dir, 'seedpipe.log');
-    try {
-      if (fs.statSync(log).size > LOG_LIMIT) fs.renameSync(log, log + '.old');
-    } catch (_) { /* no log yet */ }
+    trimLog(dir);
     // What another folder tells about its last start is over.
     dataDirs.forEach(function (other) { remove(runFile(other)); });
-    var out = fs.openSync(log, 'a');
+    var out = fs.openSync(log, 'a', 384); // 0600
     if (crashed) fs.writeSync(out, '--- the server had gone away by itself\n');
     fs.writeSync(out, '--- start: ' + version + ', ' + new Date().toISOString() + '\n');
     var shell;
@@ -722,7 +735,7 @@ module.exports = function (options) {
           ', library ' + server.persistence.status);
         add('Counters', found.counters);
       }
-      add('Log', dir ? '\n' + anonymous(logTail(dir, 25, token)) : 'none');
+      add('Log', dir ? '\n' + logTail(dir, 25, token) : 'none');
       return lines.join('\n') + '\n';
     }
   }

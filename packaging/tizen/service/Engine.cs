@@ -47,10 +47,9 @@ namespace Seedpipe
         private const string Named = "http://tracker.opentrackr.org:1337";
         // Starts the server ($0 with the settings $1 and the log $2), puts its pid
         // into $3, waits, and logs how it ended: 137 is a kill, as when the TV needs
-        // memory. This shell does so also after the TV has ended the service. With -v
-        // the log also has what each player asks for, as after a seek.
+        // memory. This shell does so also after the TV has ended the service.
         private const string Launcher =
-            "\"$0\" -v serve --config \"$1\" &\n" +
+            "\"$0\" $4 serve --config \"$1\" &\n" +
             "echo $! >\"$3\"\n" +
             "wait $!\n" +
             "code=$?\n" +
@@ -105,6 +104,24 @@ namespace Seedpipe
             var gap = (now - lastBeat).TotalSeconds;
             lastBeat = now;
             if (gap > 40) Note("the app's service was paused for about " + (int)gap + " s");
+            TrimLog();
+        }
+
+        // Starts a long log over, with the old one beside it. A running server goes
+        // on in the same file: it only ever appends.
+        private void TrimLog()
+        {
+            lock (logLock)
+            {
+                try
+                {
+                    if (!File.Exists(LogFile) || new FileInfo(LogFile).Length <= LogLimit) return;
+                    try { File.Copy(LogFile, LogFile + ".old", true); }
+                    catch (IOException) { /* a full TV: better none than no room for the library */ }
+                    using (var log = new FileStream(LogFile, FileMode.Open, FileAccess.Write, FileShare.ReadWrite)) log.SetLength(0);
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { /* stays long */ }
+            }
         }
 
         // A line of the service's own in the server's log.
@@ -389,8 +406,9 @@ namespace Seedpipe
             catch (SocketException) { return new List<string>(); }
         }
 
-        // The log's last lines. A line that came back, but for its time, is there
-        // once, where it was last, with how many times.
+        // The log's last lines, without what is nobody else's business: people post
+        // photos of them. A line that came back, but for its time, is there once,
+        // where it was last, with how many times.
         private string LogTail(int lines, string token)
         {
             var text = Files.Read(LogFile) ?? "";
@@ -404,7 +422,7 @@ namespace Seedpipe
                 else if (order.Count < lines) { seen[same] = (line, 1); order.Add(same); }
             }
             order.Reverse();
-            return string.Join("\n", order.Select(k => (seen[k].times > 1 ? "(" + seen[k].times + " times) " : "") + seen[k].line));
+            return Anonymous(string.Join("\n", order.Select(k => (seen[k].times > 1 ? "(" + seen[k].times + " times) " : "") + seen[k].line)));
         }
 
         // `state` is stopped, starting, running, stuck (its process does not
@@ -514,18 +532,21 @@ namespace Seedpipe
         {
             var token = Token(true);
             Directory.CreateDirectory(Path.Combine(DataDir, "state"));
-            if (File.Exists(LogFile) && new FileInfo(LogFile).Length > LogLimit) File.Move(LogFile, LogFile + ".old", true);
+            TrimLog();
             if (crashed) Note("the server had gone away by itself");
             Note("start: " + found.Version + ", " + found.File);
 
             // A TV may keep the shell from the app. The server then runs without one,
             // and only this service can say how it ended.
             var shell = (await Run(5000, Shell, "-c", "echo yes")).Said == "yes";
+            // For a developer the log also has what each player asks for, as after a
+            // seek. That names the torrents, so not for others.
+            var more = string.IsNullOrEmpty(Build("key")) ? "" : "-v";
             var pidFile = Path.Combine(DataDir, "server.pid");
             Files.Remove(pidFile);
             var (pid, error) = shell
-                ? Spawn.Start(Shell, new[] { "-c", Launcher, found.File, ConfigFile, LogFile, pidFile }, Variables(), LogFile)
-                : Spawn.Start(found.File, new[] { "-v", "serve", "--config", ConfigFile }, Variables(), LogFile);
+                ? Spawn.Start(Shell, new[] { "-c", Launcher, found.File, ConfigFile, LogFile, pidFile, more }, Variables(), LogFile)
+                : Spawn.Start(found.File, new[] { more, "serve", "--config", ConfigFile }.Where(a => a != "").ToArray(), Variables(), LogFile);
             if (error != 0) return Failed("launch", "errno " + error);
             var end = Spawn.End(pid);
             if (shell)
@@ -705,7 +726,7 @@ namespace Seedpipe
                 Add("Counters", noMetrics ?? string.Join("; ", metrics.Split('\n')
                     .Where(l => Counters.IsMatch(l) && !Regex.IsMatch(l, @" 0(\.0*)?$")).Select(l => l.Replace("seedpipe_", ""))));
             }
-            Add("Log", "\n" + Anonymous(LogTail(100, token)));
+            Add("Log", "\n" + LogTail(100, token));
             var all = text.ToString();
             return string.IsNullOrEmpty(token) ? all : all.Replace(token, "XXXX-XXXX");
         }

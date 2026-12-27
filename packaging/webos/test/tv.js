@@ -76,9 +76,10 @@ function tv(app, service) {
         : { returnValue: true, modelName: 'TEST', firmwareVersion: '0', sdkVersion: '0', boardType: 'PC' };
       return response.end(JSON.stringify(answer));
     }
-    const file = path.join(app, path.normalize(request.url === '/' ? '/index.html' : request.url));
-    if (!fs.existsSync(file)) return response.writeHead(404).end();
-    let body = fs.readFileSync(file);
+    // The app's own files and no others, whatever is asked for.
+    const file = fs.readdirSync(app).find((name) => '/' + name === (request.url === '/' ? '/index.html' : request.url));
+    if (!file) return response.writeHead(404).end();
+    let body = fs.readFileSync(path.join(app, file));
     if (file.endsWith('.html')) body = String(body).replace('<head>', '<head>' + BRIDGE);
     response.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'text/plain' }).end(body);
   });

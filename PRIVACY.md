@@ -91,7 +91,7 @@ The web console sets two cookies, both strictly functional: `seedpipe_ui` keeps 
 
 ## Logs
 
-By default seedpipe logs warnings and errors only, to the terminal. With `-v` the log also records the names of the torrents you stream, and with `-vv` the IP addresses of peers and of devices the HTTP server turns away. A log file (`--log-file`, or `seedpipe.log` while `seedpipe stream` shows its live status) starts one level higher, so it records torrent names by default, and IP addresses already with `-v`. Tokens are not written to the log. With a size limit (`--log-max`) the log before the current one is kept beside it as `seedpipe.log.old`. `seedpipe serve` also keeps its last warnings in `events.log`, in the state directory or the one `--events-dir` names. The router packages keep these logs in RAM, so a reboot clears them. Logs stay on your device; remove torrent names, IP addresses, tokens and tracker addresses before you share one in a bug report.
+By default seedpipe logs warnings and errors only, to the terminal. A warning can name a torrent, such as one whose peers are too slow for playback. With `-v` the log also records the names of the torrents you stream, and with `-vv` the IP addresses of peers and of devices the HTTP server turns away. A log file (`--log-file`, or `seedpipe.log` while `seedpipe stream` shows its live status) starts one level higher, so it records torrent names by default, and IP addresses already with `-v`. Tokens are not written to the log. With a size limit (`--log-max`) the log before the current one is kept beside it as `seedpipe.log.old`. `seedpipe serve` also keeps its last warnings in `events.log`, in the state directory or the one `--events-dir` names. The router packages keep these logs in RAM, so a reboot clears them. Logs stay on your device; remove torrent names, IP addresses, tokens and tracker addresses before you share one in a bug report.
 
 The TV app's engine is built without messages below warnings and writes them to the Android system log only.
 
@@ -126,8 +126,8 @@ The apps for Samsung and LG TVs start the same daemon on the TV, so everything a
 
 - **On your home network from the first start.** The web console, LAN control and web apps are on, and every request needs the management token or a one-time pairing code. The QR code on the TV's screen holds such a code, never the token. An app asking for access, such as Lampa, gets nothing until you allow it.
 - **Off:** DLNA, UPnP and NAT-PMP.
-- **Where the data is.** Samsung: the app's own data folder. LG: `/media/developer/seedpipe` or, where the TV does not allow that, `/media/internal/.seedpipe`; the report shows which. The list, history, settings, token and logs are all there.
-- **The report** of the LG app is made only when you select **Report**, and shown on the TV's screen. The app sends it to nobody. It leaves out the token, the torrents' names and other people's addresses.
+- **Where the data is.** Samsung: the app's own data folder. LG: the first of these that the TV allows: `/media/developer/seedpipe`, `/media/internal/.seedpipe`, `/media/developer/temp/seedpipe`, `/tmp/seedpipe` (lost when the TV is switched off); the report shows which. The list, history, settings, token and logs are all there.
+- **The report** of the LG app is made only when you select **Report**, shown on the TV's screen and kept in the data folder. The app sends it to nobody. It leaves out the token, the torrents' names and other people's addresses.
 - **Samsung only:** the app's service answers the app's screen on port 7374, inside the TV.
 
 ## Lampa plugin
@@ -140,8 +140,8 @@ The plugin talks only to the seedpipe address you enter in Lampa. It requests er
 - **One resume mark:** **Forget where it stopped** in the TV app or console, or `seedpipe resume clear TORRENT FILE`. With `--save-every 0` the saved copy goes when the daemon stops.
 - **Everything, desktop:** stop the daemon and delete the state directory, `config.json` and the log files listed above.
 - **Everything, TV:** **Settings > Apps > Seedpipe > Clear storage** on the TV, or uninstall the app. The system then also removes its Watch Next items. What you added or played while the app used another server (**Settings > Server**) stays on that server; delete it there, as above.
-- **Everything, Samsung TV:** remove the app from the TV.
-- **Everything, LG TV:** remove the torrents in the web console, then remove the app. LG leaves the app's data folder on the TV, with the settings and the token in it.
+- **Everything, Samsung TV:** select **Stop** in Seedpipe, then remove the app from the TV. A server that is still running goes on until the TV is switched off at the plug.
+- **Everything, LG TV:** remove the torrents in the web console, select **Stop** in Seedpipe, then remove the app. LG leaves the app's data folder on the TV, with the settings, the token, the last report and the logs in it.
 
 ## Children
 

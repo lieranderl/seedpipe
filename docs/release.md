@@ -101,8 +101,9 @@ The workflow then runs these jobs (the names are the job ids in
 | `image-check` | Builds all three OCI platforms and smoke-tests amd64 and arm64 on native runners without registry credentials |
 | `image` | After GitHub publication, builds from the same Linux archives and pushes to `OCI_IMAGE` when configured. Only stable versions update `latest`. |
 
-Every build job runs the [size gate](#binary-size-gate) on its binary. Release
-builds start clean: no cache, so nothing a branch build wrote can reach a
+Every build job but `tv-packages` runs the [size gate](#binary-size-gate) on its
+binary; that one builds the server of `linux-armv7` once more. Release builds
+start clean: no cache, so nothing a branch build wrote can reach a
 published binary. (The `ci` job restores `main`'s cache for its tests; it
 publishes nothing.)
 
@@ -279,7 +280,8 @@ built APK carries both.
 [`.github/size-baseline`](../.github/size-baseline) and fails when it grew more
 than 15% (`SIZE_GATE_PERCENT`). CI runs it on every pull request and push to `main` for the
 static Linux x86_64 binary (`ci.yml`, job `size`) and the Android binaries and
-TV libraries (`android.yml`); the release jobs run it on everything they build.
+TV libraries (`android.yml`); the release jobs run it on everything they build
+except the Samsung and LG packages.
 
 - Growth past the limit: shrink it, or raise the line in the same change and
   say why in the commit.

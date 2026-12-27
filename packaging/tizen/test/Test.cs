@@ -151,11 +151,18 @@ namespace Seedpipe
             now = await engine.Status();
             Check("the server outlives the service's group", !Files.Signal(service, 0) && (string)now["state"] == "running" && Pid(data) == pid, now);
 
+            var log = Path.Combine(data, "seedpipe.log");
+            File.AppendAllText(log, new string('x', 1000001) + "\nWARN slow torrent=Some Film (2024) file=0 peer=203.0.113.9:6881\n");
+            for (var i = 0; i < 24 && new FileInfo(log).Length > 1000000; i++) await Task.Delay(500);
+            Check("a long log starts over under a running server", new FileInfo(log).Length < 1000000 && new FileInfo(log + ".old").Length > 1000000);
+
+            File.AppendAllText(log, "WARN slow torrent=Some Film (2024) file=0 peer=203.0.113.9:6881\n");
             Files.Signal(pid, Files.SIGKILL);
             now = await Until(engine, "crashed", 5);
             Check("a killed server counts as crashed", (string)now["state"] == "crashed", now);
+            Check("the screen names no torrent", ((string)now["log"]).Contains("WARN slow torrent=… file=0 peer=x.x.x.x:6881"), now);
             await Task.Delay(500);
-            Check("the log says so without the service", File.ReadAllLines(Path.Combine(data, "seedpipe.log")).Last().EndsWith(" ended: 137"));
+            Check("the log says so without the service", File.ReadAllLines(log).Last().EndsWith(" ended: 137"));
             await engine.Start();
             now = await Until(engine, "running");
             Check("starts again after that", (string)now["state"] == "running" && Pid(data) != pid, now);

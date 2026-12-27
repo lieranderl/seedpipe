@@ -323,7 +323,7 @@ curl -s -H "Authorization: Bearer $SEEDPIPE_TOKEN" \
 | [HTTP API](docs/http-api.ru.md) | Эндпоинты, адреса для воспроизведения, ошибки, метрики Prometheus |
 | [Спецификация OpenAPI](docs/openapi.yaml) (на английском) | Машиночитаемое описание API |
 | [Android TV](docs/android-tv.ru.md) | Приложение для ТВ и отдельный исполняемый файл для Android |
-| [Телевизор Samsung](docs/samsung-tv.ru.md), [телевизор LG](docs/lg-tv.ru.md) | Бета-приложения, которые запускают Seedpipe на самих телевизорах |
+| [Телевизор Samsung](docs/samsung-tv.ru.md), [телевизор LG](docs/lg-tv.ru.md) | Приложения, которые запускают Seedpipe на самих телевизорах |
 | [Плагин для Lampa](docs/lampa.ru.md) | Воспроизведение раздач из поиска, подключение одним нажатием и автоматический запуск Seedpipe на той же приставке Android TV |
 | [Расширение для браузера](docs/browser-extension.ru.md) | Отправка magnet-ссылок и файлов `.torrent` из Chrome |
 | [Мониторинг](monitoring/README.ru.md) | Конфигурация Prometheus и панель Grafana |

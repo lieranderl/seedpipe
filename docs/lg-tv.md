@@ -33,7 +33,7 @@ The torrents are now in Lampa. [Lampa plugin](lampa.md) has the rest.
 - After the TV was switched off, open Seedpipe once. It does not start by itself.
 - Install updates over the old version: the library and the token stay.
 - The TV may stop the server when it needs memory. The app says so when you open it, and starts the server again.
-- Seedpipe uploads while you watch, as BitTorrent does. To turn that off, use **Settings > Network and cache > Disable uploading** in the web console.
+- Seedpipe uploads while you watch, as BitTorrent does. To turn that off, use **Settings > Network & cache > Disable uploading** in the web console.
 
 ## Report a problem
 
