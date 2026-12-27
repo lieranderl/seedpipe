@@ -27,7 +27,7 @@ It needs curl because the `wget` that comes with Entware may not do HTTPS.
 | Settings and token | `/opt/etc/seedpipe/config.json` |
 | Library | `/opt/var/lib/seedpipe` |
 | Service | `/opt/etc/init.d/S99seedpipe` |
-| Log | `/opt/var/log/seedpipe.log` |
+| Log | `/tmp/seedpipe/seedpipe.log`, in RAM: a reboot clears it |
 
 seedpipe runs as root, like other Entware services. The console uses plain
 HTTP: keep port 7373 closed to the internet.
@@ -61,6 +61,13 @@ seedpipe access NUMBER --config /opt/etc/seedpipe/config.json
 ```
 
 [Lampa](../../docs/lampa.md#setup) needs one more setting, the first time.
+
+### Fewer writes to the drive
+
+While something plays, seedpipe saves the position to the library every 15
+minutes, and soon after playback stops. `"save_every": 60` in `config.json`
+makes that every hour. With `0`, positions and watched marks are written only
+when the service stops, and a power cut loses them.
 
 ### A new token
 
@@ -138,7 +145,7 @@ Then run the install command.
 
 ```bash
 /opt/etc/init.d/S99seedpipe stop
-rm /opt/etc/init.d/S99seedpipe /opt/bin/seedpipe /opt/var/log/seedpipe.log*
+rm -rf /opt/etc/init.d/S99seedpipe /opt/bin/seedpipe /tmp/seedpipe
 ```
 
 The settings and the library stay; to delete them too, remove

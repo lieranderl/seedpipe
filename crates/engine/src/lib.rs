@@ -206,6 +206,11 @@ pub struct EngineConfig {
     /// and peer book are freed, and its next use loads it again (CDX-6). `None`
     /// keeps every loaded torrent until removed, as without persistence.
     pub idle_unload: Option<Duration>,
+    /// With persistence, how often a playback position that keeps moving is
+    /// saved; it is also saved soon after playback stops. `None` saves what
+    /// playback leaves (positions, watched marks, known peers and the DHT's
+    /// nodes) only at shutdown. Torrents and settings are saved at once anyway.
+    pub save_every: Option<Duration>,
     /// A prebuffer session ends this long after its last prebuffer or status call.
     pub prebuffer_lease: Duration,
     /// How long a temporary torrent ([`AddOptions::temporary`]) stays asleep
@@ -383,6 +388,7 @@ impl Default for EngineConfig {
             sleep_after: Duration::from_secs(3),
             keep_warm: Duration::from_secs(300),
             idle_unload: Some(Duration::from_secs(30 * 60)),
+            save_every: Some(Duration::from_secs(15 * 60)),
             prebuffer_lease: Duration::from_secs(60),
             temporary_linger: Duration::from_secs(5 * 60),
             upnp: true,
@@ -504,6 +510,8 @@ struct EngineInner {
     /// A hash of the DHT nodes last written to the store (0: none yet), so an
     /// unchanged table is not rewritten and fsynced every save period.
     dht_saved: AtomicU64,
+    /// Known peers to save at shutdown, with no [`EngineConfig::save_every`].
+    held_peers: Option<Arc<known_peers::Held>>,
     /// The tracker clients every torrent announces through, made on first use.
     /// Shutdown takes them, which stops the UDP socket once the sources are gone.
     trackers: tokio::sync::Mutex<Option<TrackerClients>>,
@@ -752,6 +760,7 @@ impl Engine {
         let limits = rate::RateLimits::new(cfg.download_limit, cfg.upload_limit, cfg.no_upload);
         let burst = burst::Controller::new(cache_bytes, cfg.cache_burst_bytes, cfg.burst_allowance);
         let bursts = burst.configured();
+        let held_peers = cfg.save_every.is_none().then(Arc::default);
         #[cfg(any(test, feature = "test-hooks"))]
         let watch_network = cfg.watch_network;
         #[cfg(not(any(test, feature = "test-hooks")))]
@@ -771,6 +780,7 @@ impl Engine {
             dht: std::sync::Mutex::new(None),
             dht_init: tokio::sync::Mutex::new(false),
             dht_saved: AtomicU64::new(0),
+            held_peers,
             trackers: tokio::sync::Mutex::new(None),
             http: std::sync::OnceLock::new(),
             network_changes,
@@ -1074,16 +1084,17 @@ impl Engine {
     }
 
     /// Save the running DHT's node id and routing table nodes, when persistent.
-    /// An empty table (offline) does not replace a saved one.
-    pub(crate) async fn save_dht_nodes(&self) {
+    /// An empty table (offline) does not replace a saved one. Returns whether
+    /// the store has the table as it is now.
+    pub(crate) async fn save_dht_nodes(&self) -> bool {
         if !self.inner.persistent {
-            return;
+            return false;
         }
         let Some(nodes) = lock(&self.inner.dht).as_ref().and_then(|d| d.nodes()) else {
-            return;
+            return false;
         };
         if nodes.nodes.is_empty() {
-            return;
+            return false;
         }
         let bytes = nodes.encode();
         let hash = {
@@ -1091,15 +1102,19 @@ impl Engine {
             BuildHasherDefault::<DefaultHasher>::default().hash_one(&bytes) | 1
         };
         if self.inner.dht_saved.load(Ordering::Acquire) == hash {
-            return;
+            return true;
         }
         let store = self.inner.store.clone();
         let write = tokio::task::spawn_blocking(move || store.put_value(DHT_NODES_KEY, &bytes));
         match write.await {
-            Ok(Ok(())) => self.inner.dht_saved.store(hash, Ordering::Release),
+            Ok(Ok(())) => {
+                self.inner.dht_saved.store(hash, Ordering::Release);
+                return true;
+            }
             Ok(Err(error)) => tracing::debug!(%error, "could not save DHT nodes"),
             Err(_) => {}
         }
+        false
     }
 
     /// Local service discovery, started on first use; `None` if disabled, when
@@ -1701,6 +1716,7 @@ impl Engine {
                 counters: counters.clone(),
                 dials: self.inner.cfg.dial_concurrency,
                 store: self.inner.persistent.then(|| self.inner.store.clone()),
+                held: self.inner.held_peers.clone(),
                 temporary: temporary.clone(),
                 banned: banned.clone(),
                 blocklist: self.inner.blocklist.clone(),
@@ -1826,11 +1842,12 @@ impl Engine {
         }
         self.inner.cancel.cancel();
         if self.inner.persistent {
-            self.persist_pending().await;
+            self.persist_pending(true).await;
         }
         let all: Vec<TorrentHandle> = self.registry_mut().drain().map(|(_, t)| t).collect();
         // Together: each may wait briefly on its trackers (`stopped`).
         futures::future::join_all(all.iter().map(TorrentHandle::stop)).await;
+        self.save_held_peers().await;
         self.save_dht_nodes().await;
         self.inner.trackers.lock().await.take();
         // Dropping the last handle stops the DHT and LSD (torrents' connectors
@@ -2380,6 +2397,8 @@ struct Connector {
     dials: usize,
     /// Where peers that held a connection are remembered across restarts.
     store: Option<Arc<dyn MetaStore>>,
+    /// Where they wait for the shutdown that saves them, if they do.
+    held: Option<Arc<known_peers::Held>>,
     /// The torrent's [`TorrentInner::temporary`]: nothing is saved while set.
     temporary: Arc<AtomicBool>,
     banned: Arc<std::sync::Mutex<banlist::BanList>>,
@@ -2529,13 +2548,17 @@ impl ReannounceDue {
 const GOOD_CONNECTION: Duration = Duration::from_secs(30);
 /// A connection that lasts this long makes the peer known: dialled first next start.
 const KNOWN_AFTER: Duration = Duration::from_secs(10);
-/// Known peers are saved at most this often (and when the torrent sleeps or stops).
-const SAVE_KNOWN_EVERY: Duration = Duration::from_secs(60);
 
-async fn load_known(store: Option<Arc<dyn MetaStore>>, info_hash: Id20) -> known_peers::KnownPeers {
-    let Some(store) = store else {
+async fn load_known(c: &Connector) -> known_peers::KnownPeers {
+    let info_hash = c.info_hash;
+    let Some(store) = c.store.clone() else {
         return known_peers::KnownPeers::default();
     };
+    // Newer than the store's, if this run had the torrent loaded before.
+    let held = c.held.as_ref();
+    if let Some(bytes) = held.and_then(|held| lock(held).get(&info_hash).cloned()) {
+        return known_peers::KnownPeers::decode(&bytes);
+    }
     let read = tokio::task::spawn_blocking(move || store.get_value(&known_peers::key(&info_hash)));
     match read.await {
         Ok(Ok(Some(bytes))) => known_peers::KnownPeers::decode(&bytes),
@@ -2547,10 +2570,11 @@ async fn load_known(store: Option<Arc<dyn MetaStore>>, info_hash: Id20) -> known
     }
 }
 
-/// Save the known peers if they changed, leaving out banned ones. `wait`: block
-/// until written (at most a second; on sleep and stop). Otherwise the write runs on
-/// its own so the dial loop never waits on the disk. A failed save is retried later.
-async fn save_known(c: &Connector, known: &mut known_peers::KnownPeers, wait: bool) {
+/// Save the known peers if they changed, leaving out banned ones, and wait for it
+/// (at most a second). Only when the torrent sleeps or stops: the list changes all
+/// the time while it plays, and each save wears the flash the store may be on. A
+/// failed save is retried at the next one.
+async fn save_known(c: &Connector, known: &mut known_peers::KnownPeers) {
     let Some(store) = c.store.clone() else { return };
     // A temporary torrent leaves nothing behind; its changes wait, so they
     // are saved once an add keeps it.
@@ -2568,12 +2592,12 @@ async fn save_known(c: &Connector, known: &mut known_peers::KnownPeers, wait: bo
         return;
     }
     let bytes = known.encode();
-    let write =
-        tokio::task::spawn_blocking(move || store.put_value(&known_peers::key(&info_hash), &bytes));
-    if !wait {
-        // Not retried if this fails: the next change saves again.
+    if let Some(held) = &c.held {
+        lock(held).insert(info_hash, bytes);
         return;
     }
+    let write =
+        tokio::task::spawn_blocking(move || store.put_value(&known_peers::key(&info_hash), &bytes));
     match tokio::time::timeout(Duration::from_secs(1), write).await {
         Ok(Ok(Ok(()))) => {}
         Ok(Ok(Err(error))) => {
@@ -2608,7 +2632,7 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
     let mut discovering = true;
     let mut book = PeerBook::new(BOOK_CAPACITY);
     // Peers that held a connection last time are dialled first, most recent first.
-    let mut known = load_known(c.store.clone(), c.info_hash).await;
+    let mut known = load_known(&c).await;
     {
         let now = std::time::Instant::now();
         // The metadata lookup's peers answered moments ago: ahead of known peers.
@@ -2630,7 +2654,6 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
     }
     // Live peers already counted as known (they lasted KNOWN_AFTER).
     let mut noted: HashSet<SocketAddr> = HashSet::new();
-    let mut last_save = std::time::Instant::now();
     // Addresses handed to the actor (with when), and dials in progress.
     let mut live: HashMap<SocketAddr, std::time::Instant> = HashMap::new();
     // The metadata lookup's connections go on as this torrent's first peers.
@@ -2703,7 +2726,7 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                 }
                 // Removed or shutting down: leave the swarm (trackers' `stopped`).
                 let leave = futures::future::join_all(c.sources.iter().map(|s| s.stop()));
-                let save = save_known(&c, &mut known, true);
+                let save = save_known(&c, &mut known);
                 futures::future::join(leave, save).await;
                 return;
             }
@@ -2721,8 +2744,7 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                 noted.clear();
                 if active.is_none() {
                     // Asleep: a good moment to save, nothing else is going on.
-                    save_known(&c, &mut known, true).await;
-                    last_save = now;
+                    save_known(&c, &mut known).await;
                 }
                 for (addr, _) in live.drain() {
                     book.add(addr);
@@ -2861,10 +2883,6 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                     if now.duration_since(since) >= KNOWN_AFTER && noted.insert(addr) {
                         known.note(addr, book.route(addr));
                     }
-                }
-                if now.duration_since(last_save) >= SAVE_KNOWN_EVERY {
-                    last_save = now;
-                    save_known(&c, &mut known, false).await;
                 }
             }
         }

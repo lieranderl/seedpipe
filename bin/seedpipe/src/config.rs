@@ -269,6 +269,12 @@ fn serve_keys(profile: Profile) -> Vec<Key> {
         .map_or_else(|| "none".to_owned(), |p| p.display().to_string());
     let mut keys = vec![
         key("state_dir", Some("SEEDPIPE_STATE_DIR"), &state_dir),
+        key(
+            "events_dir",
+            Some("SEEDPIPE_EVENTS_DIR"),
+            "the state directory",
+        ),
+        key("save_every", Some("SEEDPIPE_SAVE_EVERY"), "15"),
         key("no_state", None, "false"),
         key("listen", Some("SEEDPIPE_LISTEN"), "127.0.0.1:7373"),
         key("https_listen", Some("SEEDPIPE_HTTPS_LISTEN"), "off"),
@@ -493,6 +499,7 @@ pub(crate) fn invalid(serve: &serde_json::Map<String, Value>) -> Vec<String> {
         ("download_limit", &|v| limit(v, false)),
         ("upload_limit", &|v| limit(v, true)),
         ("idle_unload", &|v| number::<u32>(v).map(drop)),
+        ("save_every", &|v| number::<u32>(v).map(drop)),
         ("keep_warm", &|v| number::<u32>(v).map(drop)),
         #[cfg(feature = "mse")]
         ("encryption", &choice::<crate::EncryptionPolicy>),

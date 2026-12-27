@@ -55,6 +55,21 @@ pub(crate) struct ServeOptions {
     /// supply this option or SEEDPIPE_STATE_DIR to enable persistence.
     #[arg(long, value_name = "DIR", env = "SEEDPIPE_STATE_DIR")]
     state_dir: Option<PathBuf>,
+    /// Keep events.log, the last warnings for troubleshooting, in this directory
+    /// instead of the state directory.
+    ///
+    /// One in RAM, such as /tmp/seedpipe on a router, spares the flash; a reboot
+    /// then clears it.
+    #[arg(long, value_name = "DIR", env = "SEEDPIPE_EVENTS_DIR")]
+    events_dir: Option<PathBuf>,
+    /// Save the playback position this often while a file plays (default 15,
+    /// 0 = only when the daemon stops).
+    ///
+    /// It is also saved soon after playback stops. With 0 a crash or a power cut
+    /// loses the positions and watched marks since the daemon started. Torrents
+    /// and settings are saved at once either way.
+    #[arg(long, value_name = "MINUTES", env = "SEEDPIPE_SAVE_EVERY")]
+    save_every: Option<u32>,
     /// Run without saving daemon state.
     ///
     /// Torrents, resume positions, and web settings reset on restart.
@@ -419,6 +434,8 @@ pub(crate) struct ServeOptions {
 #[serde(default, deny_unknown_fields)]
 struct FileConfig {
     state_dir: Option<PathBuf>,
+    events_dir: Option<PathBuf>,
+    save_every: Option<u32>,
     no_state: bool,
     listen: Option<SocketAddr>,
     https_listen: Option<SocketAddr>,
@@ -556,8 +573,8 @@ impl ServeOptions {
     }
 }
 
-/// `--idle-unload` minutes as the engine's idle unload delay; 0 never unloads.
-fn idle_unload(minutes: u32) -> Option<Duration> {
+/// `--idle-unload` and `--save-every` minutes for the engine; 0 is never.
+fn minutes(minutes: u32) -> Option<Duration> {
     (minutes > 0).then(|| Duration::from_secs(u64::from(minutes) * 60))
 }
 
@@ -869,8 +886,11 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
     if let Some(secs) = options.stall_hard_limit.or(file.stall_hard_limit) {
         cfg.sched.stall_hard_limit = seedpipe_types::ticks::secs(u64::from(secs));
     }
-    if let Some(minutes) = options.idle_unload.or(file.idle_unload) {
-        cfg.idle_unload = idle_unload(minutes);
+    if let Some(after) = options.idle_unload.or(file.idle_unload) {
+        cfg.idle_unload = minutes(after);
+    }
+    if let Some(every) = options.save_every.or(file.save_every) {
+        cfg.save_every = minutes(every);
     }
     cfg.keep_warm = keep_warm(options.keep_warm, file.keep_warm, cfg.keep_warm);
     cfg.listen = Some(SocketAddr::from((
@@ -958,7 +978,15 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
     };
     // The web console's About shows this run's warnings and, kept here, the
     // previous run's, with whether it stopped cleanly.
-    if let Some(dir) = &state_dir {
+    let events_dir = options.events_dir.or(file.events_dir);
+    if let Some(dir) = &events_dir {
+        let _ = std::fs::create_dir_all(dir);
+        // The one kept with the state before this option was set is stale.
+        if let Some(state) = state_dir.as_ref().filter(|state| *state != dir) {
+            let _ = std::fs::remove_file(state.join(seedpipe_httpd::recent::FILE_NAME));
+        }
+    }
+    if let Some(dir) = events_dir.as_ref().or(state_dir.as_ref()) {
         seedpipe_httpd::recent::keep_in(dir);
     }
     seedpipe_httpd::recent::note_event(&format!(
@@ -3486,13 +3514,21 @@ mod tests {
         );
         let file: FileConfig = serde_json::from_str(r#"{"idle_unload": 0}"#).unwrap();
         assert_eq!(file.idle_unload, Some(0));
-        assert_eq!(idle_unload(5), Some(Duration::from_secs(300)));
-        assert_eq!(idle_unload(0), None);
+        assert_eq!(minutes(5), Some(Duration::from_secs(300)));
+        assert_eq!(minutes(0), None);
         assert_eq!(
             EngineConfig::default().idle_unload,
             Some(Duration::from_secs(30 * 60)),
             "the user guide's default"
         );
+        // `--save-every` is in minutes too.
+        let saves = Cli::try_parse_from(["t", "--save-every", "0"]).unwrap();
+        assert_eq!(saves.serve.save_every, Some(0));
+        let file: FileConfig = serde_json::from_str(r#"{"save_every": 60}"#).unwrap();
+        assert_eq!(file.save_every, Some(60));
+        for cfg in [EngineConfig::default(), EngineConfig::tv()] {
+            assert_eq!(cfg.save_every, minutes(15), "the user guide's default");
+        }
     }
 
     #[test]

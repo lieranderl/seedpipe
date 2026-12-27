@@ -8,6 +8,8 @@ START=95
 STOP=10
 
 DEFAULT_STATE_DIR=/etc/seedpipe
+# In RAM: events.log would wear the flash. Only root can write to /tmp/log.
+EVENTS_DIR=/tmp/log/seedpipe
 # Exists while the service waits for state_dir; the hotplug script reads it.
 WAITING=/var/run/seedpipe.waiting
 
@@ -81,6 +83,12 @@ prepare_state_dir() {
 		refuse "cannot give state_dir $dir to the user seedpipe; use a drive with a Linux filesystem such as ext4"
 }
 
+# Without it the daemon only keeps no events.log.
+prepare_events_dir() {
+	mkdir -p "$EVENTS_DIR" && chmod 700 "$EVENTS_DIR" &&
+		chown seedpipe:seedpipe "$EVENTS_DIR"
+}
+
 start_instance() {
 	local cfg="$1" enabled web_ui lan_control token state_dir
 
@@ -96,6 +104,7 @@ start_instance() {
 		return 1
 	fi
 	prepare_state_dir "$state_dir" || return 1
+	prepare_events_dir
 
 	procd_open_instance "$cfg"
 	procd_set_param command /usr/bin/seedpipe serve
@@ -103,13 +112,14 @@ start_instance() {
 	[ "$lan_control" = 0 ] || append_arg --lan-control
 	config_list_foreach "$cfg" args append_arg
 	# In the environment, not on the command line, where `ps` shows it.
-	procd_set_param env SEEDPIPE_STATE_DIR="$state_dir"
+	procd_set_param env SEEDPIPE_STATE_DIR="$state_dir" SEEDPIPE_EVENTS_DIR="$EVENTS_DIR"
 	env_option "$cfg" token SEEDPIPE_TOKEN
 	env_option "$cfg" listen SEEDPIPE_LISTEN
 	env_option "$cfg" profile SEEDPIPE_PROFILE
 	env_option "$cfg" cache SEEDPIPE_CACHE
 	env_option "$cfg" cache_burst SEEDPIPE_CACHE_BURST
 	env_option "$cfg" bt_port SEEDPIPE_BT_PORT
+	env_option "$cfg" save_every SEEDPIPE_SAVE_EVERY
 	procd_set_param user seedpipe
 	procd_set_param group seedpipe
 	procd_set_param respawn

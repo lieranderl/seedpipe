@@ -89,7 +89,7 @@ The web console sets two cookies, both strictly functional: `seedpipe_ui` keeps 
 
 ## Logs
 
-By default seedpipe logs warnings and errors only, to the terminal. With `-v` the log also records the names of the torrents you stream, and with `-vv` the IP addresses of peers and of devices the HTTP server turns away. A log file (`--log-file`, or `seedpipe.log` while `seedpipe stream` shows its live status) starts one level higher, so it records torrent names by default, and IP addresses already with `-v`. Tokens are not written to the log. Logs stay on your device; remove torrent names, IP addresses, tokens and tracker addresses before you share one in a bug report.
+By default seedpipe logs warnings and errors only, to the terminal. With `-v` the log also records the names of the torrents you stream, and with `-vv` the IP addresses of peers and of devices the HTTP server turns away. A log file (`--log-file`, or `seedpipe.log` while `seedpipe stream` shows its live status) starts one level higher, so it records torrent names by default, and IP addresses already with `-v`. Tokens are not written to the log. With a size limit (`--log-max`) the log before the current one is kept beside it as `seedpipe.log.old`. `seedpipe serve` also keeps its last warnings in `events.log`, in the state directory or the one `--events-dir` names. The router packages keep these logs in RAM, so a reboot clears them. Logs stay on your device; remove torrent names, IP addresses, tokens and tracker addresses before you share one in a bug report.
 
 The TV app's engine is built without messages below warnings and writes them to the Android system log only.
 
@@ -125,8 +125,8 @@ The plugin talks only to the seedpipe address you enter in Lampa. It requests er
 ## Deleting your data
 
 - **One torrent:** remove it in the TV app, the web console or with `seedpipe rm`. This also deletes its resume marks and its saved peer addresses.
-- **One resume mark:** **Forget where it stopped** in the TV app or console, or `seedpipe resume clear TORRENT FILE`.
-- **Everything, desktop:** stop the daemon and delete the state directory, `config.json` and the log file listed above.
+- **One resume mark:** **Forget where it stopped** in the TV app or console, or `seedpipe resume clear TORRENT FILE`. With `--save-every 0` the saved copy goes when the daemon stops.
+- **Everything, desktop:** stop the daemon and delete the state directory, `config.json` and the log files listed above.
 - **Everything, TV:** **Settings > Apps > Seedpipe > Clear storage** on the TV, or uninstall the app. The system then also removes its Watch Next items. What you added or played while the app used another server (**Settings > Server**) stays on that server; delete it there, as above.
 
 ## Children

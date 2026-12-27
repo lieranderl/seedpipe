@@ -58,6 +58,11 @@ struct Cli {
     /// (Linux), ~/Library/Logs/seedpipe (macOS) or %LOCALAPPDATA%\seedpipe (Windows).
     #[arg(long, global = true, value_name = "PATH", help_heading = "Logging")]
     log_file: Option<std::path::PathBuf>,
+    /// Start the log file over at this size, keeping the previous one as PATH.old.
+    ///
+    /// Such as 512KiB, for a log in RAM. Without it the file has no limit.
+    #[arg(long, global = true, value_name = "SIZE", env = "SEEDPIPE_LOG_MAX", value_parser = parse_size, help_heading = "Logging")]
+    log_max: Option<u64>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -827,8 +832,66 @@ fn log_target(cli: &Cli) -> LogTo {
     }
 }
 
-/// Set up logging; returns the log file in use, if any.
-fn init_logs(verbose: u8, to: LogTo, live: bool) -> Option<std::path::PathBuf> {
+/// The log file, started over once it would pass `max` bytes.
+struct LogFile {
+    path: std::path::PathBuf,
+    file: std::fs::File,
+    len: u64,
+    max: Option<u64>,
+}
+
+impl LogFile {
+    fn open(path: &std::path::Path, max: Option<u64>) -> std::io::Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let file = Self::append(path)?;
+        Ok(Self {
+            path: path.to_owned(),
+            len: file.metadata()?.len(),
+            file,
+            max,
+        })
+    }
+
+    fn append(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+    }
+
+    /// Move the full file to `PATH.old`, over the one before, and begin anew.
+    fn start_over(&mut self) -> std::io::Result<()> {
+        let mut old = self.path.clone().into_os_string();
+        old.push(".old");
+        std::fs::rename(&self.path, old)?;
+        self.file = Self::append(&self.path)?;
+        Ok(())
+    }
+}
+
+impl std::io::Write for LogFile {
+    /// `line` is a whole one: the subscriber writes each at once.
+    fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+        let full = |max| self.len > 0 && self.len.saturating_add(line.len() as u64) > max;
+        if self.max.is_some_and(full) {
+            // If it fails, go on in the old file for as long again.
+            let _ = self.start_over();
+            self.len = 0;
+        }
+        let written = self.file.write(line)?;
+        self.len += written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+
+/// Set up logging; returns the log file in use, if any. `max`: `--log-max`.
+fn init_logs(verbose: u8, to: LogTo, max: Option<u64>, live: bool) -> Option<std::path::PathBuf> {
     use tracing_subscriber::{filter::LevelFilter, filter::Targets, fmt, prelude::*};
     let to_file = matches!(to, LogTo::File(_));
     // A file does not clutter anything: it gets info by default.
@@ -852,32 +915,21 @@ fn init_logs(verbose: u8, to: LogTo, live: bool) -> Option<std::path::PathBuf> {
         .with_target("seedpipe_discovery", level)
         .with_target("seedpipe_wire", level);
     let (file_layer, path) = match to {
-        LogTo::File(path) => {
-            let opened = path
-                .parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| {
-                    std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&path)
-                });
-            match opened {
-                Ok(f) => (
-                    Some(
-                        fmt::layer()
-                            .with_ansi(false)
-                            .with_writer(std::sync::Mutex::new(f))
-                            .with_filter(filter.clone()),
-                    ),
-                    Some(path),
+        LogTo::File(path) => match LogFile::open(&path, max) {
+            Ok(f) => (
+                Some(
+                    fmt::layer()
+                        .with_ansi(false)
+                        .with_writer(std::sync::Mutex::new(f))
+                        .with_filter(filter.clone()),
                 ),
-                Err(e) => {
-                    eprintln!("seedpipe: cannot open log file {}: {e}", path.display());
-                    (None, None)
-                }
+                Some(path),
+            ),
+            Err(e) => {
+                eprintln!("seedpipe: cannot open log file {}: {e}", path.display());
+                (None, None)
             }
-        }
+        },
         _ => (None, None),
     };
     // With the live block on (stderr chosen, or the file failed), print around it.
@@ -927,7 +979,7 @@ fn main() -> ExitCode {
     seedpipe::host::raise_fd_limit();
     let cli = Cli::parse();
     let live = live_status(&cli.cmd);
-    let log_file = init_logs(cli.verbose, log_target(&cli), live);
+    let log_file = init_logs(cli.verbose, log_target(&cli), cli.log_max, live);
     if live && let Some(p) = &log_file {
         eprintln!("logs: {}", p.display());
     }
@@ -2003,6 +2055,38 @@ mod tests {
             ..RateLimitArgs::default()
         };
         assert!(below.apply(&mut cfg).is_err());
+    }
+
+    /// `--log-max`: the file starts over before it passes the size, counting
+    /// what an earlier run left in it, and one older file stays.
+    #[test]
+    fn a_log_file_starts_over_at_its_limit() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("seedpipe-log-max-{}", std::process::id()));
+        let (path, old) = (dir.join("a.log"), dir.join("a.log.old"));
+        let read = |path| std::fs::read_to_string(path).unwrap_or_default();
+        let write = |max, lines: &[&str]| {
+            let mut log = super::LogFile::open(&path, max).unwrap_or_else(|e| panic!("{e}"));
+            for line in lines {
+                log.write_all(line.as_bytes())
+                    .unwrap_or_else(|e| panic!("{e}"));
+            }
+        };
+        write(Some(10), &["one\n", "two\n"]);
+        assert_eq!((read(&path), read(&old)), ("one\ntwo\n".into(), "".into()));
+        write(Some(10), &["three\n"]);
+        assert_eq!(
+            (read(&path), read(&old)),
+            ("three\n".into(), "one\ntwo\n".into())
+        );
+        write(Some(10), &["a line over the limit\n", "four\n"]);
+        assert_eq!(
+            (read(&path), read(&old)),
+            ("four\n".into(), "a line over the limit\n".into())
+        );
+        write(None, &["five\n", "six\n"]);
+        assert_eq!(read(&path), "four\nfive\nsix\n", "no limit");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(feature = "mse")]

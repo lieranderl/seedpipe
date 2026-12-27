@@ -127,6 +127,23 @@ say: seedpipe makes room for four pieces, so 64 MiB for 16 MiB pieces and
 128 MiB for 32 MiB pieces, up to 256 MiB. Such pieces are usual in torrents of
 many tens of gigabytes. On a router with little memory, pick a smaller release.
 
+### What is written to the flash
+
+The library, `seedpipe.redb` in `/etc/seedpipe`: when you add or remove a
+torrent or change a setting, soon after playback stops, and every 15 minutes
+while something plays. The log of the last warnings, `events.log`, is in RAM, in
+`/tmp/log/seedpipe`, and a reboot clears it.
+
+`save_every` changes the 15 minutes. With 0, positions and watched marks are
+written only when the service stops, as it also does before a reboot; a power
+cut loses them. Torrents and settings are still saved at once:
+
+```bash
+uci set seedpipe.main.save_every=0
+uci commit seedpipe
+/etc/init.d/seedpipe reload
+```
+
 ### The library on a USB drive
 
 Create an empty directory on the mounted drive and name it. The drive needs a

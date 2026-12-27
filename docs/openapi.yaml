@@ -718,14 +718,19 @@ paths:
         mark is cleared and it is marked watched. While a file streams, seedpipe also notes its byte
         offset; once a stream opened after the report moves on, the reported
         time gives way to that offset scaled by the known duration. Sending the
-        same position again changes nothing while the file has a mark.
+        same position again changes nothing while the file has a mark. The
+        position is on disk when the answer comes, unless the last report for
+        the file came under 3 minutes ago: a player that reports as it plays is
+        saved every 15 minutes (serve --save-every) and soon after it stops.
+        With --save-every 0, positions and watched marks are saved only when the
+        daemon stops.
       requestBody:
         required: true
         content:
           application/json:
             schema: {$ref: '#/components/schemas/ResumeRequest'}
       responses:
-        '204': {description: Saved.}
+        '204': {description: 'Saved, or noted and saved later (see above).'}
         '400': {$ref: '#/components/responses/Problem'}
         '404': {$ref: '#/components/responses/Problem'}
         '409': {$ref: '#/components/responses/ResumeUnavailable'}

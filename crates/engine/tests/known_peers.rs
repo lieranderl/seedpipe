@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use seedpipe_engine::{AddOptions, Engine, EngineConfig, MemStore, MetaStore};
+use seedpipe_engine::{AddOptions, Engine, EngineConfig, Link, MemStore, MetaStore};
 use seedpipe_wire::{Capabilities, Handshake, Id20, PeerConnection, Role};
 use support::Fixture;
 use tokio::net::TcpListener;
@@ -188,4 +188,58 @@ async fn a_temporary_torrent_saves_no_known_peers() {
     stop.store(true, Ordering::SeqCst);
     let key = format!("peers/{}", fx.info_hash.as_string());
     assert_eq!(store.get_value(&key).unwrap(), None);
+}
+
+/// Without a save period known peers wait in memory for the shutdown, also when
+/// their torrent is unloaded meanwhile, and are dialled when it loads again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn known_peers_wait_for_the_shutdown_without_a_save_period() {
+    let fx = Fixture::new(64 * 1024, &[1024 * 1024], 44);
+    let stop = Arc::new(AtomicBool::new(false));
+    let (addr, log) = holding_peer(fx.info_hash, stop.clone()).await;
+    let store = Arc::new(MemStore::default());
+    let config = EngineConfig {
+        save_every: None,
+        sleep_after: Duration::from_secs(14),
+        idle_unload: Some(Duration::from_millis(100)),
+        ..config()
+    };
+    let engine = Engine::start_with_store(config, store.clone()).await;
+    let options = AddOptions {
+        peers: vec![addr],
+        ..AddOptions::default()
+    };
+    // Through a link, which stores it: only a stored torrent is unloaded.
+    let file = [b"d4:info", fx.meta_info.as_slice(), b"e"].concat();
+    let link = Link::Torrent(file);
+    let added = engine.add_link_with_outcome(&link, options).await;
+    let (torrent, _) = added.unwrap();
+    wait_for_a_peer(&torrent, Duration::from_secs(10))
+        .await
+        .expect("the given peer is dialled");
+    drop(torrent);
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while engine.get(&fx.info_hash).is_some() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the idle torrent is unloaded");
+    let key = format!("peers/{}", fx.info_hash.as_string());
+    assert_eq!(store.get_value(&key).unwrap(), None, "written too early");
+
+    // Loaded again with no peers given: only the remembered one can be dialled.
+    let before = log.lock().unwrap().len();
+    let torrent = engine.torrent(&fx.info_hash).await.unwrap();
+    wait_for_a_peer(&torrent, Duration::from_secs(3))
+        .await
+        .expect("the remembered peer is dialled");
+    assert!(log.lock().unwrap().len() > before);
+    engine.shutdown().await;
+    stop.store(true, Ordering::Release);
+    let saved = store.get_value(&key).unwrap();
+    assert!(
+        saved.is_some_and(|bytes| !bytes.is_empty()),
+        "saved on stop"
+    );
 }
