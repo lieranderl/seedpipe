@@ -57,6 +57,14 @@ where one does not, the service runs copies from its data folder. An app signed
 by another author installs only once the old one is removed, and its data goes
 with it.
 
+The signers' own certificates ended in 2019 and 2022, and Tizen's "Tizen Developers
+CA" ends on 1 January 2027. By Tizen's published code (`SignatureValidator.cpp`
+in cert-svc) that does no harm: when a signer's certificate has ended, the TV
+checks the chain at the middle of that certificate's life. An `openssl` check at
+those dates agrees; an install after that day is still to be tried. A new
+certificate from the same CA that outlives it would be checked at today's date
+and fail, so keep the old ones.
+
 ## How it works
 
 | Part | What it does |

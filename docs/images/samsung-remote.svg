@@ -10,8 +10,8 @@
 <path d="M262 236 H322" stroke="#e5482d" stroke-width="3" fill="none"/>
 <text x="250" y="236" font-size="20" fill="#c23317" font-weight="700" text-anchor="end" font-family="Segoe UI, Helvetica, Arial, sans-serif">Ring and OK</text>
 <text x="250" y="260" font-size="19" fill="#59636e" font-weight="400" text-anchor="end" font-family="Segoe UI, Helvetica, Arial, sans-serif">choose and press</text>
-<path d="M262 330 H362" stroke="#e5482d" stroke-width="3" fill="none"/>
-<text x="250" y="330" font-size="20" fill="#c23317" font-weight="700" text-anchor="end" font-family="Segoe UI, Helvetica, Arial, sans-serif">Home</text>
+<path d="M262 361 H385 V352" stroke="#e5482d" stroke-width="3" fill="none"/>
+<text x="250" y="367" font-size="20" fill="#c23317" font-weight="700" text-anchor="end" font-family="Segoe UI, Helvetica, Arial, sans-serif">Home</text>
 <circle cx="340" cy="74" r="20" fill="#40474f" stroke="#ff7a5c" stroke-width="4"/>
 <path d="M333 67 a10 10 0 1 0 14 0 M340 61 v12" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
 <circle cx="340" cy="134" r="23" fill="#e5482d" stroke="#ffb3a1" stroke-width="4"/>
