@@ -68,14 +68,17 @@ fn lines(pipe: impl std::io::Read + Send + 'static) -> mpsc::Receiver<String> {
     rx
 }
 
-/// Lines until one contains `want`, or `None` after 30 s.
-fn wait_for(lines: &mpsc::Receiver<String>, want: &str) -> Option<String> {
+/// The first line that contains `want`; or, after 30 s or the last line, the
+/// lines there were instead.
+fn wait_for(lines: &mpsc::Receiver<String>, want: &str) -> Result<String, Vec<String>> {
     let deadline = Instant::now() + Duration::from_secs(30);
+    let mut seen = Vec::new();
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
-        let line = lines.recv_timeout(left).ok()?;
-        if line.contains(want) {
-            return Some(line);
+        match lines.recv_timeout(left) {
+            Ok(line) if line.contains(want) => return Ok(line),
+            Ok(line) => seen.push(line),
+            Err(_) => return Err(seen),
         }
     }
 }
@@ -110,8 +113,10 @@ fn stream_outlives_an_exec_launcher() {
     assert!(url.starts_with("http://127.0.0.1:"), "stdout: {url}");
     let notice = wait_for(&lines, "exited at once");
     assert!(
-        notice.is_some_and(|l| l.contains("serving until Ctrl-C")),
-        "no launcher notice; exit: {:?}",
+        notice
+            .as_ref()
+            .is_ok_and(|l| l.contains("serving until Ctrl-C")),
+        "no launcher notice: {notice:?}; exit: {:?}",
         child.try_wait()
     );
     std::thread::sleep(Duration::from_millis(500));
@@ -180,7 +185,12 @@ fn stream_moves_off_a_taken_default_port() {
     assert!(url.starts_with("http://127.0.0.1:"), "stdout: {url}");
     assert!(!url.starts_with("http://127.0.0.1:7373/"), "stdout: {url}");
     let moved = wait_for(&lines, "is taken; serving on");
-    assert!(moved.is_some_and(|l| l.starts_with("127.0.0.1:7373 is taken")));
+    assert!(
+        moved
+            .as_ref()
+            .is_ok_and(|l| l.starts_with("127.0.0.1:7373 is taken")),
+        "{moved:?}"
+    );
     stop(child);
 
     let out = Command::new(BIN)
@@ -398,10 +408,17 @@ fn serve_with_worker(
     name: &str,
     check: &str,
 ) -> (Child, mpsc::Receiver<String>, mpsc::Receiver<String>) {
-    use std::os::unix::fs::PermissionsExt;
     let worker = temp_path(name);
-    std::fs::write(&worker, format!("#!/bin/sh\n{check}\n")).unwrap();
-    std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // A shell writes it. Had this process opened it for writing, a child that
+    // another test starts at that moment would hold it open too until its exec,
+    // and Linux refuses to run such a file ("Text file busy").
+    let written = Command::new("/bin/sh")
+        .args(["-c", r#"printf %s "$2" > "$1" && chmod 700 "$1""#, "sh"])
+        .arg(&worker)
+        .arg(format!("#!/bin/sh\n{check}\n"))
+        .status()
+        .unwrap();
+    assert!(written.success(), "{written}");
     let mut child = Command::new(BIN)
         .envs(isolated::env())
         .args(["serve", "--listen", "127.0.0.1:0", "--no-state"])
@@ -425,9 +442,14 @@ fn serve_with_worker(
 #[cfg(all(unix, feature = "web-ui"))]
 #[test]
 fn a_slow_hls_worker_check_is_announced_and_can_be_stopped() {
-    let (mut child, out, _err) = serve_with_worker("slow-hls-worker", "exec sleep 60");
+    let (mut child, out, err) = serve_with_worker("slow-hls-worker", "exec sleep 60");
     let notice = wait_for(&out, "scan its plugins");
-    assert!(notice.is_some(), "no notice; exit: {:?}", child.try_wait());
+    assert!(
+        notice.is_ok(),
+        "no notice: {notice:?}; exit: {:?}, stderr: {:?}",
+        child.try_wait(),
+        err.try_iter().collect::<Vec<_>>()
+    );
     let asked = Instant::now();
     let pid = child.id().to_string();
     assert!(
