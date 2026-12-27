@@ -123,16 +123,18 @@ The installation is done. Dev Manager has saved the TV, so you do not need **Key
 
 ## Watch in Lampa
 
-Lampa is a free app by other developers that shows your films as posters and plays them. It opens inside Media Station X, an app from the TV's store. Lampa needs no account. If the TV's store asks you to sign in, use your LG account.
+Lampa is a free app by other developers that shows your films as posters and plays them. Lampa needs no account. If the TV's store asks you to sign in, use your LG account.
 
 **Prepare:** on the phone, open the web console at **Library** and leave it open. On the TV, open Seedpipe once and wait for **Running**.
 
 **Open Lampa:**
 
-1. In LG's store search for **Media Station X** and install it. We could not check whether every country has it. If yours does not, search for **Lampa** itself and go on with **Add Seedpipe**.
-2. In Media Station X open **Settings > Start Parameter > Setup** and type only `lampa.mx`, without `http://`. Leave the security lock (HTTPS) off and confirm.
-3. If Lampa does not open, close Media Station X and open it again. If a **Link Validation** window appears, choose **Continue**.
-4. Lampa's first screen is in Russian: choose your language there.
+1. In LG's store search for **Lampa**, install it and open it.
+2. Lampa's first screen is in Russian: choose your language there.
+
+Not every country's store has Lampa: users report that Russia's does not. Then install **Media Station X** from the store instead, which can open Lampa. In it open **Settings > Start Parameter > Setup** and type only `lampa.mx`, without `http://`. Leave the security lock (HTTPS) off and confirm. If Lampa does not open, close Media Station X and open it again. If a **Link Validation** window appears, choose **Continue**.
+
+This other way may not work on TVs from 2023 and newer (webOS 23 and up): users report that Lampa inside Media Station X cannot reach a server at home there. We have not tried it.
 
 **Add Seedpipe:**
 
@@ -162,7 +164,7 @@ When it has ended, the TV deletes Seedpipe and every other app that you installe
 
 ## Every day
 
-- **After the TV was switched off, open Seedpipe first** and wait for **Running**. Then open Media Station X: it opens Lampa. Seedpipe does not start by itself.
+- **After the TV was switched off, open Seedpipe first** and wait for **Running**. Then open Lampa. Seedpipe does not start by itself.
 - **Your phone** stays signed in: save the web console as a bookmark.
 - You can leave Seedpipe while you watch: the server goes on.
 - **Another phone:** choose **New code** on the TV and scan the QR code. A code works once and for up to 5 minutes.
@@ -230,8 +232,9 @@ Dev Manager 1.99.22 has no button to remove Seedpipe.
 | The plugin shows **404**, or Lampa "failed to test" it | Seedpipe is not running, or the address has a typing mistake. Open Seedpipe, compare every character, then choose the plugin and **Change link** |
 | It stays so, though Seedpipe says **Running** and the address is right | Choose the plugin and **Change link**, and enter the second address from Seedpipe's screen. It looks like `http://192.168.1.50:7373/seedpipe.js`. It stops working when the router gives the TV another address: then enter the new one, or [reserve the address](#every-day) |
 | "Seedpipe is not running" or "cannot be reached" | Open Seedpipe on the TV, wait for **Running** and try again |
+| The same, though Seedpipe says **Running**, with Lampa inside Media Station X | TVs from 2023 and newer may block it. Install [Lampa itself](#watch-in-lampa) from LG's store |
 | Access was not allowed | Wait half a minute, choose **Connect** again and allow it on the phone within 5 minutes |
-| The key says `https://`, not `http://` | Lampa was opened over HTTPS. Set `lampa.mx` in Media Station X again, with the security lock off |
+| The key says `https://`, not `http://` | Lampa was opened over HTTPS. If you use Media Station X, set `lampa.mx` there again, with the security lock off |
 | The film stops and loads | Too few people share it, or it is too large for your connection. Try another release |
 
 ## Report a problem
