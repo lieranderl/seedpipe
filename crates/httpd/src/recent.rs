@@ -22,6 +22,8 @@ use std::{
 const LINES: usize = 40;
 const LINE_MAX: usize = 300;
 const FILE_MAX: usize = 32 * 1024;
+/// The file's name in the directory the host names.
+pub const FILE_NAME: &str = "events.log";
 /// Longest host stops text kept, in bytes: ten lines and their descriptions fit.
 const STOPS_MAX: usize = 4096;
 /// The note a clean stop leaves; a previous run without it at the end was
@@ -158,7 +160,7 @@ pub fn keep_in(dir: &Path) {
     if recent.file.is_some() {
         return;
     }
-    let path = dir.join("events.log");
+    let path = dir.join(FILE_NAME);
     if let Ok(old) = std::fs::read_to_string(&path) {
         let mut previous: Vec<Line> = old.lines().filter_map(Line::parse).collect();
         let extra = previous.len().saturating_sub(LINES);

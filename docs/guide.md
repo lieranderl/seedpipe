@@ -228,6 +228,8 @@ The client commands (`ls`, `play`, `status` and the rest) read the same file (`-
 |---|---|---|---|
 | HTTP address | `--listen` | `SEEDPIPE_LISTEN` | `listen` |
 | Daemon state directory | `--state-dir` | `SEEDPIPE_STATE_DIR` | `state_dir` |
+| Directory for `events.log`, the last warnings, instead of the state directory | `--events-dir` | `SEEDPIPE_EVENTS_DIR` | `events_dir` |
+| How often the playback position is saved while a file plays (minutes, default `15`, `0` only when the daemon stops) | `--save-every` | `SEEDPIPE_SAVE_EVERY` | `save_every` |
 | Disable daemon state | `--no-state` | — | `no_state` |
 | Additional HTTPS address | `--https-listen` | `SEEDPIPE_HTTPS_LISTEN` | `https_listen` |
 | TLS certificate chain and private key (PEM) | `--tls-cert`, `--tls-key` | `SEEDPIPE_TLS_CERT`, `SEEDPIPE_TLS_KEY` | `tls_cert`, `tls_key` |
@@ -323,7 +325,11 @@ Once playback has started, closing the last active reader starts a three-second 
 
 By default, `serve` stores torrent metadata, resume positions, saved engine settings and known peers in `seedpipe.redb` in the per-user state directory (`~/.local/state/seedpipe` or `$XDG_STATE_HOME/seedpipe` on Linux, `~/Library/Application Support/seedpipe` on macOS, `%LOCALAPPDATA%\seedpipe` on Windows; `seedpipe config show` prints it as `state_dir`). Android requires an explicit `--state-dir`. Restored torrents are listed immediately and load their piece hashes on first use.
 
-Known peers let a restarted daemon skip most of the ramp-up. Peers that stay connected for at least 10 seconds are remembered per torrent (up to 50, most recent first) and saved every 60 seconds, on sleep and on stop. The next start dials them first, before trackers and the DHT answer, the way each answered last time (with or without encryption, over TCP or uTP). Peers that fail to connect or get banned are dropped, and removing the torrent clears its list.
+To spare the flash of routers and TV boxes, `serve` writes little while you watch. It saves where you are every 15 minutes, within a minute after playback stops or three after it pauses, and when the daemon stops. A player that reports its position only when it stops is saved at once. After a power cut during playback, up to 15 minutes of progress can be missing. Adding or removing a torrent and changing a setting are saved at once.
+
+`--save-every MINUTES` changes the 15 minutes. With `--save-every 0`, positions, watched marks and known peers stay in memory until the daemon stops: a normal stop or reboot saves them, a crash or a power cut loses what came since the start.
+
+Known peers let a restarted daemon skip most of the ramp-up. Peers that stay connected for at least 10 seconds are remembered per torrent (up to 50, most recent first) and saved when the torrent falls asleep or the daemon stops. The next start dials them first, before trackers and the DHT answer, the way each answered last time (with or without encryption, over TCP or uTP). Peers that fail to connect or get banned are dropped, and removing the torrent clears its list.
 
 #### Update check
 
@@ -488,7 +494,7 @@ Two TVs or more can watch at once; every stream goes through the same RAM cache 
 
 **Start with `seedpipe doctor`.** It checks this machine (the config file, whether serve's HTTP and BitTorrent ports are free, the state directory, the open-file limit and the cache against memory, and which of DHT, UPnP, NAT-PMP/PCP and LSD `serve` would use) and the daemon the client commands reach (whether it answers and accepts the token, its version, persistence, BitTorrent port and free disk space). Give it the same `--server`, `--token` and `--allow-http` as the failing command, or `--profile tv` on a small device. `seedpipe config show` prints the settings `serve` and the client commands would use and where each comes from; `seedpipe config show --remote` prints a running daemon's engine settings. `seedpipe doctor` and `seedpipe config show` also report any size, port, peer target, timeout or rate limit, from the environment or the config file, that `serve` would refuse.
 
-**Logs.** `serve` prints its routine messages, such as its addresses at startup, to stdout, and problems to stderr. It logs to stderr too, warnings only; `-v` adds info, `-vv` debug. `--log-file PATH` appends to a file instead, starting one level higher (info). Where they end up depends on how the daemon runs:
+**Logs.** `serve` prints its routine messages, such as its addresses at startup, to stdout, and problems to stderr. It logs to stderr too, warnings only; `-v` adds info, `-vv` debug. `--log-file PATH` appends to a file instead, starting one level higher (info); `--log-max SIZE` (or `SEEDPIPE_LOG_MAX`) starts that file over at a size such as `512KiB` and keeps one older file. Where they end up depends on how the daemon runs:
 
 | Run by | Logs |
 |---|---|
@@ -499,6 +505,8 @@ Two TVs or more can watch at once; every stream goes through the same RAM cache 
 | `brew services` | `$(brew --prefix)/var/log/seedpipe.log` |
 | Docker | `docker logs seedpipe` |
 | NSSM | The `AppStdout` file you set |
+| The OpenWrt package | `logread -e seedpipe` |
+| The Entware installer | `/tmp/seedpipe/seedpipe.log`, in RAM |
 
 To raise the level of a service, add `-v` to its `serve` options (for example `seedpipe service install -- -v --web-ui`).
 

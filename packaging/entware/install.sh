@@ -7,8 +7,8 @@
 #
 # Add `-s -- X.Y.Z` after `sh` for a certain version. It takes the release's
 # static Linux binary and checks it against the release's SHA256SUMS. All it
-# writes is under /opt. SEEDPIPE_RELEASES replaces the releases' address in
-# tests.
+# writes is under /opt, except the log, in RAM. SEEDPIPE_RELEASES replaces the
+# releases' address in tests.
 set -u
 
 releases="${SEEDPIPE_RELEASES:-https://github.com/lieranderl/seedpipe/releases}"
@@ -17,7 +17,10 @@ binary=/opt/bin/seedpipe
 service=/opt/etc/init.d/S99seedpipe
 config=/opt/etc/seedpipe/config.json
 state=/opt/var/lib/seedpipe
-log=/opt/var/log/seedpipe.log
+# In RAM: /opt may be the router's flash.
+log=/tmp/seedpipe/seedpipe.log
+# Where the log was up to 1.6.1.
+old_log=/opt/var/log/seedpipe.log
 # Tells our service script from one written by hand.
 mark="# Written by seedpipe's Entware installer"
 
@@ -60,13 +63,10 @@ write_service() {
 		ARGS="--log-file $log serve --config $config"
 		PREARGS=""
 		DESC=seedpipe
-		PRECMD=trim_log
 		PATH=/opt/bin:/opt/sbin:/usr/sbin:/usr/bin:/sbin:/bin
-
-		# Keep one older log once this one passes 1 MB.
-		trim_log() {
-		    [ ! -f $log ] || [ "\$(wc -c <$log)" -lt 1000000 ] || mv $log $log.old
-		}
+		# The logs are in RAM, so they stay small: at 512 KiB the log starts
+		# over, and one older one is kept.
+		export SEEDPIPE_LOG_MAX=512KiB SEEDPIPE_EVENTS_DIR=${log%/*}
 
 		# SIGHUP, which rc.func sends for this, stops seedpipe.
 		[ "\${1:-}" != reconfigure ] || set -- restart "\${2:-}"
@@ -179,7 +179,6 @@ main() {
 	fi
 	write_service service "$enabled" || fail "cannot write to /opt"
 	chmod "$mode" service
-	mkdir -p "${log%/*}" || fail "cannot create ${log%/*}"
 	[ -e "$config" ] || write_config
 
 	# From here to the end an interrupt would leave seedpipe stopped.
@@ -204,6 +203,7 @@ main() {
 	unset http_proxy HTTP_PROXY all_proxy ALL_PROXY
 	start
 	report
+	rm -f "$old_log" "$old_log.old"
 }
 
 # In a session of its own where possible: Ctrl-C here would stop it too. Not

@@ -202,7 +202,7 @@ start_service() {
         --profile tv --cache-burst off \
         --listen 0.0.0.0:7373 --lan-control \
         --state-dir /etc/seedpipe
-    procd_set_param env SEEDPIPE_TOKEN="ваш-токен"
+    procd_set_param env SEEDPIPE_TOKEN="ваш-токен" SEEDPIPE_EVENTS_DIR=/tmp/seedpipe
     procd_set_param respawn
     procd_set_param stdout 1
     procd_set_param stderr 1
@@ -227,7 +227,7 @@ logread -e seedpipe
 printf '/etc/init.d/seedpipe\n/etc/rc.d/S95seedpipe\n/etc/rc.d/K10seedpipe\n/etc/seedpipe/\n/usr/bin/seedpipe\n' >> /etc/sysupgrade.conf
 ```
 
-Библиотека записывается во флеш-память роутера. Если подключён USB-накопитель, укажите в `--state-dir` каталог на нём. При обновлении прошивки накопитель сохраняет его сам, поэтому не вписывайте этот путь в `sysupgrade.conf`: иначе библиотека скопируется во флеш-память. Чтобы обновить seedpipe, выполните `/etc/init.d/seedpipe stop`, скопируйте новый исполняемый файл, как описано выше, и запустите службу снова.
+Библиотека записывается во флеш-память роутера, но во время просмотра редко; `SEEDPIPE_EVENTS_DIR` держит журнал предупреждений в оперативной памяти. Если подключён USB-накопитель, укажите в `--state-dir` каталог на нём. При обновлении прошивки накопитель сохраняет его сам, поэтому не вписывайте этот путь в `sysupgrade.conf`: иначе библиотека скопируется во флеш-память. Чтобы обновить seedpipe, выполните `/etc/init.d/seedpipe stop`, скопируйте новый исполняемый файл, как описано выше, и запустите службу снова.
 
 ### Entware (Keenetic, Netcraze)
 

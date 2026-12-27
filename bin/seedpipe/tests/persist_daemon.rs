@@ -1363,6 +1363,60 @@ async fn existing_torrent_edits_merge_and_survive_restart_without_loading() {
     d.sigterm();
 }
 
+/// `--save-every 0` keeps positions in memory until the daemon stops: a kill
+/// loses them, a clean stop does not. Torrents are saved at once all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg(unix)]
+async fn without_a_save_period_positions_are_saved_on_stop() {
+    let state = state_dir("save-every");
+    let (fixture, body) = torrent(32).await;
+    let hash = fixture.info_hash.as_string();
+    let start = || Daemon::start_with(&state, TOKEN, &["--save-every", "0"]);
+    let file = async |d: &Daemon, put: bool| {
+        let files = format!("{}/api/v1/torrents/{hash}/files", d.base);
+        if put {
+            let saved = client()
+                .put(format!("{files}/0/resume"))
+                .bearer_auth(TOKEN)
+                .json_body(r#"{"position_ms":754000,"duration_ms":3600000}"#)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(saved.status(), 204);
+        }
+        let list = client().get(&files).bearer_auth(TOKEN).send().await;
+        list.unwrap().json::<serde_json::Value>().await.unwrap()[0].clone()
+    };
+    let d = start();
+    add(&d, &body).await;
+    assert_eq!(file(&d, true).await["resume_position_ms"], 754_000);
+    d.sigkill();
+    let d = start();
+    assert!(file(&d, false).await.get("resume_position_ms").is_none());
+    assert_eq!(file(&d, true).await["resume_position_ms"], 754_000);
+    d.sigterm();
+    let d = start();
+    assert_eq!(file(&d, false).await["resume_position_ms"], 754_000);
+    d.sigterm();
+}
+
+/// `--events-dir` moves events.log out of the state directory (on routers, off
+/// the flash), and the one an earlier run left there goes.
+#[test]
+fn events_are_kept_where_the_option_says() {
+    let state = state_dir("events-dir");
+    let events = state.join("in-ram/seedpipe");
+    let read = |dir: &Path| std::fs::read_to_string(dir.join("events.log"));
+    Daemon::start(&state, TOKEN).sigterm();
+    assert!(read(&state).unwrap().contains("started"));
+
+    let dir = events.to_str().unwrap();
+    Daemon::start_with(&state, TOKEN, &["--events-dir", dir]).sigterm();
+    assert!(read(&events).unwrap().contains("started"));
+    assert!(read(&state).is_err(), "the old one is gone");
+    assert!(state.join("seedpipe.redb").exists());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn player_resume_positions_survive_restart_and_clear() {
     let state = state_dir("resume-times");

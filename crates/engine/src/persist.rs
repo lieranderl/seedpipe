@@ -22,10 +22,28 @@ use crate::{
 
 /// Sampling period of resume positions (in memory only).
 const SAMPLE_EVERY: Duration = Duration::from_secs(2);
-/// Dirty records are written, and lazy writes made durable, this often.
+/// The background writer looks this often for records to save.
 const WRITE_EVERY: u32 = 15; // samples: 30 s
-/// The DHT's routing table is saved this often (and at shutdown).
-const DHT_SAVE_EVERY: u32 = 150; // samples: 5 min
+
+// Each save is a synced commit of 20 KiB and more, and routers and TV boxes keep
+// the store on flash. So a changed position waits: for `EngineConfig::save_every`
+// while it keeps moving, and for one of these once it stands still.
+
+/// With a stream open, a position that stood still this long is a pause: longer
+/// than a player goes between filling its buffer.
+const SAVE_PAUSED: Duration = Duration::from_secs(2 * 60);
+/// With no stream open, one that stood still this long has stopped: longer than
+/// the web player goes between reports, or a seek takes to reconnect.
+const SAVE_STOPPED: Duration = Duration::from_secs(30);
+
+/// Reports of a file closer together than this come from a player that reports
+/// as it plays (the web player every 12 s, Lampa every 2 minutes), not from
+/// one that stopped.
+const REPORTS_APART: Duration = Duration::from_secs(3 * 60);
+/// Until this run has saved the DHT's routing table, it tries this often.
+const DHT_CHECK_EVERY: u32 = 150; // samples: 5 min
+/// After that the table is saved this often, and at shutdown.
+const DHT_SAVE_EVERY: Duration = Duration::from_secs(24 * 3600);
 
 /// Since when a loaded torrent has been idle, and its reader count then: a
 /// stream opened in between (even one that closed again) restarts the wait.
@@ -45,7 +63,7 @@ pub(crate) struct RecState {
     /// The store confirmed `save_meta`.
     pub persisted: bool,
     /// Resume positions changed since the last write.
-    pub dirty: bool,
+    pub unsaved: Option<Unsaved>,
     /// Streams that were open when their file's mark was cleared (finished or
     /// forgotten). The sampler skips them, or a player still draining its
     /// connection would re-create a mark near the end; dropped once they close.
@@ -56,6 +74,85 @@ pub(crate) struct RecState {
     /// The last report: file, time and duration. A player left paused repeats
     /// it, which must not undo what another has played since.
     pub last_report: Option<(u32, u64, Option<u64>)>,
+    /// When it came.
+    pub reported_at: Option<tokio::time::Instant>,
+}
+
+impl RecState {
+    fn new(rec: Arc<TorrentRecord>, persisted: bool) -> Self {
+        Self {
+            rec,
+            persisted,
+            unsaved: None,
+            cleared: Vec::new(),
+            reporting: Vec::new(),
+            last_report: None,
+            reported_at: None,
+        }
+    }
+
+    /// The marks changed just now.
+    fn touch(&mut self) -> &mut Unsaved {
+        let now = tokio::time::Instant::now();
+        let unsaved = self.unsaved.get_or_insert(Unsaved {
+            since: now,
+            last: now,
+            owed: false,
+        });
+        unsaved.last = now;
+        unsaved
+    }
+
+    /// The store has `saved`; marks that changed meanwhile are unsaved anew.
+    fn confirm(&mut self, saved: &TorrentRecord) {
+        self.persisted = true;
+        self.unsaved = None;
+        if !self.rec.same_marks(saved) {
+            self.touch();
+        }
+    }
+
+    /// A write of the marks failed, or has yet to be confirmed.
+    fn owes(&self) -> bool {
+        !self.persisted || self.unsaved.is_some_and(|u| u.owed)
+    }
+}
+
+/// Changes to a record's marks that the store does not have.
+#[derive(Clone, Copy)]
+pub(crate) struct Unsaved {
+    /// The first of them, and the last.
+    since: tokio::time::Instant,
+    last: tokio::time::Instant,
+    /// Their write was started and never confirmed: it is due at once.
+    owed: bool,
+}
+
+impl Unsaved {
+    /// Whether the background writer saves them now. `every`:
+    /// [`EngineConfig::save_every`](crate::EngineConfig::save_every). `open`: a
+    /// player has a stream of the torrent open.
+    fn due(&self, every: Option<Duration>, open: bool) -> bool {
+        let still = if open { SAVE_PAUSED } else { SAVE_STOPPED };
+        let rested = |every| self.since.elapsed() >= every || self.last.elapsed() >= still;
+        self.owed || every.is_some_and(rested)
+    }
+}
+
+/// When an update of a record's marks has to be in the store.
+enum Save {
+    /// Nothing changed.
+    Unchanged,
+    /// With the background writer's next save.
+    Later,
+    /// Before the update returns.
+    Now,
+}
+
+impl From<bool> for Save {
+    fn from(changed: bool) -> Self {
+        if changed { Self::Now } else { Self::Unchanged }
+    }
 }
 
 /// A file with a resume mark, for a "Continue watching" list
@@ -207,15 +304,13 @@ impl Engine {
             }
             // Posters saved before the address was dropped on adding: the next
             // flush writes the clean record.
-            let dirty = rec.details.remove_poster_email();
-            records.entry(rec.info_hash).or_insert(RecState {
-                rec: Arc::new(rec),
-                persisted: true,
-                dirty,
-                cleared: Vec::new(),
-                reporting: Vec::new(),
-                last_report: None,
-            });
+            let cleaned = rec.details.remove_poster_email();
+            let state = records
+                .entry(rec.info_hash)
+                .or_insert_with(|| RecState::new(Arc::new(rec), true));
+            if cleaned {
+                state.touch();
+            }
             n += 1;
         }
         Ok(n)
@@ -353,7 +448,7 @@ impl Engine {
     pub fn pending_records(&self) -> usize {
         lock(&self.inner.records)
             .values()
-            .filter(|s| !s.persisted || s.dirty)
+            .filter(|s| !s.persisted || s.unsaved.is_some())
             .count()
     }
 
@@ -488,17 +583,7 @@ impl Engine {
         let mut rec = TorrentRecord::from_meta(t.meta(), unix_now());
         rec.details = lock(&t.inner.details).clone();
         let rec = Arc::new(rec);
-        lock(&self.inner.records).insert(
-            ih,
-            RecState {
-                rec: rec.clone(),
-                persisted: false,
-                dirty: false,
-                cleared: Vec::new(),
-                reporting: Vec::new(),
-                last_report: None,
-            },
-        );
+        lock(&self.inner.records).insert(ih, RecState::new(rec.clone(), false));
         let meta = t.meta().clone();
         let saved = self
             .blocking(move |s| s.save_meta(&rec, &meta.info_bytes))
@@ -573,17 +658,11 @@ impl Engine {
 
         let entry = {
             let mut records = lock(&self.inner.records);
-            let state = records.entry(info_hash).or_insert_with(|| RecState {
-                rec: record.clone(),
-                persisted: true,
-                dirty: false,
-                cleared: Vec::new(),
-                reporting: Vec::new(),
-                last_report: None,
-            });
-            state.dirty = !state.rec.same_marks(&record);
+            let state = records
+                .entry(info_hash)
+                .or_insert_with(|| RecState::new(record.clone(), true));
+            state.confirm(&record);
             Arc::make_mut(&mut state.rec).details = record.details.clone();
-            state.persisted = true;
             match active {
                 Some(t) => {
                     *lock(&t.inner.details) = state.rec.details.clone();
@@ -595,9 +674,13 @@ impl Engine {
         Ok(entry)
     }
 
-    /// Save the time a player reported when it stopped `file`. Near the end
+    /// Save the time a player reported for `file`. Near the end
     /// ([`stopped_at_end`]) the file counts as finished: its mark is cleared and
-    /// it is marked watched instead. Durable when it returns.
+    /// it is marked watched instead. Durable when it returns, unless the player
+    /// reports as it plays ([`REPORTS_APART`]): then the background writer saves
+    /// it, soon after the reports end. While writes fail, each report tries again.
+    /// Without [`save_every`](crate::EngineConfig::save_every) this, like every
+    /// change of a mark, is saved at shutdown only.
     pub async fn set_resume_time(
         &self,
         info_hash: Id20,
@@ -625,25 +708,33 @@ impl Engine {
         self.update_resume(info_hash, file, quiet, move |state| {
             let rec = Arc::make_mut(&mut state.rec);
             if finished {
-                return finish(rec, file, now);
+                return finish(rec, file, now).into();
             }
             let report = Some((file, position_ms, duration_ms));
-            let repeated = std::mem::replace(&mut state.last_report, report) == report;
-            if repeated && rec.resume_of(file).is_some() {
-                return false;
+            let before = std::mem::replace(&mut state.last_report, report);
+            let playing = state
+                .reported_at
+                .replace(tokio::time::Instant::now())
+                .is_some_and(|at| at.elapsed() < REPORTS_APART)
+                && before.is_some_and(|(reported, ..)| reported == file);
+            if before == report && rec.resume_of(file).is_some() {
+                return Save::Unchanged;
             }
             for st in reporting {
                 if !state.reporting.contains(&st.id) {
                     state.reporting.push(st.id);
                 }
             }
-            let changed = rec.set_resume_time(file, position_ms, duration_ms, now);
-            match (live, rec.resume.iter_mut().find(|r| r.file == file)) {
-                (Some(pos), Some(mark)) => {
-                    mark.seen = now;
-                    std::mem::replace(&mut mark.offset, pos) != pos || changed
-                }
-                _ => changed,
+            let mut changed = rec.set_resume_time(file, position_ms, duration_ms, now);
+            if let (Some(pos), Some(mark)) = (live, rec.resume.iter_mut().find(|r| r.file == file))
+            {
+                mark.seen = now;
+                changed |= std::mem::replace(&mut mark.offset, pos) != pos;
+            }
+            if changed && playing {
+                Save::Later
+            } else {
+                changed.into()
             }
         })
         .await
@@ -654,7 +745,7 @@ impl Engine {
     pub async fn clear_resume(&self, info_hash: Id20, file: u32) -> Result<(), EngineError> {
         let open = self.open_streams(&info_hash, file);
         self.update_resume(info_hash, file, open, move |state| {
-            Arc::make_mut(&mut state.rec).forget(file)
+            Arc::make_mut(&mut state.rec).forget(file).into()
         })
         .await
     }
@@ -672,10 +763,11 @@ impl Engine {
         let now = unix_now();
         let open = self.open_streams(&info_hash, file);
         self.update_resume(info_hash, file, open, move |state| {
+            let rec = Arc::make_mut(&mut state.rec);
             if watched {
-                finish(Arc::make_mut(&mut state.rec), file, now)
+                finish(rec, file, now).into()
             } else {
-                Arc::make_mut(&mut state.rec).clear_watched(file)
+                rec.clear_watched(file).into()
             }
         })
         .await
@@ -717,7 +809,7 @@ impl Engine {
         info_hash: Id20,
         file: u32,
         quiet: Vec<StreamStatus>,
-        change: impl FnOnce(&mut RecState) -> bool,
+        change: impl FnOnce(&mut RecState) -> Save,
     ) -> Result<(), EngineError> {
         if !self.inner.persistent {
             return Err(EngineError::Store(StoreError(
@@ -743,12 +835,21 @@ impl Engine {
             }
             // Even when there was no mark to clear: a sample could add one.
             state.cleared.extend(quiet.into_iter().map(|st| st.id));
-            // Unchanged but dirty (an earlier write failed): still write, so a
-            // retry answers only once the value is durable.
-            if !change(state) && !state.dirty {
-                return Ok(());
+            let mut save = change(state);
+            if matches!(save, Save::Now) && self.inner.cfg.save_every.is_none() {
+                save = Save::Later;
             }
-            state.dirty = true;
+            // After a write that failed, even a change that could wait, or a
+            // retry that changes nothing, answers only once it is durable.
+            let wait = !state.owes();
+            match save {
+                Save::Unchanged if wait => return Ok(()),
+                Save::Later if wait => {
+                    state.touch();
+                    return Ok(());
+                }
+                _ => state.touch().owed = true,
+            }
             (state.rec.clone(), state.persisted)
         };
         // A record the store never confirmed goes in with its metadata.
@@ -775,10 +876,7 @@ impl Engine {
         self.note_write(&written);
         written?;
         if let Some(state) = lock(&self.inner.records).get_mut(&info_hash) {
-            state.persisted = true;
-            if state.rec.same_marks(&record) {
-                state.dirty = false;
-            }
+            state.confirm(&record);
         }
         Ok(())
     }
@@ -793,10 +891,39 @@ impl Engine {
 
     /// Forget a removed torrent's known peers; after it stopped, which saves them.
     pub(crate) async fn forget_known_peers(&self, ih: Id20) {
+        if let Some(held) = &self.inner.held_peers {
+            lock(held).remove(&ih);
+        }
         // A hint only: a leftover entry just costs a few bytes.
         let _ = self
             .blocking(move |s| s.put_value(&crate::known_peers::key(&ih), &[]))
             .await;
+    }
+
+    /// Save the known peers held until now, once every torrent has stopped.
+    pub(crate) async fn save_held_peers(&self) {
+        let Some(held) = &self.inner.held_peers else {
+            return;
+        };
+        let held: Vec<(String, Vec<u8>)> = lock(held)
+            .drain()
+            .map(|(ih, bytes)| (crate::known_peers::key(&ih), bytes))
+            .collect();
+        if held.is_empty() || !self.inner.persistent {
+            return;
+        }
+        let saved = self
+            .blocking(move |s| {
+                let values: Vec<(&str, &[u8])> = held
+                    .iter()
+                    .map(|(key, bytes)| (key.as_str(), bytes.as_slice()))
+                    .collect();
+                s.put_values(&values)
+            })
+            .await;
+        if let Err(error) = saved {
+            tracing::debug!(%error, "could not save known peers");
+        }
     }
 
     /// Note where long-running streams are, in memory.
@@ -825,7 +952,7 @@ impl Engine {
                         ..Resume::default()
                     })
                 {
-                    s.dirty = true;
+                    s.touch();
                 }
             }
         }
@@ -884,16 +1011,25 @@ impl Engine {
                 && mark.container_duration_ms.is_none()
             {
                 mark.container_duration_ms = Some(ms);
-                s.dirty = true;
+                s.touch();
             }
         }
     }
 
-    /// Retry failed adds and make changed resume records durable.
-    pub(crate) async fn persist_pending(&self) {
+    /// Retry failed adds and make changed resume records durable: `all` of
+    /// them, or those due ([`Unsaved::due`]).
+    pub(crate) async fn persist_pending(&self, all: bool) {
         let lifecycle = self.inner.wake.clone().lock_owned().await;
+        let every = self.inner.cfg.save_every;
+        // Before the records' lock: an unload takes the registry's first.
+        let playing: Vec<Id20> = self
+            .list()
+            .iter()
+            .filter(|t| t.stream_statuses().iter().any(|st| !st.prebuffer))
+            .map(TorrentHandle::info_hash)
+            .collect();
         let (saves, updates): (Vec<_>, Vec<_>) = {
-            let records = lock(&self.inner.records);
+            let mut records = lock(&self.inner.records);
             (
                 records
                     .values()
@@ -901,9 +1037,14 @@ impl Engine {
                     .map(|s| s.rec.clone())
                     .collect(),
                 records
-                    .values()
-                    .filter(|s| s.persisted && s.dirty)
-                    .map(|s| s.rec.clone())
+                    .values_mut()
+                    .filter(|s| s.persisted)
+                    .filter_map(|s| {
+                        let open = playing.contains(&s.rec.info_hash);
+                        let due = s.unsaved.as_mut().filter(|u| all || u.due(every, open))?;
+                        due.owed = true;
+                        Some(s.rec.clone())
+                    })
                     .collect(),
             )
         };
@@ -957,8 +1098,7 @@ impl Engine {
         let mut records = lock(&self.inner.records);
         for rec in out.saved.into_iter().chain(out.updated) {
             if let Some(s) = records.get_mut(&rec.info_hash) {
-                s.persisted = true;
-                s.dirty = !s.rec.same_marks(&rec);
+                s.confirm(&rec);
             }
         }
     }
@@ -1098,6 +1238,7 @@ pub(crate) async fn run(inner: Weak<EngineInner>, cancel: CancellationToken) {
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut n = 0u32;
     let mut idle = HashMap::new();
+    let mut dht_saved: Option<tokio::time::Instant> = None;
     loop {
         tokio::select! {
             () = cancel.cancelled() => return,
@@ -1111,10 +1252,14 @@ pub(crate) async fn run(inner: Weak<EngineInner>, cancel: CancellationToken) {
         engine.probe_container_durations(None);
         n = n.wrapping_add(1);
         if n.is_multiple_of(WRITE_EVERY) {
-            engine.persist_pending().await;
+            engine.persist_pending(false).await;
         }
-        if n.is_multiple_of(DHT_SAVE_EVERY) {
-            engine.save_dht_nodes().await;
+        if n.is_multiple_of(DHT_CHECK_EVERY)
+            && inner.cfg.save_every.is_some()
+            && dht_saved.is_none_or(|at| at.elapsed() >= DHT_SAVE_EVERY)
+            && engine.save_dht_nodes().await
+        {
+            dht_saved = Some(tokio::time::Instant::now());
         }
         engine.unload_idle(&mut idle).await;
     }

@@ -18,6 +18,9 @@ use seedpipe_wire::Route;
 /// Most peers remembered per torrent.
 pub(crate) const KNOWN_PEERS: usize = 50;
 
+/// Encoded lists by torrent, kept in memory until the engine shuts down.
+pub(crate) type Held = std::sync::Mutex<std::collections::HashMap<Id20, Vec<u8>>>;
+
 /// The store key for a torrent's known peers.
 pub(crate) fn key(info_hash: &Id20) -> String {
     format!("peers/{}", info_hash.as_string())

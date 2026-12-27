@@ -528,7 +528,7 @@ fn render(engine: &Engine, profile: Option<&'static str>, out: &mut Writer) {
     );
     out.gauge(
         "seedpipe_store_pending_records",
-        "Torrent records not yet durable: unsaved, or with resume changes pending.",
+        "Torrent records not yet durable: unsaved, or with resume changes to save later.",
         engine.pending_records(),
     );
 

@@ -229,7 +229,7 @@ it is small:
 | Video and other torrent data | RAM only, up to `--cache` (more during a cache burst or with very large pieces). Only `--web-hls` writes to disk: temporary segments of the MKV being converted, removed when its session ends |
 | Library: the torrents' metadata, resume points and watched marks, known peers | `seedpipe.redb` in the state directory |
 | Settings saved in the web console | `seedpipe.redb` too; an option given at launch or in the config file wins over them |
-| Recent events, for troubleshooting | `events.log` in the state directory |
+| Recent events, for troubleshooting | `events.log` in the state directory; in RAM on routers |
 | Launch options | Not saved by `serve`: they come from the command line, the environment or your `config.json` |
 
 The state directory is `~/.local/state/seedpipe` on Linux,

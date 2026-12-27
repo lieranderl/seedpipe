@@ -684,6 +684,16 @@ struct GatedStore {
     entered: tokio::sync::Notify,
     /// Durable record writes finished.
     written: std::sync::atomic::AtomicUsize,
+    /// Background saves: each makes the records written before it durable.
+    flushed: std::sync::atomic::AtomicUsize,
+}
+
+impl GatedStore {
+    /// Synced commits so far: durable record writes, and background saves.
+    fn commits(&self) -> (usize, usize) {
+        let load = |n: &std::sync::atomic::AtomicUsize| n.load(std::sync::atomic::Ordering::SeqCst);
+        (load(&self.written), load(&self.flushed))
+    }
 }
 
 impl MetaStore for GatedStore {
@@ -720,8 +730,172 @@ impl MetaStore for GatedStore {
         self.inner.put_values(values)
     }
     fn flush(&self) -> Result<(), StoreError> {
+        self.flushed
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.inner.flush()
     }
+}
+
+/// Routers and TV boxes keep the store on flash. A player that reports as it
+/// plays (the web player, every 12 s) is saved at its first report, then every
+/// 15 minutes, and once more soon after it stops.
+#[tokio::test]
+async fn a_player_that_reports_as_it_plays_is_saved_rarely() {
+    let fx = Fixture::new(64 * 1024, &[1024 * 1024], 25);
+    let store = Arc::new(GatedStore::default());
+    let eng = stored_engine(&fx, store.clone()).await;
+    tokio::time::pause();
+    let hour = Some(4 * 3_600_000);
+    let mut at = 0;
+    for _ in 0..300 {
+        at += 12_000;
+        eng.set_resume_time(fx.info_hash, 0, at, hour)
+            .await
+            .unwrap();
+        if at == 12_000 {
+            assert_eq!(stored_position(store.as_ref()), Some(at), "the first");
+        }
+        tokio::time::sleep(Duration::from_secs(12)).await;
+    }
+    let (written, flushed) = store.commits();
+    assert_eq!(written, 1, "only the first report is written at once");
+    assert!((3..=4).contains(&flushed), "{flushed} saves in an hour");
+    let kept = eng.record(&fx.info_hash).unwrap().resume_of(0).unwrap();
+    assert_eq!(kept.position_ms, Some(at), "known at once");
+
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    assert_eq!(stored_position(store.as_ref()), Some(at), "it stopped");
+    assert_eq!(eng.pending_records(), 0);
+    let stopped = store.commits();
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    assert_eq!(store.commits(), stopped, "nothing to save while idle");
+    // One that reports only when it stops is saved at once, every time.
+    eng.set_resume_time(fx.info_hash, 0, 60_000, hour)
+        .await
+        .unwrap();
+    assert_eq!(stored_position(store.as_ref()), Some(60_000));
+    eng.shutdown().await;
+}
+
+/// `save_every` sets how often a moving position is saved; without one nothing
+/// of what playback leaves is written until the engine shuts down.
+#[tokio::test]
+async fn the_save_period_can_be_changed_or_left_to_the_shutdown() {
+    let fx = Fixture::new(64 * 1024, &[1024 * 1024, 1024 * 1024], 28);
+    let start = async |save_every| {
+        let store = Arc::new(GatedStore::default());
+        let cfg = EngineConfig {
+            save_every,
+            ..cfg()
+        };
+        let eng = Engine::start_with_store(cfg, store.clone()).await;
+        let link = Link::Torrent(torrent_file(&fx, "http://127.0.0.1:1/announce"));
+        eng.add_link_with_outcome(&link, Default::default())
+            .await
+            .unwrap();
+        (eng, store)
+    };
+    let play = async |eng: &Engine| {
+        for n in 1..=50 {
+            eng.set_resume_time(fx.info_hash, 0, n * 12_000, Some(7_200_000))
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_secs(12)).await;
+        }
+    };
+    let minute = Some(Duration::from_secs(60));
+    let ((often, often_store), (never, store)) = (start(minute).await, start(None).await);
+    tokio::time::pause();
+    play(&often).await;
+    let (_, flushed) = often_store.commits();
+    assert!((6..=10).contains(&flushed), "{flushed} saves in 10 minutes");
+    often.shutdown().await;
+
+    play(&never).await;
+    never.set_watched(fx.info_hash, 1, true).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2 * 3600)).await;
+    assert_eq!(store.commits(), (0, 0));
+    assert_eq!(stored_position(store.as_ref()), None);
+    let kept = never.record(&fx.info_hash).unwrap();
+    assert_eq!(kept.resume_of(0).unwrap().position_ms, Some(600_000));
+    never.shutdown().await;
+    assert_eq!(store.commits(), (0, 1), "one save");
+    let saved = store.load_all().unwrap().torrents.remove(0);
+    assert_eq!(saved.resume_of(0).unwrap().position_ms, Some(600_000));
+    assert!(saved.watched_at(1).is_some());
+}
+
+/// A player that reports as it plays still learns that nothing is saved, and
+/// its reports are written again as soon as the store works.
+#[tokio::test]
+async fn reports_fail_while_the_store_does() {
+    let fx = Fixture::new(64 * 1024, &[1024 * 1024], 26);
+    let store = Arc::new(MemStore::default());
+    let eng = stored_engine(&fx, store.clone()).await;
+    tokio::time::pause();
+    let report = async |ms| eng.set_resume_time(fx.info_hash, 0, ms, None).await;
+    report(10_000).await.unwrap();
+    store.fail_writes(true);
+    report(22_000).await.unwrap();
+    // The background save fails; from then on each report tries for itself.
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    assert!(matches!(report(34_000).await, Err(EngineError::Store(_))));
+    assert!(matches!(report(34_000).await, Err(EngineError::Store(_))));
+    store.fail_writes(false);
+    report(34_000).await.unwrap();
+    assert_eq!(stored_position(store.as_ref()), Some(34_000));
+    // Back to normal: later ones wait.
+    report(46_000).await.unwrap();
+    assert_eq!(stored_position(store.as_ref()), Some(34_000));
+    eng.shutdown().await;
+    assert_eq!(stored_position(store.as_ref()), Some(46_000), "shut down");
+}
+
+/// A stream's position is not written while it moves, but soon after its player
+/// closes it, or after a longer pause.
+#[tokio::test]
+async fn a_streams_position_is_saved_once_it_stops() {
+    const MIB: u64 = 1024 * 1024;
+    let fx = Fixture::new(256 * 1024, &[16 * MIB], 27);
+    let link = Link::Torrent(swarm(&fx).await);
+    let store = Arc::new(MemStore::default());
+    let eng = Engine::start_with_store(cfg(), store.clone()).await;
+    let (t, _) = eng
+        .add_link_with_outcome(&link, Default::default())
+        .await
+        .unwrap();
+    let read = async |reader: &mut FileReader, bytes: u64| {
+        let mut read = 0;
+        while read < bytes {
+            read += reader.next().await.unwrap().unwrap().len() as u64;
+        }
+    };
+    let pass = async |secs| {
+        tokio::time::pause();
+        tokio::time::sleep(Duration::from_secs(secs)).await;
+        tokio::time::resume();
+    };
+    let saved = || {
+        let record = store.load_all().unwrap().torrents.remove(0);
+        record.resume_of(0).map(|mark| mark.offset)
+    };
+    let mut stream = t.open(FileIdx(0), 0).unwrap();
+    read(&mut stream, 5 * MIB).await;
+    pass(62).await;
+    let sampled = eng.record(&fx.info_hash).unwrap().resume_of(0).unwrap();
+    assert!(sampled.offset >= 5 * MIB, "in memory");
+    assert_eq!(saved(), None, "it may play on");
+    pass(100).await;
+    assert_eq!(saved(), Some(sampled.offset), "paused");
+
+    read(&mut stream, 2 * MIB).await;
+    pass(3).await;
+    drop(stream);
+    pass(62).await;
+    let moved = saved().unwrap();
+    assert!(moved >= sampled.offset + 2 * MIB, "closed at {moved}");
+    assert_eq!(eng.pending_records(), 0);
+    eng.shutdown().await;
 }
 
 /// CDX-3: a caller that goes away while its resume write is in the store must
