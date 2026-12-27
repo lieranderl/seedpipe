@@ -128,7 +128,7 @@ seedpipe — молодой проект: первый релиз вышел в 
 | Роутеры с OpenWrt или Entware (Keenetic, Netcraze) | Одной командой; см. [Роутеры](#роутеры) |
 | Android TV | `seedpipe-tv-X.Y.Z.apk` из [последнего релиза](https://github.com/lieranderl/seedpipe/releases/latest); см. [Android TV](docs/install.ru.md#android-tv) |
 | Станция Яндекса (YaOS) | `seedpipe-tv-X.Y.Z-yaos.apk` из [последнего релиза](https://github.com/lieranderl/seedpipe/releases/latest), установка через Я.Диалоги; см. [Станции Яндекса](docs/android-tv.ru.md#станции-яндекса) |
-| Телевизоры Samsung и LG | С компьютера, через режим разработчика телевизора: [Samsung](docs/samsung-tv.ru.md) 2021 года и новее, [LG](docs/lg-tv.ru.md) с webOS 4.0 и новее |
+| Телевизоры Samsung и LG | С компьютера, через режим разработчика телевизора: [Samsung](docs/samsung-tv.ru.md) 2021 года и новее, также с телефона на Android; [LG](docs/lg-tv.ru.md) с webOS 4.0 и новее |
 | Расширение для Chrome | [Интернет-магазин Chrome](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk); см. [Расширение для браузера](docs/browser-extension.ru.md) |
 | Linux (x86_64, aarch64, armv7, i686, riscv64), FreeBSD, Windows ARM64, командная строка Android | [Архивы релизов](docs/install.ru.md#архивы-релизов): статические файлы с контрольными суммами и аттестациями сборки |
 

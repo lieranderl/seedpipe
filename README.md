@@ -130,7 +130,7 @@ seedpipe is young: the first release was in December 2026, and it has one develo
 | Routers with OpenWrt or Entware (Keenetic, Netcraze) | One command; see [Routers](#routers) |
 | Android TV | `seedpipe-tv-X.Y.Z.apk` from the [latest release](https://github.com/lieranderl/seedpipe/releases/latest), sideloaded; see [Android TV](docs/install.md#android-tv) |
 | Yandex station (YaOS) | `seedpipe-tv-X.Y.Z-yaos.apk` from the [latest release](https://github.com/lieranderl/seedpipe/releases/latest), installed through Я.Диалоги; see [Yandex stations](docs/android-tv.md#yandex-stations) |
-| Samsung and LG TVs | From a computer, through the TV's Developer Mode: [Samsung](docs/samsung-tv.md), 2021 and newer; [LG](docs/lg-tv.md), webOS 4.0 and newer |
+| Samsung and LG TVs | From a computer, through the TV's Developer Mode: [Samsung](docs/samsung-tv.md), 2021 and newer, also from an Android phone; [LG](docs/lg-tv.md), webOS 4.0 and newer |
 | Chrome extension | [Chrome Web Store](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk); see [Browser extension](docs/browser-extension.md) |
 | Linux (x86_64, aarch64, armv7, i686, riscv64), FreeBSD, Windows ARM64, Android command line | [Release archives](docs/install.md#release-archives): static binaries with checksums and build attestations |
 
@@ -245,7 +245,7 @@ use.
 You enter one address in Lampa and press **Allow** once; there is no token to
 type.
 
-1. In Lampa, open **Settings > Extensions > Add plugin** and enter the address
+1. In Lampa, open **Settings > Extensions > Add Plugin** and enter the address
    of your seedpipe:
 
    | Seedpipe runs on | Plugin address |
