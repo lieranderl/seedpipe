@@ -564,7 +564,8 @@ paths:
         Fetches the file from start_ms or start_bytes as a player would, without serving bytes, so
         playback starts smoothly. For start_ms the session first reads the file's own seek
         index (MKV, WebM, MP4, MOV) and then warms the place it names, so start_bytes in the
-        answer can change once, before the session is ready. Each file has one shared session: calling again
+        answer can change before the session is ready (and after, if the index took longer
+        than 20 seconds to come). Each file has one shared session: calling again
         refreshes it and may move its start or length, whoever calls. With
         new_session true the caller gets a session of its own instead, which
         others do not move; address it at
@@ -2122,7 +2123,7 @@ components:
         session_id: {$ref: '#/components/schemas/Count', description: 'The session''s id: its stream id in the torrent status, and the {session} of its own URL.'}
         shared: {type: boolean, description: 'Whether this is the file''s shared session (moved by every caller) rather than a caller''s own.'}
         file_index: {$ref: '#/components/schemas/Count'}
-        start_bytes: {$ref: '#/components/schemas/Count', description: 'File-relative offset the session warms from. With start_ms it can change once, before ready.'}
+        start_bytes: {$ref: '#/components/schemas/Count', description: 'File-relative offset the session warms from. With start_ms it can change before ready, and after if the file''s seek index came late.'}
         start_ms: {type: [integer, 'null'], minimum: 0, description: 'The playback time the session warms for; null when it was asked for an offset only.'}
         ready_bytes: {$ref: '#/components/schemas/Count', description: Contiguous verified bytes from start_bytes, up to target_bytes.}
         target_bytes: {$ref: '#/components/schemas/Count', description: 'Bytes to warm. At least 1 MiB unless the rest of the file is smaller and at most the readahead the server protects; while the cache can still grow, the server grows it toward asked_bytes.'}

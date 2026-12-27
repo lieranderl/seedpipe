@@ -442,6 +442,18 @@
         return $.ajax(options);
     }
 
+    /**
+     * POST a `body` that may say where to start by a playback time. A server up to
+     * 1.7.0 knows only the byte and refuses such a call: asked again without the time.
+     */
+    function postTimed(path, body, ok, fail, timeout) {
+        api('POST', path, body, ok, function (problem) {
+            if (problem.status !== 400 || body.start_ms === undefined) return fail(problem);
+            delete body.start_ms;
+            api('POST', path, body, ok, fail, timeout);
+        }, timeout);
+    }
+
     /** A plain-http address on this device, which an https page may still call. */
     var LOOPBACK = /^http:\/\/(127(\.\d{1,3}){3}|localhost|\[::1\])(:\d+)?(\/|$)/i;
 
@@ -1367,7 +1379,7 @@
         var post = function (to, own, refused) {
             var body = { start_ms: play.start_ms, start_bytes: play.start_bytes || 0, seconds: seconds };
             if (own) body.new_session = true;
-            api('POST', to, body, function (state) {
+            postTimed(to, body, function (state) {
                 item.warm = { id: state.session_id, shared: state.shared };
                 done(state);
             }, refused, 25000);
@@ -1434,7 +1446,7 @@
         }
         var send = function () {
             if (gone()) return;
-            api('POST', '/api/v1/play', body, function (play) {
+            postTimed('/api/v1/play', body, function (play) {
                 if (gone() || !seconds) return done(play);
                 play.start_ms = start ? start.ms : play.resume_position_ms;
                 warm(ctx, item, play, seconds, function (state) {

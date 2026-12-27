@@ -48,7 +48,7 @@ const MAX_PLACES: usize = 8192;
 const MP4_BEFORE: u64 = 1 << 20;
 /// A player may start a little earlier than asked (it keeps whole seconds, say).
 /// If that is on the other side of a place, the one before is meant when it is
-/// near: [`Places::byte_at`].
+/// near: [`Places::at`].
 const EARLIER_MS: u64 = 500;
 const NEAR: u64 = 4 << 20;
 
@@ -83,34 +83,54 @@ pub(crate) type Shared = Arc<Mutex<HashMap<FileIdx, Option<Arc<Places>>>>>;
 
 /// Places in a file by time, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Places(Box<[(u32, u64)]>);
+pub struct Places {
+    places: Box<[(u32, u64)]>,
+    /// What a player may want before each ([`MP4_BEFORE`]).
+    before: u64,
+}
+
+/// Where a player starts when it opens a file at some time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    /// The first byte it may want.
+    pub start: u64,
+    /// How much further what it plays first is, at most.
+    pub lead: u64,
+}
 
 impl Places {
-    /// The byte a player starts at when it opens the file at `ms`: the last place
-    /// it can start from that is not later. The start of the file before the first.
-    pub fn byte_at(&self, ms: u64) -> u64 {
+    /// Where a player starts when it opens the file at `ms`: at the last place it
+    /// can start from that is not later. The start of the file before the first.
+    pub fn at(&self, ms: u64) -> Place {
         let last = |ms: u64| {
-            let after = self.0.partition_point(|&(at, _)| u64::from(at) <= ms);
-            after.checked_sub(1).map_or(0, |i| self.0[i].1)
+            let after = self.places.partition_point(|&(at, _)| u64::from(at) <= ms);
+            after.checked_sub(1).map_or(0, |i| self.places[i].1)
         };
         let (byte, earlier) = (last(ms), last(ms.saturating_sub(EARLIER_MS)));
-        if byte.saturating_sub(earlier) <= NEAR {
+        let first = if byte.saturating_sub(earlier) <= NEAR {
             earlier.min(byte)
         } else {
             byte
+        };
+        let start = first.saturating_sub(self.before);
+        Place {
+            start,
+            lead: byte - start,
         }
     }
 }
 
 /// Collects places, thinned out.
 struct Builder {
+    before: u64,
     step: u64,
     places: Vec<(u32, u64)>,
 }
 
 impl Builder {
-    fn new() -> Self {
+    fn new(before: u64) -> Self {
         Self {
+            before,
             step: STEP_MS,
             places: Vec::new(),
         }
@@ -143,7 +163,10 @@ impl Builder {
         if self.places.is_empty() {
             return Err(Stop::Absent);
         }
-        Ok(Places(self.places.into_boxed_slice()))
+        Ok(Places {
+            places: self.places.into_boxed_slice(),
+            before: self.before,
+        })
     }
 }
 
@@ -170,13 +193,16 @@ impl SeekIndex {
             Kind::Matroska { data, scale, video } => {
                 let cues = cues_body(&mut index, self.range.start)?;
                 index.has(cues.end)?;
-                let found = matroska_places(&mut index, cues.clone(), len, data, scale, video);
-                match (found, video) {
-                    // Cues for other tracks only: they name the same clusters.
-                    (Err(Stop::Absent), Some(_)) => {
-                        matroska_places(&mut index, cues, len, data, scale, None)
+                let mut places =
+                    |video| matroska_places(&mut index, cues.clone(), len, data, scale, video);
+                match places(video) {
+                    // Cues for other tracks: they name the same clusters. A cover
+                    // picture may be a video track too, with a cue of its own.
+                    Err(Stop::Absent) if video.is_some() => places(None),
+                    Ok(found) if video.is_some() && found.places.len() == 1 => {
+                        places(None).or(Ok(found))
                     }
-                    (found, _) => found,
+                    found => found,
                 }
             }
             Kind::Mp4 => {
@@ -319,7 +345,7 @@ fn matroska_places(
     scale: u64,
     video: Option<u64>,
 ) -> Result<Places, Stop> {
-    let mut places = Builder::new();
+    let mut places = Builder::new(0);
     let mut at = cues.start;
     while at < cues.end {
         let (id, size, header) = element(index.upto(at, 12)?)?;
@@ -533,9 +559,14 @@ impl Chunks<'_> {
     }
 }
 
-/// The places of the first video track: its sync samples, or the start of each
-/// chunk when every sample is one. A chunk's start stands for all of it.
+/// The places of the first video track that is more than a picture (a cover): its
+/// sync samples, or the start of each chunk when every sample is one. A chunk's
+/// start stands for all of it. A fragmented film has its tables in the fragments.
 fn mp4_places(index: &mut Window<'_>, moov: Range<u64>, len: u64) -> Result<Places, Stop> {
+    if !children(index, moov.clone(), b"mvex")?.is_empty() {
+        return Err(Stop::Absent);
+    }
+    let mut picture = Err(Stop::Absent);
     for track in children(index, moov, b"trak")? {
         let media = child(index, &track, b"mdia")?;
         let handler = child(index, &media, b"hdlr")?;
@@ -553,9 +584,13 @@ fn mp4_places(index: &mut Window<'_>, moov: Range<u64>, len: u64) -> Result<Plac
         }
         let information = child(index, &media, b"minf")?;
         let tables = child(index, &information, b"stbl")?;
-        return track_places(index, &tables, scale, len);
+        match track_places(index, &tables, scale, len) {
+            Ok(found) if found.places.len() > 1 => return Ok(found),
+            Err(Stop::Later) => return Err(Stop::Later),
+            one => picture = picture.or(one),
+        }
     }
-    Err(Stop::Absent)
+    picture
 }
 
 fn track_places(
@@ -583,7 +618,7 @@ fn track_places(
         Err(Stop::Absent) => None,
         found => Some(found?),
     };
-    let mut places = Builder::new();
+    let mut places = Builder::new(MP4_BEFORE);
     let (mut i, mut next, mut before) = (0, 0, 0);
     loop {
         let sample = match &mut sync {
@@ -613,7 +648,7 @@ fn track_places(
         if let Ok(ms) = u64::try_from(ms)
             && byte < len
         {
-            places.push(ms, byte.saturating_sub(MP4_BEFORE));
+            places.push(ms, byte);
         }
     }
     places.finish()
@@ -653,7 +688,19 @@ mod tests {
     }
 
     fn of(places: &[(u32, u64)]) -> Result<Places, Stop> {
-        Ok(Places(places.into()))
+        Ok(Places {
+            places: places.into(),
+            before: 0,
+        })
+    }
+
+    /// Those of an MP4 by where a player starts, all as far before the place.
+    fn starts(places: &[(u32, u64)]) -> Result<Places, Stop> {
+        let there = |&(ms, start): &(u32, u64)| (ms, start + MP4_BEFORE);
+        Ok(Places {
+            places: places.iter().map(there).collect(),
+            before: MP4_BEFORE,
+        })
     }
 
     fn el(id: &[u8], body: &[u8]) -> Vec<u8> {
@@ -751,6 +798,12 @@ mod tests {
         assert_eq!(places(&file), Err(Stop::Absent));
         let (file, ..) = mkv(None, &[]);
         assert_eq!(places(&file), Err(Stop::Absent), "no cues in it");
+        // One cue for the first video track: a cover, or a film as short.
+        let (file, data, _) = mkv(None, &[(0, &[(2, 110)]), (10_000, &[(1, 4_000)])]);
+        assert_eq!(
+            places(&file),
+            of(&[(0, data + 110), (10_000, data + 4_000)])
+        );
     }
 
     #[test]
@@ -760,7 +813,7 @@ mod tests {
         let (file, _, index) = mkv(None, &cues);
         assert!(index.end - index.start > 2 * WINDOW as u64);
         let whole = places(&file);
-        assert_eq!(whole.as_ref().map(|places| places.0.len()), Ok(4000));
+        assert_eq!(whole.as_ref().map(|found| found.places.len()), Ok(4000));
         for missing in [index.start, index.start + 90_000, index.end - 1] {
             assert_eq!(places_with(&file, |at| at != missing), Err(Stop::Later));
         }
@@ -771,32 +824,40 @@ mod tests {
     #[test]
     fn a_time_starts_at_the_place_before_it() {
         let far = 100 << 20;
-        let found = Places([(0, 1000), (10_000, far), (20_000, far + 5000)].into());
-        assert_eq!(found.byte_at(0), 1000);
-        assert_eq!(found.byte_at(9_999), 1000);
+        let mut found = of(&[(0, 1000), (10_000, far), (20_000, far + 5000)]).unwrap();
+        assert_eq!(found.at(0).start, 1000);
+        assert_eq!(found.at(9_999).start, 1000);
         // A little past a place: the player may start before it, but all of what
         // is between is too much to have ready for that.
-        assert_eq!(found.byte_at(10_000), far);
-        assert_eq!(found.byte_at(19_999), far);
-        assert_eq!(found.byte_at(20_300), far, "the place before is near");
-        assert_eq!(found.byte_at(20_500), far + 5000);
-        assert_eq!(found.byte_at(u64::MAX), far + 5000);
-        assert_eq!(Places([(5000, 1000)].into()).byte_at(4000), 0);
+        assert_eq!(found.at(10_000).start, far);
+        assert_eq!(found.at(19_999).start, far);
+        assert_eq!(found.at(20_300).start, far, "the place before is near");
+        assert_eq!(found.at(20_500).start, far + 5000);
+        assert_eq!(found.at(u64::MAX).start, far + 5000);
+        // What is to be there is counted from the place itself.
+        let place = |start, lead| Place { start, lead };
+        assert_eq!(found.at(20_300), place(far, 5000));
+        found.before = 2000;
+        assert_eq!(found.at(15_000), place(far - 2000, 2000));
+        assert_eq!(found.at(20_300), place(far - 2000, 7000));
+        assert_eq!(found.at(500), place(0, 1000));
+        let late = of(&[(5000, 1000)]).unwrap();
+        assert_eq!(late.at(4000), Place::default());
     }
 
     #[test]
     fn places_are_thinned_out() {
-        let mut all = Builder::new();
+        let mut all = Builder::new(0);
         for i in 0..40_000u64 {
             all.push(i * 400, i);
         }
         all.push(100, 7);
         all.push(MAX_MS + 1, 7);
         let places = all.finish().unwrap();
-        assert!((MAX_PLACES / 2..=MAX_PLACES).contains(&places.0.len()));
-        assert!(places.0.windows(2).all(|w| w[0].0 + 1000 <= w[1].0));
+        assert!((MAX_PLACES / 2..=MAX_PLACES).contains(&places.places.len()));
+        assert!(places.places.windows(2).all(|w| w[0].0 + 1000 <= w[1].0));
         for ms in (0..16_000_000).step_by(777_777) {
-            let at = places.byte_at(ms) * 400;
+            let at = places.at(ms).start * 400;
             assert!(at <= ms && ms - at < 5_000, "{ms}: {at}");
         }
     }
@@ -869,7 +930,7 @@ mod tests {
                 &[times.clone(), chunks.clone(), offsets, sync.clone()],
             )
         };
-        let found = of(&[
+        let found = starts(&[
             (0, 0),
             // Sample 2 is half a second after it.
             (6_000, 3 << 20),
@@ -883,8 +944,30 @@ mod tests {
         assert_eq!(mp4(&[picture(wide)]), found);
         // Fewer chunks than the samples need: as far as they go.
         let short = table(b"stco", 1, &offsets[..4]);
-        assert_eq!(mp4(&[picture(short)]), of(&[(0, 0), (6_000, 3 << 20)]));
+        assert_eq!(mp4(&[picture(short)]), starts(&[(0, 0), (6_000, 3 << 20)]));
         assert_eq!(mp4(&[sound]), Err(Stop::Absent), "no picture");
+        // A cover is a video track of one picture.
+        let cover = trak(
+            b"vide",
+            &[
+                table(b"stts", 2, &[1, 1000]),
+                table(b"stsc", 3, &[1, 1, 1]),
+                table(b"stco", 1, &[19 * M]),
+            ],
+        );
+        let narrow = table(b"stco", 1, &offsets);
+        assert_eq!(mp4(&[cover.clone(), picture(narrow.clone())]), found);
+        assert_eq!(mp4(&[cover]), Ok(one(19 << 20)), "nothing else to go by");
+        // A fragmented film: its first tables are not all of it.
+        let fragments = bx(b"mvex", &bx(b"trex", &[0; 24]));
+        assert_eq!(mp4(&[picture(narrow), fragments]), Err(Stop::Absent));
+    }
+
+    fn one(byte: u64) -> Places {
+        Places {
+            places: [(0, byte)].into(),
+            before: MP4_BEFORE,
+        }
     }
 
     #[test]
@@ -899,7 +982,7 @@ mod tests {
         );
         assert_eq!(
             mp4(&[track]),
-            of(&[
+            starts(&[
                 (0, 1 << 20),
                 (2_000, 3 << 20),
                 (4_000, 5 << 20),
@@ -976,7 +1059,7 @@ mod tests {
             }
             file.truncate(file.len().saturating_sub(cut / 4));
             if let Ok(found) = places(&file) {
-                prop_assert!(found.0.iter().all(|&(_, byte)| byte < file.len() as u64));
+                prop_assert!(found.places.iter().all(|&(_, byte)| byte < file.len() as u64));
             }
         }
     }

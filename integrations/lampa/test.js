@@ -628,6 +628,26 @@ check('a position only Lampa has: the server buffers from there', function () {
     });
 });
 
+check('a server up to 1.7.0 refuses a time: it gets the byte alone', function () {
+    withTorrent(function (open, calls) {
+        var answer = $.ajax;
+        $.ajax = function (options) {
+            if (!/"start_ms"/.test(options.data)) return answer(options);
+            calls.push('refused');
+            options.error({ status: 400, responseText: '{"detail":"unknown field `start_ms`"}', getResponseHeader: function () { return null; } });
+        };
+        // It answers with the byte it was given.
+        routes['POST /api/v1/play'] = { json: Object.assign({}, routes['POST /api/v1/play'].json, { start_bytes: 333333 }) };
+        var rows = open([{}], [{ time: 2400, percent: 33, duration: 7200 }]);
+        choose(rows[0], 'prepare');
+        var sent = calls.map(function (call) { return call === 'refused' ? call : [call[1], call[2].start_ms, call[2].start_bytes]; });
+        assert.deepStrictEqual(sent, [
+            'refused', ['/play', undefined, 333333],
+            'refused', ['/torrents/aa/files/0/prebuffer', undefined, 333333]
+        ]);
+    });
+});
+
 check('played again from the same list: where Lampa stopped, by the server\'s byte once it took the position', function () {
     withTorrent(function (open, calls) {
         var resume = 'PUT /api/v1/torrents/aa/files/0/resume';

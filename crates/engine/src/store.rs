@@ -395,8 +395,13 @@ impl TorrentRecord {
 
     fn put_resume(&mut self, r: Resume) -> bool {
         let len = self.files.get(r.file as usize).map_or(u64::MAX, |f| f.len);
+        // A paused stream says nothing new, also where its player told the time.
+        let still = |x: &Resume| {
+            let told = r.position_ms.is_none() && x.position_ms.is_some();
+            x.offset == r.offset || told && x.reported == Some(r.offset)
+        };
         match self.resume.iter_mut().find(|x| x.file == r.file) {
-            Some(x) if x.offset == r.offset => {
+            Some(x) if still(x) => {
                 x.seen = r.seen;
                 false
             }
@@ -831,6 +836,16 @@ mod resume_tests {
             }));
             assert_eq!(mark(&r), reported);
         }
+        // Paused there, it says nothing new: the mark is no later than it was.
+        let at = r.resume_of(0).unwrap().at;
+        assert!(!r.set_resume(Resume {
+            reported: Some(1000 << 20),
+            at: at + 60,
+            seen: at + 60,
+            ..sample(1000 << 20)
+        }));
+        let paused = r.resume_of(0).unwrap();
+        assert_eq!((paused.at, paused.seen), (at, at + 60));
         // Another stream is measured from there: 32 MiB on, and no further.
         assert!(!r.set_resume(sample(1032 << 20)));
         assert_eq!(mark(&r), reported);

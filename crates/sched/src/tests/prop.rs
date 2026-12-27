@@ -123,7 +123,10 @@ fn place(g: &Geometry, file: FileIdx, frac: u16) -> (u64, Option<u64>) {
     let span = g.file_span(file).unwrap_or_default();
     let pos = span.start + span.len() * frac as u64 / u16::MAX as u64;
     let len = 1 + frac as u64 * 7919 % (span.len() / 8 + 1);
-    (pos, (frac % 3 == 0).then(|| (pos + len).min(span.end)))
+    (
+        pos,
+        frac.is_multiple_of(3).then(|| (pos + len).min(span.end)),
+    )
 }
 
 /// What the engine and store would know: requests outstanding per peer, hash jobs,

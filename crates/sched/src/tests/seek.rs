@@ -383,6 +383,10 @@ fn a_held_prebuffer_keeps_its_window_beside_an_opening_player() {
         assert!(place >= 14 * MIB, "{place} of {alone} at {bps}");
         assert!((2 * MIB..=4 * MIB).contains(&start), "{start} at {bps}");
     }
+    // One that comes back for what it played is the same player.
+    h.open(3, PL, None);
+    assert!(ahead(&h, 3) <= 4 * MIB, "{}", ahead(&h, 3));
+    h.ev(Event::ReaderClosed(ReaderId(3)));
     // The player stays at the start after all: it gets the cache.
     hold(&mut h, false);
     let (place, start) = (ahead(&h, 1), ahead(&h, 2));
@@ -393,6 +397,70 @@ fn a_held_prebuffer_keeps_its_window_beside_an_opening_player() {
         on: true,
     });
     assert_eq!((ahead(&h, 1), ahead(&h, 2)), (place, start));
+}
+
+/// Who plays the film already is not opening it, so a prebuffer's hold takes
+/// nothing from them.
+#[test]
+fn a_hold_leaves_a_player_that_was_there_before_alone() {
+    let mut h = H::seek(PL as u32, 512 * MIB, 32 * MIB, SchedConfig::tv());
+    h.open(1, 200 * PL, None);
+    h.ev(Event::Tick);
+    prebuffer(&mut h, 2, 1000 * PL);
+    let ahead = |h: &H, id| h.s.reader_info(ReaderId(id)).unwrap().readahead_bytes;
+    let before = ahead(&h, 1);
+    h.now += ticks::secs(1);
+    h.ev(Event::PrebufferHold {
+        id: ReaderId(2),
+        on: true,
+    });
+    h.open(3, 0, None);
+    assert!(ahead(&h, 3) <= 4 * MIB, "{}", ahead(&h, 3));
+    assert!(ahead(&h, 1) >= before / 2, "{before} {}", ahead(&h, 1));
+    // Its next request goes on where it was.
+    h.open(4, 200 * PL + 1, None);
+    assert!(ahead(&h, 4) > 4 * MIB, "{}", ahead(&h, 4));
+}
+
+/// In a larger cache both fit: the player has some of the film ahead at its start,
+/// the prebuffer all it was asked for.
+#[test]
+fn an_opening_player_gets_what_a_held_prebuffer_leaves() {
+    let ahead = |cap| {
+        let mut h = H::seek(PL as u32, 1024 * MIB, cap, SchedConfig::default());
+        h.ev(Event::ReaderHints {
+            file: FileIdx(0),
+            hints: MediaHints {
+                bytes_per_sec: Some(4_000_000),
+                ..MediaHints::default()
+            },
+        });
+        prebuffer(&mut h, 1, 2000 * PL);
+        h.ev(Event::PrebufferTarget {
+            id: ReaderId(1),
+            bytes: 60 * MIB,
+        });
+        h.ev(Event::PrebufferHold {
+            id: ReaderId(1),
+            on: true,
+        });
+        h.open(2, 0, None);
+        h.ev(Event::ReaderHints {
+            file: FileIdx(0),
+            hints: MediaHints {
+                bytes_per_sec: Some(4_000_000),
+                ..MediaHints::default()
+            },
+        });
+        [1, 2].map(|id| h.s.reader_info(ReaderId(id)).unwrap().readahead_bytes)
+    };
+    let [place, start] = ahead(256 * MIB);
+    assert!(place >= 60 * MIB, "{place}");
+    assert!((20 * MIB..=44 * MIB).contains(&start), "{start}");
+    // Without room for both, the place comes first.
+    let [place, start] = ahead(80 * MIB);
+    assert!(place >= 40 * MIB, "{place}");
+    assert!(start <= 4 * MIB, "{start}");
 }
 
 /// A player that opens inside a prebuffer's window starts playback: it gets

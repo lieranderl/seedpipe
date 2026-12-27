@@ -770,7 +770,8 @@ impl Engine {
             .max();
         let place = self
             .get(&info_hash)
-            .and_then(|t| t.place_of(FileIdx(file), position_ms));
+            .and_then(|t| t.place_of(FileIdx(file), position_ms))
+            .map(|place| place.start);
         let (quiet, reporting) = if finished {
             (open, Vec::new())
         } else {
@@ -1058,7 +1059,7 @@ impl Engine {
             // version, which noted where the player's stream was.
             let off = |mark: &Resume| {
                 mark.duration()?;
-                let place = t.place_of(FileIdx(mark.file), mark.position_ms?)?;
+                let place = t.place_of(FileIdx(mark.file), mark.position_ms?)?.start;
                 (place != mark.offset).then_some((mark.file, place))
             };
             let off: Vec<_> = s.rec.resume.iter().filter_map(off).collect();

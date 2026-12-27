@@ -37,7 +37,7 @@ use crate::{
     meta::Meta,
     outbox::{Ctl, Outbox, Req},
     peer::{self, PeerCtx, PeerEv},
-    places::SeekIndex,
+    places::{Place, SeekIndex},
     probe,
     reader::ReaderState,
     smartban::{SmartBan, Suspect},
@@ -65,6 +65,9 @@ const RESUME_HANDOFF: Tick = ticks::secs(30);
 /// player takes to open a film and Lampa's question to be answered; a viewer who
 /// starts over after all has to do with that much for as long.
 const RESUME_HOLD: Tick = ticks::secs(15);
+/// A player that opens a file this near its start or its end, or at its index, only
+/// opens the film. (An MP4's media data may start this far in, after its index.)
+const OPENING_REACH: u64 = 16 << 20;
 /// How long a prebuffer for a playback time waits for the film's index to say
 /// where that is, before it settles for the estimate.
 const AIM_WAIT: Tick = ticks::secs(20);
@@ -1292,7 +1295,7 @@ impl Actor {
                 let handoff = st.handoff_by.load(Ordering::Acquire);
                 let hold = handoff != 0
                     && now < handoff.saturating_sub(RESUME_HANDOFF - RESUME_HOLD)
-                    && st.aim().start > 0;
+                    && st.aim().resumes();
                 if st.held.swap(hold, Ordering::Relaxed) != hold {
                     evs.push(Event::PrebufferHold { id, on: hold });
                 }
@@ -1346,11 +1349,13 @@ impl Actor {
     /// warm range covers `pos` ends now, before the player's reader is planned, so
     /// the player inherits its plan through the scheduler's linger (continuation)
     /// and nothing it fetched loses protection. A player may start a little before
-    /// the place meant for it: up to a piece counts. One elsewhere ends later.
+    /// the place meant for it: up to a piece counts. One elsewhere ends later: soon
+    /// once the player jumped somewhere else, as it is not coming then.
     fn hand_off_prebuffers(&mut self, file: FileIdx, pos: u64) {
         let pl = self.meta.geometry.piece_len() as u64;
+        let opening = self.opens_film(file, pos);
         let mut now_closed: smallvec::SmallVec<[ReaderId; 2]> = smallvec::SmallVec::new();
-        let mut held: smallvec::SmallVec<[ReaderId; 2]> = smallvec::SmallVec::new();
+        let mut held: smallvec::SmallVec<[(ReaderId, bool); 2]> = smallvec::SmallVec::new();
         let now = self.clock.now();
         for (&id, st) in &self.readers {
             if !st.prebuffer || st.file != file || st.is_gone() {
@@ -1365,20 +1370,25 @@ impl Actor {
             if covers {
                 st.closed.store(true, Ordering::Release);
                 now_closed.push(id);
-            } else if st.handoff_by.load(Ordering::Acquire) == 0 {
-                let wait = match aim.start {
-                    0 => PREBUFFER_HANDOFF,
-                    _ => RESUME_HANDOFF,
-                };
-                st.handoff_by
-                    .store(now.saturating_add(wait).max(1), Ordering::Release);
-                if aim.start > 0 && !st.held.swap(true, Ordering::Relaxed) {
-                    held.push(id);
+                continue;
+            }
+            let by = st.handoff_by.load(Ordering::Acquire);
+            let hold = opening && aim.resumes();
+            let wait = if hold {
+                RESUME_HANDOFF
+            } else {
+                PREBUFFER_HANDOFF
+            };
+            let ends = now.saturating_add(wait).max(1);
+            if by == 0 || !opening && ends < by {
+                st.handoff_by.store(ends, Ordering::Release);
+                if st.held.swap(hold, Ordering::Relaxed) != hold {
+                    held.push((id, hold));
                 }
             }
         }
-        for id in held {
-            self.feed(Event::PrebufferHold { id, on: true });
+        for (id, on) in held {
+            self.feed(Event::PrebufferHold { id, on });
         }
         for id in now_closed {
             tracing::debug!(stream = id.0, "prebuffer handed to a player");
@@ -1386,10 +1396,25 @@ impl Actor {
         }
     }
 
+    /// Whether a player that opens `file` at torrent offset `pos` reads what it takes
+    /// to open a film (its head, its index), rather than what it plays from there.
+    fn opens_film(&self, file: FileIdx, pos: u64) -> bool {
+        let Some(f) = self.meta.file(file) else {
+            return false;
+        };
+        let at = pos.saturating_sub(f.offset);
+        let pl = self.meta.geometry.piece_len() as u64;
+        let index = self.indexes.get(&file).map(|index| &index.range);
+        at <= OPENING_REACH
+            || at.saturating_add(OPENING_REACH) >= f.len
+            || index.is_some_and(|r| (r.start.saturating_sub(pl)..r.end).contains(&at))
+    }
+
     /// Tell the scheduler how many bytes prebuffer `id` is asked to hold: its
     /// seconds (Auto's, from the media and download rates) at the file's media
-    /// rate (1 MB/s while unknown), at most the rest of the file. Only when that
-    /// changed. Also records whether the file's container probe is over.
+    /// rate (1 MB/s while unknown) from what is played first there, at most the rest
+    /// of the file. Only when that changed. Also records whether the file's container
+    /// probe is over.
     fn sync_prebuffer_target(&mut self, id: ReaderId, st: &ReaderState) {
         let known = self
             .hints
@@ -1417,7 +1442,9 @@ impl Actor {
         };
         let remaining = st.end.saturating_sub(st.pos.load(Ordering::Acquire));
         let bytes = if secs.is_finite() && secs > 0.0 {
-            ((secs * rate as f64) as u64).min(remaining)
+            ((secs * rate as f64) as u64)
+                .saturating_add(st.aim().lead)
+                .min(remaining)
         } else {
             0
         };
@@ -1496,12 +1523,17 @@ impl Actor {
         }
     }
 
-    /// [`Self::aim_prebuffer`] for each that still looks for its place.
+    /// [`Self::aim_prebuffer`] for each that still looks for its place, or settled
+    /// for an estimate before the film's index came.
     fn aim_prebuffers(&mut self) {
+        let waits = |st: &ReaderState| {
+            let aim = *st.aim();
+            aim.since.is_some() || aim.estimated && crate::lock(&self.places).contains_key(&st.file)
+        };
         let waiting: smallvec::SmallVec<[_; 2]> = self
             .readers
             .iter()
-            .filter(|(_, st)| st.prebuffer && !st.is_gone() && st.aim().since.is_some())
+            .filter(|(_, st)| st.prebuffer && !st.is_gone() && waits(st))
             .map(|(&id, st)| (id, st.clone()))
             .collect();
         for (id, st) in waiting {
@@ -1515,30 +1547,41 @@ impl Actor {
     /// does not come, to the estimate. `opening`: only decide, as the scheduler
     /// hears of the reader next; the end of the turn does the rest.
     fn aim_prebuffer(&mut self, id: ReaderId, st: &ReaderState, opening: bool) {
-        // Held to the end: the caller may ask for another time meanwhile.
         let mut aim = st.aim();
-        let (Some(ms), Some(since), Some(f)) = (aim.ms, aim.since, self.meta.file(st.file)) else {
+        let (Some(ms), Some(f)) = (aim.ms, self.meta.file(st.file)) else {
             aim.since = None;
             return;
         };
         let known = crate::lock(&self.places).get(&st.file).cloned();
-        let late = self.clock.now().saturating_sub(since) >= AIM_WAIT;
+        let late = match aim.since {
+            Some(since) => self.clock.now().saturating_sub(since) >= AIM_WAIT,
+            // It has its place, for good unless that is an estimate.
+            None if !aim.estimated || known.is_none() => return,
+            None => true,
+        };
         let rate = self.hints.get(&st.file).and_then(|h| h.bytes_per_sec);
-        let start = match (known, rate) {
-            (Some(Some(places)), _) => Some(places.byte_at(ms)),
+        let estimate = |start| {
+            Some(Place {
+                start,
+                lead: aim.lead,
+            })
+        };
+        let place = match (&known, rate) {
+            (Some(Some(places)), _) => Some(places.at(ms)),
             (None, _) if !late => None,
             // The time at the file's average rate, unless the caller knew better.
             (_, Some(rate)) if !aim.guessed => {
-                u64::try_from(u128::from(rate) * u128::from(ms) / 1000).ok()
+                let bytes = u128::from(rate) * u128::from(ms) / 1000;
+                estimate(u64::try_from(bytes).unwrap_or(u64::MAX))
             }
-            _ => Some(aim.start),
+            _ => estimate(aim.start),
         };
-        let detour = match start {
+        let detour = match place {
             Some(_) => None,
             None => self.next_detour(st.file).map(|r| (r.start, r.end)),
         };
-        if let Some(start) = start {
-            let start = start.min(f.len.saturating_sub(1));
+        if let Some(place) = place {
+            let start = place.start.min(f.len.saturating_sub(1));
             tracing::debug!(
                 stream = id.0,
                 ms,
@@ -1547,16 +1590,24 @@ impl Actor {
                 "prebuffer aimed"
             );
             aim.start = start;
+            aim.lead = place.lead;
+            aim.estimated = known.is_none();
         }
         let pos = detour.map_or(f.offset + aim.start, |(at, _)| at);
         let moved = st.pos.swap(pos, Ordering::AcqRel) != pos || aim.detour != detour;
         aim.detour = detour;
+        let now = *aim;
+        drop(aim);
         if moved && !opening {
             self.move_prebuffer(id, st, detour);
         }
-        if start.is_some() && !opening {
+        if place.is_some() && !opening {
             // Only now: its progress goes by the window planned there.
-            aim.since = None;
+            // Unless the caller asked for another time meanwhile.
+            let mut aim = st.aim();
+            if (aim.start, aim.ms, aim.since) == (now.start, now.ms, now.since) {
+                aim.since = None;
+            }
         }
     }
 

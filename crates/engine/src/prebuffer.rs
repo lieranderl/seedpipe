@@ -106,7 +106,9 @@ pub struct PrebufferStatus {
     pub shared: bool,
     pub file: FileIdx,
     /// File-relative offset the session warms from. For a playback time it moves
-    /// once, when the film's index says where that is; `ready` waits for it.
+    /// when the film's index says where that is; `ready` waits for it, though not
+    /// for an index that takes long: then it starts at an estimate, and moves if
+    /// the index comes after all.
     pub start: u64,
     /// The playback time it was asked to start at, in milliseconds.
     pub start_ms: Option<u64>,
@@ -359,12 +361,14 @@ impl TorrentHandle {
     fn aim(&self, file: FileIdx, from: WarmFrom) -> Aim {
         let known = from.ms.and_then(|ms| self.place_of(file, ms));
         let len = self.inner.meta.file(file).map_or(0, |f| f.len);
-        let start = known.or(from.byte).unwrap_or(0);
+        let start = known.map(|place| place.start).or(from.byte).unwrap_or(0);
         Aim {
             start: start.min(len.saturating_sub(1)),
+            lead: known.map_or(0, |place| place.lead),
             ms: from.ms,
             guessed: from.byte.is_some(),
             since: (from.ms.is_some() && known.is_none()).then(|| self.inner.clock.now()),
+            estimated: false,
             detour: None,
         }
     }
@@ -469,11 +473,11 @@ impl TorrentHandle {
         let seconds = buffer_secs(s.ask, needed, download, probed);
         // While Auto waits for the media rate, show the default's size.
         let secs = seconds.unwrap_or(DEFAULT_PREBUFFER_SECS);
-        let asked = target_bytes(secs, needed, u64::MAX, remaining);
+        let asked = target_bytes(secs, needed, aim.lead, u64::MAX, remaining);
         let target = match aim.since {
             // The window is not planned at its start yet.
             Some(_) => asked,
-            None => target_bytes(secs, needed, window, remaining),
+            None => target_bytes(secs, needed, aim.lead, window, remaining),
         };
         // Within a piece of what was asked counts as all of it: the window is
         // planned in whole pieces.
@@ -552,10 +556,13 @@ pub(crate) fn buffer_secs(
 /// `seconds` of media at `needed` bytes/s (1 MB/s unknown), at least 1 MiB, then
 /// at most `window` (the readahead the scheduler protects: a larger target could be
 /// evicted before the player arrives, R2) and `remaining` (the rest of the file).
-fn target_bytes(seconds: f64, needed: Option<u64>, window: u64, remaining: u64) -> u64 {
+fn target_bytes(seconds: f64, needed: Option<u64>, lead: u64, window: u64, remaining: u64) -> u64 {
     let rate = needed.unwrap_or(DEFAULT_NEEDED) as f64;
     let want = (seconds * rate).min(u64::MAX as f64 / 2.0) as u64;
-    want.max(MIN_TARGET).min(window).min(remaining)
+    want.max(MIN_TARGET)
+        .saturating_add(lead)
+        .min(window)
+        .min(remaining)
 }
 
 #[cfg(test)]
@@ -592,21 +599,28 @@ mod tests {
     fn target_is_clamped() {
         // 10 s at 2.5 MB/s.
         assert_eq!(
-            target_bytes(10.0, Some(2_500_000), 64 * MIB, u64::MAX),
+            target_bytes(10.0, Some(2_500_000), 0, 64 * MIB, u64::MAX),
             25_000_000
         );
         // Unknown rate: 1 MB/s.
-        assert_eq!(target_bytes(10.0, None, 64 * MIB, u64::MAX), 10_000_000);
+        assert_eq!(target_bytes(10.0, None, 0, 64 * MIB, u64::MAX), 10_000_000);
         // Floor 1 MiB, but never past the window or the file.
-        assert_eq!(target_bytes(0.0, None, 64 * MIB, u64::MAX), MIB);
-        assert_eq!(target_bytes(0.1, None, 512 * 1024, u64::MAX), 512 * 1024);
+        assert_eq!(target_bytes(0.0, None, 0, 64 * MIB, u64::MAX), MIB);
+        assert_eq!(target_bytes(0.1, None, 0, 512 * 1024, u64::MAX), 512 * 1024);
         assert_eq!(
-            target_bytes(60.0, Some(8_000_000), 18 * MIB, u64::MAX),
+            target_bytes(60.0, Some(8_000_000), 0, 18 * MIB, u64::MAX),
             18 * MIB
         );
-        assert_eq!(target_bytes(10.0, None, 64 * MIB, 3000), 3000);
+        assert_eq!(target_bytes(10.0, None, 0, 64 * MIB, 3000), 3000);
+        // What a player has before what it plays first comes on top.
         assert_eq!(
-            target_bytes(1e300, Some(u64::MAX), 7 * MIB, u64::MAX),
+            target_bytes(10.0, None, MIB, 64 * MIB, u64::MAX),
+            10_000_000 + MIB
+        );
+        assert_eq!(target_bytes(0.0, None, MIB, 64 * MIB, u64::MAX), 2 * MIB);
+        assert_eq!(target_bytes(10.0, None, u64::MAX, 64 * MIB, 3000), 3000);
+        assert_eq!(
+            target_bytes(1e300, Some(u64::MAX), 0, 7 * MIB, u64::MAX),
             7 * MIB
         );
     }

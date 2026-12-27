@@ -18,6 +18,10 @@ pub(crate) enum RState {
     Lingering(Tick),
 }
 
+/// Seconds of a film a player that only opens it may have ahead beside a prebuffer
+/// that holds, in a cache with room for both.
+const OPENING_SECS: f64 = 10.0;
+
 /// Want classes in strict scheduling order (Index is kept separately: several ranges).
 pub(crate) const CRIT: usize = 0;
 pub(crate) const URG: usize = 1;
@@ -87,9 +91,9 @@ pub(crate) struct Reader {
     /// Bytes a prebuffer is asked to hold from its position
     /// (`Event::PrebufferTarget`; 0: none asked).
     pub prebuffer_target: u64,
-    /// A prebuffer that keeps what it has while a player opens the file
+    /// Since when a prebuffer keeps what it has while a player opens the file
     /// elsewhere (`Event::PrebufferHold`).
-    pub hold: bool,
+    pub hold: Option<Tick>,
     /// Start of the last seek (the first 4 blocks after it get more duplicate copies).
     pub seek_pos: u64,
     /// When the reader last started somewhere new (a fresh open or a seek
@@ -195,7 +199,7 @@ impl Reader {
             window_secs: 0,
             paced_need: 0,
             prebuffer_target: 0,
-            hold: false,
+            hold: None,
             seek_pos: pos,
             seek_at: None,
             seek_wide: false,
@@ -828,7 +832,8 @@ impl Scheduler {
         let Some(r) = self.readers.iter_mut().find(|r| r.id == id && r.prebuffer) else {
             return;
         };
-        if std::mem::replace(&mut r.hold, on) != on {
+        if r.hold.is_some() != on {
+            r.hold = on.then_some(now);
             self.replan(now, out);
         }
     }
@@ -926,14 +931,18 @@ impl Scheduler {
         let mut pinned_total = 0u64;
         let mut crit_total = 0u64;
         let mut rate_sum = 0f64;
-        let held: SmallVec<[FileIdx; 2]> = self
+        let held: SmallVec<[(FileIdx, Tick); 2]> = self
             .readers
             .iter()
-            .filter(|r| r.hold && r.active())
-            .map(|r| r.file)
+            .filter(|r| r.active())
+            .filter_map(|r| Some((r.file, r.hold?)))
             .collect();
-        // A player of a file whose prebuffer holds: outside the split by rate.
-        let opening = |r: &Reader| !r.prebuffer && held.contains(&r.file);
+        // A player that came while a prebuffer of its file holds: outside the
+        // split by rate. One that played the film before is not opening it.
+        let opening = |r: &Reader| {
+            let came = |&(file, since)| r.file == file && r.seek_at.is_some_and(|at| at >= since);
+            !r.prebuffer && held.iter().any(came)
+        };
         let opening_ahead = cfg.min_window.max(pl);
         for i in 0..self.readers.len() {
             let r = &self.readers[i];
@@ -944,7 +953,7 @@ impl Scheduler {
                 pinned_total += bytes;
             }
             let opens = opening(r);
-            if r.active() && !r.hold {
+            if r.active() && r.hold.is_none() {
                 let next = match opens {
                     true => cfg.critical_bytes.max(opening_ahead),
                     false => cfg.critical_bytes,
@@ -966,6 +975,10 @@ impl Scheduler {
             r.pinned_bytes = bytes;
         }
         let avail = (cap * cfg.readahead_share - pinned_total as f64 - crit_total as f64).max(0.0);
+        // What a cache has room for beside the held prebuffers goes to the players
+        // opening the film, as they may stay at its start. A small one has none.
+        let (openers, spare) = self.opening_spare(opening, avail);
+        let avail = avail - openers * spare;
         // What is kept behind a reader comes out of the share R2 leaves outside
         // readahead (2 MiB of 64 MiB is well inside it), so in a small cache it does
         // not crowd out the pieces the reader needs next.
@@ -978,7 +991,8 @@ impl Scheduler {
         // not fit. It never shrinks below the R2 share.
         let bulk_share = cfg.bulk_readahead_share.max(cfg.readahead_share);
         let bulk_room = (cap * bulk_share).min(cap - keep_behind as f64 - pl as f64);
-        let avail_bulk = (bulk_room - pinned_total as f64 - crit_total as f64).max(avail);
+        let avail_bulk =
+            (bulk_room - pinned_total as f64 - crit_total as f64 - openers * spare).max(avail);
         let cap_pieces = self.cap_bytes / pl;
         let (link_rate, link_max) = (self.dl_peak.1, self.link_max);
         let mut gated_seeks = 0;
@@ -992,7 +1006,7 @@ impl Scheduler {
                 let opens = opening(r);
                 let fraction = if opens { 1.0 } else { rate / rate_sum };
                 let share = if opens {
-                    opening_ahead as f64
+                    opening_ahead as f64 + spare
                 } else {
                     (avail * fraction).max(pl as f64)
                 };
@@ -1073,6 +1087,30 @@ impl Scheduler {
         self.touch_wanted_partials(now);
         self.sync_evictable(out);
         self.dirty_all = true;
+    }
+
+    /// How many players are `opening` a film beside its held prebuffers, and what
+    /// each may have of `avail` on top of its reserve: up to [`OPENING_SECS`] of the
+    /// film, once the prebuffers have what they were asked for. Nothing beside
+    /// anyone else.
+    fn opening_spare(&self, opening: impl Fn(&Reader) -> bool, avail: f64) -> (f64, f64) {
+        let pl = self.lay.piece_len as f64;
+        let (mut openers, mut left, mut most) = (0.0, avail, 0f64);
+        for r in self.readers.iter().filter(|r| r.st == RState::Open) {
+            let some = OPENING_SECS * r.rate.max(1.0);
+            if opening(r) {
+                openers += 1.0;
+                most = most.max(some);
+            } else if r.hold.is_some() {
+                left -= some.max(r.prebuffer_target as f64) + pl;
+            } else {
+                return (0.0, 0.0);
+            }
+        }
+        if openers == 0.0 {
+            return (0.0, 0.0);
+        }
+        (openers, (left / openers).clamp(0.0, most))
     }
 
     pub(crate) fn clear_boosts(&mut self) {

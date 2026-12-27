@@ -466,6 +466,7 @@ async fn a_session_for_a_time_warms_where_the_films_index_puts_it() {
     .await;
     assert_eq!(warmed.ready_bytes, warmed.target_bytes);
     assert_eq!(warmed.start_ms, Some(41_000));
+    assert_eq!(t.stream_statuses()[0].start, 60 * MIB);
     assert!(!has_byte(&t, 20 * MIB), "nothing was fetched at the guess");
 
     // The player opens the film at its start, longer than any other session of
@@ -490,6 +491,46 @@ async fn a_session_for_a_time_warms_where_the_films_index_puts_it() {
     let start = WarmFrom::time(0, Some(MIB));
     let start = t.warm(file, start, 3.0, WarmSession::Shared).unwrap();
     assert_eq!((start.id, start.start, start.start_ms), (next.id, 0, None));
+    eng.shutdown().await;
+}
+
+/// A swarm that starts slowly: the player opens the film before anyone knows where
+/// the time is, and the index comes after the session settled for an estimate.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_late_index_still_names_the_place() {
+    let fx = uneven_film();
+    let eng = engine(Duration::from_secs(60)).await;
+    let (peer, gate) = late_seeder(&fx).await;
+    let options = AddOptions {
+        peers: vec![peer],
+        ..AddOptions::default()
+    };
+    let t = eng.add(fx.meta(), options).unwrap();
+    let file = FileIdx(0);
+    let from = WarmFrom::time(41_000, None);
+    let session = t.warm(file, from, 3.0, WarmSession::Shared).unwrap();
+    assert_eq!((session.start, session.ready), (0, false));
+    let player = t.open(file, 0).unwrap();
+    tokio::time::sleep(Duration::from_millis(20_500)).await;
+    assert_eq!(prebuffers(&t), 1, "the session outlives the opening");
+    gate.notify_one();
+    wait_for("the place of the time", 8, || {
+        let status = t.prebuffer_peek(file)?;
+        (status.ready && status.start == 60 * MIB).then_some(())
+    })
+    .await;
+
+    // Once the player goes somewhere else the session is not kept for it as long.
+    t.warm(file, from, 3.0, WarmSession::Shared).unwrap();
+    drop(player);
+    let opens = t.open(file, 150 * MIB).unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let plays = t.open(file, 100 * MIB).unwrap();
+    wait_for("the end of the session", 8, || {
+        (prebuffers(&t) == 0).then_some(())
+    })
+    .await;
+    drop((opens, plays));
     eng.shutdown().await;
 }
 

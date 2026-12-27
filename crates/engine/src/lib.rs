@@ -2149,7 +2149,11 @@ impl TorrentHandle {
             streams.push(StreamStatus {
                 id: e.id,
                 file: e.file,
-                start: e.start,
+                // A prebuffer moves with what it is asked for.
+                start: match st.prebuffer {
+                    true => st.aim().start,
+                    false => e.start,
+                },
                 end: e.end,
                 pos: st.pos.load(Ordering::Acquire).saturating_sub(base),
                 served: st.served.load(Ordering::Relaxed),
@@ -2255,11 +2259,11 @@ impl TorrentHandle {
         copy_resident(&self.inner.meta, &self.inner.shared(), file, off, buf)
     }
 
-    /// The byte a player starts at when it opens `file` at `ms`, if the file's
-    /// seek index was read.
-    pub(crate) fn place_of(&self, file: FileIdx, ms: u64) -> Option<u64> {
+    /// Where a player starts when it opens `file` at `ms`, if the file's seek
+    /// index was read.
+    pub(crate) fn place_of(&self, file: FileIdx, ms: u64) -> Option<places::Place> {
         let places = lock(&self.inner.places);
-        Some(places.get(&file)?.as_ref()?.byte_at(ms))
+        Some(places.get(&file)?.as_ref()?.at(ms))
     }
 
     /// Stream bytes `start..` of `file` (file-relative offsets) to its end.

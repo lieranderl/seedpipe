@@ -91,6 +91,9 @@ pub(crate) struct ReaderState {
 pub(crate) struct Aim {
     /// File offset it warms from.
     pub start: u64,
+    /// How much of what follows a player has before what it plays first
+    /// ([`crate::places::Place`]): on top of the seconds asked for.
+    pub lead: u64,
     /// The playback time wanted there, if the caller gave one.
     pub ms: Option<u64>,
     /// `start` was given, rather than a stand-in for a time with no byte to it.
@@ -98,9 +101,20 @@ pub(crate) struct Aim {
     /// Since when `start` waits for the film's index to say where `ms` is;
     /// `None` when it is not waiting.
     pub since: Option<Tick>,
+    /// `start` is an estimate, as the index did not come in time. When it comes
+    /// after all, `start` is corrected.
+    pub estimated: bool,
     /// What the reader gets while it waits (torrent offsets), kept by the actor:
     /// the file's head, then the index.
     pub detour: Option<(u64, u64)>,
+}
+
+impl Aim {
+    /// Whether it warms a place where playback goes on, also while that is not
+    /// known yet, rather than the start of the file.
+    pub fn resumes(&self) -> bool {
+        self.start > 0 || self.since.is_some()
+    }
 }
 
 impl ReaderState {
