@@ -363,11 +363,15 @@ module.exports = function (options) {
     return match ? Math.round(match[1] / 1024) : null;
   }
 
+  // The TV's addresses in the home network. First the one of the interface with
+  // the default route: the QR code leads to it, and a cable without a network
+  // has an address too.
   function lanAddresses() {
     var found = [];
     var all = {};
     try { all = os.networkInterfaces(); } catch (_) { /* not for this app */ }
-    Object.keys(all).forEach(function (name) {
+    var out = (/^(\S+)\t0{8}\t/m.exec(read('/proc/net/route') || '') || [])[1];
+    Object.keys(all).sort(function (a, b) { return (b === out) - (a === out); }).forEach(function (name) {
       all[name].forEach(function (a) {
         if (!a.internal && (a.family === 'IPv4' || a.family === 4)) found.push(a.address);
       });

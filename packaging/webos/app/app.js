@@ -20,7 +20,7 @@
       service: 'The TV did not start the app\'s service',
       'no-folder': 'The TV lets the app write to none of its folders.',
       full: 'The TV\'s storage is full. Delete apps you do not need, then start the server again.',
-      forgets: 'The TV does not let the app keep its data: after it is switched off, the torrents and Lampa\'s access are gone.',
+      forgets: 'The app can not keep its data on this TV: after it is switched off, the torrents and Lampa\'s access are gone. If the TV\'s storage is full, delete apps you do not need, then switch the TV off and on.',
       'no-exec': 'The TV does not let the app run the server.',
       'no-cpu': 'This TV\'s processor can not run the server.',
       launch: 'The server stopped right after its start.',
@@ -61,7 +61,7 @@
       service: 'Телевизор не запустил службу приложения',
       'no-folder': 'Телевизор не даёт приложению записывать ни в одну из папок.',
       full: 'На телевизоре закончилось место. Удалите ненужные приложения и запустите сервер снова.',
-      forgets: 'Телевизор не даёт приложению сохранить данные: после выключения торренты и доступ для Lampa пропадут.',
+      forgets: 'Приложение не может сохранить данные на этом телевизоре: после выключения торренты и доступ для Lampa пропадут. Если на телевизоре закончилось место, удалите ненужные приложения, затем выключите и включите телевизор.',
       'no-exec': 'Телевизор не даёт приложению запустить сервер.',
       'no-cpu': 'Процессор этого телевизора не может выполнять программу сервера.',
       launch: 'Сервер остановился сразу после запуска.',
@@ -89,7 +89,8 @@
   };
   var SERVICE = 'luna://io.seedpipe.webos.service/';
   var BACK = 461;
-  var CODE_AGE = 270000; // milliseconds; the server takes a code for five minutes
+  var CODE_AGE = 270000; // milliseconds until a new code is asked for
+  var CODE_LIFE = 295000; // the server takes one for five minutes
 
   var language = /^ru/i.test(navigator.language || '') ? 'ru' : 'en';
   var text = TEXT[language];
@@ -222,13 +223,16 @@
   // At every look at the server. `address`: the TV's own in the home network. A
   // server that was started again does not know the codes from before.
   function keepCode(address) {
-    if (!address) {
-      pair = null;
-      refused = 0;
-    }
-    if (address && !(pair && pair.address === address && recent(pair.at, CODE_AGE)) && !recent(refused, 10000)) askCode(address);
-    show('pair', !!pair && !request);
+    if (!address) refused = 0;
+    dropCode(address);
+    if (address && !(pair && recent(pair.at, CODE_AGE)) && !recent(refused, 10000)) askCode(address);
     show('newCode', !!address && !request);
+  }
+
+  // Off the screen with a code that no longer works, or leads elsewhere.
+  function dropCode(address) {
+    if (pair && !(pair.address === address && recent(pair.at, CODE_LIFE))) pair = null;
+    show('pair', !!pair && !request);
   }
 
   // Less than `age` ago. The TV may set its clock back meanwhile.
@@ -348,6 +352,7 @@
   }
 
   function closeReport() {
+    if (pair) dropCode(pair.address);
     show('reportView', false);
     show('main', true);
     id('report').focus();
@@ -396,7 +401,7 @@
   // also load before it is shown, and must then still start the server.
   document.addEventListener('visibilitychange', function () {
     fresh = wanted;
-    pair = null; // it may have run out meanwhile
+    dropCode(null); // it may have run out meanwhile
     poll();
   });
   setInterval(function () {
