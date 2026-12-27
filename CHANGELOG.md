@@ -14,6 +14,8 @@ date when cutting the release.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-27
+
 ### Added
 
 - **Seedpipe for Samsung and LG TVs.** The server runs on the TV itself, and
@@ -21,7 +23,7 @@ date when cutting the release.
   on your phone, signed in. You install the apps through the TV's Developer Mode,
   from a computer. This is their first release:
   - [Samsung](docs/samsung-tv.md), 2021 and newer, also from an Android phone:
-    tried on one TV from 2022. TVs from 2023 on are untested.
+    tried on one TV from 2022. No other year is tested, 2021 included.
   - [LG](docs/lg-tv.md), webOS 4.0 and newer: a tester reports that an earlier
     build works on their TV. This version has run only in tests on a computer.
 
@@ -47,10 +49,13 @@ date when cutting the release.
   routers and TV boxes. It used to save your position every 30 seconds, and the
   web player's every 12; now it does so every 15 minutes, seconds after playback
   stops, soon after it pauses or you skip far back or ahead, and when Seedpipe
-  stops. Known peers are saved when playback ends instead of every minute, and
-  DHT nodes once a day instead of every 5 minutes. After a power cut during
-  playback, up to 15 minutes of progress can be missing. A player that reports
-  its position only when it stops is still saved at once.
+  stops. The Android, Samsung and LG apps save every 5 minutes, because a TV may
+  end them during a film. Known peers are saved when playback ends instead of
+  every minute, and DHT nodes once a day instead of every 5 minutes. After a
+  power cut during playback, or when the system ends Seedpipe, up to that much
+  progress can be missing. A player that reports its position only when it stops
+  is still saved at once. On OpenWrt, stop Seedpipe before a firmware upgrade
+  (`/etc/init.d/seedpipe stop`): the upgrade copies what is saved.
 
 - On routers the logs are in RAM, and a reboot clears them: `events.log` in
   `/tmp/log/seedpipe/main` with the OpenWrt package, and both logs in
@@ -93,7 +98,9 @@ date when cutting the release.
 
 - Seeking works in Lampa on a Samsung TV. After a jump forward, its **Tizen**
   player froze and its built-in one played on as if nothing had been pressed,
-  because the TV did not recognize that Seedpipe supports seeking.
+  because the TV did not recognize that Seedpipe supports seeking. For this,
+  response headers are now written as `Content-Type`, not `content-type`, on
+  every platform: a script that looks for one has to ignore case.
 
 - On the Android app's buffering screen, **Video needs**, **Buffered ahead** and
   **Health** are those of your own playback. When someone else watched the same
