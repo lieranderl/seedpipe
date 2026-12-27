@@ -302,8 +302,15 @@ async fn known_peers_of_a_torrent_kept_while_asleep_are_saved() {
     })
     .await
     .expect("the idle torrent is unloaded");
+    // The engine forgets the torrent first, then stops it, which saves the list.
     let saved = || store.get_value(&key).unwrap();
-    assert!(saved().is_some_and(|bytes| !bytes.is_empty()), "saved");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while saved().is_none_or(|bytes| bytes.is_empty()) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("saved");
     engine.shutdown().await;
     stop.store(true, Ordering::Release);
 }
