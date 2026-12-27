@@ -102,6 +102,9 @@ namespace Seedpipe
         protected override void OnPause()
         {
             visible = false;
+            // Its code may have expired when the app comes back.
+            pair = null;
+            if (last == "running") Show(last, latest);
             base.OnPause();
         }
 
@@ -383,7 +386,7 @@ namespace Seedpipe
             pairing = true;
             var made = await service.Ask("POST", "/pair");
             pairing = false;
-            if (busy || last != "running") return;
+            if (busy || !visible || last != "running") return;
             pair = made;
             unpaired = lan != "" && String(pair, "qr") == "";
             Show("running", latest);
