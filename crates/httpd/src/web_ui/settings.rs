@@ -10,7 +10,7 @@ use seedpipe_engine::{BufferAsk, DEFAULT_PREBUFFER_SECS, MetaStore};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-use super::{BrowserSession, Ui, actions, views};
+use super::{BrowserSession, Ui, actions, icons, views};
 use crate::{MAX_PLAYBACK_TTL_SECS, telemetry::ProfileName};
 
 const SETTINGS_KEY: &str = "web_ui_playback_settings_v1";
@@ -506,9 +506,34 @@ fn report_row(label: &str, text: &str) -> String {
     )
 }
 
+/// A log under About (its lines as they were written), or nothing when it is
+/// empty. It starts collapsed, with its number of entries in the header. The
+/// tab remembers an opened one, as **Save and restart** reloads the page.
+fn log_section(id: &str, label: &str, text: &str, entries: usize) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    format!(
+        r#"
+<details id="{id}" class="group rounded-box border border-base-300 px-4"
+         data-init="el.open = sessionStorage.getItem(el.id) === 'open'" data-on:toggle="sessionStorage.setItem(el.id, el.open ? 'open' : 'closed')">
+  <summary class="flex cursor-pointer list-none items-center gap-2 py-3 text-sm [&::-webkit-details-marker]:hidden">
+    <span class="shrink-0 transition-transform group-open:rotate-90">{chevron}</span>
+    <span class="font-medium">{label}</span>
+    <span class="shrink-0 text-base-content/75">{entries} {unit}</span>
+  </summary>
+  <div class="pb-4"><pre class="max-h-80 overflow-auto whitespace-pre-wrap wrap-anywhere font-mono text-xs" tabindex="0" translate="no">{text}</pre></div>
+</details>"#,
+        chevron = icons::icon(icons::CHEVRON_RIGHT, 16, false),
+        unit = if entries == 1 { "entry" } else { "entries" },
+        text = views::escape(text),
+    )
+}
+
 /// The About section: this build, whether a newer one is out (with `update`,
 /// the daemon's check; `changeable` when Network & cache can turn it on), the
-/// terms it ships under and where to donate.
+/// terms it ships under, where to donate, and the logs of this run and the
+/// previous one.
 fn about(update: Option<&crate::update::UpdateCheck>, changeable: bool) -> String {
     use seedpipe_types::build;
     let value = |text: Option<&str>| match text {
@@ -527,14 +552,16 @@ fn about(update: Option<&crate::update::UpdateCheck>, changeable: bool) -> Strin
         None => format!(r#"<span translate="no">{}</span>"#, views::escape(label)),
     };
     let now = crate::auth::unix_seconds().unwrap_or_default();
+    let warnings = crate::recent::this_run(now);
+    let previous = crate::recent::previous_run(now);
     format!(
         r#"<dl class="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[max-content_1fr]">
   <dt class="text-base-content/75">Version</dt><dd>{version}</dd>{updates}
   <dt class="text-base-content/75">Commit</dt><dd>{commit}</dd>
-  <dt class="text-base-content/75">Commit date</dt><dd>{date}</dd>{stops}{log}{previous}
+  <dt class="text-base-content/75">Commit date</dt><dd>{date}</dd>{stops}
   <dt class="text-base-content/75">License</dt><dd>{license}</dd>
   <dt class="text-base-content/75">Privacy</dt><dd><span>The developers collect no personal data.</span> {privacy}</dd>{donate}
-</dl>"#,
+</dl>{warnings}{previous}"#,
         version = value(Some(build::VERSION)),
         updates = update.map_or_else(String::new, |check| {
             format!(
@@ -550,8 +577,6 @@ fn about(update: Option<&crate::update::UpdateCheck>, changeable: bool) -> Strin
         commit = value(build::COMMIT),
         date = value(build::DATE),
         stops = report_row("Recent stops", &crate::recent::host_stops()),
-        log = report_row("Recent warnings", &crate::recent::this_run(now)),
-        previous = report_row("Previous run", &crate::recent::previous_run(now)),
         license = document("Apache-2.0", "LICENSE"),
         privacy = document("PRIVACY.md", "PRIVACY.md"),
         donate = REPOSITORY_URL.map_or_else(String::new, |url| {
@@ -561,6 +586,19 @@ fn about(update: Option<&crate::update::UpdateCheck>, changeable: bool) -> Strin
                 views::escape(url)
             )
         }),
+        warnings = log_section(
+            "recent-warnings",
+            "Recent warnings",
+            &warnings,
+            warnings.lines().count(),
+        ),
+        // Its first line says how that run ended; the rest are entries.
+        previous = log_section(
+            "previous-run",
+            "Previous run",
+            &previous,
+            previous.lines().count().saturating_sub(1),
+        ),
     )
 }
 
@@ -792,7 +830,7 @@ mod tests {
         assert!(kept.permanent_links);
     }
 
-    /// About ends with where to donate, in Russian too.
+    /// About says where to donate, in Russian too.
     #[test]
     fn about_links_to_the_ways_to_donate() {
         let html = super::about(None, false);
@@ -816,11 +854,43 @@ mod tests {
     #[test]
     fn a_report_row_shows_the_hosts_text() {
         assert_eq!(super::report_row("Recent stops", ""), "");
-        for label in ["Recent stops", "Recent warnings", "Previous run"] {
-            let row = super::report_row(label, "21:14 · <low memory>\n  lmk");
-            assert!(row.contains(label), "{row}");
-            assert!(row.contains("21:14 · &lt;low memory&gt;\n  lmk"), "{row}");
-            assert_eq!(crate::i18n::untranslated(&row, &[]), Vec::<String>::new());
+        let row = super::report_row("Recent stops", "21:14 · <low memory>\n  lmk");
+        assert!(row.contains("Recent stops"), "{row}");
+        assert!(row.contains("21:14 · &lt;low memory&gt;\n  lmk"), "{row}");
+        assert_eq!(crate::i18n::untranslated(&row, &[]), Vec::<String>::new());
+    }
+
+    /// A log starts collapsed under a header with its number of entries, which
+    /// reads in every language; its lines are escaped, and an empty log has no
+    /// section.
+    #[test]
+    fn a_log_section_starts_collapsed_with_its_count() {
+        assert_eq!(
+            super::log_section("previous-run", "Previous run", "", 0),
+            ""
+        );
+        for label in ["Recent warnings", "Previous run"] {
+            let html = super::log_section("log", label, "-1m WARN <b>\n-2m NOTE started", 2);
+            let (header, log) = html.split_once("</summary>").unwrap();
+            let (details, _) = header.split_once("<summary").unwrap();
+            assert!(details.contains(r#"<details id="log" "#), "{html}");
+            assert!(!details.contains(" open"), "{html}");
+            assert!(
+                header.contains(label) && header.contains(">2 entries<"),
+                "{html}"
+            );
+            assert!(
+                log.contains("-1m WARN &lt;b&gt;\n-2m NOTE started</pre>"),
+                "{html}"
+            );
+            assert_eq!(crate::i18n::untranslated(&html, &[]), Vec::<String>::new());
+        }
+        let count = |entries| {
+            crate::i18n::russian_html(&super::log_section("log", "Previous run", "x", entries))
+        };
+        for (entries, text) in [(1, "1 запись"), (3, "3 записи"), (40, "40 записей")]
+        {
+            assert!(count(entries).contains(&format!(">{text}<")), "{text}");
         }
     }
 

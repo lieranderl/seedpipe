@@ -1126,6 +1126,8 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("Recent stops", "Arrêts récents"),
     ("Recent warnings", "Avertissements récents"),
     ("Previous run", "Exécution précédente"),
+    ("{n} entries", "{0} {0:entrée|entrées}"),
+    ("{n} entry", "{0} {0:entrée|entrées}"),
     ("not recorded", "non enregistré"),
     ("License", "Licence"),
     ("Privacy", "Confidentialité"),

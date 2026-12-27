@@ -995,6 +995,8 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("Recent stops", "最近的停止记录"),
     ("Recent warnings", "最近的警告"),
     ("Previous run", "上次运行"),
+    ("{n} entries", "{0} 条记录"),
+    ("{n} entry", "{0} 条记录"),
     ("not recorded", "未记录"),
     ("License", "许可证"),
     ("Privacy", "隐私"),
