@@ -67,6 +67,7 @@ var COUNTERS = new RegExp('^seedpipe_(' + [
   'dht_nodes', 'peers', 'peers_discovered_total', 'peer_dials_total', 'inbound_connections_total',
   'magnet_resolutions_total', 'torrents', 'downloaded_bytes_total', 'hash_failures_total',
   'stream_opens_total', 'stream_served_bytes_total', 'stream_failures_total', 'stall_warnings_total',
+  'stream_stall_failures_total', 'stream_watchdog_escalations_total',
   'stream_first_byte_seconds_(sum|count)', 'host_memory_available_bytes', 'http_connections_refused_total'
 ].join('|') + ')[ {]');
 
@@ -410,15 +411,16 @@ module.exports = function (options) {
   }
 
   // The log's last lines, without what is nobody else's business: people post
-  // photos of them. A line that came back, but for its time, is there once, where
-  // it was last, with how many times.
+  // photos of them. A line that came back, but for its time and its stream (a player
+  // that tries again is a new one), is there once, where it was last, with how
+  // many times.
   function logTail(dir, lines, token) {
     var text = read(path.join(dir, 'seedpipe.log')) || '';
     if (token) text = text.split(token).join('XXXX-XXXX');
     var last = [];
     var seen = Object.create(null);
     text.trim().split('\n').reverse().forEach(function (line) {
-      var key = line.replace(/^\d{4}-\S+Z\s+/, '').replace(/ retry_in=\S+/, '');
+      var key = line.replace(/^\d{4}-\S+Z\s+/, '').replace(/ retry_in=\S+| stream=\d+/g, '');
       if (seen[key]) {
         seen[key].times += 1;
       } else if (last.length < lines) {

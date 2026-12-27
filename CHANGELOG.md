@@ -30,6 +30,8 @@ date when cutting the release.
   minutes, and a network change that dropped the peers during playback.
 - These lines no longer name the film or show the address of a banned peer, so
   they are safer to post. Only an error inside Seedpipe still names the torrent.
+- On LG and Samsung TVs the report counts streams that gave up by cause, and
+  shows a line that comes back for each new attempt of the player only once.
 
 ### Fixed
 
