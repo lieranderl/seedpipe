@@ -1266,6 +1266,20 @@ async fn prebuffer_sessions_of_ones_own_are_not_moved() {
     assert_eq!(own["shared"], false);
     assert_ne!(own["session_id"], shared["session_id"]);
     let own_path = format!("{base}/{}", own["session_id"]);
+    // The torrent status lists both under these ids: how a client tells its own
+    // stream from another viewer's of the same file.
+    let status = format!("/api/v1/torrents/{}/status", fx.info_hash.as_string());
+    let status = get(addr, &status).await.json();
+    for session in [&shared, &own] {
+        let stream = status["streams"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|stream| stream["id"] == session["session_id"])
+            .unwrap();
+        assert_eq!(stream["file_index"], 0);
+        assert_eq!(stream["range_start_bytes"], session["start_bytes"]);
+    }
     // Another caller moves the shared session; the own one stays put.
     let moved = post(base.clone(), r#"{"start_bytes":4194304}"#)
         .await

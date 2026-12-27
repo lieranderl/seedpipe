@@ -444,15 +444,32 @@ final class SeedpipeApi {
                 "application/json", PREBUFFER_START_TIMEOUT));
     }
 
-    /** The progress of a running prebuffer; fails with "not found" once its lease has lapsed. */
+    /**
+     * The progress of this app's running prebuffer; fails with "not found" once its lease has lapsed,
+     * or when it has none, as after a cancel: the file's shared one may be another viewer's.
+     */
     Prebuffer prebufferStatus(String hash, int index) throws Exception {
-        String shared = prebufferPath(hash, index);
-        return new Prebuffer(new JSONObject(request("GET", buffers.getOrDefault(shared, shared), null, null, POLL_TIMEOUT)));
+        String path = buffers.get(prebufferPath(hash, index));
+        if (path == null) throw new Refused(404, I18n.f("Seedpipe returned HTTP %d", 404));
+        return new Prebuffer(new JSONObject(request("GET", path, null, null, POLL_TIMEOUT)));
     }
 
     /** Live telemetry of one torrent: peers, transfer, cache and its streams. */
     JSONObject torrentStatus(String hash) throws Exception {
         return new JSONObject(request("GET", torrent(hash) + "/status", null, null, POLL_TIMEOUT));
+    }
+
+    /**
+     * The stream of prebuffer session {@code session} in a torrent's telemetry, or null once it
+     * ended. By its id: another viewer's stream may be of the same file.
+     */
+    static JSONObject stream(JSONObject telemetry, long session) {
+        JSONArray streams = telemetry.optJSONArray("streams");
+        for (int i = 0; streams != null && i < streams.length(); i++) {
+            JSONObject stream = streams.optJSONObject(i);
+            if (stream != null && stream.optLong("id") == session) return stream;
+        }
+        return null;
     }
 
     /** Saves where the player stopped; the server clears the mark near the end. */
@@ -546,6 +563,8 @@ final class SeedpipeApi {
 
     /** The server's {@code Prebuffer} JSON; unknown rates are -1. */
     static final class Prebuffer {
+        /** The session's id, which is also its stream's in {@link #torrentStatus}. */
+        final long session;
         final long readyBytes;
         final long targetBytes;
         /** What was asked: the seconds at the media rate, before the memory bound. */
@@ -564,6 +583,7 @@ final class SeedpipeApi {
         final double seconds;
 
         Prebuffer(JSONObject json) {
+            session = json.optLong("session_id", -1);
             readyBytes = json.optLong("ready_bytes");
             targetBytes = json.optLong("target_bytes");
             askedBytes = json.optLong("asked_bytes", targetBytes);
