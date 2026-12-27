@@ -1506,7 +1506,9 @@ async fn it_parallel_streams_share() {
 async fn it_stalled_frame_does_not_block_the_piece() {
     let fx = Fixture::new(64 * 1024, &[4 * 1024 * 1024], 10);
     let (stall, hit) = stalling_seeder(&fx).await;
-    let good = seeder(&fx, Faults::default()).await;
+    // The good peer answers only once the other one has stalled: on a slow
+    // machine it could otherwise send the whole file first.
+    let (good, open) = late_seeder(&fx).await;
     let eng = engine(16 << 20).await;
     let t = eng
         .add(
@@ -1517,18 +1519,21 @@ async fn it_stalled_frame_does_not_block_the_piece() {
             },
         )
         .unwrap();
-    let start = Instant::now();
-    let got = tokio::time::timeout(
-        Duration::from_secs(25),
-        read_all(t.open(FileIdx(0), 0).unwrap()),
-    )
+    let reader = tokio::spawn(read_all(t.open(FileIdx(0), 0).unwrap()));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !hit.load(std::sync::atomic::Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
     .await
-    .expect("the stalled frame held its block");
+    .expect("the stalling peer gets a request");
+    let start = Instant::now();
+    open.notify_one();
+    let got = tokio::time::timeout(Duration::from_secs(25), reader)
+        .await
+        .expect("the stalled frame held its block")
+        .unwrap();
     assert!(got == *fx.data, "bytes differ");
-    assert!(
-        hit.load(std::sync::atomic::Ordering::Acquire),
-        "the stalling peer never got a request (test did not exercise the stall)"
-    );
     println!("read past a stalled frame in {:?}", start.elapsed());
     assert!(
         start.elapsed() < Duration::from_secs(10),
