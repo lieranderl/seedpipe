@@ -22,7 +22,7 @@
 
 seedpipe turns a magnet link, `.torrent` file or info hash into an HTTP stream that VLC, mpv, IINA, MX Player, Vimu or a browser can play and seek while the pieces are still arriving. Media never touches the disk: it lives in a RAM cache with a hard cap, and memory goes back to the system seconds after a stream ends. The cap grows only while a stream downloads flat out and the system has memory to spare, or to hold four pieces of a torrent whose pieces are very large.
 
-The same engine runs as a single command-line binary, as a daemon with a REST API, a web console and an optional DLNA server for smart TVs, and inside an Android TV app.
+The same engine runs as a single command-line binary, as a daemon with a REST API, a web console and an optional DLNA server for smart TVs, and inside apps for Android TV, Samsung and LG TVs.
 
 <p align="center">
   <img src="docs/images/console-library.jpg" alt="The web console: Continue watching and the library, with a clean title for every film" width="49%">
@@ -104,6 +104,7 @@ The same speed for a fraction of the CPU and memory: seeks, sustained speed and 
 - **Clean titles and posters.** `Sintel.2010.1080p.BluRay.x264-GRP.mkv` is shown as **Sintel (2010)**, and an episode keeps its number, as **Some Show S01E02** ([how](docs/guide.md#titles)). With your own TMDB key, the web console and the TV app also [find posters and titles](docs/guide.md#posters-from-tmdb) in your language.
 - **A web console.** Add, sort and search torrents, watch live statistics, change settings and play in the browser: MP4 and WebM directly, MKV [with GStreamer installed](docs/install.md#desktop-browser-playback-with-hls).
 - **An Android TV app** with the engine built in: one APK, no separate server, updates from inside the app. **Play all** hands a whole season to Vimu, MX Player, DDD Video Player, Just+ or VLC, and links from other apps can [play at once](docs/android-tv.md#settings). It can also use [another Seedpipe on the network](docs/android-tv.md#another-seedpipe-on-the-network), such as one on a router.
+- **Apps for Samsung and LG TVs** that run the server on the TV itself, for Lampa on the same TV: [Samsung](docs/samsung-tv.md) from 2021 on, [LG](docs/lg-tv.md) with webOS 4.0 and newer. You install them through the TV's Developer Mode.
 - **Watching without keeping.** A torrent played from another app, Lampa or the browser extension can be temporary: it goes 5 minutes after you stop, unless you select **Keep**. One switch [turns uploading off](docs/guide.md#uploading).
 - **Integrations.** A [Lampa plugin](docs/lampa.md) served by seedpipe itself, a [Chrome extension](docs/browser-extension.md) from the [Chrome Web Store](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk), an opt-in [DLNA server](docs/guide.md#dlna-for-smart-tvs) for smart TVs, Kodi and VLC, and a REST API with an OpenAPI description.
 - **Safe to leave running.** Management is loopback-only by default; token auth, signed expiring links for players, one-time pairing codes and QR sign-in for phones, DNS-rebinding and cross-site guards, optional HTTPS.

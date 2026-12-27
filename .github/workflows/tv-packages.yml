@@ -1,7 +1,7 @@
 name: TV packages
 
-# The packages for Samsung and LG TVs, on every change to them. A release
-# builds them the same way (release.yml, tv-packages).
+# The packages for Samsung and LG TVs, on every change to them and on the version
+# bump before a release, which builds them the same way (release.yml, tv-packages).
 
 on:
   pull_request:
@@ -11,6 +11,8 @@ on:
       - '.github/actions/build-tv-packages/**'
       - '.github/workflows/tv-packages.yml'
       - '.github/workflows/release.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
   workflow_dispatch:
 
 permissions:
