@@ -102,7 +102,7 @@ If it still asks for a restart, pull the TV's plug out of the wall, wait one to 
    - on a computer, choose **Install a file…** at the top right and pick the `.tpk`. The installation starts at once;
    - on an Android phone, go down to **Your own package**, tap **WGT / TPK** and pick the file.
 3. If it asks you to **Sign in with Samsung**, do. A TV from 2023 or newer takes only apps that are signed for it with a Samsung account, and Apps2Samsung makes that signature. The account needs an e-mail address. On a phone **Sign in with Google** does not work: if you use it, first add a password to the account at [account.samsung.com](https://account.samsung.com) under **Security and privacy**, then sign in with the e-mail address and that password. On a computer you sign in in the browser and then go back to Apps2Samsung. Finish the sign-in within 5 minutes.
-4. Wait for the message that the app was installed.
+4. Wait for a window that says **has been successfully installed!** The QR code in it leads to a donation page for Apps2Samsung. Seedpipe's own QR code is on the TV.
 
 ### 7. Open Seedpipe
 
@@ -197,7 +197,7 @@ This deletes the library and the settings too. **Remove** on the Home screen onl
 | It asks for a restart again and again, or "its debug port isn't responding" | Pull the plug for one to two minutes. If that does not help, update the TV, check that Developer mode is still **On** and pull the plug again. A big update can delete a Seedpipe that is already installed |
 | Installing worked before and does not now | Look for **Develop Mode** at the top of the Apps screen. If it is not there, do steps 3 to 5 again |
 | "Access Denied" on Samsung's sign-in page | Choose **Copy sign-in link** and open it in another browser |
-| "Replace seedpipe?", "Author certificate not match" or a different signing certificate | Choose **Cancel**: **Remove and install** deletes your library. The Seedpipe on the TV came from another computer or phone: install from that one, see [Update](#update). If you cannot, [remove](#remove) the app first. That deletes the library too |
+| "Replace seedpipe?", "Author certificate not match" or a different signing certificate | Choose **Cancel**: **Remove and install** deletes your library. The Seedpipe on the TV came from another computer, phone or tool: install from that one, see [Update](#update). If you cannot, [remove](#remove) it on the TV and install again. That deletes the library too |
 | The signing certificate has expired, or **The Tizen certificate has ended** | If Apps2Samsung offers **Try anyway**, choose it. If the TV refuses, check the date and time on the TV. Leave Apps2Samsung's setting for signing as it was. If a TV from 2021 or 2022 still refuses, install from an Android phone with a Samsung account, and [remove](#remove) an older Seedpipe first |
 | Insufficient space | Delete apps that you do not need |
 
@@ -245,11 +245,11 @@ Open an [issue](https://github.com/lieranderl/seedpipe/issues/new/choose) in Eng
 
 ## What has been tried
 
-On a QE65S95B from 2022 with Tizen 6.5: installing, updating over the old version, the QR code, adding films, playing and seeking in Lampa with both players, and going on with a film from where it stopped.
+On a QE65S95B from 2022 with Tizen 6.5: installing with Apps2Samsung on a Mac, updating over the old version, the QR code, adding films, playing and seeking in Lampa with both players, and going on with a film from where it stopped.
 
 Nobody has done these yet. We wrote those steps from the tools' own instructions and program code:
 
 - any other TV, and so installing with a Samsung account on a TV from 2023 or newer;
-- installing this package with Apps2Samsung. On our TV we used a script of our own;
+- installing from Windows, Linux or an Android phone, and updating with Apps2Samsung: our updates came from a script of our own;
 - watching a long film to its end, a night in standby and a night switched off;
 - installing after 1 January 2027. One of the certificates for TVs from 2021 and 2022 ends that day. By Tizen's published code the TV should still accept the app, and we will try it.
