@@ -922,7 +922,7 @@ impl Engine {
     /// Forget a removed torrent's known peers; after it stopped, which saves them.
     pub(crate) async fn forget_known_peers(&self, ih: Id20) {
         if let Some(held) = &self.inner.held_peers
-            && let Some(lists) = lock(held).as_mut()
+            && let Some(lists) = held.lock().await.as_mut()
         {
             lists.remove(&ih);
         }
@@ -935,9 +935,13 @@ impl Engine {
     /// Save the known peers held until now. From here on each torrent saves its
     /// own as it stops, without waiting for the others' trackers.
     pub(crate) async fn save_held_peers(&self) {
-        let held = self.inner.held_peers.as_ref();
-        let held: Vec<(String, Vec<u8>)> = held
-            .and_then(|held| lock(held).take())
+        let Some(held) = &self.inner.held_peers else {
+            return;
+        };
+        // Until they are written: the torrents are stopping already.
+        let mut lists = held.lock().await;
+        let held: Vec<(String, Vec<u8>)> = lists
+            .take()
             .into_iter()
             .flatten()
             .map(|(ih, bytes)| (crate::known_peers::key(&ih), bytes))

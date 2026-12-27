@@ -19,8 +19,9 @@ use seedpipe_wire::Route;
 pub(crate) const KNOWN_PEERS: usize = 50;
 
 /// Encoded lists by torrent, kept in memory until the engine shuts down: then
-/// it takes them, and each torrent saves its own.
-pub(crate) type Held = std::sync::Mutex<Option<std::collections::HashMap<Id20, Vec<u8>>>>;
+/// it takes them, and each torrent saves its own. Locked while they are written,
+/// so that a torrent's newer list comes after its older one.
+pub(crate) type Held = tokio::sync::Mutex<Option<std::collections::HashMap<Id20, Vec<u8>>>>;
 
 /// The store key for a torrent's known peers.
 pub(crate) fn key(info_hash: &Id20) -> String {

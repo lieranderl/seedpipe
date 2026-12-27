@@ -763,7 +763,7 @@ impl Engine {
         let held_peers = cfg
             .save_every
             .is_none()
-            .then(|| Arc::new(std::sync::Mutex::new(Some(HashMap::new()))));
+            .then(|| Arc::new(tokio::sync::Mutex::new(Some(HashMap::new()))));
         #[cfg(any(test, feature = "test-hooks"))]
         let watch_network = cfg.watch_network;
         #[cfg(not(any(test, feature = "test-hooks")))]
@@ -2559,7 +2559,7 @@ async fn load_known(c: &Connector) -> known_peers::KnownPeers {
     };
     // Newer than the store's, if this run had the torrent loaded before.
     if let Some(held) = &c.held
-        && let Some(bytes) = lock(held).as_ref().and_then(|lists| lists.get(&info_hash))
+        && let Some(bytes) = held.lock().await.as_ref().and_then(|l| l.get(&info_hash))
     {
         return known_peers::KnownPeers::decode(bytes);
     }
@@ -2610,7 +2610,7 @@ async fn save_known(c: &Connector, known: &mut known_peers::KnownPeers) {
     }
     let bytes = known.encode();
     if let Some(held) = &c.held
-        && let Some(lists) = lock(held).as_mut()
+        && let Some(lists) = held.lock().await.as_mut()
     {
         lists.insert(info_hash, bytes);
         return;
