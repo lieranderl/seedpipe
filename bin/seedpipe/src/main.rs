@@ -60,8 +60,8 @@ struct Cli {
     log_file: Option<std::path::PathBuf>,
     /// Start the log file over at this size, keeping the previous one as PATH.old.
     ///
-    /// Such as 512KiB, for a log in RAM. Without it, or with 0, the file has no
-    /// limit. Each running seedpipe then needs a log file of its own.
+    /// Such as 512KiB, for a log in RAM. Each running seedpipe then needs a log
+    /// file of its own. Without it, or with 0, the file has no limit.
     #[arg(long, global = true, value_name = "SIZE", env = "SEEDPIPE_LOG_MAX", value_parser = parse_size, help_heading = "Logging")]
     log_max: Option<u64>,
     #[command(subcommand)]
@@ -872,7 +872,11 @@ impl LogFile {
         match std::fs::rename(&self.path, old) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                 // Not allowed there: keep to the limit without an older log.
-                self.file.set_len(0)
+                // Windows refuses this to a handle that only appends.
+                self.file.set_len(0).or_else(|_| {
+                    let file = std::fs::OpenOptions::new().write(true).open(&self.path)?;
+                    file.set_len(0)
+                })
             }
             // Also when someone deleted it.
             _ => {
@@ -2100,31 +2104,32 @@ mod tests {
         write(Some(0), &["six\n"]);
         assert_eq!(read(&path), "four\nfive\nsix\n", "no limit");
 
+        // No older log can be kept (its name is taken by a directory): the file
+        // still keeps to the limit.
+        assert!(std::fs::remove_file(&old).is_ok());
+        assert!(std::fs::create_dir_all(old.join("taken")).is_ok());
+        write(Some(20), &["seven, long enough\n", "eight\n"]);
+        assert_eq!(read(&path), "eight\n");
+
         #[cfg(unix)]
         {
             // Deleted while in use: the next start-over makes it anew.
             let mut log = super::LogFile::open(&path, Some(20)).unwrap_or_else(|e| panic!("{e}"));
             assert!(std::fs::remove_dir_all(&dir).is_ok());
-            assert!(log.write_all(b"seven, long enough\n").is_ok());
-            assert_eq!(read(&path), "seven, long enough\n");
+            assert!(log.write_all(b"nine, long enough\n").is_ok());
+            assert!(log.write_all(b"ten\n").is_ok());
+            assert_eq!(read(&path), "ten\n");
 
             // A link stays one, and its target starts over.
             let link = dir.join("link.log");
             assert!(std::os::unix::fs::symlink(&path, &link).is_ok());
             log = super::LogFile::open(&link, Some(20)).unwrap_or_else(|e| panic!("{e}"));
-            assert!(log.write_all(b"eight\n").is_ok());
+            assert!(log.write_all(b"eleven, long enough\n").is_ok());
             assert!(link.is_symlink());
             assert_eq!(
                 (read(&path), read(&old)),
-                ("eight\n".into(), "seven, long enough\n".into())
+                ("eleven, long enough\n".into(), "ten\n".into())
             );
-
-            // No older log can be kept (its name is taken by a directory): the
-            // file still keeps to the limit.
-            assert!(std::fs::remove_file(&old).is_ok());
-            assert!(std::fs::create_dir_all(old.join("taken")).is_ok());
-            assert!(log.write_all(b"nine, long enough\n").is_ok());
-            assert_eq!(read(&path), "nine, long enough\n");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

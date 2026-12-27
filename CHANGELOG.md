@@ -44,9 +44,9 @@ date when cutting the release.
   its position only when it stops is still saved at once.
 
 - On routers the logs are in RAM, and a reboot clears them: `events.log` in
-  `/tmp/log/seedpipe` with the OpenWrt package, and both logs in `/tmp/seedpipe`
-  with the Entware installer, where they take up to about 1 MB. An update
-  removes the old ones from the flash.
+  `/tmp/log/seedpipe/main` with the OpenWrt package, and both logs in
+  `/tmp/seedpipe` with the Entware installer, where they take up to about 1 MB.
+  An update removes the old ones from the flash.
 
 - File sizes and speeds are in KB, MB and GB, counted by 1000, in the web
   console and its player, in the `seedpipe` commands and in the Android app's
