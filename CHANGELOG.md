@@ -20,8 +20,8 @@ date when cutting the release.
   Lampa on the same TV plays from it. A QR code on the TV opens the web console
   on your phone, signed in. You install the apps through the TV's Developer Mode,
   from a computer. This is their first release:
-  - [Samsung](docs/samsung-tv.md), 2021 and newer: tried on one TV from 2022.
-    TVs from 2023 on are untested.
+  - [Samsung](docs/samsung-tv.md), 2021 and newer, also from an Android phone:
+    tried on one TV from 2022. TVs from 2023 on are untested.
   - [LG](docs/lg-tv.md), webOS 4.0 and newer: **it has not played a torrent on a
     real TV yet.** An earlier build started on one but found no peers, which
     this one should fix.
