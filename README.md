@@ -117,7 +117,7 @@ The [full feature list](docs/features.md) has every detail.
 seedpipe is young: the first release was in December 2026, and it has one developer.
 
 - **1.x is stable.** From 1.0.0 the `/api/v1` REST API, the CLI flags, the configuration and the storage format stay compatible across 1.x releases; the [changelog](CHANGELOG.md) lists every change.
-- **It has run on few devices.** So far it has been tried by hand on a Mac, two Android TV boxes and, over DLNA, one Samsung TV; Linux and Windows are covered by the automated tests. If you run it on something else, please [tell us how it went](https://github.com/lieranderl/seedpipe/discussions).
+- **It has run on few devices.** So far it has been tried by hand on a Mac, two Android TV boxes and one Samsung TV (its app, and DLNA); Linux and Windows are covered by the automated tests. If you run it on something else, please [tell us how it went](https://github.com/lieranderl/seedpipe/discussions).
 - **What it is not.** seedpipe is not a download client: there is no disk cache, and a file larger than the cache streams through it. It has no built-in search or catalog (Lampa's parsers, Jackett or Prowlarr find torrents), no transcoding in the engine, and no BitTorrent v2 yet.
 
 ## Install
@@ -130,6 +130,7 @@ seedpipe is young: the first release was in December 2026, and it has one develo
 | Routers with OpenWrt or Entware (Keenetic, Netcraze) | One command; see [Routers](#routers) |
 | Android TV | `seedpipe-tv-X.Y.Z.apk` from the [latest release](https://github.com/lieranderl/seedpipe/releases/latest), sideloaded; see [Android TV](docs/install.md#android-tv) |
 | Yandex station (YaOS) | `seedpipe-tv-X.Y.Z-yaos.apk` from the [latest release](https://github.com/lieranderl/seedpipe/releases/latest), installed through Я.Диалоги; see [Yandex stations](docs/android-tv.md#yandex-stations) |
+| Samsung and LG TVs | From a computer, through the TV's Developer Mode: [Samsung](docs/samsung-tv.md), 2021 and newer; [LG](docs/lg-tv.md), webOS 4.0 and newer |
 | Chrome extension | [Chrome Web Store](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk); see [Browser extension](docs/browser-extension.md) |
 | Linux (x86_64, aarch64, armv7, i686, riscv64), FreeBSD, Windows ARM64, Android command line | [Release archives](docs/install.md#release-archives): static binaries with checksums and build attestations |
 
@@ -350,6 +351,7 @@ Lists page with stable cursors, `.torrent` URLs from indexers such as Jackett an
 | [HTTP API](docs/http-api.md) | Endpoints, playback routes, errors, Prometheus metrics |
 | [OpenAPI spec](docs/openapi.yaml) | The machine-readable API contract |
 | [Android TV](docs/android-tv.md) | The TV app, and the standalone binary on Android |
+| [Samsung TV](docs/samsung-tv.md), [LG TV](docs/lg-tv.md) | The apps that run Seedpipe on these TVs |
 | [Lampa plugin](docs/lampa.md) | Play torrents from search results: connect with one press, and start Seedpipe on the same Android TV if needed |
 | [Browser extension](docs/browser-extension.md) | Sending magnet links and `.torrent` files from Chrome |
 | [Monitoring](monitoring/README.md) | Prometheus config and Grafana dashboard |
@@ -363,7 +365,7 @@ Lists page with stable cursors, `.torrent` URLs from indexers such as Jackett an
 | [Security](SECURITY.md) | Supported versions, reporting a vulnerability, the security model |
 | [Contributing](CONTRIBUTING.md) | Building, testing and the ground rules for changes |
 
-In Russian: [README](README.ru.md), [Install](docs/install.ru.md), [Features](docs/features.ru.md), [User guide](docs/guide.ru.md), [HTTP API](docs/http-api.ru.md), [Android TV](docs/android-tv.ru.md), [Lampa plugin](docs/lampa.ru.md), [Browser extension](docs/browser-extension.ru.md), [Monitoring](monitoring/README.ru.md), [Desktop HLS worker](packaging/hls/README.ru.md).
+In Russian: [README](README.ru.md), [Install](docs/install.ru.md), [Features](docs/features.ru.md), [User guide](docs/guide.ru.md), [HTTP API](docs/http-api.ru.md), [Android TV](docs/android-tv.ru.md), [Samsung TV](docs/samsung-tv.ru.md), [LG TV](docs/lg-tv.ru.md), [Lampa plugin](docs/lampa.ru.md), [Browser extension](docs/browser-extension.ru.md), [Monitoring](monitoring/README.ru.md), [Desktop HLS worker](packaging/hls/README.ru.md).
 
 ## Contributing
 

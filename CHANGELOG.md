@@ -16,6 +16,16 @@ date when cutting the release.
 
 ### Added
 
+- **Seedpipe for Samsung and LG TVs.** The server runs on the TV itself, and
+  Lampa on the same TV plays from it. A QR code on the TV opens the web console
+  on your phone, signed in. You install the apps through the TV's Developer Mode,
+  from a computer. This is their first release:
+  - [Samsung](docs/samsung-tv.md), 2021 and newer: tried on one TV from 2022.
+    TVs from 2023 on are untested.
+  - [LG](docs/lg-tv.md), webOS 4.0 and newer: **it has not played a torrent on a
+    real TV yet.** An earlier build started on one but found no peers, which
+    this one should fix.
+
 - The web console's library page shows how much CPU and memory Seedpipe itself
   uses, and how much memory is still available to it. The line updates every 3
   seconds, and only while someone has the page open. In the Android app it

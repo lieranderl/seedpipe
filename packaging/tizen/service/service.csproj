@@ -1,0 +1,12 @@
+<Project Sdk="Tizen.NET.Sdk/1.2.1">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- TizenFX API 8 is Tizen 6.0, with .NET Core 3.1. -->
+    <TargetFramework>tizen80</TargetFramework>
+    <TizenNetPackageVersion>11.0.0.18033</TizenNetPackageVersion>
+    <LangVersion>10.0</LangVersion>
+    <AssemblyName>SeedpipeService</AssemblyName>
+    <RootNamespace>Seedpipe</RootNamespace>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+</Project>

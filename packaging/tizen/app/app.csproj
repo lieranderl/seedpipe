@@ -1,0 +1,21 @@
+<Project Sdk="Tizen.NET.Sdk/1.2.1">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- TizenFX API 8 is Tizen 6.0, with .NET Core 3.1. -->
+    <TargetFramework>tizen80</TargetFramework>
+    <TizenNetPackageVersion>11.0.0.18033</TizenNetPackageVersion>
+    <LangVersion>10.0</LangVersion>
+    <AssemblyName>Seedpipe</AssemblyName>
+    <RootNamespace>Seedpipe</RootNamespace>
+    <DebugType>none</DebugType>
+    <!-- What build.sh has put together: the servers, certificates, licences. -->
+    <Parts Condition="'$(Parts)' == ''">../../../target/tizen/parts</Parts>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../service/service.csproj" />
+    <TizenTpkUserIncludeFiles Include="$(Parts)/bin/*" TizenTpkSubDir="bin" />
+    <TizenTpkUserIncludeFiles Include="$(Parts)/lib/*" TizenTpkSubDir="lib" />
+    <TizenTpkUserIncludeFiles Include="$(Parts)/res/*" TizenTpkSubDir="res" />
+    <TizenTpkUserIncludeFiles Include="$(Parts)/shared/res/*" TizenTpkSubDir="shared/res" />
+  </ItemGroup>
+</Project>

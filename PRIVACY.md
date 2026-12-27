@@ -2,7 +2,7 @@
 
 Effective date: 2026-12-27
 
-This policy covers seedpipe: the `seedpipe` command line and daemon, its web console, the Seedpipe Android TV app, the Lampa plugin it serves and the Seedpipe browser extension.
+This policy covers seedpipe: the `seedpipe` command line and daemon, its web console, the Seedpipe Android TV app ("the TV app" below), the apps for [Samsung and LG TVs](#samsung-and-lg-tvs), the Lampa plugin it serves and the Seedpipe browser extension.
 
 ## Summary
 
@@ -28,6 +28,7 @@ Where it is kept:
 | macOS | `~/Library/Application Support/seedpipe` | `~/Library/Application Support/seedpipe` | `~/Library/Logs/seedpipe` |
 | Windows | `%LOCALAPPDATA%\seedpipe` | `%APPDATA%\seedpipe` | the state directory |
 | Android TV app | the app's private storage | the app's private settings | none (see [Logs](#logs)) |
+| Samsung and LG TVs | the app's folder on the TV (see [Samsung and LG TVs](#samsung-and-lg-tvs)) | the same folder | the same folder |
 
 `--state-dir` or `SEEDPIPE_STATE_DIR` moves the state, and `--config` or `SEEDPIPE_CONFIG` the config. The Docker image keeps its state on the `/data` volume. The config file can hold the management token and a TMDB key in plain text, so keep it readable by you only. The TV app also keeps up to 8 MiB of poster images in its cache directory. Its data is excluded from Android backup (`allowBackup="false"`), so none of it goes to a cloud backup.
 
@@ -71,13 +72,14 @@ If you do not want your IP address visible to the swarm, use a VPN. Builds with 
 | `imagetmdb.com`, a third-party mirror of TMDB's images that Lampa uses too | When a TMDB poster does not load from TMDB (where it is blocked), in the TV app, the web console or the TV's home screen; TMDB is tried again about once an hour | The viewing device's IP address and which poster it asks for | Clear the torrent's poster address |
 | GitHub (`api.github.com`) | The update check, on by default: `seedpipe serve` and the engine in the TV app ask `GET /repos/lieranderl/seedpipe/releases/latest` 3 minutes after start and then once a day (sooner, from an hour, after a failure). Only the latest version number is read; the daemon downloads and installs nothing | Your IP address and a User-Agent of `seedpipe/` and the version; GitHub's own [privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) applies | `--no-update-check`, `"no_update_check": true` in the config file, **Check for updates** in the console's **Network & cache** settings, `PUT /api/v1/settings` with `"update_check": false`, or **Settings > About > Check automatically** in the TV app |
 | GitHub (`api.github.com`, `github.com` and its download host), from the TV app | When you select **Settings > About > Check for updates**; when the update check found a newer release, to look up its APK before offering it; once a day while the app is open and uses another server (**Settings > Server**), as its own engine is stopped then; the download only when you select **Update** | The TV's IP address and a User-Agent of `seedpipe-tv/` and the installed version | Turn **Check automatically** off and do not select **Check for updates** |
+| `tracker.opentrackr.org`; for a report also `router.bittorrent.com` and the DHT routers above | Only on Samsung and LG TVs: when the server is started, to see whether it finds host names on this TV, and on LG when you make a report | Your IP address, and the tracker also the seedpipe version. No torrent and no token | No switch |
 | Android (the system and the launcher) | In the TV app | See [Android TV app](#android-tv-app) | |
 
 seedpipe does not proxy poster images, so they are fetched directly by whatever shows them, outside any `--proxy` setting. The web console asks the browser not to send a referrer with them. Lampa can add its account's email address to the poster addresses it gives; seedpipe removes it when a torrent is added, and from torrents saved earlier when it starts. On the plugin's own page in Lampa, TMDB posters load the way Lampa loads its own.
 
 ## Local network access
 
-The desktop daemon (`seedpipe serve`) listens on `127.0.0.1` only by default: nothing else on the network can reach it until you choose `--listen` on another address with `--lan-control`, the web console, HTTPS or a reverse proxy. The Docker image is the exception: it listens on all of the container's addresses with LAN control on, and refuses to start without a management token.
+The desktop daemon (`seedpipe serve`) listens on `127.0.0.1` only by default: nothing else on the network can reach it until you choose `--listen` on another address with `--lan-control`, the web console, HTTPS or a reverse proxy. There are two exceptions. The Docker image listens on all of the container's addresses with LAN control on, and refuses to start without a management token. The apps for Samsung and LG TVs listen on your home network from the first start, so that a phone can reach them, with a management token that the app makes on the TV.
 
 With `serve --dlna`, or **DLNA for smart TVs** in the TV app, the library is shared on the local network the way DLNA servers share it: without a password, every device there (TVs, phones, computers, a guest's laptop) can list the torrents' titles and file names and play them, and see **Continue watching**: which files you are in the middle of, most recent first. That is part of your viewing history. It is off unless you turn it on, and it answers only devices on the local network (not loopback nor the machine's own advertised address, so not through a reverse proxy or tunnel on the same machine). Its SSDP announcements carry the name `seedpipe on <hostname>` (`seedpipe on <device name or model>` in the TV app), the address and HTTP port, a fixed device ID (UUID), and the operating system family and seedpipe version (for example `linux/1.0 UPnP/1.0 seedpipe/0.1.0`; `android/…` in the TV app, `macos/…` on a Mac), to every device on the network.
 
@@ -89,7 +91,7 @@ The web console sets two cookies, both strictly functional: `seedpipe_ui` keeps 
 
 ## Logs
 
-By default seedpipe logs warnings and errors only, to the terminal. With `-v` the log also records the names of the torrents you stream, and with `-vv` the IP addresses of peers and of devices the HTTP server turns away. A log file (`--log-file`, or `seedpipe.log` while `seedpipe stream` shows its live status) starts one level higher, so it records torrent names by default, and IP addresses already with `-v`. Tokens are not written to the log. With a size limit (`--log-max`) the log before the current one is kept beside it as `seedpipe.log.old`. `seedpipe serve` also keeps its last warnings in `events.log`, in the state directory or the one `--events-dir` names. The router packages keep these logs in RAM, so a reboot clears them. Logs stay on your device; remove torrent names, IP addresses, tokens and tracker addresses before you share one in a bug report.
+By default seedpipe logs warnings and errors only, to the terminal. A warning can name a torrent, such as one whose peers are too slow for playback. With `-v` the log also records the names of the torrents you stream, and with `-vv` the IP addresses of peers and of devices the HTTP server turns away. A log file (`--log-file`, or `seedpipe.log` while `seedpipe stream` shows its live status) starts one level higher, so it records torrent names by default, and IP addresses already with `-v`. Tokens are not written to the log. With a size limit (`--log-max`) the log before the current one is kept beside it as `seedpipe.log.old`. `seedpipe serve` also keeps its last warnings in `events.log`, in the state directory or the one `--events-dir` names. The router packages keep these logs in RAM, so a reboot clears them. Logs stay on your device; remove torrent names, IP addresses, tokens and tracker addresses before you share one in a bug report.
 
 The TV app's engine is built without messages below warnings and writes them to the Android system log only.
 
@@ -118,6 +120,16 @@ Voice search uses the system's speech recognizer (usually Google's). seedpipe re
 
 When you choose an external player, the app hands it a link to the video on the TV itself (`127.0.0.1`) or, while another server is in use (**Settings > Server**), on that server, which the player then connects to directly. That player may keep the link and the title in its own history. Just+ also gets the address of the torrent's poster and loads the picture itself, from the same host as the app.
 
+## Samsung and LG TVs
+
+The apps for Samsung and LG TVs start the same daemon on the TV, so everything above about the daemon applies. The differences:
+
+- **On your home network from the first start.** The web console, LAN control and web apps are on, and every request needs the management token or a one-time pairing code. The QR code on the TV's screen holds such a code, never the token. An app asking for access, such as Lampa, gets nothing until you allow it.
+- **Off:** DLNA, UPnP and NAT-PMP.
+- **Where the data is.** Samsung: the app's own data folder. LG: the first of these that the TV allows: `/media/developer/seedpipe`, `/media/internal/.seedpipe`, `/media/developer/temp/seedpipe`, `/tmp/seedpipe` (lost when the TV is switched off); the report shows which. The list, history, settings, token and logs are all there.
+- **The report** of the LG app is made only when you select **Report**, shown on the TV's screen and kept in the data folder. The app sends it to nobody. It leaves out the token, the torrents' names and other people's addresses.
+- **Samsung only:** the app's service answers the app's screen on port 7374, inside the TV.
+
 ## Lampa plugin
 
 The plugin talks only to the seedpipe address you enter in Lampa. It requests error messages in Lampa’s language when available. Once you allow it in Seedpipe, it keeps the management token in Lampa's storage. Before playback it writes seedpipe's address into Lampa's **Other torrent server** setting, on the same device, so Lampa counts the video as a torrent. It sends seedpipe the torrents you choose with their title and poster, and your playback position. For a series, it asks Lampa for the episodes' names and pictures, which Lampa loads from the catalog it uses for its own pages, and gives the pictures' addresses to the player, which loads them itself. In Lampa's Android app, opening a film or series from Seedpipe's page also makes Lampa load its full card, from the catalog and services that its own page of it uses. Lampa itself, its indexers and image hosts work under their own policies.
@@ -128,6 +140,8 @@ The plugin talks only to the seedpipe address you enter in Lampa. It requests er
 - **One resume mark:** **Forget where it stopped** in the TV app or console, or `seedpipe resume clear TORRENT FILE`. With `--save-every 0` the saved copy goes when the daemon stops.
 - **Everything, desktop:** stop the daemon and delete the state directory, `config.json` and the log files listed above.
 - **Everything, TV:** **Settings > Apps > Seedpipe > Clear storage** on the TV, or uninstall the app. The system then also removes its Watch Next items. What you added or played while the app used another server (**Settings > Server**) stays on that server; delete it there, as above.
+- **Everything, Samsung TV:** select **Stop** in Seedpipe, then remove the app from the TV. A server that is still running goes on until the TV is switched off at the plug.
+- **Everything, LG TV:** remove the torrents in the web console, select **Stop** in Seedpipe, then remove the app. LG leaves the app's data folder on the TV, with the settings, the token, the last report and the logs in it.
 
 ## Children
 

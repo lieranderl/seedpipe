@@ -91,17 +91,19 @@ The workflow then runs these jobs (the names are the job ids in
 | `windows` | x86_64 and ARM64 (on a native `windows-11-arm` runner) MSVC builds with the C runtime linked in (`+crt-static`); Authenticode signing when the secret exists |
 | `android` | The command-line binary for `arm64-v8a` and `armeabi-v7a` |
 | `tv` | Runs JVM tests and builds both ABIs without credentials. A separate step signs the aligned APKs (the plain one, the `-yaos` one for Yandex stations and one for each ABI) with the same key and verifies each one's certificate, version and assets |
+| `tv-packages` | Builds the server for 32-bit ARM twice (linked against glibc, and static), packs both for Samsung (`.tpk`) and LG (`.ipk`) TVs and runs both packages' services under qemu (`.github/actions/build-tv-packages`). `tv-packages.yml` does the same for a pull request that changes them |
 | `openwrt` | Wraps the `linux` archives' aarch64 and x86_64 binaries as OpenWrt packages (`.github/scripts/openwrt-release.sh`) |
 | `browser-extension` | Tests the Chrome extension and packs it with the release's version (`integrations/browser/pack.sh`) |
 | `gate` | Unpacks the archive it will publish, checks that it holds README, LICENSE, NOTICE and THIRD-PARTY-LICENSES.txt and that `--version` names the version, commit and date, then runs the [release gate](#the-release-gate) against it, on Linux x86_64, Linux aarch64, macOS (arm64, and the x86_64 slice under Rosetta when available), Windows x86_64 and Windows ARM64 |
-| `sums` | `SHA256SUMS` over every release file (the archives, the APKs, the OpenWrt packages, the browser extension and THIRD-PARTY-LICENSES.txt), and the Homebrew formula and Scoop manifest rendered from it (the `packages` artifact); when publishing from a public repository, a signed [build provenance attestation](#checking-a-download) for every file in it |
+| `sums` | `SHA256SUMS` over every release file (the archives, the APKs, the TV and OpenWrt packages, the browser extension and THIRD-PARTY-LICENSES.txt), and the Homebrew formula and Scoop manifest rendered from it (the `packages` artifact); when publishing from a public repository, a signed [build provenance attestation](#checking-a-download) for every file in it |
 | `release` | Only when publishing, after `ci`, `gate`, `image-check` and `sums` pass. Creates the GitHub release as a draft with every file and `SHA256SUMS`, then publishes it (a prerelease for `-rc.N`), with the version's `CHANGELOG.md` section and GitHub's generated list of changes as notes. Refuses a tag whose release is already published. Runs in the `release` environment, so a required reviewer can hold it |
 | `packages` | Pushes the formula to the tap and the manifest to the bucket, for stable releases, each when its variable and token are set |
 | `image-check` | Builds all three OCI platforms and smoke-tests amd64 and arm64 on native runners without registry credentials |
 | `image` | After GitHub publication, builds from the same Linux archives and pushes to `OCI_IMAGE` when configured. Only stable versions update `latest`. |
 
-Every build job runs the [size gate](#binary-size-gate) on its binary. Release
-builds start clean: no cache, so nothing a branch build wrote can reach a
+Every build job but `tv-packages` runs the [size gate](#binary-size-gate) on its
+binary; that one builds the server of `linux-armv7` once more. Release builds
+start clean: no cache, so nothing a branch build wrote can reach a
 published binary. (The `ci` job restores `main`'s cache for its tests; it
 publishes nothing.)
 
@@ -139,6 +141,8 @@ the APK up when it offers the release, always finds it.
 | `seedpipe-tv-X.Y.Z-yaos.apk` | The same app for Yandex stations, without `REQUEST_INSTALL_PACKAGES` (`android/tv/build.sh --yaos`): its updater names this file instead of installing it. Signed and checked like the other APK, with the same key, so the two install over each other; `-yaos-debug-signed.apk` likewise |
 | `seedpipe-tv-X.Y.Z-armeabi-v7a.apk`, `-arm64-v8a.apk` | The TV app with one ABI's library (`android/tv/build.sh --abi=ABI`), about half the download. Signed and checked like the others, with the same key and versionCode, so they install over each other; `-debug-signed.apk` likewise. The in-app updater prefers the one for the ABI the installed app runs as |
 | `seedpipe-X.Y.Z-openwrt-ARCH.ipk`, `.apk` | [OpenWrt packages](../packaging/openwrt/README.md) for 24.10 and older, and for 25.12, for four aarch64 architectures and x86_64. Not signed; the `.apk` is not an Android app |
+| `seedpipe-X.Y.Z-samsung-tizen.tpk` | The [app for Samsung TVs](samsung-tv.md), with LICENSE, NOTICE and THIRD-PARTY-LICENSES.txt. Signed with the public test certificates of Tizen's SDK, so it holds no key of ours: Apps2Samsung signs it again for each TV. The package's own version has no `-rc.N`, which Tizen does not take |
+| `seedpipe-X.Y.Z-lg-webos.ipk` | The [app for LG TVs](lg-tv.md), with the same three files. Not signed: webOS asks for no signature in Developer Mode |
 | `seedpipe-browser-X.Y.Z.zip` | The [Chrome extension](browser-extension.md) to load unpacked, with LICENSE and NOTICE. No binary in it |
 | `THIRD-PARTY-LICENSES.txt` | The same third-party notices every archive, the APK and the image carry |
 | `SHA256SUMS` | `sha256sum -c SHA256SUMS --ignore-missing` checks a download |
@@ -276,7 +280,8 @@ built APK carries both.
 [`.github/size-baseline`](../.github/size-baseline) and fails when it grew more
 than 15% (`SIZE_GATE_PERCENT`). CI runs it on every pull request and push to `main` for the
 static Linux x86_64 binary (`ci.yml`, job `size`) and the Android binaries and
-TV libraries (`android.yml`); the release jobs run it on everything they build.
+TV libraries (`android.yml`); the release jobs run it on everything they build
+except the Samsung and LG packages.
 
 - Growth past the limit: shrink it, or raise the line in the same change and
   say why in the commit.

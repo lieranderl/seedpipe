@@ -2,8 +2,10 @@
 # Write THIRD-PARTY-LICENSES.txt: the license texts and copyright lines of
 # every Rust crate linked into a release artefact (cargo-about, with
 # about.toml and about.hbs), then the licenses of the web console's bundled
-# assets, the TV app's icons and the C library in the static Linux binaries. Every archive, the OCI image, the Homebrew
-# formula and the TV APK ship it next to LICENSE and NOTICE.
+# assets, the TV app's icons, the C library in the static Linux binaries and the
+# root certificates in the Samsung and LG packages. Every archive, the OCI image,
+# the Homebrew formula, the TV APK and those packages ship it next to LICENSE and
+# NOTICE.
 #
 #   third-party-licenses.sh [OUT]    default OUT: THIRD-PARTY-LICENSES.txt
 #
@@ -61,6 +63,12 @@ LICENSE file that comes with seedpipe.
 EOF
   section "musl libc (linked into the static Linux binaries), MIT License"
   cat "$root/packaging/licenses/musl-COPYRIGHT.txt"
+  section "Mozilla's root certificates (Samsung and LG packages), Mozilla Public License 2.0"
+  cat <<'EOF'
+cacert.pem in the packages for Samsung and LG TVs is Mozilla's list of root
+certificates (https://wiki.mozilla.org/CA), as Node.js carries it, unchanged and
+in full. The Mozilla Public License 2.0 is at https://mozilla.org/MPL/2.0/.
+EOF
 } >> "$tmp"
 
 # mktemp makes it owner-only; the image's non-root user and anyone installing must read it.

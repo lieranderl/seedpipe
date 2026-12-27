@@ -1,0 +1,10 @@
+{
+  "id": "io.seedpipe.webos.service",
+  "description": "Starts and stops the Seedpipe server",
+  "services": [
+    {
+      "name": "io.seedpipe.webos.service",
+      "description": "Starts and stops the Seedpipe server"
+    }
+  ]
+}

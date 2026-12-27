@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Seedpipe</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="main">
+    <h1><img src="largeIcon.png" alt="">Seedpipe</h1>
+    <p id="state"></p>
+    <div id="pair" hidden>
+      <canvas id="qr" width="328" height="328"></canvas>
+      <p id="scan"></p>
+      <p id="code"></p>
+      <p id="codeNote"></p>
+    </div>
+    <p id="note"></p>
+    <div id="request" hidden>
+      <p id="ask"></p>
+      <button id="allow"></button>
+      <button id="deny"></button>
+    </div>
+    <dl id="facts" hidden>
+      <dt id="lampaLabel"></dt><dd id="lampa"></dd>
+      <dt id="consoleLabel"></dt><dd id="console"></dd>
+      <dt id="tokenLabel"></dt><dd id="token"></dd>
+      <dt id="memoryLabel"></dt><dd id="memory"></dd>
+    </dl>
+    <div id="buttons">
+      <button id="toggle"></button>
+      <button id="newCode" hidden></button>
+      <button id="report"></button>
+    </div>
+    <p id="hint"></p>
+  </div>
+  <div id="reportView" hidden>
+    <p id="reportHint"></p>
+    <pre id="reportText"></pre>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+{
+  "name": "io.seedpipe.webos.service",
+  "version": "0.0.0",
+  "description": "Starts and stops the Seedpipe server",
+  "main": "service.js",
+  "license": "Apache-2.0",
+  "private": true
+}

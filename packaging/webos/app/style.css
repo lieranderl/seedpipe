@@ -1,0 +1,104 @@
+/* Chromium 38 (webOS 3) to 132 (webOS 26): flexbox, but no grid, gap or variables. */
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  background: #191e24;
+  color: #f1f3f5;
+  font-family: "LG Smart UI", "Museo Sans", Roboto, Arial, sans-serif;
+  font-size: 34px;
+  line-height: 1.4;
+  overflow: hidden;
+}
+
+#main { padding: 70px 120px; }
+
+h1 {
+  display: flex;
+  align-items: center;
+  margin: 0 0 40px;
+  font-size: 56px;
+  font-weight: 600;
+}
+
+h1 img { width: 96px; height: 96px; margin-right: 28px; }
+
+p { margin: 0; }
+
+#state { font-size: 48px; font-weight: 600; }
+
+/* No taller than leaves the buttons on the screen: nothing scrolls it. */
+#note {
+  max-width: 1500px;
+  max-height: 520px;
+  overflow: hidden;
+  color: #b3bcc5;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+}
+
+#pair {
+  position: absolute;
+  top: 70px;
+  right: 120px;
+  width: 460px;
+  color: #b3bcc5;
+  font-size: 28px;
+  text-align: center;
+}
+
+#pair:not([hidden]) ~ #note, #pair:not([hidden]) ~ #facts { max-width: 1160px; }
+
+#scan { margin-top: 18px; }
+
+#code { margin: 14px 0; color: #f1f3f5; font-size: 48px; font-weight: 600; }
+
+dl { margin: 36px 0 0; }
+
+dt { color: #b3bcc5; font-size: 28px; }
+
+dd { margin: 0 0 18px; font-size: 38px; }
+
+#request {
+  margin-top: 36px;
+  padding: 28px 36px;
+  background: #2a323b;
+  border-radius: 16px;
+}
+
+#ask { margin-bottom: 20px; font-size: 38px; white-space: pre-line; word-wrap: break-word; }
+
+#buttons { margin-top: 36px; }
+
+button {
+  min-width: 300px;
+  margin-right: 28px;
+  padding: 18px 40px;
+  border: 0;
+  border-radius: 12px;
+  background: #3a444f;
+  color: #f1f3f5;
+  font: inherit;
+  outline: none;
+}
+
+button:focus { background: #db4025; color: #fff; }
+
+button:disabled { opacity: 0.5; }
+
+#hint { margin-top: 22px; color: #b3bcc5; font-size: 28px; }
+
+#reportView { height: 1080px; padding: 30px 50px; box-sizing: border-box; }
+
+#reportHint { height: 80px; color: #b3bcc5; font-size: 26px; }
+
+#reportText {
+  height: 920px;
+  margin: 0;
+  overflow-y: auto;
+  font-family: monospace;
+  font-size: 22px;
+  line-height: 1.3;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+}

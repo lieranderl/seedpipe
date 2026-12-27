@@ -1,0 +1,47 @@
+name: Build the Samsung and LG TV packages
+description: >-
+  Build the two ARM servers and pack them for Samsung (Tizen) and LG (webOS)
+  TVs, then take both packages through a TV's day under qemu. Needs
+  THIRD-PARTY-LICENSES.txt in the checkout's root. The packages land in dist/.
+
+runs:
+  using: composite
+  steps:
+    - name: Install Rust targets, zig, cargo-zigbuild and an ARM C library
+      shell: bash
+      run: |
+        set -euo pipefail
+        rustup toolchain install "$RUST_VERSION" --profile minimal \
+          --target armv7-unknown-linux-gnueabi --target armv7-unknown-linux-musleabihf
+        rustup default "$RUST_VERSION"
+        bash .github/scripts/install-zigbuild.sh
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq qemu-user-static libc6-armel-cross
+    - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      with:
+        dotnet-version: 8.0.x
+    - name: Build
+      shell: bash
+      run: |
+        set -euo pipefail
+        packaging/webos/servers.sh
+        packaging/webos/build.sh
+        packaging/tizen/build.sh
+        mkdir -p dist
+        cp target/webos/*.ipk target/tizen/*.tpk dist/
+    # The first servers need a TV's C library, the second ones nothing.
+    - name: Test
+      shell: bash
+      env:
+        QEMU_LD_PREFIX: /usr/arm-linux-gnueabi
+      run: |
+        set -euo pipefail
+        lg="$RUNNER_TEMP/lg"
+        samsung="$RUNNER_TEMP/samsung"
+        mkdir -p "$lg"
+        ipk=$(ls "$PWD"/dist/*.ipk)
+        (cd "$lg" && ar x "$ipk" data.tar.gz && tar -xzf data.tar.gz)
+        packaging/webos/test/choose.js
+        packaging/webos/test/test.js "$lg/usr/palm/services/io.seedpipe.webos.service"
+        unzip -q dist/*.tpk -d "$samsung"
+        dotnet run --project packaging/tizen/test -- "$samsung"
