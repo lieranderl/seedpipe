@@ -50,11 +50,25 @@ From 2025 on, Crystal UHD and Full HD models have the letter at the end, as in U
 
 | Yours | File ends with | The first start |
 |---|---|---|
-| Mac with an Apple chip | `macos-arm64.dmg` | Drag the app to **Applications** and open it. If macOS refuses, choose **Done**, not **Move to Trash**. Then open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. Allow it to find devices on the local network. It needs macOS 15 or newer |
+| Mac with an Apple chip | `macos-arm64.dmg` | Drag the app to **Applications** and open it. macOS blocks it the first time: see below. It needs macOS 15 or newer |
 | Mac with an Intel chip | `macos-x64.dmg` | The same |
 | Windows 10 or 11 | `win-x64.msi` | If Windows says "Windows protected your PC", choose **More info > Run anyway**. The installer can close without a message: open **Apps2Samsung** from the Start menu. If Smart App Control blocks it and shows no such button, use another computer or an Android phone. Do not turn that protection off: often it cannot be turned on again |
 | Linux | `linux-x64.deb`, `.rpm` or `.AppImage` | Make the AppImage executable |
 | Android phone | `android.apk` | Open the downloaded file. When Android asks, allow the browser to install apps |
+
+**On a Mac,** macOS blocks the first start, because Apple has not checked this app. To allow it:
+
+1. In the warning choose **Done**, not **Move to Trash**.
+2. Within an hour open **System Settings > Privacy & Security**, scroll down to **Security** and choose **Open Anyway**. Confirm with your password.
+3. When macOS asks, allow the app to find devices on the local network.
+
+In place of points 1 and 2 you can run this command in Terminal and then open the app. We have not tried it ourselves:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Apps2Samsung.app
+```
+
+Both ways skip a safety check of macOS. Use them only for a file from the release page above.
 
 ### 2. Find the address of your computer or phone
 
