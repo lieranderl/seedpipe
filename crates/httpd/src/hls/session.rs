@@ -738,7 +738,14 @@ async fn convert(session: &Session, mut command: Command, mut stop: watch::Recei
                         break match result {
                             Ok(status) => match status.code() {
                                 Some(0) if session.manifest().await.is_some() => COMPLETE,
-                                Some(3) => UNSUPPORTED,
+                                Some(3) => {
+                                    // An answer about the file, unless it
+                                    // played already.
+                                    if session.manifest().await.is_some() {
+                                        failed(format_args!("the worker failed ({status})"));
+                                    }
+                                    UNSUPPORTED
+                                }
                                 Some(4) => SEEK_FAILED,
                                 _ if told_to_stop(status) => FAILED,
                                 _ => failed(format_args!("the worker failed ({status})")),

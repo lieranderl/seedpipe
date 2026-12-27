@@ -763,6 +763,7 @@ until [ -s rate ]; do sleep 0.05; done
 case $(cat rate) in
 50) exit 0 ;;
 60) exit 1 ;;
+65) exit 3 ;;
 70) kill -TERM $$ ;;
 80) i=0; while [ $i -lt 100 ]; do : > file$i; i=$((i + 1)); done ;;
 esac
@@ -861,15 +862,20 @@ exec sleep 30
     #[tokio::test]
     async fn a_failed_conversion_withdraws_its_playlist_and_logs_why() {
         // Told to stop, as by Ctrl-C along with the daemon, is no failure.
-        for (percent, reason) in [
-            (60, Some("the worker failed (exit status: 1)")),
-            (70, None),
-            (80, Some("its files outgrew the limit")),
+        for (percent, error, reason) in [
+            (60, "conversion", Some("the worker failed (exit status: 1)")),
+            (
+                65,
+                "unsupported",
+                Some("the worker failed (exit status: 3)"),
+            ),
+            (70, "conversion", None),
+            (80, "conversion", Some("its files outgrew the limit")),
         ] {
             let (code, _, status, warnings) = ending(percent).await;
             assert_eq!(code, StatusCode::NOT_FOUND, "{percent}");
             assert_eq!(status["state"], "failed", "{percent}");
-            assert_eq!(status["error"], "conversion", "{percent}");
+            assert_eq!(status["error"], error, "{percent}");
             // The whole line: it names neither the film nor the source.
             let line = reason.map(|why| format!("message=HLS conversion stopped reason={why}"));
             assert_eq!(warnings, Vec::from_iter(line), "{percent}");

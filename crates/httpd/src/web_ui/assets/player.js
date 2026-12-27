@@ -491,6 +491,7 @@
     void detach();
     status.textContent = t(message);
     iconButton("play", "again", "Retry");
+    showControls();
     keepPlaying = false;
   }
 

@@ -33,7 +33,9 @@ async function end(at, duration) {
     tagName: "VIDEO", readyState: 4, currentTime: 0, volume: 1, paused: false, ended: false,
     defaultPlaybackRate: 1, buffered: [], load() {}, play: async () => {}, pause() {},
   });
-  const parts = { stage: element({ querySelector: () => media }) };
+  const classes = new Set();
+  const classList = { add: (name) => classes.add(name), remove: (name) => classes.delete(name), toggle() {} };
+  const parts = { stage: element({ querySelector: () => media, classList }) };
   const page = element({
     dataset: { startMs: "0", file: "0", playerRoute: "/player", hlsStart: "/hls", next: "/next", playAll: "" },
     querySelector: (name) => (parts[name] ||= element()),
@@ -69,10 +71,13 @@ async function end(at, duration) {
   for (let i = 0; i < 5; ++i) await settle();
   media.fire("canplay");
   media.fire("playing");
+  for (const { run, delay } of timers) if (delay === 2600) run();
+  assert(classes.has("is-idle"), "the controls hide during playback");
   media.currentTime = at;
   media.ended = media.paused = true;
   media.fire("ended");
   await settle();
+  assert(!classes.has("is-idle"), "Retry or Replay is in sight");
   for (const { run, delay } of timers) if (delay === 5000) run();
   return { last: posts.at(-1), next: visited.length > 0, status: parts["[data-player-status]"].textContent };
 }
