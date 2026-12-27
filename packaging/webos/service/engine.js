@@ -37,8 +37,10 @@ var START_SECS = 60;
 // shell is gone at once, so the server is none of them. The inner one waits and
 // logs how the server ended: 137 is a kill, as when the TV needs memory.
 // webOS does not end the server with the app it removes. The loop does, once the
-// app's file $3 is gone for longer than an update may take. webOS leaves the
-// settings: without them too, the server may only have lost sight of both.
+// service's folder $3 is gone for longer than an update may take. webOS leaves
+// the settings: without them too, the server may only have lost sight of both.
+// The folder, not a file in it: where webOS mounts it for the service, an update
+// can leave the running server an empty one.
 var LAUNCH = [
   '{',
   '"$0" serve --config "$1" </dev/null >>"$2" 2>&1 &',
@@ -47,10 +49,13 @@ var LAUNCH = [
   'exec >>"$2" 2>&1',
   '(',
   '  missed=0',
-  '  while kill -0 $server && sleep 5 && [ $missed -lt 6 ]; do',
+  '  while [ $missed -lt 6 ] && kill -0 $server && sleep 5; do',
   '    if [ -e "$3" ] || [ ! -e "$1" ]; then missed=0; else missed=$((missed + 1)); fi',
   '  done',
-  '  [ $missed -lt 6 ] || { kill $server; sleep 15; kill -9 $server; }',
+  '  [ $missed -lt 6 ] && exit',
+  '  echo "--- the app was removed"',
+  '  rm -f "${1%/*}/run.json"',
+  '  kill $server; sleep 15; kill -9 $server',
   ') 2>/dev/null &',
   'wait $server',
   'code=$?',
@@ -517,7 +522,7 @@ module.exports = function (options) {
     fs.writeSync(out, '--- start: ' + version + ', ' + new Date().toISOString() + '\n');
     var shell;
     try {
-      shell = childProcess.spawn('/bin/sh', ['-c', LAUNCH, file, path.join(dir, 'config.json'), log, __filename], {
+      shell = childProcess.spawn('/bin/sh', ['-c', LAUNCH, file, path.join(dir, 'config.json'), log, packageDir], {
         cwd: dir,
         detached: true, // a session of its own
         env: environment(dir),

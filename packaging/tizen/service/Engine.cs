@@ -56,7 +56,7 @@ namespace Seedpipe
             "echo $server >\"$3\"\n" +
             "(\n" +
             "  missed=0\n" +
-            "  while kill -0 $server && sleep 5 && [ $missed -lt 6 ]; do\n" +
+            "  while [ $missed -lt 6 ] && kill -0 $server && sleep 5; do\n" +
             "    if [ -e \"$1\" ]; then missed=0; else missed=$((missed + 1)); fi\n" +
             "  done\n" +
             "  [ $missed -lt 6 ] || { kill $server; sleep 15; kill -9 $server; }\n" +
@@ -487,7 +487,7 @@ namespace Seedpipe
             }
             if (problem == null)
             {
-                var leftover = Leftover() != null;
+                var leftover = code == 401 && Leftover() != null;
                 answer["state"] = leftover ? "stopped" : "foreign";
                 answer["outdated"] = leftover; // a start ends it first
             }
@@ -530,12 +530,16 @@ namespace Seedpipe
             try
             {
                 var now = await Look();
-                if (now.TryGetValue("outdated", out var old) && (bool)old)
+                var state = (string)now["state"];
+                var end = now.TryGetValue("outdated", out var old) && (bool)old;
+                // One that hangs has told nobody its token.
+                if (!end && (state == "stopped" || state == "crashed")) end = Leftover() != null;
+                if (end)
                 {
                     now = await End();
                     if ((string)now["state"] != "stopped") return now;
+                    state = "stopped";
                 }
-                var state = (string)now["state"];
                 if (state != "stopped" && state != "crashed") return now;
                 await looking.WaitAsync();
                 try

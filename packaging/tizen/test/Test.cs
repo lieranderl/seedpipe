@@ -190,6 +190,16 @@ namespace Seedpipe
             Directory.Delete(away, true);
 
             pid = Pid(data);
+            Files.Signal(pid, 19); // SIGSTOP: it holds the port and answers nothing
+            Directory.Move(data, away);
+            Directory.CreateDirectory(data);
+            engine = Make();
+            await engine.Start();
+            now = await Until(engine, "running");
+            Check("even one that hangs", (string)now["state"] == "running" && Pid(data) != pid && !Files.Signal(pid, 0), now);
+            Directory.Delete(away, true);
+
+            pid = Pid(data);
             Directory.Move(data, away);
             await Task.Delay(12000);
             Directory.Move(away, data);
