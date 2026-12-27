@@ -130,13 +130,15 @@ many tens of gigabytes. On a router with little memory, pick a smaller release.
 ### What is written to the flash
 
 The library, `seedpipe.redb` in `/etc/seedpipe`: when you add or remove a
-torrent or change a setting, soon after playback stops, and every 15 minutes
-while something plays. The log of the last warnings, `events.log`, is in RAM, in
-`/tmp/log/seedpipe`, and a reboot clears it.
+torrent or change a setting, soon after playback stops, every 15 minutes while
+something plays, and about once a day for the addresses that help find peers. The
+log of the last warnings, `events.log`, is in RAM, in `/tmp/log/seedpipe/main`,
+and a reboot clears it.
 
 `save_every` changes the 15 minutes. With 0, positions and watched marks are
 written only when the service stops, as it also does before a reboot; a power
-cut loses them. Torrents and settings are still saved at once:
+cut or a [firmware upgrade](#firmware-upgrades-and-removal) loses them. Torrents
+and settings are still saved at once:
 
 ```bash
 uci set seedpipe.main.save_every=0
@@ -170,3 +172,10 @@ The settings and `/etc/seedpipe` survive a firmware upgrade and removing the
 package. The package itself has to be installed again after a firmware upgrade.
 A library on a USB drive stays on the drive; a `state_dir` elsewhere on the
 flash needs its own line in `/etc/sysupgrade.conf`.
+
+The upgrade copies the library while seedpipe still runs. Stop it first, so that
+the latest positions are in the copy:
+
+```bash
+/etc/init.d/seedpipe stop
+```

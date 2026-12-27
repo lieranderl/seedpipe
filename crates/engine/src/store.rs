@@ -328,10 +328,16 @@ impl TorrentRecord {
         }
     }
 
-    /// Whether the resume marks and watched files equal `other`'s: what a
-    /// write of this record makes durable.
-    pub fn same_marks(&self, other: &Self) -> bool {
-        self.resume == other.resume && self.watched == other.watched
+    /// What the record says of `file`: where it stopped, without when that was
+    /// noted, and when it was watched.
+    pub(crate) fn mark(&self, file: u32) -> (Option<Resume>, Option<u64>) {
+        let place = self.resume_of(file).map(|mark| Resume {
+            at: 0,
+            seen: 0,
+            reported: None,
+            ..mark
+        });
+        (place, self.watched_at(file))
     }
 
     /// Total payload bytes.

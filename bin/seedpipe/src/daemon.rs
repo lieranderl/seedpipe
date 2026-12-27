@@ -58,8 +58,8 @@ pub(crate) struct ServeOptions {
     /// Keep events.log, the last warnings for troubleshooting, in this directory
     /// instead of the state directory.
     ///
-    /// One in RAM, such as /tmp/seedpipe on a router, spares the flash; a reboot
-    /// then clears it.
+    /// One in RAM, such as /tmp/log/seedpipe on OpenWrt, spares the flash; a
+    /// reboot then clears it.
     #[arg(long, value_name = "DIR", env = "SEEDPIPE_EVENTS_DIR")]
     events_dir: Option<PathBuf>,
     /// Save the playback position this often while a file plays (default 15,
@@ -979,14 +979,21 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
     // The web console's About shows this run's warnings and, kept here, the
     // previous run's, with whether it stopped cleanly.
     let events_dir = options.events_dir.or(file.events_dir);
-    if let Some(dir) = &events_dir {
-        let _ = std::fs::create_dir_all(dir);
-        // The one kept with the state before this option was set is stale.
-        if let Some(state) = state_dir.as_ref().filter(|state| *state != dir) {
-            let _ = std::fs::remove_file(state.join(seedpipe_httpd::recent::FILE_NAME));
+    if let Some(dir) = events_dir.filter(|dir| !dir.as_os_str().is_empty()) {
+        use seedpipe_httpd::recent::FILE_NAME;
+        let _ = private_dir(&dir);
+        if !seedpipe_httpd::recent::keep_in(&dir) {
+            eprintln!(
+                "seedpipe: cannot write {FILE_NAME} in {}; keeping the last warnings in memory only",
+                dir.display()
+            );
+        } else if let Some(state) = &state_dir
+            && state.canonicalize().ok() != dir.canonicalize().ok()
+        {
+            // The one kept with the state before this option was set is stale.
+            let _ = std::fs::remove_file(state.join(FILE_NAME));
         }
-    }
-    if let Some(dir) = events_dir.as_ref().or(state_dir.as_ref()) {
+    } else if let Some(dir) = &state_dir {
         seedpipe_httpd::recent::keep_in(dir);
     }
     seedpipe_httpd::recent::note_event(&format!(

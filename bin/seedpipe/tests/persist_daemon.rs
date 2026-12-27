@@ -1415,6 +1415,16 @@ fn events_are_kept_where_the_option_says() {
     assert!(read(&events).unwrap().contains("started"));
     assert!(read(&state).is_err(), "the old one is gone");
     assert!(state.join("seedpipe.redb").exists());
+
+    // One that cannot be used leaves the old one, and so does the state
+    // directory by another name.
+    Daemon::start(&state, TOKEN).sigterm();
+    let file = state.join("seedpipe.redb/in-a-file");
+    Daemon::start_with(&state, TOKEN, &["--events-dir", file.to_str().unwrap()]).sigterm();
+    assert!(read(&state).unwrap().contains("started"));
+    let same = events.join("../..");
+    Daemon::start_with(&state, TOKEN, &["--events-dir", same.to_str().unwrap()]).sigterm();
+    assert!(read(&state).unwrap().contains("started"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -235,7 +235,13 @@ fn check_serve_args(args: &[String]) -> Result<(), Failure> {
 }
 
 /// The `serve` options that take a file or directory.
-const PATH_OPTIONS: [&str; 4] = ["--config", "--state-dir", "--tls-cert", "--tls-key"];
+const PATH_OPTIONS: [&str; 5] = [
+    "--config",
+    "--state-dir",
+    "--events-dir",
+    "--tls-cert",
+    "--tls-key",
+];
 
 /// `args` with the values of [`PATH_OPTIONS`] made absolute against `cwd`:
 /// the service runs in another directory (`/` under launchd, the home
@@ -643,6 +649,8 @@ mod tests {
             "--config",
             "serve.json",
             "--state-dir=state",
+            "--events-dir",
+            "logs",
             "--tls-cert",
             "/etc/cert.pem",
             "--allow-host",
@@ -655,6 +663,8 @@ mod tests {
                 "--config",
                 "/home/u/sp/serve.json",
                 "--state-dir=/home/u/sp/state",
+                "--events-dir",
+                "/home/u/sp/logs",
                 "--tls-cert",
                 "/etc/cert.pem",
                 "--allow-host",

@@ -243,3 +243,55 @@ async fn known_peers_wait_for_the_shutdown_without_a_save_period() {
         "saved on stop"
     );
 }
+
+/// A torrent kept only once it is asleep had its peers' save skipped: they are
+/// saved when it is unloaded.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn known_peers_of_a_torrent_kept_while_asleep_are_saved() {
+    let fx = Fixture::new(64 * 1024, &[1024 * 1024], 45);
+    let stop = Arc::new(AtomicBool::new(false));
+    let (addr, _) = holding_peer(fx.info_hash, stop.clone()).await;
+    let store = Arc::new(MemStore::default());
+    let config = EngineConfig {
+        sleep_after: Duration::from_secs(12),
+        idle_unload: Some(Duration::from_millis(100)),
+        ..config()
+    };
+    let engine = Engine::start_with_store(config, store.clone()).await;
+    let file = [b"d4:info", fx.meta_info.as_slice(), b"e"].concat();
+    let link = Link::Torrent(file);
+    let temporary = AddOptions {
+        peers: vec![addr],
+        temporary: true,
+        ..AddOptions::default()
+    };
+    let added = engine.add_link_with_outcome(&link, temporary).await;
+    let (torrent, _) = added.unwrap();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        wait_for_a_peer(&torrent, Duration::from_secs(10))
+            .await
+            .expect("the given peer is dialled");
+        while !torrent.status().asleep {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("it falls asleep");
+    drop(torrent);
+    let key = format!("peers/{}", fx.info_hash.as_string());
+    assert_eq!(store.get_value(&key).unwrap(), None, "temporary");
+
+    let kept = engine.add_link_with_outcome(&link, AddOptions::default());
+    drop(kept.await.unwrap());
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while engine.get(&fx.info_hash).is_some() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the idle torrent is unloaded");
+    let saved = || store.get_value(&key).unwrap();
+    assert!(saved().is_some_and(|bytes| !bytes.is_empty()), "saved");
+    engine.shutdown().await;
+    stop.store(true, Ordering::Release);
+}

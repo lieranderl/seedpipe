@@ -63,10 +63,21 @@ write_service() {
 		ARGS="--log-file $log serve --config $config"
 		PREARGS=""
 		DESC=seedpipe
+		PRECMD=prepare_logs
 		PATH=/opt/bin:/opt/sbin:/usr/sbin:/usr/bin:/sbin:/bin
 		# The logs are in RAM, so they stay small: at 512 KiB the log starts
-		# over, and one older one is kept.
+		# over, and one older one is kept. Up to 1.6.1 seedpipe does not do
+		# that itself, only this script at a start.
 		export SEEDPIPE_LOG_MAX=512KiB SEEDPIPE_EVENTS_DIR=${log%/*}
+		prepare_logs() {
+		    # Any user can write to /tmp: use no directory that is not root's.
+		    if [ -L ${log%/*} ] || [ "\$(ls -ldn ${log%/*} | awk '{ print \$3 }')" != 0 ]; then
+		        rm -rf ${log%/*}
+		        mkdir ${log%/*} || exit 1
+		    fi
+		    chmod 700 ${log%/*}
+		    [ ! -f $log ] || [ "\$(wc -c <$log)" -lt 524288 ] || mv $log $log.old
+		}
 
 		# SIGHUP, which rc.func sends for this, stops seedpipe.
 		[ "\${1:-}" != reconfigure ] || set -- restart "\${2:-}"
@@ -194,6 +205,7 @@ main() {
 	fi
 	mv -f service "$service" || give_up "cannot write $service"
 	[ -z "$new" ] || mv "$new" "$binary" || give_up "cannot write $binary"
+	rm -f "$old_log" "$old_log.old"
 
 	if [ -z "$on" ]; then
 		echo "seedpipe $version is installed, and switched off as before."
@@ -203,7 +215,6 @@ main() {
 	unset http_proxy HTTP_PROXY all_proxy ALL_PROXY
 	start
 	report
-	rm -f "$old_log" "$old_log.old"
 }
 
 # In a session of its own where possible: Ctrl-C here would stop it too. Not
