@@ -6,7 +6,7 @@ Seedpipe for LG TVs runs the server on the TV itself: no box, computer or root i
 
 LG's store does not have the app. You install it through LG's Developer Mode, which lets the TV take an app from your own computer. This page is for people who have never used it. Plan 45 minutes for the first time.
 
-**This is the first release for LG TVs, and it has not played a film on a real TV yet.** An earlier build started on an LG G5 with webOS 26 but found nobody to download from. This one should fix that, and works in our tests on a computer. [What has been tried](#what-has-been-tried) has the details. If you install it, [tell us how it went](#report-a-problem), also when it works.
+**This is the first release for LG TVs.** A tester who had an earlier build reports that everything works on their TV. This version has run only in our tests on a computer. [What has been tried](#what-has-been-tried) has the details. If you install it, [tell us how it went](#report-a-problem), also when it works.
 
 1. [Before you start](#before-you-start)
 2. [Install](#install)
@@ -117,7 +117,7 @@ The installation is done. Dev Manager has saved the TV, so you do not need **Key
 1. Connect a phone to the same Wi-Fi, point its camera at the QR code and open the link. The web console opens and is already signed in. The browser may call the page not secure. That is normal: it is plain HTTP inside your home. On a computer it works too: see [Every day](#every-day).
 2. Get a magnet link, a link that begins with `magnet:` and names a film. [WebTorrent's free torrents](https://webtorrent.io/free-torrents) has some that anyone may share: hold your finger on one and copy it.
 3. In the web console choose **Add torrent**, paste the link and choose **Add torrent** again.
-4. Within a minute the film's name and size appear. This shows that the TV reaches other people's computers, so it can download. **On LG this is the step that failed before**: please [tell us](#report-a-problem) whether it works for you.
+4. Within a minute the film's name and size appear. This shows that the TV reaches other people's computers, so it can download. Our first build failed at this step on an LG G5: please [tell us](#report-a-problem) if yours does too.
 
 **Idle** with 0 seeders is normal for a film that nobody is watching.
 
@@ -183,8 +183,7 @@ If Dev Manager cannot reach the TV, switch the TV on and open **Developer Mode**
 ## Remove
 
 1. In the web console remove your torrents: LG leaves the app's folder on the TV.
-2. Open Seedpipe and choose **Stop**.
-3. Press **Home**, point at Seedpipe and hold **OK** until the apps can be edited. Choose the trash can and confirm.
+2. Press **Home**, point at Seedpipe and hold **OK** until the apps can be edited. Choose the trash can and confirm. If the server was running, it stops by itself within a minute.
 
 Dev Manager 1.99.22 has no button to remove Seedpipe.
 
@@ -209,7 +208,7 @@ Dev Manager 1.99.22 has no button to remove Seedpipe.
 | What you see | What to do |
 |---|---|
 | **The server went away by itself**, or **Last time the server went away by itself** | The TV may have needed the memory. If the screen says **Running**, the server is back already. Otherwise choose **Start**. If it happens often, try a smaller film and make a [report](#report-a-problem) |
-| **Another program uses port 7373** | An older Seedpipe is still running. Unplug the TV for 10 seconds and open the app again |
+| **Another program uses port 7373** | Another app on the TV has taken the port that Seedpipe needs. Unplug the TV for 10 seconds, then open Seedpipe before other apps |
 | **The server does not answer** | **Stop**, then **Start**. If that does not help, unplug the TV for 10 seconds |
 | **The server did not start** | Read the lines below it. If the storage is full, delete apps. Otherwise unplug the TV for 30 seconds and try again, then make a [report](#report-a-problem) |
 | **The app can not keep its data on this TV** | You can watch, but the library is gone after the TV was off. Delete apps that you do not need, unplug the TV for 30 seconds, and make a [report](#report-a-problem) if it stays |
@@ -246,11 +245,12 @@ The app can make a report, also when the server did not start.
 
 ## What has been tried
 
-- On a real TV, an LG G5 with webOS 26: a tester installed an earlier build by our first guide, which also used webOS Dev Manager. The app started, and Lampa connected to it. It found no peers, so nothing played.
+- On an LG TV: a tester reports that everything works, with Lampa installed as an app of its own, not in Media Station X. The report names neither the TV's model nor the build, which was an earlier one.
+- On an LG G5 with webOS 26, with our first build: a tester installed it by our first guide, which also used webOS Dev Manager. The app started, and Lampa connected to it. It found no peers, so nothing played. Later builds look for them in another way.
 - In LG's TV simulator and in tests on a computer, with the present version: downloading, playing, seeking, updating over the old version and the QR code.
 
 Nobody has done these yet. We wrote those steps from the tools' own instructions and program code, and from what other people report:
 
-- playing a film on any real LG TV;
-- every other webOS version, though the app is made for 4.0 and newer;
+- this version on a real LG TV, and so the QR code there;
+- each webOS version by itself: the app is made for 4.0 and newer, and we know of webOS 26 only that it starts there;
 - extending Developer Mode with Seedpipe installed, and a night in standby.

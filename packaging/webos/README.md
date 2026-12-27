@@ -6,7 +6,8 @@ it. Every release carries it, next to the [package for Samsung TVs](../tizen).
 
 | TV | What has been tried |
 |---|---|
-| OLED G5, webOS 11.2 (sold as webOS 26) | An early build: the server starts, stays up after the app is left and answers Lampa. It looked up no host name, so no torrent started. Names are looked up in two other ways since; that has not run on a TV yet |
+| OLED G5, webOS 11.2 (sold as webOS 26) | The first build: the server starts, stays up after the app is left and answers Lampa. It looked up no host name, so no torrent started. Names are looked up in two other ways since |
+| Not named | A build before 1.7.0: a tester reports that everything works, with Lampa installed as an app of its own |
 
 The app has one screen: it starts the server when opened, shows how it is, the
 address for Lampa and for the web console, answers Lampa's request for access

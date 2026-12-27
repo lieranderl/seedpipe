@@ -140,8 +140,8 @@ The plugin talks only to the seedpipe address you enter in Lampa. It requests er
 - **One resume mark:** **Forget where it stopped** in the TV app or console, or `seedpipe resume clear TORRENT FILE`. With `--save-every 0` the saved copy goes when the daemon stops.
 - **Everything, desktop:** stop the daemon and delete the state directory, `config.json` and the log files listed above.
 - **Everything, TV:** **Settings > Apps > Seedpipe > Clear storage** on the TV, or uninstall the app. The system then also removes its Watch Next items. What you added or played while the app used another server (**Settings > Server**) stays on that server; delete it there, as above.
-- **Everything, Samsung TV:** select **Stop** in Seedpipe, then remove the app from the TV. A server that is still running goes on until the TV is switched off at the plug.
-- **Everything, LG TV:** remove the torrents in the web console, select **Stop** in Seedpipe, then remove the app. LG leaves the app's data folder on the TV, with the settings, the token, the last report and the logs in it.
+- **Everything, Samsung TV:** remove the app from the TV. A server that is still running stops by itself within a minute.
+- **Everything, LG TV:** remove the torrents in the web console, then remove the app. LG leaves the app's data folder on the TV, with the settings, the token, the last report and the logs in it.
 
 ## Children
 
