@@ -985,7 +985,9 @@ async fn a_streams_position_is_saved_once_it_stops() {
     read(&mut stream, 2 * MIB).await;
     pass(3).await;
     drop(stream);
-    pass(62).await;
+    pass(8).await;
+    assert_eq!(saved(), Some(sampled.offset), "soon after a save");
+    pass(54).await;
     let moved = saved().unwrap();
     assert!(moved >= sampled.offset + 2 * MIB, "closed at {moved}");
     assert_eq!(eng.pending_records(), 0);
@@ -1001,6 +1003,34 @@ async fn a_streams_position_is_saved_once_it_stops() {
     pass(8).await;
     let closed = saved().unwrap();
     assert!(closed >= 13 * MIB, "closed at {closed}");
+    eng.shutdown().await;
+}
+
+/// Without a save period not even the end of a film is written.
+#[tokio::test]
+async fn without_a_save_period_closing_a_stream_saves_nothing() {
+    const MIB: u64 = 1024 * 1024;
+    let fx = Fixture::new(256 * 1024, &[16 * MIB], 33);
+    let link = Link::Torrent(swarm(&fx).await);
+    let store = Arc::new(GatedStore::default());
+    let config = EngineConfig {
+        save_every: None,
+        ..cfg()
+    };
+    let eng = Engine::start_with_store(config, store.clone()).await;
+    let added = eng.add_link_with_outcome(&link, Default::default()).await;
+    let mut stream = added.unwrap().0.open(FileIdx(0), 0).unwrap();
+    let mut read = 0;
+    while read < 5 * MIB {
+        read += stream.next().await.unwrap().unwrap().len() as u64;
+    }
+    tokio::time::pause();
+    tokio::time::sleep(Duration::from_secs(14)).await;
+    drop(stream);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(eng.pending_records(), 1, "in memory");
+    assert_eq!(store.commits(), (0, 0));
+    tokio::time::resume();
     eng.shutdown().await;
 }
 
@@ -1026,13 +1056,14 @@ async fn a_jump_is_saved_early() {
         stored_position(store.as_ref()).unwrap() / MIN
     };
     assert_eq!(play(60 * MIN, 180).await, 60, "the first report");
-    assert_eq!(play(62 * MIN, 60).await, 60, "a little back");
-    assert_eq!(play(20 * MIN, 48).await, 20, "a rewind");
-    assert_eq!(play(64 * MIN, 60).await, 20, "forward, soon after a save");
-    assert!(play(65 * MIN, 96).await >= 65, "forward");
+    assert_eq!(play(59 * MIN + 30_000, 60).await, 60, "a little back");
+    assert_eq!(play(58 * MIN, 48).await, 58, "a rewind");
+    assert_eq!(play(90 * MIN, 60).await, 58, "forward, soon after a save");
+    assert!(play(91 * MIN, 96).await >= 91, "forward");
     let commits = store.commits();
-    play(67 * MIN, 600).await;
-    assert_eq!(store.commits(), commits, "it plays on");
+    play(93 * MIN, 300).await;
+    play(100 * MIN, 300).await;
+    assert_eq!(store.commits(), commits, "it plays on, and a little ahead");
     // Watched to the end, which leaves no mark in the store to compare with.
     let end = eng.set_resume_time(fx.info_hash, 0, 120 * MIN, Some(120 * MIN));
     end.await.unwrap();
