@@ -1138,10 +1138,24 @@ async fn play_warms_where_the_player_starts() {
     }
     let warmed = play(1, r#""prebuffer_seconds":1"#).await;
     assert_eq!(warmed["prebuffer"]["start_bytes"], 497_222);
+    assert_eq!(warmed["prebuffer"]["start_ms"], 1_790_000);
     // A byte in the request wins; the time is still the mark's.
     let asked = play(1, r#""prebuffer_seconds":0,"start_bytes":1000"#).await;
     assert_eq!(asked["start_bytes"], 1000);
     assert_eq!(asked["resume_position_ms"], 1_790_000);
+    // And so does a time, at the byte the caller knows or the file's even rate.
+    for (more, bytes) in [
+        (r#""prebuffer_seconds":1,"start_ms":600000"#, 166_666),
+        (
+            r#""prebuffer_seconds":1,"start_ms":600000,"start_bytes":70000"#,
+            70_000,
+        ),
+    ] {
+        let asked = play(2, more).await;
+        assert_eq!(asked["start_bytes"], bytes);
+        assert_eq!(asked["prebuffer"]["start_ms"], 600_000);
+        assert_eq!(asked["resume_position_ms"], 900_000);
+    }
     let files = get(addr, &format!("/api/v1/torrents/{hash}/files"))
         .await
         .json();

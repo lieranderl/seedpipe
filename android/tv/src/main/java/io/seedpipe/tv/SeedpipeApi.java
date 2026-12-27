@@ -409,16 +409,28 @@ final class SeedpipeApi {
     }
 
     /**
-     * Starts or refreshes a prebuffer from {@code startBytes} (where playback resumes): {@code buffer}
+     * Starts or refreshes a prebuffer from where playback resumes at {@code startMs}: the server finds
+     * the place of that time in the film's index, and goes by {@code startBytes} until then. {@code buffer}
      * is a {@link BufferChoice}, {@link BufferChoice#AUTO} or seconds of playback. Idempotent per
      * file: a repeat call refreshes the server-side lease. The session is this app's own, so another
      * viewer of the file neither moves nor cancels it; while the torrent has no room for one more, it
      * is the shared one. Always sends a JSON body with {@code Content-Type: application/json}, which
      * the server requires.
      */
-    Prebuffer prebuffer(String hash, int index, int buffer, long startBytes) throws Exception {
+    Prebuffer prebuffer(String hash, int index, int buffer, long startMs, long startBytes) throws Exception {
         JSONObject body = new JSONObject().put("seconds", BufferChoice.requestValue(buffer));
         if (startBytes > 0) body.put("start_bytes", startBytes);
+        if (startMs <= 0) return prebuffer(hash, index, body);
+        try {
+            return prebuffer(hash, index, new JSONObject(body.toString()).put("start_ms", startMs));
+        } catch (Refused unknown) {
+            if (unknown.status != 400) throw unknown;
+            // An older Seedpipe on another device takes bytes only.
+            return prebuffer(hash, index, body);
+        }
+    }
+
+    private Prebuffer prebuffer(String hash, int index, JSONObject body) throws Exception {
         String shared = prebufferPath(hash, index), own = buffers.get(shared);
         if (own != null && !own.equals(shared)) {
             try {

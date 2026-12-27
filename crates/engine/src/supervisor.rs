@@ -60,6 +60,7 @@ pub(crate) struct ActorSeed {
     pub uploads: Arc<crate::outbox::UploadBudget>,
     pub swarm: Arc<crate::ext::Swarm>,
     pub limits: Arc<crate::rate::RateLimits>,
+    pub places: crate::places::Shared,
 }
 
 impl ActorSeed {
@@ -101,6 +102,7 @@ impl ActorSeed {
         actor.uploads = self.uploads.clone();
         actor.swarm = self.swarm.clone();
         actor.limits = self.limits.clone();
+        actor.places = self.places.clone();
         actor.set_incarnation(incarnation);
         (actor, shared)
     }

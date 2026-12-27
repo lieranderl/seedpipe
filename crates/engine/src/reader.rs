@@ -68,6 +68,9 @@ pub(crate) struct ReaderState {
     /// deadline set when a player opened the same file elsewhere (0 = none).
     pub lease_until: AtomicU64,
     pub handoff_by: AtomicU64,
+    /// Prebuffer: the scheduler keeps what it has while that player opens the
+    /// file (`Event::PrebufferHold`). Kept by the actor.
+    pub held: AtomicBool,
     /// Prebuffer: the seconds of media asked for (`f64` bits; 0 = none, NaN =
     /// Auto: one word, so the actor never reads half of a change), set by the
     /// caller, and the bytes last told to the scheduler
@@ -77,6 +80,27 @@ pub(crate) struct ReaderState {
     /// The file's container probe is over, with or without a media rate.
     /// Written by the actor.
     pub media_probed: AtomicBool,
+    /// Prebuffer: where it warms from. Set by the caller, and by the actor once
+    /// the film's index says where the caller's time is.
+    aim: Mutex<Aim>,
+}
+
+/// Where a prebuffer warms from. The reader's `pos` changes only together with
+/// it, under its lock.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Aim {
+    /// File offset it warms from.
+    pub start: u64,
+    /// The playback time wanted there, if the caller gave one.
+    pub ms: Option<u64>,
+    /// `start` was given, rather than a stand-in for a time with no byte to it.
+    pub guessed: bool,
+    /// Since when `start` waits for the film's index to say where `ms` is;
+    /// `None` when it is not waiting.
+    pub since: Option<Tick>,
+    /// What the reader gets while it waits (torrent offsets), kept by the actor:
+    /// the file's head, then the index.
+    pub detour: Option<(u64, u64)>,
 }
 
 impl ReaderState {
@@ -104,10 +128,16 @@ impl ReaderState {
             window: AtomicU64::default(),
             lease_until: AtomicU64::default(),
             handoff_by: AtomicU64::default(),
+            held: AtomicBool::default(),
             prebuffer_secs: AtomicU64::default(),
             prebuffer_sent: AtomicU64::default(),
             media_probed: AtomicBool::default(),
+            aim: Mutex::default(),
         }
+    }
+
+    pub fn aim(&self) -> std::sync::MutexGuard<'_, Aim> {
+        Self::lock(&self.aim)
     }
 
     pub fn health(&self) -> StreamHealth {

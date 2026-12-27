@@ -1386,6 +1386,8 @@ async fn prebuffer_endpoints_warm_a_file_and_report_health() {
         b"{\"seconds\":\"\"}",
         b"{\"bogus\":1}",
         b"{\"start_bytes\":3145728}",
+        b"{\"start_ms\":-1}",
+        b"{\"start_ms\":60000,\"start_bytes\":3145728}",
     ] {
         let r = request_with_body(addr, "POST", &route, &json_auth, body).await;
         assert_eq!(r.status, 400, "{}", String::from_utf8_lossy(body));
@@ -1508,6 +1510,21 @@ async fn prebuffer_endpoints_warm_a_file_and_report_health() {
     assert_eq!(moved["start_bytes"], 65536);
     assert_eq!(moved["auto"], false, "{moved}");
     assert_eq!(moved["seconds"], 2.5, "{moved}");
+    assert_eq!(moved["start_ms"], serde_json::Value::Null, "{moved}");
+    // A playback time; this file has no index to tell its place.
+    let timed = request_with_body(
+        addr,
+        "POST",
+        &route,
+        &json_auth,
+        b"{\"start_ms\":60000,\"start_bytes\":131072}",
+    )
+    .await;
+    assert_eq!(timed.status, 200);
+    let timed: serde_json::Value = serde_json::from_slice(&timed.body).unwrap();
+    assert_eq!(timed["session_id"], moved["session_id"]);
+    assert_eq!(timed["start_ms"], 60_000, "{timed}");
+    assert_eq!(timed["start_bytes"], 131_072, "{timed}");
     // "auto" in any case turns it back to Auto.
     let auto = request_with_body(addr, "POST", &route, &json_auth, b"{\"seconds\":\"AUTO\"}").await;
     assert_eq!(auto.status, 200);

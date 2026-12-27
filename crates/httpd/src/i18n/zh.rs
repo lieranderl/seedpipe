@@ -115,8 +115,8 @@ pub(super) const API: &[(&str, &str)] = &[
         "请发送 Content-Type: application/json（请求体可为空）",
     ),
     (
-        "send a JSON object with link and optional file, start_bytes, prebuffer_seconds (0 or more, or \"auto\"), ttl_seconds and wait_seconds (0 to 120)",
-        "请发送包含 link 的 JSON 对象，可选字段为 file、start_bytes、prebuffer_seconds（非负数或 auto）、ttl_seconds 和 wait_seconds（0 至 120）",
+        "send a JSON object with link and optional file, start_ms, start_bytes, prebuffer_seconds (0 or more, or \"auto\"), ttl_seconds, wait_seconds (0 to 120) and temporary",
+        "请发送包含 link 的 JSON 对象，可选字段为 file、start_ms、start_bytes、prebuffer_seconds（非负数或 auto）、ttl_seconds、wait_seconds（0 至 120）和 temporary",
     ),
     (
         "send a JSON object with optional file and ttl_seconds",
@@ -127,8 +127,8 @@ pub(super) const API: &[(&str, &str)] = &[
         "请发送包含 position_ms 和可选字段 duration_ms 的 JSON 对象，单位为毫秒",
     ),
     (
-        "send no body or a JSON object with optional start_bytes (below the file size) and seconds (non-negative, or \"auto\")",
-        "请留空请求体或发送 JSON 对象，可选字段为 start_bytes（小于文件大小）和 seconds（非负数或 auto）",
+        "send no body or a JSON object with optional start_ms, start_bytes (below the file size) and seconds (non-negative, or \"auto\")",
+        "请留空请求体或发送 JSON 对象，可选字段为 start_ms、start_bytes（小于文件大小）和 seconds（非负数或 auto）",
     ),
     (
         "send no body or a JSON object",

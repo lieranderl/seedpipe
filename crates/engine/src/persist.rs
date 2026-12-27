@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use seedpipe_types::ReaderId;
+use seedpipe_types::{FileIdx, ReaderId};
 use seedpipe_wire::Id20;
 use tokio_util::sync::CancellationToken;
 
@@ -761,13 +761,16 @@ impl Engine {
         let now = unix_now();
         let open = self.open_streams(&info_hash, file);
         // Note where the stream is now, so its last samples (a player draining its
-        // connection) read as "not moved" and keep the reported time. A prebuffer
-        // is no player.
+        // connection) read as "not moved" and keep the reported time, and where the
+        // picture is: that is where playback goes on. A prebuffer is no player.
         let live = open
             .iter()
             .filter(|st| !st.prebuffer)
             .map(|st| st.pos)
             .max();
+        let place = self
+            .get(&info_hash)
+            .and_then(|t| t.place_of(FileIdx(file), position_ms));
         let (quiet, reporting) = if finished {
             (open, Vec::new())
         } else {
@@ -801,10 +804,12 @@ impl Engine {
                 }
             }
             let mut changed = rec.set_resume_time(file, position_ms, duration_ms, now);
-            if let (Some(pos), Some(mark)) = (live, rec.resume.iter_mut().find(|r| r.file == file))
-            {
-                mark.seen = now;
-                changed |= std::mem::replace(&mut mark.offset, pos) != pos;
+            let len = rec.files.get(file as usize).map_or(0, |f| f.len);
+            if let Some(mark) = rec.resume.iter_mut().find(|r| r.file == file) {
+                if live.is_some() {
+                    mark.seen = now;
+                }
+                changed |= mark.note_place(place, live, len);
             }
             save(state, changed)
         })
@@ -1047,6 +1052,22 @@ impl Engine {
             for (st, before) in streams.iter().zip(before) {
                 if s.rec.mark(st.file.0) != before {
                     s.touch(st.file.0);
+                }
+            }
+            // Times reported before the film's index was read, and by an earlier
+            // version, which noted where the player's stream was.
+            let off = |mark: &Resume| {
+                mark.duration()?;
+                let place = t.place_of(FileIdx(mark.file), mark.position_ms?)?;
+                (place != mark.offset).then_some((mark.file, place))
+            };
+            let off: Vec<_> = s.rec.resume.iter().filter_map(off).collect();
+            for (file, place) in off {
+                let rec = Arc::make_mut(&mut s.rec);
+                if let Some(mark) = rec.resume.iter_mut().find(|r| r.file == file) {
+                    mark.reported = mark.reported.or(Some(mark.offset));
+                    mark.offset = place;
+                    s.touch(file);
                 }
             }
         }

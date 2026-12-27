@@ -801,24 +801,17 @@ fn resume_start_bytes(ui: &Ui, hash: Id20, file: u32, start_ms: Option<u64>) -> 
 
 /// Where a file reopened from "Now streaming" buffers from and the time its
 /// link seeks to (`#t=`): a live buffering session keeps its own start, with
-/// the resume time when that is where it started; without one, the saved
-/// mark, as Resume would.
+/// the time it buffers for; without one, the saved mark, as Resume would.
 fn reopen_start(ui: &Ui, entry: &seedpipe_engine::Entry, file: u32) -> (Option<u64>, u64) {
-    let resume = resume_mark(ui, entry.info_hash(), file).and_then(|(mark, len)| mark.start(len));
     let session = match entry {
-        seedpipe_engine::Entry::Active(torrent) => {
-            torrent.prebuffer_peek(FileIdx(file)).map(|p| p.start)
-        }
+        seedpipe_engine::Entry::Active(torrent) => torrent.prebuffer_peek(FileIdx(file)),
         seedpipe_engine::Entry::Stored(_) => None,
     };
     match session {
-        Some(start) => (
-            resume
-                .filter(|resume| start > 0 && resume.bytes == start)
-                .map(|resume| resume.ms),
-            start,
-        ),
-        None => resume.map_or((None, 0), |resume| (Some(resume.ms), resume.bytes)),
+        Some(session) => (session.start_ms, session.start),
+        None => resume_mark(ui, entry.info_hash(), file)
+            .and_then(|(mark, len)| mark.start(len))
+            .map_or((None, 0), |resume| (Some(resume.ms), resume.bytes)),
     }
 }
 
@@ -833,8 +826,8 @@ async fn warm(
     start_ms: Option<u64>,
     start: u64,
 ) -> String {
-    let started =
-        api::prebuffer(&ui.engine, &hash.as_string(), &file.to_string(), start, ask).await;
+    let from = api::warm_from(start_ms, Some(start));
+    let started = api::prebuffer(&ui.engine, &hash.as_string(), &file.to_string(), from, ask).await;
     match started {
         Ok(progress) => views::prebuffer_progress(
             hash,

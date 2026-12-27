@@ -6,7 +6,15 @@
 //! A session ends when its lease runs out (no prebuffer call for 60 s), when it is
 //! cancelled, or when a player opens the file: at once if the player starts inside
 //! the warm range (the player inherits the plan through the scheduler's linger),
-//! else 5 s later, unless it is a caller's own and that caller still polls it.
+//! else 5 s later, or 30 s when it warms the middle of the file (players open a
+//! film at its start, whatever time they go on to), unless it is a caller's own
+//! and that caller still polls it.
+//!
+//! To resume a film, a session is asked for a playback time ([`WarmFrom::time`]).
+//! The byte to it is only in the film's own index ([`crate::places`]), so such a
+//! session first gets that, which the player reads too, and then moves to the
+//! place it names. Without an index it stays at the caller's byte. A caller that
+//! gives the byte the saved mark resumes at asks for the mark's time.
 //!
 //! Each file has one shared session, which every caller of
 //! [`TorrentHandle::prebuffer`] refreshes and moves. A caller that must not be
@@ -23,8 +31,11 @@ use seedpipe_sched::{AutoBuffer, BufferAsk};
 use seedpipe_types::{Clock, FileIdx, ReaderId};
 
 use crate::{
-    EngineError, StreamEntry, StreamHealth, TorrentHandle, actor::ActorMsg, actor::ready_from,
-    lock, reader::ReaderState,
+    EngineError, StreamEntry, StreamHealth, TorrentHandle,
+    actor::ActorMsg,
+    actor::ready_from,
+    lock,
+    reader::{Aim, ReaderState},
 };
 
 /// Seconds of media a fixed prebuffer warmed by default before Auto, and what
@@ -36,9 +47,55 @@ pub(crate) const DEFAULT_NEEDED: u64 = 1_000_000;
 const MIN_TARGET: u64 = 1 << 20;
 /// Longest prebuffer asked for, in seconds of media.
 const MAX_SECS: f64 = 600.0;
+/// How far a client's sum of the byte a mark resumes at may be off the engine's:
+/// it scales a time with other arithmetic.
+const SAME_BYTE: u64 = 4096;
 /// Most live sessions of callers' own per torrent: each holds a protected
 /// readahead window.
 const MAX_OWN_SESSIONS: usize = 4;
+
+/// Where in its file a prebuffer starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WarmFrom {
+    /// The byte, or the best guess at the one `ms` is at.
+    byte: Option<u64>,
+    /// The playback time.
+    ms: Option<u64>,
+}
+
+impl WarmFrom {
+    pub const START: Self = Self::byte(0);
+
+    pub const fn byte(byte: u64) -> Self {
+        Self {
+            byte: Some(byte),
+            ms: None,
+        }
+    }
+
+    /// From where a player reads when it opens the file at `ms`: `guess` until
+    /// the film's index says, and when it has none. A guess of 0 is none.
+    pub fn time(ms: u64, guess: Option<u64>) -> Self {
+        if ms == 0 {
+            return Self::START;
+        }
+        Self {
+            byte: guess.filter(|&byte| byte > 0),
+            ms: Some(ms),
+        }
+    }
+}
+
+/// Which session a call warms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WarmSession {
+    /// The file's shared session, opened if none is live.
+    Shared,
+    /// A new session of the caller's own.
+    New,
+    /// This live session.
+    Id(ReaderId),
+}
 
 /// Progress of one prebuffer session.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,8 +105,11 @@ pub struct PrebufferStatus {
     /// Whether the session is the file's shared one, rather than its own.
     pub shared: bool,
     pub file: FileIdx,
-    /// File-relative offset the session warms from.
+    /// File-relative offset the session warms from. For a playback time it moves
+    /// once, when the film's index says where that is; `ready` waits for it.
     pub start: u64,
+    /// The playback time it was asked to start at, in milliseconds.
+    pub start_ms: Option<u64>,
     /// Contiguous verified bytes from `start`, up to `target_bytes`.
     pub ready_bytes: u64,
     /// Bytes to warm: `seconds` of media at the media rate (1 MB/s while unknown),
@@ -85,12 +145,24 @@ pub struct PrebufferStatus {
 /// One session, kept by the torrent handle.
 pub(crate) struct Session {
     file: FileIdx,
-    start: u64,
+    from: WarmFrom,
     ask: BufferAsk,
     id: ReaderId,
     state: Arc<ReaderState>,
     /// The file's shared session (moved by every caller) or one of its own.
     shared: bool,
+}
+
+impl Session {
+    /// Whether it is asked for `from` already: the same time with another guess,
+    /// the byte it was asked for (which may have stood for a time that the mark
+    /// has moved from since), or the place its time turned out to be at.
+    fn is_from(&self, from: WarmFrom) -> bool {
+        match from.ms {
+            Some(_) => self.from.ms == from.ms,
+            None => from.byte == self.from.byte || from.byte == Some(self.state.aim().start),
+        }
+    }
 }
 
 impl TorrentHandle {
@@ -104,7 +176,7 @@ impl TorrentHandle {
         start: u64,
         ask: impl Into<BufferAsk>,
     ) -> Result<PrebufferStatus, EngineError> {
-        self.warm(file, start, ask.into(), Target::Shared)
+        self.warm(file, WarmFrom::byte(start), ask, WarmSession::Shared)
     }
 
     /// Open a session of the caller's own warming `file` from `start`: other
@@ -116,7 +188,7 @@ impl TorrentHandle {
         start: u64,
         ask: impl Into<BufferAsk>,
     ) -> Result<PrebufferStatus, EngineError> {
-        self.warm(file, start, ask.into(), Target::New)
+        self.warm(file, WarmFrom::byte(start), ask, WarmSession::New)
     }
 
     /// Refresh session `id` of `file`, moving it to `start` and `ask`.
@@ -128,25 +200,27 @@ impl TorrentHandle {
         start: u64,
         ask: impl Into<BufferAsk>,
     ) -> Result<PrebufferStatus, EngineError> {
-        self.warm(file, start, ask.into(), Target::Id(id))
+        self.warm(file, WarmFrom::byte(start), ask, WarmSession::Id(id))
     }
 
-    fn warm(
+    /// Any of the three above, also for a playback time.
+    pub fn warm(
         &self,
         file: FileIdx,
-        start: u64,
-        ask: BufferAsk,
-        target: Target,
+        from: WarmFrom,
+        ask: impl Into<BufferAsk>,
+        session: WarmSession,
     ) -> Result<PrebufferStatus, EngineError> {
         if let Some(refused) = self.inner.refusal() {
             return Err(refused);
         }
         let f = self.inner.meta.file(file).ok_or(EngineError::NoSuchFile)?;
-        if start >= f.len {
+        if from.byte.unwrap_or(0) >= f.len {
             return Err(EngineError::BadRange);
         }
+        let from = self.with_time(file, from);
         // A bad number of seconds is no preference: Auto.
-        let ask = match ask {
+        let ask = match ask.into() {
             BufferAsk::Secs(s) if s.is_finite() && s >= 0.0 => BufferAsk::Secs(s.min(MAX_SECS)),
             _ => BufferAsk::Auto,
         };
@@ -156,10 +230,10 @@ impl TorrentHandle {
         sessions.retain(|s| !s.state.is_gone());
         let existing = sessions.iter_mut().find(|s| {
             s.file == file
-                && match target {
-                    Target::Shared => s.shared,
-                    Target::New => false,
-                    Target::Id(id) => s.id == id,
+                && match session {
+                    WarmSession::Shared => s.shared,
+                    WarmSession::New => false,
+                    WarmSession::Id(id) => s.id == id,
                 }
         });
         if let Some(s) = existing {
@@ -172,10 +246,15 @@ impl TorrentHandle {
             s.state.handoff_by.store(0, Ordering::Release);
             s.ask = ask;
             store_ask(&s.state, ask);
-            if s.start != start {
-                s.start = start;
-                let pos = offset + start;
-                s.state.pos.store(pos, Ordering::Release);
+            if !s.is_from(from) {
+                s.from = from;
+                let pos = {
+                    let mut aim = s.state.aim();
+                    *aim = self.aim(file, from);
+                    let pos = offset + aim.start;
+                    s.state.pos.store(pos, Ordering::Release);
+                    pos
+                };
                 if self
                     .inner
                     .ctl
@@ -187,16 +266,19 @@ impl TorrentHandle {
             }
             return Ok(self.session_status(s));
         }
-        if matches!(target, Target::Id(_)) {
+        if matches!(session, WarmSession::Id(_)) {
             return Err(EngineError::NotFound);
         }
-        if matches!(target, Target::New)
+        if matches!(session, WarmSession::New)
             && sessions.iter().filter(|s| !s.shared).count() >= MAX_OWN_SESSIONS
         {
             return Err(EngineError::Busy);
         }
         let id = self.inner.claim_reader()?;
         let state = Arc::new(ReaderState::new(file, end, now, true));
+        let aim = self.aim(file, from);
+        let start = aim.start;
+        *state.aim() = aim;
         let pos = offset + start;
         state.pos.store(pos, Ordering::Release);
         store_ask(&state, ask);
@@ -231,6 +313,7 @@ impl TorrentHandle {
             stream = id.0,
             file = file.0,
             start,
+            ms = aim.ms,
             ?ask,
             "prebuffer started"
         );
@@ -241,15 +324,49 @@ impl TorrentHandle {
             .inc(crate::metrics::STREAM_PREBUFFER);
         let session = Session {
             file,
-            start,
+            from,
             ask,
             id,
             state,
-            shared: matches!(target, Target::Shared),
+            shared: matches!(session, WarmSession::Shared),
         };
         let status = self.session_status(&session);
         sessions.push(session);
         Ok(status)
+    }
+
+    /// `from` with the time it stands for when it is the byte `file`'s saved mark
+    /// resumes at: a client that knows only the bytes of the listing.
+    fn with_time(&self, file: FileIdx, from: WarmFrom) -> WarmFrom {
+        let (Some(byte @ 1..), None) = (from.byte, from.ms) else {
+            return from;
+        };
+        let mark = || {
+            let engine = self.inner.engine.upgrade()?;
+            let records = lock(&engine.records);
+            let rec = &records.get(&self.info_hash())?.rec;
+            let len = self.inner.meta.file(file)?.len;
+            rec.resume_of(file.0)?.start(len)
+        };
+        match mark().filter(|start| start.bytes.abs_diff(byte) <= SAME_BYTE) {
+            Some(start) => WarmFrom::time(start.ms, Some(byte)),
+            None => from,
+        }
+    }
+
+    /// Where a session asked for `from` starts now: already at its time's place
+    /// when the film's index was read, else waiting for it.
+    fn aim(&self, file: FileIdx, from: WarmFrom) -> Aim {
+        let known = from.ms.and_then(|ms| self.place_of(file, ms));
+        let len = self.inner.meta.file(file).map_or(0, |f| f.len);
+        let start = known.or(from.byte).unwrap_or(0);
+        Aim {
+            start: start.min(len.saturating_sub(1)),
+            ms: from.ms,
+            guessed: from.byte.is_some(),
+            since: (from.ms.is_some() && known.is_none()).then(|| self.inner.clock.now()),
+            detour: None,
+        }
     }
 
     /// Progress of the shared session warming `file`, if one is live; refreshes
@@ -340,19 +457,24 @@ impl TorrentHandle {
         let meta = &self.inner.meta;
         let (offset, len) = meta.file(s.file).map_or((0, 0), |f| (f.offset, f.len));
         let st = &s.state;
+        let aim = *st.aim();
         let needed = Some(st.needed_bps.load(Ordering::Relaxed)).filter(|&n| n > 0);
         let download = st.download_bps.load(Ordering::Relaxed);
         let window = match st.window.load(Ordering::Relaxed) {
             0 => self.inner.min_window,
             w => w,
         };
-        let remaining = len.saturating_sub(s.start);
+        let remaining = len.saturating_sub(aim.start);
         let probed = st.media_probed.load(Ordering::Relaxed);
         let seconds = buffer_secs(s.ask, needed, download, probed);
         // While Auto waits for the media rate, show the default's size.
         let secs = seconds.unwrap_or(DEFAULT_PREBUFFER_SECS);
-        let target = target_bytes(secs, needed, window, remaining);
         let asked = target_bytes(secs, needed, u64::MAX, remaining);
+        let target = match aim.since {
+            // The window is not planned at its start yet.
+            Some(_) => asked,
+            None => target_bytes(secs, needed, window, remaining),
+        };
         // Within a piece of what was asked counts as all of it: the window is
         // planned in whole pieces.
         let piece = meta.geometry.piece_len() as u64;
@@ -362,18 +484,23 @@ impl TorrentHandle {
                 let burst = lock(&engine.burst).status(&engine.pool);
                 burst.cap >= burst.limit
             });
-        let from = offset + s.start;
+        let from = offset + aim.start;
         let ready_bytes = ready_from(&meta.geometry, &self.inner.shared(), from, from + target);
         // Ready once it holds what was asked, or all the cache can hold of it:
-        // while the cache may still grow toward it, the target is not final.
-        let ready = seconds.is_some() && ready_bytes >= target && (!short || memory_limited);
+        // while the cache may still grow toward it, the target is not final. Nor
+        // is the start while it waits for the film's index.
+        let ready = aim.since.is_none()
+            && seconds.is_some()
+            && ready_bytes >= target
+            && (!short || memory_limited);
         let eta = (!ready && download > 0)
             .then(|| Duration::from_secs_f64((target - ready_bytes) as f64 / download as f64));
         PrebufferStatus {
             id: s.id,
             shared: s.shared,
             file: s.file,
-            start: s.start,
+            start: aim.start,
+            start_ms: aim.ms,
             ready_bytes,
             target_bytes: target,
             ready,
@@ -420,17 +547,6 @@ pub(crate) fn buffer_secs(
             None => probed.then_some(DEFAULT_PREBUFFER_SECS),
         },
     }
-}
-
-/// Which session a call warms.
-#[derive(Clone, Copy)]
-enum Target {
-    /// The file's shared session, opened if none is live.
-    Shared,
-    /// A new session of the caller's own.
-    New,
-    /// This live session.
-    Id(ReaderId),
 }
 
 /// `seconds` of media at `needed` bytes/s (1 MB/s unknown), at least 1 MiB, then

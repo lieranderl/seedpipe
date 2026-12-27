@@ -40,6 +40,11 @@ mod network;
 mod outbox;
 mod peer;
 mod persist;
+/// Public only with the `fuzzing` feature, for the `container` fuzz target.
+#[cfg(feature = "fuzzing")]
+pub mod places;
+#[cfg(not(feature = "fuzzing"))]
+mod places;
 mod portmap;
 mod prebuffer;
 pub mod probe;
@@ -101,7 +106,7 @@ pub use metrics::{
     CounterVec, DialResult, EngineMetrics, Histogram, HistogramSnapshot, HotCounter,
 };
 pub use persist::{Entry, ResumeItem};
-pub use prebuffer::{DEFAULT_PREBUFFER_SECS, PrebufferStatus};
+pub use prebuffer::{DEFAULT_PREBUFFER_SECS, PrebufferStatus, WarmFrom, WarmSession};
 pub use rate::MIN_RATE as MIN_RATE_LIMIT;
 pub use reader::{FileReader, ReadError};
 pub use seedpipe_sched::BurstState;
@@ -1694,7 +1699,9 @@ impl Engine {
             uploads: self.inner.uploads.clone(),
             swarm,
             limits: self.inner.limits.clone(),
+            places: places::Shared::default(),
         };
+        let places = seed.places.clone();
         let (actor, shared) = seed.build(0);
 
         let mut sources = opts.sources;
@@ -1750,6 +1757,7 @@ impl Engine {
                 cancel,
                 tasks: std::sync::Mutex::new(Vec::new()),
                 streams: std::sync::Mutex::new(Vec::new()),
+                places,
                 prebuffers: std::sync::Mutex::new(Vec::new()),
                 min_window: self.inner.cfg.sched.min_window,
                 engine: Arc::downgrade(&self.inner),
@@ -1899,6 +1907,8 @@ struct TorrentInner {
     tasks: std::sync::Mutex<Vec<JoinHandle<()>>>,
     /// Open streams, for [`TorrentHandle::status`]; dead entries are pruned there.
     streams: std::sync::Mutex<Vec<StreamEntry>>,
+    /// Where times are in the files streamed lately, from their seek indexes.
+    places: places::Shared,
     /// Prebuffer sessions, at most one per file (lock before `streams`).
     prebuffers: std::sync::Mutex<Vec<prebuffer::Session>>,
     /// The scheduler's smallest readahead: the prebuffer target bound until the
@@ -1945,6 +1955,41 @@ impl TorrentInner {
             None => Ok(id),
         }
     }
+}
+
+/// Copy bytes of `file` from file-relative `off` into `buf`, only from pieces
+/// already verified in memory: never fetches. Returns how many were copied,
+/// stopping at the first piece not in memory or at the end of the file.
+pub(crate) fn copy_resident(
+    meta: &Meta,
+    shared: &TorrentShared,
+    file: FileIdx,
+    off: u64,
+    buf: &mut [u8],
+) -> usize {
+    let Some(f) = meta.file(file) else {
+        return 0;
+    };
+    let geom = &meta.geometry;
+    let want = f.len.saturating_sub(off).min(buf.len() as u64) as usize;
+    let mut done = 0;
+    while done < want {
+        let pos = f.offset + off + done as u64;
+        let Some(piece) = geom.piece_at(pos) else {
+            break;
+        };
+        let Some(v) = shared.get(piece) else { break };
+        let in_piece = (pos - geom.piece_range(piece).start) as u32;
+        let max = u32::try_from(want - done).unwrap_or(u32::MAX);
+        let frame = v.slice(in_piece, max);
+        if frame.is_empty() {
+            break;
+        }
+        let n = frame.len().min(want - done);
+        buf[done..done + n].copy_from_slice(&frame[..n]);
+        done += n;
+    }
+    done
 }
 
 struct StreamEntry {
@@ -2205,34 +2250,16 @@ impl TorrentHandle {
         }
     }
 
-    /// Copy bytes of `file` from file-relative `off` into `buf`, only from pieces
-    /// already verified in memory: never fetches. Returns how many were copied,
-    /// stopping at the first piece not in memory or at the end of the file.
+    /// Copy bytes of `file` from file-relative `off` into `buf`, as [`copy_resident`].
     pub(crate) fn copy_resident(&self, file: FileIdx, off: u64, buf: &mut [u8]) -> usize {
-        let Some(f) = self.inner.meta.file(file) else {
-            return 0;
-        };
-        let geom = &self.inner.meta.geometry;
-        let shared = self.inner.shared();
-        let want = f.len.saturating_sub(off).min(buf.len() as u64) as usize;
-        let mut done = 0;
-        while done < want {
-            let pos = f.offset + off + done as u64;
-            let Some(piece) = geom.piece_at(pos) else {
-                break;
-            };
-            let Some(v) = shared.get(piece) else { break };
-            let in_piece = (pos - geom.piece_range(piece).start) as u32;
-            let max = u32::try_from(want - done).unwrap_or(u32::MAX);
-            let frame = v.slice(in_piece, max);
-            if frame.is_empty() {
-                break;
-            }
-            let n = frame.len().min(want - done);
-            buf[done..done + n].copy_from_slice(&frame[..n]);
-            done += n;
-        }
-        done
+        copy_resident(&self.inner.meta, &self.inner.shared(), file, off, buf)
+    }
+
+    /// The byte a player starts at when it opens `file` at `ms`, if the file's
+    /// seek index was read.
+    pub(crate) fn place_of(&self, file: FileIdx, ms: u64) -> Option<u64> {
+        let places = lock(&self.inner.places);
+        Some(places.get(&file)?.as_ref()?.byte_at(ms))
     }
 
     /// Stream bytes `start..` of `file` (file-relative offsets) to its end.

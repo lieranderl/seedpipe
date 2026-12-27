@@ -28,7 +28,7 @@ pub enum Probed {
 }
 
 /// Longest believable duration (1000 hours); anything longer is malformed.
-const MAX_MS: u64 = 1000 * 3600 * 1000;
+pub(crate) const MAX_MS: u64 = 1000 * 3600 * 1000;
 /// Reads a probe may make (each a header or one small body).
 const MAX_READS: u32 = 192;
 /// Largest `Info` element read whole.
@@ -36,9 +36,9 @@ const MAX_INFO: u64 = 64 << 10;
 /// Elements or boxes walked at one level.
 const MAX_SIBLINGS: u32 = 64;
 
-const EBML: u32 = 0x1A45_DFA3;
+pub(crate) const EBML: u32 = 0x1A45_DFA3;
 const SEGMENT: u32 = 0x1853_8067;
-const INFO: u32 = 0x1549_A966;
+pub(crate) const INFO: u32 = 0x1549_A966;
 const CLUSTER: u32 = 0x1F43_B675;
 const TIMECODE_SCALE: u32 = 0x2A_D7B1;
 const DURATION: u32 = 0x4489;
@@ -66,18 +66,28 @@ pub fn duration_ms(len: u64, read: &mut dyn FnMut(u64, &mut [u8]) -> usize) -> P
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stop {
+pub enum Stop {
+    /// Not there, or malformed: reading again would not help.
     Absent,
+    /// Not in memory yet.
     Later,
 }
 
-struct Src<'a> {
+pub(crate) struct Src<'a> {
     len: u64,
     read: &'a mut dyn FnMut(u64, &mut [u8]) -> usize,
     reads: u32,
 }
 
-impl Src<'_> {
+impl<'a> Src<'a> {
+    pub(crate) fn new(len: u64, read: &'a mut dyn FnMut(u64, &mut [u8]) -> usize) -> Self {
+        Self {
+            len,
+            read,
+            reads: 0,
+        }
+    }
+
     /// Up to `n` bytes at `off`, fewer only at the end of the file.
     fn upto(&mut self, off: u64, n: usize) -> Result<Vec<u8>, Stop> {
         self.reads += 1;
@@ -113,7 +123,7 @@ fn duration_from(ms: f64) -> Result<u64, Stop> {
 // --- Matroska / WebM ---------------------------------------------------------
 
 /// An element ID (1 to 4 bytes, marker bits kept) and its length.
-fn ebml_id(b: &[u8]) -> Option<(u32, usize)> {
+pub(crate) fn ebml_id(b: &[u8]) -> Option<(u32, usize)> {
     let first = *b.first()?;
     let n = first.leading_zeros() as usize + 1;
     if n > 4 || b.len() < n {
@@ -123,7 +133,7 @@ fn ebml_id(b: &[u8]) -> Option<(u32, usize)> {
 }
 
 /// An element size (1 to 8 bytes, marker removed; all ones is unknown) and its length.
-fn ebml_size(b: &[u8]) -> Option<(Option<u64>, usize)> {
+pub(crate) fn ebml_size(b: &[u8]) -> Option<(Option<u64>, usize)> {
     let first = *b.first()?;
     let n = first.leading_zeros() as usize + 1;
     if n > 8 || b.len() < n {
@@ -147,7 +157,7 @@ fn element(src: &mut Src<'_>, off: u64) -> Result<(u32, Option<u64>, u64), Stop>
     Ok((id, size, (a + c) as u64))
 }
 
-fn segment_bounds(src: &mut Src<'_>) -> Result<(u64, u64), Stop> {
+pub(crate) fn segment_bounds(src: &mut Src<'_>) -> Result<(u64, u64), Stop> {
     let (id, size, header) = element(src, 0)?;
     if id != EBML {
         return Err(Stop::Absent);
@@ -178,7 +188,7 @@ fn segment_bounds(src: &mut Src<'_>) -> Result<(u64, u64), Stop> {
         .ok_or(Stop::Absent)?
 }
 
-fn matroska_child(src: &mut Src<'_>, wanted: u32) -> Result<Vec<u8>, Stop> {
+pub(crate) fn matroska_child(src: &mut Src<'_>, wanted: u32) -> Result<Vec<u8>, Stop> {
     let (start, end) = segment_bounds(src)?;
     // Header metadata normally precedes the first Cluster.
     let mut off = start;
@@ -208,6 +218,19 @@ fn matroska_child(src: &mut Src<'_>, wanted: u32) -> Result<Vec<u8>, Stop> {
 
 fn matroska(src: &mut Src<'_>) -> Result<u64, Stop> {
     info_duration(&matroska_child(src, INFO)?)
+}
+
+/// Nanoseconds per unit of time, from the body of an `Info` element.
+pub(crate) fn timecode_scale(mut info: &[u8]) -> Result<u64, Stop> {
+    while let Some((id, body)) = pop_element(&mut info)? {
+        if id == TIMECODE_SCALE {
+            return ebml_uint(body).and_then(|scale| match scale {
+                0 => Err(Stop::Absent),
+                scale => Ok(scale),
+            });
+        }
+    }
+    Ok(1_000_000)
 }
 
 /// A Matroska/WebM track, as declared by its container metadata.
@@ -551,7 +574,7 @@ fn track_string(bytes: &[u8]) -> Option<String> {
     (!value.is_empty() && !value.chars().any(char::is_control)).then(|| value.to_owned())
 }
 
-fn ebml_uint(bytes: &[u8]) -> Result<u64, Stop> {
+pub(crate) fn ebml_uint(bytes: &[u8]) -> Result<u64, Stop> {
     if bytes.len() > 8 {
         return Err(Stop::Absent);
     }
@@ -560,7 +583,7 @@ fn ebml_uint(bytes: &[u8]) -> Result<u64, Stop> {
         .fold(0, |value, &byte| (value << 8) | u64::from(byte)))
 }
 
-fn pop_element<'a>(input: &mut &'a [u8]) -> Result<Option<(u32, &'a [u8])>, Stop> {
+pub(crate) fn pop_element<'a>(input: &mut &'a [u8]) -> Result<Option<(u32, &'a [u8])>, Stop> {
     if input.is_empty() {
         return Ok(None);
     }

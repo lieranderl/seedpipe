@@ -29,8 +29,9 @@ pub(crate) struct Reader {
     pub file: FileIdx,
     pub span: ByteRange,
     /// End (exclusive) of what the reader will read: the end of a closed HTTP
-    /// range (`ReaderOpen::end`, with `SchedConfig::range_end`), else the end
-    /// of the file. Nothing past it is wanted.
+    /// range (`ReaderOpen::end`, with `SchedConfig::range_end`) or where a
+    /// prebuffer stops for now (`Event::PrebufferMoved`), else the end of the
+    /// file. Nothing past it is wanted.
     pub end: u64,
     pub hints: MediaHints,
     pub pos: u64,
@@ -86,6 +87,9 @@ pub(crate) struct Reader {
     /// Bytes a prebuffer is asked to hold from its position
     /// (`Event::PrebufferTarget`; 0: none asked).
     pub prebuffer_target: u64,
+    /// A prebuffer that keeps what it has while a player opens the file
+    /// elsewhere (`Event::PrebufferHold`).
+    pub hold: bool,
     /// Start of the last seek (the first 4 blocks after it get more duplicate copies).
     pub seek_pos: u64,
     /// When the reader last started somewhere new (a fresh open or a seek
@@ -191,6 +195,7 @@ impl Reader {
             window_secs: 0,
             paced_need: 0,
             prebuffer_target: 0,
+            hold: false,
             seek_pos: pos,
             seek_at: None,
             seek_wide: false,
@@ -507,7 +512,8 @@ impl Scheduler {
         let pos = pos.clamp(span.start, span.end);
         let mut r = Reader::new(id, file, span, pos, hints, now, &self.cfg);
         r.prebuffer = prebuffer;
-        r.open_ended = end.is_none();
+        // A prebuffer's end is where it stops for now, not a player's request.
+        r.open_ended = prebuffer || end.is_none();
         // Playback starting: no other reader of the file but prebuffers (a
         // player taking over a prebuffer's window is a continuation below).
         // A reopen near the start soon after a first open is playback start
@@ -545,8 +551,7 @@ impl Scheduler {
             }
             None => self.readers.iter().any(|o| o.file == file),
         };
-        if self.cfg.range_end
-            && honour_end
+        if (prebuffer || self.cfg.range_end && honour_end)
             && let Some(e) = end
         {
             r.end = e.clamp(pos, span.end);
@@ -796,9 +801,38 @@ impl Scheduler {
         }
     }
 
-    /// New prober hints for `file`: every reader of it (lingering ones included, so
-    /// a re-open inherits them) takes the hints, and an unsampled playback rate is
-    /// re-seeded from the media bitrate. Windows follow on the replan.
+    pub(crate) fn on_prebuffer_moved(
+        &mut self,
+        id: ReaderId,
+        pos: u64,
+        end: Option<u64>,
+        now: Tick,
+        out: &mut Vec<Command>,
+    ) {
+        let Some(r) = self.readers.iter_mut().find(|r| r.id == id && r.prebuffer) else {
+            return;
+        };
+        r.end = end.map_or(r.span.end, |end| {
+            end.clamp(pos.max(r.span.start), r.span.end)
+        });
+        self.on_reader_moved(id, pos, now, out);
+    }
+
+    pub(crate) fn on_prebuffer_hold(
+        &mut self,
+        id: ReaderId,
+        on: bool,
+        now: Tick,
+        out: &mut Vec<Command>,
+    ) {
+        let Some(r) = self.readers.iter_mut().find(|r| r.id == id && r.prebuffer) else {
+            return;
+        };
+        if std::mem::replace(&mut r.hold, on) != on {
+            self.replan(now, out);
+        }
+    }
+
     pub(crate) fn on_prebuffer_target(
         &mut self,
         id: ReaderId,
@@ -816,6 +850,9 @@ impl Scheduler {
         self.replan(now, out);
     }
 
+    /// New prober hints for `file`: every reader of it (lingering ones included, so
+    /// a re-open inherits them) takes the hints, and an unsampled playback rate is
+    /// re-seeded from the media bitrate. Windows follow on the replan.
     pub(crate) fn on_reader_hints(
         &mut self,
         file: FileIdx,
@@ -889,6 +926,15 @@ impl Scheduler {
         let mut pinned_total = 0u64;
         let mut crit_total = 0u64;
         let mut rate_sum = 0f64;
+        let held: SmallVec<[FileIdx; 2]> = self
+            .readers
+            .iter()
+            .filter(|r| r.hold && r.active())
+            .map(|r| r.file)
+            .collect();
+        // A player of a file whose prebuffer holds: outside the split by rate.
+        let opening = |r: &Reader| !r.prebuffer && held.contains(&r.file);
+        let opening_ahead = cfg.min_window.max(pl);
         for i in 0..self.readers.len() {
             let r = &self.readers[i];
             let first_of_file = !self.readers[..i].iter().any(|o| o.file == r.file);
@@ -897,13 +943,20 @@ impl Scheduler {
             if first_of_file {
                 pinned_total += bytes;
             }
-            if r.active() {
-                crit_total += (cfg.critical_bytes.div_ceil(pl) + 1) * pl;
+            let opens = opening(r);
+            if r.active() && !r.hold {
+                let next = match opens {
+                    true => cfg.critical_bytes.max(opening_ahead),
+                    false => cfg.critical_bytes,
+                };
+                crit_total += (next.div_ceil(pl) + 1) * pl;
             }
             let r = &mut self.readers[i];
             if r.st == RState::Open {
                 r.update_bulk(dl, now, cfg);
-                rate_sum += r.window_rate(dl, now);
+                if !opens {
+                    rate_sum += r.window_rate(dl, now);
+                }
             }
             r.index = pinned
                 .iter()
@@ -936,8 +989,13 @@ impl Scheduler {
                 // deadlines use the 1 MB/s floor.
                 let lo = (2 * pl).max(cfg.min_window) as f64;
                 let rate = r.window_rate(dl, now);
-                let fraction = rate / rate_sum;
-                let share = (avail * fraction).max(pl as f64);
+                let opens = opening(r);
+                let fraction = if opens { 1.0 } else { rate / rate_sum };
+                let share = if opens {
+                    opening_ahead as f64
+                } else {
+                    (avail * fraction).max(pl as f64)
+                };
                 let sized = |rate: f64, share: f64| {
                     let t = window_secs(cfg, dl / rate);
                     ((rate * t as f64).max(lo).min(share) as u64, t)
@@ -951,7 +1009,7 @@ impl Scheduler {
                 // reader's long readahead must not turn urgent and spread duplicates
                 // and partials across the cache. Only that extent takes the bulk
                 // share (R2b).
-                let ra_share = if r.bulk {
+                let ra_share = if r.bulk && !opens {
                     (avail_bulk * fraction).max(pl as f64)
                 } else {
                     share
@@ -982,7 +1040,7 @@ impl Scheduler {
                         let reserved = (pinned_total + crit_total) as f64;
                         ((want / fraction + reserved) / cfg.readahead_share) as u64
                     }
-                } else if r.bulk || cfg.burst_paced_secs == 0 {
+                } else if r.bulk || opens || cfg.burst_paced_secs == 0 {
                     0
                 } else {
                     let rate = r.rate.max(1.0);

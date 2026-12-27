@@ -18,7 +18,7 @@ use axum::{
 };
 use seedpipe_engine::{
     AddOptions, BufferAsk, Engine, EngineError, Entry, Link, PrebufferStatus, ProbedTracks,
-    TorrentCategory, TorrentDetails, TorrentHandle, TrackKind,
+    TorrentCategory, TorrentDetails, TorrentHandle, TrackKind, WarmFrom, WarmSession,
 };
 use seedpipe_types::{FileIdx, ReaderId};
 use seedpipe_wire::Id20;
@@ -1577,7 +1577,7 @@ const PREBUFFER_NOT_FOUND: Problem = Problem::new(
 const BAD_PREBUFFER: Problem = Problem::new(
     StatusCode::BAD_REQUEST,
     "invalid-prebuffer-request",
-    "send no body or a JSON object with optional start_bytes (below the file size) and seconds (non-negative, or \"auto\")",
+    "send no body or a JSON object with optional start_ms, start_bytes (below the file size) and seconds (non-negative, or \"auto\")",
 );
 const TORRENT_UNAVAILABLE: Problem = Problem::new(
     StatusCode::SERVICE_UNAVAILABLE,
@@ -1634,6 +1634,9 @@ impl<'de> Deserialize<'de> for BufferInput {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PrebufferInput {
+    /// The playback time the player will open the file at. `start_bytes` is
+    /// then only where to start until the film's index says where that is.
+    start_ms: Option<u64>,
     start_bytes: Option<u64>,
     seconds: Option<BufferInput>,
     /// Open a session of the caller's own instead of the file's shared one.
@@ -1641,15 +1644,19 @@ struct PrebufferInput {
     new_session: bool,
 }
 
-/// Which prebuffer session a call warms.
-#[derive(Clone, Copy)]
-pub(crate) enum Session {
-    /// The file's shared session.
-    Shared,
-    /// A new session of the caller's own.
-    New,
-    /// This live session.
-    Id(u64),
+impl PrebufferInput {
+    fn from(&self) -> WarmFrom {
+        warm_from(self.start_ms, self.start_bytes)
+    }
+}
+
+/// Where to buffer from as a request gives it: a time, a byte, or a time and the
+/// best guess at its byte; the start of the file without either.
+pub(crate) fn warm_from(start_ms: Option<u64>, start_bytes: Option<u64>) -> WarmFrom {
+    match start_ms {
+        Some(ms) => WarmFrom::time(ms, start_bytes),
+        None => WarmFrom::byte(start_bytes.unwrap_or(0)),
+    }
 }
 
 /// A prebuffer session's progress as the API reports it.
@@ -1660,7 +1667,10 @@ pub(crate) struct Prebuffer {
     /// Whether this is the file's shared session.
     pub shared: bool,
     pub file_index: u32,
+    /// Moves once when `start_ms` is set and the film's index says where that is.
     pub start_bytes: u64,
+    /// The playback time the session was asked to start at.
+    pub start_ms: Option<u64>,
     pub ready_bytes: u64,
     pub target_bytes: u64,
     /// What was asked: the seconds at the media rate, before the memory bound.
@@ -1688,6 +1698,7 @@ impl From<PrebufferStatus> for Prebuffer {
             shared: status.shared,
             file_index: status.file.0,
             start_bytes: status.start,
+            start_ms: status.start_ms,
             ready_bytes: status.ready_bytes,
             target_bytes: status.target_bytes,
             asked_bytes: status.asked_bytes,
@@ -1726,15 +1737,15 @@ fn media_file(entry: &Entry, file: &str) -> Result<FileIdx, Problem> {
 }
 
 /// Start (or refresh) the shared session warming `file` of the torrent from
-/// `start`, loading a stored torrent first.
+/// `from`, loading a stored torrent first.
 pub(crate) async fn prebuffer(
     engine: &Engine,
     ih: &str,
     file: &str,
-    start: u64,
+    from: WarmFrom,
     ask: impl Into<BufferAsk>,
 ) -> Result<Prebuffer, Problem> {
-    prebuffer_in(engine, ih, file, start, ask.into(), Session::Shared).await
+    prebuffer_in(engine, ih, file, from, ask.into(), WarmSession::Shared).await
 }
 
 const PREBUFFER_SESSIONS_FULL: Problem = Problem::new(
@@ -1749,9 +1760,9 @@ pub(crate) async fn prebuffer_in(
     engine: &Engine,
     ih: &str,
     file: &str,
-    start: u64,
+    from: WarmFrom,
     ask: BufferAsk,
-    session: Session,
+    session: WarmSession,
 ) -> Result<Prebuffer, Problem> {
     let entry = get_entry(engine, ih)?;
     let file = media_file(&entry, file)?;
@@ -1763,24 +1774,23 @@ pub(crate) async fn prebuffer_in(
             Ok(Err(EngineError::PieceTooLarge { .. })) => return Err(PIECE_TOO_LARGE),
             Ok(Err(_)) | Err(_) => return Err(TORRENT_UNAVAILABLE),
         };
-    let start_in = |torrent: &TorrentHandle| match &session {
-        Session::Shared => torrent.prebuffer(file, start, ask),
-        Session::New => torrent.prebuffer_session(file, start, ask),
-        Session::Id(id) => torrent.prebuffer_refresh(ReaderId(*id), file, start, ask),
-    };
-    let mut warmed = start_in(&torrent);
+    let mut warmed = torrent.warm(file, from, ask, session);
     if matches!(warmed, Err(EngineError::ShuttingDown)) {
         // An idle unload may have taken the torrent since it was loaded.
         if let Ok(Ok(torrent)) =
             tokio::time::timeout(crate::LOAD_TIMEOUT, engine.reload(&torrent)).await
         {
-            warmed = start_in(&torrent);
+            warmed = torrent.warm(file, from, ask, session);
         }
     }
     match warmed {
         Ok(status) => Ok(status.into()),
-        Err(EngineError::NotFound) if matches!(session, Session::Id(_)) => Err(PREBUFFER_NOT_FOUND),
-        Err(EngineError::Busy) if matches!(session, Session::New) => Err(PREBUFFER_SESSIONS_FULL),
+        Err(EngineError::NotFound) if matches!(session, WarmSession::Id(_)) => {
+            Err(PREBUFFER_NOT_FOUND)
+        }
+        Err(EngineError::Busy) if matches!(session, WarmSession::New) => {
+            Err(PREBUFFER_SESSIONS_FULL)
+        }
         Err(EngineError::NoSuchFile) => Err(FILE_NOT_FOUND),
         Err(EngineError::BadRange) => Err(BAD_PREBUFFER),
         Err(EngineError::Internal(_)) => Err(TORRENT_FAILED),
@@ -1842,6 +1852,7 @@ fn prebuffer_input(
     let body = body.map_err(|error| upload_error(error.status()))?;
     let input = if body.iter().all(u8::is_ascii_whitespace) {
         PrebufferInput {
+            start_ms: None,
             start_bytes: None,
             seconds: None,
             new_session: false,
@@ -1861,12 +1872,11 @@ async fn start_prebuffer(
 ) -> Result<Response, Problem> {
     let (input, ask) = prebuffer_input(&headers, body)?;
     let session = if input.new_session {
-        Session::New
+        WarmSession::New
     } else {
-        Session::Shared
+        WarmSession::Shared
     };
-    let start = input.start_bytes.unwrap_or(0);
-    let status = prebuffer_in(&engine, &ih, &file, start, ask, session).await?;
+    let status = prebuffer_in(&engine, &ih, &file, input.from(), ask, session).await?;
     Ok(no_store(status))
 }
 
@@ -1889,8 +1899,8 @@ async fn refresh_session(
     if input.new_session {
         return Err(BAD_PREBUFFER);
     }
-    let start = input.start_bytes.unwrap_or(0);
-    let status = prebuffer_in(&engine, &ih, &file, start, ask, Session::Id(id)).await?;
+    let session = WarmSession::Id(ReaderId(id));
+    let status = prebuffer_in(&engine, &ih, &file, input.from(), ask, session).await?;
     Ok(no_store(status))
 }
 

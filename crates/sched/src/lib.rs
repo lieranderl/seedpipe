@@ -402,8 +402,13 @@ impl Scheduler {
                 id,
                 file,
                 pos,
+                end,
                 hints,
-            } => self.on_reader_open(id, file, pos, None, hints, true, now, out),
+            } => self.on_reader_open(id, file, pos, end, hints, true, now, out),
+            Event::PrebufferMoved { id, pos, end } => {
+                self.on_prebuffer_moved(id, pos, end, now, out);
+            }
+            Event::PrebufferHold { id, on } => self.on_prebuffer_hold(id, on, now, out),
             Event::ReaderMoved { id, pos } => self.on_reader_moved(id, pos, now, out),
             Event::ReaderWaiting { id, piece } => self.on_reader_waiting(id, piece, now, out),
             Event::ReaderHints { file, hints } => self.on_reader_hints(file, hints, now, out),

@@ -787,7 +787,7 @@
             resumeFailed = false;
             // From another source, the server does not know the byte of this position.
             if (!ours) return;
-            // The listed file follows: the server resumes here now (see startBytes).
+            // The listed file follows: the server resumes here now (see startAt).
             file.resume_in_progress = true;
             file.resume_estimated = false;
             file.resume_position_ms = body.position_ms;
@@ -1357,15 +1357,15 @@
     }
 
     /**
-     * Buffer `item` from `start`: in the buffer Prepare or an earlier Play
-     * opened for it while that lasts, else in a new one of our own, which other
-     * viewers of the file do not move. The shared one when the torrent has no
-     * room for one more.
+     * Buffer `item` for where `play` starts it (see askPlay): in the buffer
+     * Prepare or an earlier Play opened for it while that lasts, else in a new one
+     * of our own, which other viewers of the file do not move. The shared one when
+     * the torrent has no room for one more.
      */
-    function warm(ctx, item, start, seconds, done, failed) {
+    function warm(ctx, item, play, seconds, done, failed) {
         var path = warmPath(ctx, item);
         var post = function (to, own, refused) {
-            var body = { start_bytes: start || 0, seconds: seconds };
+            var body = { start_ms: play.start_ms, start_bytes: play.start_bytes || 0, seconds: seconds };
             if (own) body.new_session = true;
             api('POST', to, body, function (state) {
                 item.warm = { id: state.session_id, shared: state.shared };
@@ -1386,12 +1386,13 @@
     }
 
     /**
-     * The byte to buffer from when Lampa opens `item` elsewhere than the server
+     * Where to buffer from when Lampa opens `item` elsewhere than the server
      * resumes it: at another release's position (`resume`), or at one that only
-     * Lampa has, as for a temporary torrent. Undefined leaves it to the server,
-     * which knows the byte its own position was at.
+     * Lampa has, as for a temporary torrent. The server finds the place of the
+     * time in the film's index; the byte is an estimate to go by until then, when
+     * a length is known. Null leaves both to the server.
      */
-    function startBytes(ctx, item, resume) {
+    function startAt(ctx, item, resume) {
         var file = item.file;
         var view = item.view;
         var time = resume ? resume.time : view.time;
@@ -1400,23 +1401,30 @@
             // From 90% on Lampa's own player starts over but an external one opens at the
             // time: the server decides. With another release's position in the view, launch
             // goes by the server's. What stopped in the first 10 s starts over.
-            if (view.percent >= 90 || releaseResume(ctx, item)) return undefined;
+            if (view.percent >= 90 || releaseResume(ctx, item)) return null;
             if (!(time > 10)) time = 0;
             var known = file.resume_in_progress ? startMs(file) / 1000 || 0 : 0;
-            if (Math.abs(time - known) <= 5) return undefined;
+            if (Math.abs(time - known) <= 5) return null;
         }
-        if (!file.bytes || !(duration > 0)) return undefined;
-        return Math.min(file.bytes - 1, Math.floor(file.bytes * time / duration));
+        return {
+            ms: Math.round(time * 1000),
+            bytes: file.bytes && duration > 0 ? Math.min(file.bytes - 1, Math.floor(file.bytes * time / duration)) : undefined
+        };
     }
 
     /**
      * Ask seedpipe for `item`'s signed URLs and to buffer `seconds` of it from
-     * where Lampa will open it. `gone()` tells whether nobody waits any more.
+     * where Lampa will open it, `start_ms` in the answer. `gone()` tells whether
+     * nobody waits any more.
      */
     function askPlay(ctx, item, resume, seconds, gone, done, failed) {
         // Buffered apart (warm): /play would move the buffer all viewers of the file share.
         var body = { link: ctx.hash, file: item.file.index, prebuffer_seconds: 0, ttl_seconds: LINK_TTL };
-        body.start_bytes = startBytes(ctx, item, resume);
+        var start = startAt(ctx, item, resume);
+        if (start) {
+            body.start_ms = start.ms;
+            body.start_bytes = start.bytes;
+        }
         var source = String(ctx.link || '');
         if (ctx.temporary) {
             // Removed after a long stop at the file list: added again, still
@@ -1428,7 +1436,8 @@
             if (gone()) return;
             api('POST', '/api/v1/play', body, function (play) {
                 if (gone() || !seconds) return done(play);
-                warm(ctx, item, play.start_bytes, seconds, function (state) {
+                play.start_ms = start ? start.ms : play.resume_position_ms;
+                warm(ctx, item, play, seconds, function (state) {
                     play.prebuffer = state;
                     done(play);
                 }, failed);
@@ -1552,7 +1561,7 @@
                 // Another viewer's player took the buffer over, or it lapsed: once more.
                 if (problem.status === 404 && !reopened) {
                     reopened = true;
-                    return warm(ctx, item, play.start_bytes, prebufferSeconds() || 'auto', function (state) {
+                    return warm(ctx, item, play, prebufferSeconds() || 'auto', function (state) {
                         path = warmPath(ctx, item) + '/' + state.session_id;
                         // Back was pressed meanwhile.
                         if (stopped) return cancelWarm(ctx, item);

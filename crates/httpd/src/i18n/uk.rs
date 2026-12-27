@@ -123,8 +123,8 @@ pub(super) const API: &[(&str, &str)] = &[
         "надішліть заголовок Content-Type: application/json (тіло може бути порожнім)",
     ),
     (
-        "send a JSON object with link and optional file, start_bytes, prebuffer_seconds (0 or more, or \"auto\"), ttl_seconds and wait_seconds (0 to 120)",
-        "надішліть об’єкт JSON із полем link і необов’язковими полями file, start_bytes, prebuffer_seconds (0 або більше чи «auto»), ttl_seconds і wait_seconds (від 0 до 120)",
+        "send a JSON object with link and optional file, start_ms, start_bytes, prebuffer_seconds (0 or more, or \"auto\"), ttl_seconds, wait_seconds (0 to 120) and temporary",
+        "надішліть об’єкт JSON із полем link і необов’язковими полями file, start_ms, start_bytes, prebuffer_seconds (0 або більше чи «auto»), ttl_seconds, wait_seconds (від 0 до 120) і temporary",
     ),
     (
         "send a JSON object with optional file and ttl_seconds",
@@ -135,8 +135,8 @@ pub(super) const API: &[(&str, &str)] = &[
         "надішліть об’єкт JSON із полем position_ms і необов’язковим полем duration_ms у мілісекундах",
     ),
     (
-        "send no body or a JSON object with optional start_bytes (below the file size) and seconds (non-negative, or \"auto\")",
-        "надішліть запит без тіла або об’єкт JSON із необов’язковими полями start_bytes (менше за розмір файлу) і seconds (невід’ємне число або «auto»)",
+        "send no body or a JSON object with optional start_ms, start_bytes (below the file size) and seconds (non-negative, or \"auto\")",
+        "надішліть запит без тіла або об’єкт JSON із необов’язковими полями start_ms, start_bytes (менше за розмір файлу) і seconds (невід’ємне число або «auto»)",
     ),
     (
         "send no body or a JSON object",

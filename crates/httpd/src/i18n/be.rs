@@ -123,8 +123,8 @@ pub(super) const API: &[(&str, &str)] = &[
         "дашліце Content-Type: application/json (цела можа быць пустым)",
     ),
     (
-        "send a JSON object with link and optional file, start_bytes, prebuffer_seconds (0 or more, or \"auto\"), ttl_seconds and wait_seconds (0 to 120)",
-        "дашліце аб’ект JSON з полем link і неабавязковымі палямі file, start_bytes, prebuffer_seconds (0 і больш або «auto»), ttl_seconds і wait_seconds (ад 0 да 120)",
+        "send a JSON object with link and optional file, start_ms, start_bytes, prebuffer_seconds (0 or more, or \"auto\"), ttl_seconds, wait_seconds (0 to 120) and temporary",
+        "дашліце аб’ект JSON з полем link і неабавязковымі палямі file, start_ms, start_bytes, prebuffer_seconds (0 і больш або «auto»), ttl_seconds, wait_seconds (ад 0 да 120) і temporary",
     ),
     (
         "send a JSON object with optional file and ttl_seconds",
@@ -135,8 +135,8 @@ pub(super) const API: &[(&str, &str)] = &[
         "дашліце аб’ект JSON з полем position_ms і неабавязковым полем duration_ms у мілісекундах",
     ),
     (
-        "send no body or a JSON object with optional start_bytes (below the file size) and seconds (non-negative, or \"auto\")",
-        "дашліце запыт без цела або аб’ект JSON з неабавязковымі палямі start_bytes (менш за памер файла) і seconds (0 і больш або «auto»)",
+        "send no body or a JSON object with optional start_ms, start_bytes (below the file size) and seconds (non-negative, or \"auto\")",
+        "дашліце запыт без цела або аб’ект JSON з неабавязковымі палямі start_ms, start_bytes (менш за памер файла) і seconds (0 і больш або «auto»)",
     ),
     (
         "send no body or a JSON object",

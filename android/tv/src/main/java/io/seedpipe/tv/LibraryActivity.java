@@ -2863,7 +2863,8 @@ public final class LibraryActivity extends Activity {
         int buffer = BufferChoice.forPrepare(prebufferSetting());
         request(I18n.t("Preparing for playback…"), () -> {
             SeedpipeApi client = api();
-            var progress = client.prebuffer(hash, video.index, buffer, video.resumable() ? video.resumeBytes() : 0);
+            boolean resume = video.resumable();
+            var progress = client.prebuffer(hash, video.index, buffer, resume ? video.startMs() : 0, resume ? video.resumeBytes() : 0);
             for (int attempt = 0; !progress.ready && attempt < 12; attempt++) {
                 Thread.sleep(1000);
                 progress = client.prebufferStatus(hash, video.index);
@@ -3385,7 +3386,7 @@ public final class LibraryActivity extends Activity {
             PlayerSubs subs = playerSubs(client, hash, video);
             if (buffer == BufferChoice.OFF) return new Prepared(uri, subs, null, null, list);
             try {
-                return new Prepared(uri, subs, client.prebuffer(hash, index, buffer, startBytes), null, list);
+                return new Prepared(uri, subs, client.prebuffer(hash, index, buffer, startMs, startBytes), null, list);
             } catch (Exception error) {
                 return new Prepared(uri, subs, null, failureText(error), list);
             }
@@ -3965,7 +3966,7 @@ public final class LibraryActivity extends Activity {
                         error = failureText(failure);
                     }
                     try {
-                        if (status == null && error == null) status = client.prebuffer(hash, index, buffer, startBytes);
+                        if (status == null && error == null) status = client.prebuffer(hash, index, buffer, startMs, startBytes);
                     } catch (Exception failure) {
                         error = failureText(failure);
                     }

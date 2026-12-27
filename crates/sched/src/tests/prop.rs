@@ -48,6 +48,20 @@ enum Op {
         id: u8,
         frac: u16,
     },
+    /// Open a prebuffer; some with an end (a film's index first).
+    Warm {
+        id: u8,
+        file: u8,
+        frac: u16,
+    },
+    WarmMove {
+        id: u8,
+        frac: u16,
+    },
+    Hold {
+        id: u8,
+        on: bool,
+    },
     Waiting(u8),
     Pause(u8),
     Close(u8),
@@ -91,6 +105,9 @@ fn op() -> impl Strategy<Value = Op> {
         5 => (any::<u16>(), prop::bool::weighted(0.85)).prop_map(|(pick, ok)| Op::Hash { pick, ok }),
         2 => (0u8..3, 0u8..2, any::<u16>()).prop_map(|(id, file, frac)| Op::Open { id, file, frac }),
         2 => (0u8..3, any::<u16>()).prop_map(|(id, frac)| Op::Move { id, frac }),
+        1 => (0u8..3, 0u8..2, any::<u16>()).prop_map(|(id, file, frac)| Op::Warm { id, file, frac }),
+        1 => (0u8..3, any::<u16>()).prop_map(|(id, frac)| Op::WarmMove { id, frac }),
+        1 => (0u8..3, any::<bool>()).prop_map(|(id, on)| Op::Hold { id, on }),
         1 => (0u8..3).prop_map(Op::Waiting),
         1 => (0u8..3).prop_map(Op::Pause),
         1 => (0u8..3).prop_map(Op::Close),
@@ -98,6 +115,15 @@ fn op() -> impl Strategy<Value = Op> {
         1 => (4u8..24).prop_map(Op::Cap),
         4 => (0u16..4000).prop_map(Op::Advance),
     ]
+}
+
+/// The offset `frac` of the way into `file`; a third of them come with an end
+/// (`range_end`, or a prebuffer that gets a film's index first).
+fn place(g: &Geometry, file: FileIdx, frac: u16) -> (u64, Option<u64>) {
+    let span = g.file_span(file).unwrap_or_default();
+    let pos = span.start + span.len() * frac as u64 / u16::MAX as u64;
+    let len = 1 + frac as u64 * 7919 % (span.len() / 8 + 1);
+    (pos, (frac % 3 == 0).then(|| (pos + len).min(span.end)))
 }
 
 /// What the engine and store would know: requests outstanding per peer, hash jobs,
@@ -438,33 +464,44 @@ fn run(
                     verdict,
                 }
             }
-            Op::Open { id, file, frac } => {
+            Op::Open { id, file, frac } | Op::Warm { id, file, frac } => {
                 let f = file as usize % files.len();
-                let span = g.file_span(FileIdx(f as u32)).unwrap_or_default();
-                let pos = span.start + span.len() * frac as u64 / u16::MAX as u64;
                 m.readers.insert(id, (f as u32, true));
-                Event::ReaderOpen {
-                    id: ReaderId(id as u64),
-                    file: FileIdx(f as u32),
-                    pos,
-                    // A third of the opens are closed ranges (`range_end`).
-                    end: (frac % 3 == 0).then(|| {
-                        (pos + 1 + frac as u64 * 7919 % (span.len() / 8 + 1)).min(span.end)
-                    }),
-                    hints: MediaHints::default(),
+                let (id, file) = (ReaderId(id as u64), FileIdx(f as u32));
+                let (pos, end) = place(&g, file, frac);
+                let hints = MediaHints::default();
+                match op {
+                    Op::Warm { .. } => Event::PrebufferOpen {
+                        id,
+                        file,
+                        pos,
+                        end,
+                        hints,
+                    },
+                    _ => Event::ReaderOpen {
+                        id,
+                        file,
+                        pos,
+                        end,
+                        hints,
+                    },
                 }
             }
-            Op::Move { id, frac } => {
+            Op::Move { id, frac } | Op::WarmMove { id, frac } => {
                 let Some(&(f, _)) = m.readers.get(&id) else {
                     continue;
                 };
-                let span = g.file_span(FileIdx(f)).unwrap_or_default();
-                let pos = span.start + span.len() * frac as u64 / u16::MAX as u64;
-                Event::ReaderMoved {
-                    id: ReaderId(id as u64),
-                    pos,
+                let id = ReaderId(id as u64);
+                let (pos, end) = place(&g, FileIdx(f), frac);
+                match op {
+                    Op::WarmMove { .. } => Event::PrebufferMoved { id, pos, end },
+                    _ => Event::ReaderMoved { id, pos },
                 }
             }
+            Op::Hold { id, on } => Event::PrebufferHold {
+                id: ReaderId(id as u64),
+                on,
+            },
             Op::Waiting(id) => {
                 let Some(&(f, _)) = m.readers.get(&id) else {
                     continue;
