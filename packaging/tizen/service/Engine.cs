@@ -376,23 +376,27 @@ namespace Seedpipe
             return match.Success ? match.Groups[1].Value.Trim() : "?";
         }
 
+        // The TV's addresses in the home network. First the one that leads out of it:
+        // the QR code opens that one, and a cable without a network has one too.
         private static List<string> LanAddresses()
         {
+            var route = ByRoute();
             try
             {
                 return NetworkInterface.GetAllNetworkInterfaces()
                     .SelectMany(i => i.GetIPProperties().UnicastAddresses)
                     .Select(a => a.Address)
                     .Where(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a))
-                    .Select(a => a.ToString()).ToList();
+                    .Select(a => a.ToString()).OrderBy(a => route.Contains(a) ? 0 : 1).ToList();
             }
             catch (Exception e) when (e is NetworkInformationException || e is PlatformNotSupportedException || e is IOException)
             {
-                return ByRoute();
+                return route;
             }
         }
 
-        // The address the TV would send from, when it lists no interfaces to the app.
+        // The address the TV would send from. All there is when it lists no interfaces
+        // to the app.
         private static List<string> ByRoute()
         {
             try
