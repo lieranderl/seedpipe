@@ -760,7 +760,10 @@ impl Engine {
         let limits = rate::RateLimits::new(cfg.download_limit, cfg.upload_limit, cfg.no_upload);
         let burst = burst::Controller::new(cache_bytes, cfg.cache_burst_bytes, cfg.burst_allowance);
         let bursts = burst.configured();
-        let held_peers = cfg.save_every.is_none().then(Arc::default);
+        let held_peers = cfg
+            .save_every
+            .is_none()
+            .then(|| Arc::new(tokio::sync::Mutex::new(Some(HashMap::new()))));
         #[cfg(any(test, feature = "test-hooks"))]
         let watch_network = cfg.watch_network;
         #[cfg(not(any(test, feature = "test-hooks")))]
@@ -1843,12 +1846,12 @@ impl Engine {
         self.inner.cancel.cancel();
         if self.inner.persistent {
             self.persist_pending(true).await;
+            self.save_held_peers().await;
         }
         let all: Vec<TorrentHandle> = self.registry_mut().drain().map(|(_, t)| t).collect();
         // Together: each may wait briefly on its trackers (`stopped`).
-        futures::future::join_all(all.iter().map(TorrentHandle::stop)).await;
-        self.save_held_peers().await;
-        self.save_dht_nodes().await;
+        let stops = futures::future::join_all(all.iter().map(TorrentHandle::stop));
+        futures::future::join(stops, self.save_dht_nodes()).await;
         self.inner.trackers.lock().await.take();
         // Dropping the last handle stops the DHT and LSD (torrents' connectors
         // are gone).
@@ -2555,9 +2558,10 @@ async fn load_known(c: &Connector) -> known_peers::KnownPeers {
         return known_peers::KnownPeers::default();
     };
     // Newer than the store's, if this run had the torrent loaded before.
-    let held = c.held.as_ref();
-    if let Some(bytes) = held.and_then(|held| lock(held).get(&info_hash).cloned()) {
-        return known_peers::KnownPeers::decode(&bytes);
+    if let Some(held) = &c.held
+        && let Some(bytes) = held.lock().await.as_ref().and_then(|l| l.get(&info_hash))
+    {
+        return known_peers::KnownPeers::decode(bytes);
     }
     let read = tokio::task::spawn_blocking(move || store.get_value(&known_peers::key(&info_hash)));
     match read.await {
@@ -2567,6 +2571,19 @@ async fn load_known(c: &Connector) -> known_peers::KnownPeers {
             known_peers::KnownPeers::default()
         }
         _ => known_peers::KnownPeers::default(),
+    }
+}
+
+/// Remember the connected peers that have lasted long enough.
+fn note_live(
+    known: &mut known_peers::KnownPeers,
+    live: &HashMap<SocketAddr, std::time::Instant>,
+    book: &PeerBook,
+) {
+    for (&addr, since) in live {
+        if since.elapsed() >= KNOWN_AFTER {
+            known.note(addr, book.route(addr));
+        }
     }
 }
 
@@ -2592,8 +2609,10 @@ async fn save_known(c: &Connector, known: &mut known_peers::KnownPeers) {
         return;
     }
     let bytes = known.encode();
-    if let Some(held) = &c.held {
-        lock(held).insert(info_hash, bytes);
+    if let Some(held) = &c.held
+        && let Some(lists) = held.lock().await.as_mut()
+    {
+        lists.insert(info_hash, bytes);
         return;
     }
     let write =
@@ -2718,12 +2737,7 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
     loop {
         tokio::select! {
             () = c.cancel.cancelled() => {
-                let now = std::time::Instant::now();
-                for (&addr, &since) in &live {
-                    if now.duration_since(since) >= KNOWN_AFTER {
-                        known.note(addr, book.route(addr));
-                    }
-                }
+                note_live(&mut known, &live, &book);
                 // Removed or shutting down: leave the swarm (trackers' `stopped`).
                 let leave = futures::future::join_all(c.sources.iter().map(|s| s.stop()));
                 let save = save_known(&c, &mut known);
@@ -2731,16 +2745,14 @@ async fn connect(mut c: Connector, mut closed: mpsc::Receiver<(SocketAddr, actor
                 return;
             }
             changed = c.activity.changed() => {
+                note_live(&mut known, &live, &book);
                 if changed.is_err() {
+                    // The actor is gone first when the torrent is unloaded.
+                    save_known(&c, &mut known).await;
                     return;
                 }
                 active = c.activity.borrow_and_update().clone();
                 let now = std::time::Instant::now();
-                for (&addr, &since) in &live {
-                    if now.duration_since(since) >= KNOWN_AFTER {
-                        known.note(addr, book.route(addr));
-                    }
-                }
                 noted.clear();
                 if active.is_none() {
                     // Asleep: a good moment to save, nothing else is going on.

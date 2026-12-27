@@ -684,6 +684,8 @@ struct GatedStore {
     entered: tokio::sync::Notify,
     /// Durable record writes finished.
     written: std::sync::atomic::AtomicUsize,
+    /// Which of them fails, counted from 1.
+    failing: std::sync::atomic::AtomicUsize,
     /// Background saves: each makes the records written before it durable.
     flushed: std::sync::atomic::AtomicUsize,
 }
@@ -715,10 +717,11 @@ impl MetaStore for GatedStore {
             self.entered.notify_one();
             let _ = gate.recv();
         }
-        let result = self.inner.save_record_durable(r);
-        self.written
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        result
+        let order = std::sync::atomic::Ordering::SeqCst;
+        if self.written.fetch_add(1, order) + 1 == self.failing.load(order) {
+            return Err(StoreError("disk full".into()));
+        }
+        self.inner.save_record_durable(r)
     }
     fn remove(&self, ih: &Id20) -> Result<(), StoreError> {
         self.inner.remove(ih)
@@ -825,6 +828,97 @@ async fn the_save_period_can_be_changed_or_left_to_the_shutdown() {
     assert!(saved.watched_at(1).is_some());
 }
 
+/// Two people watching different files of one torrent are saved as rarely as
+/// one, and a file whose player stopped is saved although the other plays on.
+#[tokio::test]
+async fn each_file_of_a_torrent_is_saved_on_its_own() {
+    let fx = Fixture::new(64 * 1024, &[1024 * 1024, 1024 * 1024], 29);
+    let store = Arc::new(GatedStore::default());
+    let eng = stored_engine(&fx, store.clone()).await;
+    tokio::time::pause();
+    let mut at = 0;
+    let report = async |file, at| {
+        let hours = Some(4 * 3_600_000);
+        let saved = eng.set_resume_time(fx.info_hash, file, at, hours).await;
+        saved.unwrap();
+    };
+    for _ in 0..300 {
+        at += 12_000;
+        report(0, at).await;
+        report(1, at).await;
+        tokio::time::sleep(Duration::from_secs(12)).await;
+    }
+    let (written, flushed) = store.commits();
+    assert_eq!(written, 2, "the first report of each");
+    assert!((3..=5).contains(&flushed), "{flushed} saves in an hour");
+
+    report(0, at + 1000).await;
+    for n in 1..=6 {
+        report(1, at + n * 12_000).await;
+        tokio::time::sleep(Duration::from_secs(12)).await;
+    }
+    assert_eq!(stored_position(store.as_ref()), Some(at + 1000));
+    assert_eq!(store.commits().0, 2);
+    eng.shutdown().await;
+}
+
+/// A write that ends well does not vouch for the one that began behind it: when
+/// that fails, its retry is written, though it changes nothing in memory.
+#[tokio::test]
+async fn a_failed_write_behind_a_good_one_is_not_forgotten() {
+    let fx = Fixture::new(64 * 1024, &[1024 * 1024, 1024 * 1024], 30);
+    let store = Arc::new(GatedStore::default());
+    let eng = stored_engine(&fx, store.clone()).await;
+    let ih = fx.info_hash;
+    let (release, gate) = std::sync::mpsc::channel();
+    *store.gate.lock().unwrap() = Some(gate);
+    store.failing.store(2, std::sync::atomic::Ordering::SeqCst);
+    let spawn = |file| {
+        let eng = eng.clone();
+        tokio::spawn(async move { eng.set_watched(ih, file, true).await })
+    };
+    let older = spawn(0);
+    store.entered.notified().await;
+    let newer = spawn(1);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    release.send(()).unwrap();
+    older.await.unwrap().unwrap();
+    assert!(matches!(newer.await.unwrap(), Err(EngineError::Store(_))));
+    eng.set_watched(ih, 1, true).await.unwrap();
+    let saved = store.load_all().unwrap().torrents.remove(0);
+    assert!(saved.watched_at(1).is_some(), "the retry is in the store");
+    eng.shutdown().await;
+}
+
+/// The HTTP server still finishes its last requests while the engine shuts
+/// down: what they report is saved, as nothing saves it later.
+#[tokio::test]
+async fn a_report_during_the_shutdown_is_saved() {
+    for save_every in [EngineConfig::default().save_every, None] {
+        let fx = Fixture::new(64 * 1024, &[1024 * 1024, 1024 * 1024], 31);
+        let store = Arc::new(MemStore::default());
+        let cfg = EngineConfig {
+            save_every,
+            ..cfg()
+        };
+        let eng = Engine::start_with_store(cfg, store.clone()).await;
+        let link = Link::Torrent(torrent_file(&fx, "http://127.0.0.1:1/announce"));
+        let added = eng.add_link_with_outcome(&link, Default::default()).await;
+        added.unwrap();
+        let report = async |at| {
+            let saved = eng.set_resume_time(fx.info_hash, 0, at, Some(7_200_000));
+            saved.await.unwrap();
+        };
+        report(10_000).await;
+        eng.shutdown().await;
+        report(22_000).await;
+        eng.set_watched(fx.info_hash, 1, true).await.unwrap();
+        assert_eq!(stored_position(store.as_ref()), Some(22_000));
+        let saved = store.load_all().unwrap().torrents.remove(0);
+        assert!(saved.watched_at(1).is_some());
+    }
+}
+
 /// A player that reports as it plays still learns that nothing is saved, and
 /// its reports are written again as soon as the store works.
 #[tokio::test]
@@ -895,6 +989,38 @@ async fn a_streams_position_is_saved_once_it_stops() {
     let moved = saved().unwrap();
     assert!(moved >= sampled.offset + 2 * MIB, "closed at {moved}");
     assert_eq!(eng.pending_records(), 0);
+    eng.shutdown().await;
+}
+
+/// A film paused on two devices stands still, although their streams are at
+/// different places: it is saved once, and not again all night.
+#[tokio::test]
+async fn two_paused_streams_of_a_file_are_saved_once() {
+    const MIB: u64 = 1024 * 1024;
+    let fx = Fixture::new(256 * 1024, &[16 * MIB], 32);
+    let link = Link::Torrent(swarm(&fx).await);
+    let store = Arc::new(GatedStore::default());
+    let eng = Engine::start_with_store(cfg(), store.clone()).await;
+    let added = eng.add_link_with_outcome(&link, Default::default()).await;
+    let (t, _) = added.unwrap();
+    let mut streams = Vec::new();
+    for from in [0, 8 * MIB] {
+        let mut stream = t.open(FileIdx(0), from).unwrap();
+        let mut read = 0;
+        while read < 5 * MIB {
+            read += stream.next().await.unwrap().unwrap().len() as u64;
+        }
+        streams.push(stream);
+    }
+    tokio::time::pause();
+    tokio::time::sleep(Duration::from_secs(170)).await;
+    assert_eq!(eng.pending_records(), 0, "paused");
+    let paused = store.commits();
+    assert_eq!(paused, (0, 1));
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    assert_eq!(store.commits(), paused, "nothing moved");
+    tokio::time::resume();
+    drop(streams);
     eng.shutdown().await;
 }
 

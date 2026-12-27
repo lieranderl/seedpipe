@@ -245,7 +245,7 @@ start_service() {
         --profile tv --cache-burst off \
         --listen 0.0.0.0:7373 --lan-control \
         --state-dir /etc/seedpipe
-    procd_set_param env SEEDPIPE_TOKEN="your-token" SEEDPIPE_EVENTS_DIR=/tmp/seedpipe
+    procd_set_param env SEEDPIPE_TOKEN="your-token" SEEDPIPE_EVENTS_DIR=/tmp/log/seedpipe
     procd_set_param respawn
     procd_set_param stdout 1
     procd_set_param stderr 1
@@ -269,6 +269,8 @@ A firmware upgrade keeps only the files it is told to. To keep seedpipe, its tok
 ```bash
 printf '/etc/init.d/seedpipe\n/etc/rc.d/S95seedpipe\n/etc/rc.d/K10seedpipe\n/etc/seedpipe/\n/usr/bin/seedpipe\n' >> /etc/sysupgrade.conf
 ```
+
+Run `/etc/init.d/seedpipe stop` before the upgrade: it copies the library while seedpipe still runs, without the latest positions.
 
 The library is written to the router's flash, rarely while you watch; `SEEDPIPE_EVENTS_DIR` keeps the log of warnings in RAM. With a USB drive mounted, point `--state-dir` at a directory on it; the drive keeps it through a firmware upgrade, so leave that path out of `sysupgrade.conf`, which would copy it onto the flash. To update seedpipe, run `/etc/init.d/seedpipe stop`, copy the new binary as above and start it again.
 

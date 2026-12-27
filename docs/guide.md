@@ -329,7 +329,7 @@ To spare the flash of routers and TV boxes, `serve` writes little while you watc
 
 `--save-every MINUTES` changes the 15 minutes. With `--save-every 0`, positions, watched marks and known peers stay in memory until the daemon stops: a normal stop or reboot saves them, a crash or a power cut loses what came since the start.
 
-Known peers let a restarted daemon skip most of the ramp-up. Peers that stay connected for at least 10 seconds are remembered per torrent (up to 50, most recent first) and saved when the torrent falls asleep or the daemon stops. The next start dials them first, before trackers and the DHT answer, the way each answered last time (with or without encryption, over TCP or uTP). Peers that fail to connect or get banned are dropped, and removing the torrent clears its list.
+Known peers let a restarted daemon skip most of the ramp-up. Peers that stay connected for at least 10 seconds are remembered per torrent (up to 50, most recent first) and saved when the torrent falls asleep or the daemon stops, so a crash or a power cut during playback loses those found since. The next start dials them first, before trackers and the DHT answer, the way each answered last time (with or without encryption, over TCP or uTP). Peers that fail to connect or get banned are dropped, and removing the torrent clears its list.
 
 #### Update check
 

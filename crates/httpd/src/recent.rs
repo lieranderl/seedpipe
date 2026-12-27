@@ -154,11 +154,12 @@ impl Recent {
 /// Keep this run's lines in `dir/events.log` from now on, those already
 /// noted included, and read the file a previous run left there as the
 /// previous run. The first call in a process counts; later ones (the TV app
-/// restarts its engine in place) change nothing.
-pub fn keep_in(dir: &Path) {
+/// restarts its engine in place) change nothing. Returns whether the lines are
+/// kept in a file now.
+pub fn keep_in(dir: &Path) -> bool {
     let mut recent = recent();
     if recent.file.is_some() {
-        return;
+        return true;
     }
     let path = dir.join(FILE_NAME);
     if let Ok(old) = std::fs::read_to_string(&path) {
@@ -168,13 +169,14 @@ pub fn keep_in(dir: &Path) {
         recent.previous = previous;
     }
     let Ok(mut file) = File::create(&path) else {
-        return;
+        return false;
     };
     let all: String = recent.lines.iter().map(Line::stored).collect();
     if file.write_all(all.as_bytes()).is_ok() {
         recent.written = all.len();
         recent.file = Some(file);
     }
+    recent.file.is_some()
 }
 
 /// Keep a warning (or an error) the host logged. Hosts call it from their

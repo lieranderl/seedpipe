@@ -27,7 +27,7 @@ It needs curl because the `wget` that comes with Entware may not do HTTPS.
 | Settings and token | `/opt/etc/seedpipe/config.json` |
 | Library | `/opt/var/lib/seedpipe` |
 | Service | `/opt/etc/init.d/S99seedpipe` |
-| Log | `/tmp/seedpipe/seedpipe.log`, in RAM: a reboot clears it |
+| Logs | `seedpipe.log` and `events.log` in `/tmp/seedpipe`, in RAM: a reboot clears them |
 
 seedpipe runs as root, like other Entware services. The console uses plain
 HTTP: keep port 7373 closed to the internet.
@@ -35,7 +35,8 @@ HTTP: keep port 7373 closed to the internet.
 ## Settings
 
 Edit `config.json`; the [guide](../../docs/guide.md#configuration-and-lifecycle)
-lists its keys. A setting made here is locked in seedpipe's own console. Then:
+lists its keys. A setting made here is locked in seedpipe's own console. The
+service file sets where the logs are, so `events_dir` has no effect here. Then:
 
 ```bash
 /opt/etc/init.d/S99seedpipe restart
@@ -67,7 +68,8 @@ seedpipe access NUMBER --config /opt/etc/seedpipe/config.json
 While something plays, seedpipe saves the position to the library every 15
 minutes, and soon after playback stops. `"save_every": 60` in `config.json`
 makes that every hour. With `0`, positions and watched marks are written only
-when the service stops, and a power cut loses them.
+when the service stops, and a power cut loses them. Versions up to 1.6.1 do not
+have this setting and do not start with it, so remove it before going back to one.
 
 ### A new token
 
@@ -129,11 +131,11 @@ directory. The installer keeps a file it finds there:
 ```
 
 If you had a `config.json` before, copy it there instead and add what it lacks.
-The new service passes only this file to seedpipe, so also move the options and
-environment variables of the old service file, under the key names in the
+The new service passes this file to seedpipe and sets only the logs itself, so
+also move the options and environment variables of the old service file, except
+those for logs, under the key names in the
 [guide's table](../../docs/guide.md#configuration-and-lifecycle). seedpipe does
-not start with a key it does not know; leave out `--log-file`, which the new
-service sets itself.
+not start with a key it does not know.
 
 ```bash
 chmod 600 /opt/etc/seedpipe/config.json
@@ -145,7 +147,7 @@ Then run the install command.
 
 ```bash
 /opt/etc/init.d/S99seedpipe stop
-rm -rf /opt/etc/init.d/S99seedpipe /opt/bin/seedpipe /tmp/seedpipe
+rm -rf /opt/etc/init.d/S99seedpipe /opt/bin/seedpipe /tmp/seedpipe /opt/var/log/seedpipe.log*
 ```
 
 The settings and the library stay; to delete them too, remove
