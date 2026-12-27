@@ -87,7 +87,7 @@ async function end(at, duration) {
   for (const [at, duration, watched] of [
     [film, film, true],
     [film - 0.06, film, true], // the header rounds up
-    [film - 4, film, true], // the sound outlasts the picture
+    [film - 4, film, true], // the header claims more than the tracks hold
     [40, 42, true],
     [18, 100, false], // the stream broke off
     [film - 600, film, false],

@@ -450,8 +450,8 @@
 
   // The server's own rule for a finished file (stopped_at_end in the engine):
   // the last 2%, or under a minute left but no more than the last tenth. An end
-  // is seldom at `duration` itself: headers round, and a conversion ends with
-  // the picture while the sound may last seconds longer.
+  // is seldom at `duration` itself: headers round, and may claim more than the
+  // tracks hold.
   function nearEnd(seconds) {
     return !duration || seconds >= 0.98 * duration || duration - seconds < Math.min(60, duration / 10);
   }
