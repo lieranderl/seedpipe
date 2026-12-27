@@ -1,0 +1,46 @@
+name: TV packages
+
+# The packages for Samsung and LG TVs, on every change to them. A release
+# builds them the same way (release.yml, tv-packages).
+
+on:
+  pull_request:
+    paths:
+      - 'packaging/tizen/**'
+      - 'packaging/webos/**'
+      - '.github/actions/build-tv-packages/**'
+      - '.github/workflows/tv-packages.yml'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tv-packages-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Pinned like ci.yml and release.yml.
+  RUST_VERSION: "1.100.1"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: Samsung and LG
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Only a release writes the real one: it takes minutes, and ci.yml checks it.
+      - name: Stand in for the third-party licenses
+        run: echo "A test build. A release has the licenses here." > THIRD-PARTY-LICENSES.txt
+      - uses: ./.github/actions/build-tv-packages # zizmor: ignore[self-repository]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tv-packages
+          path: dist/
+          if-no-files-found: error

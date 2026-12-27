@@ -23,12 +23,14 @@ accepted = [
     "Zlib",
 ]
 
-# The release targets: every archive, the macOS universal binary and the TV
-# APK's two Android libraries (.github/workflows/release.yml).
+# The release targets: every archive, the macOS universal binary, the TV APK's
+# two Android libraries and the server in the Samsung and LG packages
+# (.github/workflows/release.yml).
 targets = [
     "x86_64-unknown-linux-musl",
     "aarch64-unknown-linux-musl",
     "armv7-unknown-linux-musleabihf",
+    "armv7-unknown-linux-gnueabi",
     "i686-unknown-linux-musl",
     "riscv64gc-unknown-linux-musl",
     "x86_64-unknown-freebsd",

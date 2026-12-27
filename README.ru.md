@@ -115,7 +115,7 @@ seedpipe play 'часть названия' --exec mpv
 seedpipe — молодой проект: первый релиз вышел в декабре 2026 года, разработчик один.
 
 - **Версия 1.x стабильна.** Начиная с 1.0.0 REST API `/api/v1`, ключи командной строки, конфигурация и формат хранения остаются совместимыми во всех выпусках 1.x; все изменения перечислены в [журнале изменений](CHANGELOG.md) (на английском).
-- **Проверен на немногих устройствах.** Пока вручную: Mac, две приставки Android TV и, через DLNA, один телевизор Samsung; Linux и Windows покрыты автоматическими тестами. Если вы запускаете его на чём-то ещё, пожалуйста, [расскажите, как прошло](https://github.com/lieranderl/seedpipe/discussions).
+- **Проверен на немногих устройствах.** Пока вручную: Mac, две приставки Android TV и один телевизор Samsung (приложение и DLNA); Linux и Windows покрыты автоматическими тестами. Если вы запускаете его на чём-то ещё, пожалуйста, [расскажите, как прошло](https://github.com/lieranderl/seedpipe/discussions).
 - **Чем seedpipe не является.** Это не клиент для скачивания: дискового кеша нет, и файл больше кеша проходит через него потоком. Нет встроенного поиска и каталога (торренты находят парсеры Lampa, Jackett или Prowlarr), нет перекодирования в движке и пока нет BitTorrent v2.
 
 ## Установка
@@ -128,6 +128,7 @@ seedpipe — молодой проект: первый релиз вышел в 
 | Роутеры с OpenWrt или Entware (Keenetic, Netcraze) | Одной командой; см. [Роутеры](#роутеры) |
 | Android TV | `seedpipe-tv-X.Y.Z.apk` из [последнего релиза](https://github.com/lieranderl/seedpipe/releases/latest); см. [Android TV](docs/install.ru.md#android-tv) |
 | Станция Яндекса (YaOS) | `seedpipe-tv-X.Y.Z-yaos.apk` из [последнего релиза](https://github.com/lieranderl/seedpipe/releases/latest), установка через Я.Диалоги; см. [Станции Яндекса](docs/android-tv.ru.md#станции-яндекса) |
+| Телевизоры Samsung и LG | С компьютера, через режим разработчика телевизора: [Samsung](docs/samsung-tv.ru.md) 2021 года и новее, [LG](docs/lg-tv.ru.md) с webOS 4.0 и новее |
 | Расширение для Chrome | [Интернет-магазин Chrome](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk); см. [Расширение для браузера](docs/browser-extension.ru.md) |
 | Linux (x86_64, aarch64, armv7, i686, riscv64), FreeBSD, Windows ARM64, командная строка Android | [Архивы релизов](docs/install.ru.md#архивы-релизов): статические файлы с контрольными суммами и аттестациями сборки |
 
@@ -322,6 +323,7 @@ curl -s -H "Authorization: Bearer $SEEDPIPE_TOKEN" \
 | [HTTP API](docs/http-api.ru.md) | Эндпоинты, адреса для воспроизведения, ошибки, метрики Prometheus |
 | [Спецификация OpenAPI](docs/openapi.yaml) (на английском) | Машиночитаемое описание API |
 | [Android TV](docs/android-tv.ru.md) | Приложение для ТВ и отдельный исполняемый файл для Android |
+| [Телевизор Samsung](docs/samsung-tv.ru.md), [телевизор LG](docs/lg-tv.ru.md) | Бета-приложения, которые запускают Seedpipe на самих телевизорах |
 | [Плагин для Lampa](docs/lampa.ru.md) | Воспроизведение раздач из поиска, подключение одним нажатием и автоматический запуск Seedpipe на той же приставке Android TV |
 | [Расширение для браузера](docs/browser-extension.ru.md) | Отправка magnet-ссылок и файлов `.torrent` из Chrome |
 | [Мониторинг](monitoring/README.ru.md) | Конфигурация Prometheus и панель Grafana |

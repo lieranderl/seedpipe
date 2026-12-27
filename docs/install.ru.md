@@ -12,6 +12,7 @@
 | Роутер с OpenWrt | [OpenWrt](#openwrt) |
 | Роутер Keenetic, Netcraze или другой с Entware | [Entware](#entware-keenetic-netcraze) |
 | Телевизор или приставка с Android TV | [Android TV](#android-tv) |
+| Телевизор Samsung 2021 года и новее или LG с webOS 4.0 и новее | [Samsung](samsung-tv.ru.md), [LG](lg-tv.ru.md) |
 | Termux или adb на Android | [Командная строка Android](#командная-строка-android-termux-adb) |
 | Браузер на компьютере, в котором нужно воспроизводить MKV | [Воспроизведение в браузере на компьютере через HLS](#воспроизведение-в-браузере-на-компьютере-через-hls) |
 | Другая платформа или нужны необязательные возможности | [Сборка из исходников](#сборка-из-исходников) и [Возможности сборки](#возможности-сборки) |
@@ -130,6 +131,8 @@ docker run -d --name seedpipe --restart unless-stopped \
 | Android TV | arm64-v8a, armeabi-v7a | `seedpipe-tv-X.Y.Z.apk`: приложение для ТВ со встроенным движком, для обоих ABI; `seedpipe-tv-X.Y.Z-armeabi-v7a.apk`, `-arm64-v8a.apk`: меньше размером, для одного ABI; `seedpipe-tv-X.Y.Z-yaos.apk`: то же для Станций Яндекса |
 | Android (командная строка) | arm64-v8a, armeabi-v7a | `seedpipe-X.Y.Z-android-arm64-v8a.tar.gz`, `-android-armeabi-v7a.tar.gz`: отдельный исполняемый файл для Termux или adb |
 | OpenWrt | ARM64, x86_64 | `seedpipe-X.Y.Z-openwrt-ARCH.ipk` (24.10 и более старые) и `.apk` (25.12, не приложение для Android): [пакеты для роутеров](#openwrt); начиная с 1.5.2 |
+| Телевизор Samsung | Tizen 6.0 и новее | `seedpipe-X.Y.Z-samsung-tizen.tpk`: [телевизор Samsung](samsung-tv.ru.md); с версии 1.7.0 |
+| Телевизор LG | webOS 4.0 и новее | `seedpipe-X.Y.Z-lg-webos.ipk`: [телевизор LG](lg-tv.ru.md); с версии 1.7.0 |
 | Расширение для браузера | Chrome 140 или новее | `seedpipe-browser-X.Y.Z.zip`: [расширение для Chrome](browser-extension.ru.md), распаковать и загрузить; проще установить из [Интернет-магазина Chrome](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk); начиная с 1.4.0 |
 | Docker | amd64, arm64, arm/v7 | `ghcr.io/lieranderl/seedpipe:X.Y.Z` и `latest` для самого нового стабильного релиза |
 

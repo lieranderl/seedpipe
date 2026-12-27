@@ -310,13 +310,13 @@ fn release_workflow_ships_the_license_and_requires_the_size_gate() {
     assert!(release.contains("bash .github/scripts/third-party-licenses.sh"));
     assert_eq!(
         release.matches("needs: [meta, licenses").count(),
-        5,
-        "linux, macos, windows, android and tv need the licenses job"
+        6,
+        "linux, macos, windows, android, tv and tv-packages need the licenses job"
     );
     assert_eq!(
         release.matches("name: third-party-licenses").count(),
-        6,
-        "uploaded once, downloaded by the five packaging jobs"
+        7,
+        "uploaded once, downloaded by the six packaging jobs"
     );
     // The TV APK must carry all three as assets.
     assert!(release.contains("for asset in LICENSE NOTICE THIRD-PARTY-LICENSES.txt; do"));
@@ -442,6 +442,27 @@ fn desktop_archives_carry_the_hls_worker() {
     for old in ["-hls.tar.gz", "-hls.zip"] {
         assert!(!release.contains(old), "{old}");
     }
+}
+
+/// The Samsung and LG packages reach SHA256SUMS, and are never the
+/// developer's kind, which answers a computer that has the key in it.
+#[test]
+fn the_tv_packages_are_in_the_release_checksums() {
+    let release = std::fs::read_to_string(root().join(".github/workflows/release.yml")).unwrap();
+    let action =
+        std::fs::read_to_string(root().join(".github/actions/build-tv-packages/action.yml"))
+            .unwrap();
+    assert!(release.contains("uses: ./.github/actions/build-tv-packages"));
+    for script in ["webos/servers.sh", "webos/build.sh", "tizen/build.sh"] {
+        assert!(
+            action.contains(&format!("packaging/{script}\n")),
+            "{script}"
+        );
+    }
+    assert!(!action.contains("--developer"));
+    let sums = release.split("\n  sums:\n").nth(1).unwrap();
+    let needs = sums.lines().find(|line| line.contains("needs:")).unwrap();
+    assert!(needs.contains("tv-packages"), "{needs}");
 }
 
 /// The browser extension is packed by a release and reaches SHA256SUMS.

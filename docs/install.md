@@ -12,6 +12,7 @@ Every way to install seedpipe. The short version is in the [README](../README.md
 | An OpenWrt router | [OpenWrt](#openwrt) |
 | A Keenetic, Netcraze or other router with Entware | [Entware](#entware-keenetic-netcraze) |
 | An Android TV or TV box | [Android TV](#android-tv) |
+| A Samsung TV from 2021 on, or an LG TV with webOS 4.0 or newer | [Samsung TV](samsung-tv.md), [LG TV](lg-tv.md) |
 | Termux or adb on Android | [Android command line](#android-command-line-termux-adb) |
 | A desktop browser that should play MKV | [Desktop browser playback with HLS](#desktop-browser-playback-with-hls) |
 | Another platform, or optional features | [From source](#from-source) and [Build features](#build-features) |
@@ -173,6 +174,8 @@ Prebuilt downloads start with version 0.1.0. Every release on the [Releases page
 | Android TV | arm64-v8a, armeabi-v7a | `seedpipe-tv-X.Y.Z.apk`: the TV app with the engine built in, for both; `seedpipe-tv-X.Y.Z-armeabi-v7a.apk`, `-arm64-v8a.apk`: smaller, for one ABI; `seedpipe-tv-X.Y.Z-yaos.apk`: the same for Yandex stations |
 | Android (command line) | arm64-v8a, armeabi-v7a | `seedpipe-X.Y.Z-android-arm64-v8a.tar.gz`, `-android-armeabi-v7a.tar.gz`: a standalone binary for Termux or adb |
 | OpenWrt | ARM64, x86_64 | `seedpipe-X.Y.Z-openwrt-ARCH.ipk` (24.10 and older) and `.apk` (25.12, not an Android app): [router packages](#openwrt); from 1.5.2 on |
+| Samsung TV | Tizen 6.0 and newer | `seedpipe-X.Y.Z-samsung-tizen.tpk`: [Samsung TV](samsung-tv.md); from 1.7.0 |
+| LG TV | webOS 4.0 and newer | `seedpipe-X.Y.Z-lg-webos.ipk`: [LG TV](lg-tv.md); from 1.7.0 |
 | Browser extension | Chrome 140 or newer | `seedpipe-browser-X.Y.Z.zip`: the [Chrome extension](browser-extension.md), to unpack and load; easier from the [Chrome Web Store](https://chromewebstore.google.com/detail/seedpipe/kikdmfmeeegmmfedbanadhomnlnfbgfk); from 1.4.0 |
 | Docker | amd64, arm64, arm/v7 | `ghcr.io/lieranderl/seedpipe:X.Y.Z`, and `latest` for the newest stable release |
 

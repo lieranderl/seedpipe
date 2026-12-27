@@ -703,6 +703,29 @@ jobs:
           path: dist/seedpipe-tv-*.apk
           if-no-files-found: error
 
+  # The packages for Samsung (Tizen) and LG (webOS) TVs: the server for 32-bit
+  # ARM, and an app that starts it on the TV. No secret signs them: the
+  # installers sign the Samsung one again for each TV, and LG asks for none.
+  tv-packages:
+    name: Samsung and LG TV packages
+    needs: [meta, licenses]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.meta.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: third-party-licenses
+      - uses: ./.github/actions/build-tv-packages # zizmor: ignore[self-repository]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tv-packages
+          path: dist/
+          if-no-files-found: error
+
   # Packages for routers, from the Linux archives (packaging/openwrt/README.md).
   openwrt:
     name: OpenWrt packages
@@ -888,7 +911,7 @@ jobs:
 
   sums:
     name: checksums and package manifests
-    needs: [meta, linux, macos, windows, android, tv, openwrt, browser-extension]
+    needs: [meta, linux, macos, windows, android, tv, tv-packages, openwrt, browser-extension]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # The OIDC token and attestation write are for the provenance step only.

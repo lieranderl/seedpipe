@@ -146,6 +146,8 @@ If you do not have it, change the token. All browsers, apps and TVs you let in d
 | `docker run` | Remove the container and run it again with another `SEEDPIPE_TOKEN`; the library stays in the volume |
 | A router | [OpenWrt](../packaging/openwrt/README.md#a-new-token), [Entware](../packaging/entware/README.md#a-new-token) |
 | The TV app | **Settings > Phone and service > New sign-in code** |
+| A Samsung TV | Remove the app and install it again. The library goes with it |
+| An LG TV | Not possible yet: the TV keeps the app's data folder when the app is removed |
 
 Under **Settings > Network & cache**, edit the memory cache, the cache burst, peers per torrent, BitTorrent port, DHT, public trackers, UPnP, NAT-PMP/PCP, stall timeout, the rate limits, **Disable uploading** and **Check for updates**; each field shows its default and the value the engine runs with now. The values are saved with daemon state and apply at the next engine start, except those marked **Applies at once**: the rate limits, **Disable uploading** and **Check for updates** (see [Configuration and lifecycle](#configuration-and-lifecycle)). **Save and restart** restarts the engine in place, in `seedpipe serve` as in the TV app: playback pauses for a few seconds while the addresses, the library and sign-ins stay. A field fixed by a launch option shows a **Set at launch** badge. When the BitTorrent port could not be bound, the page says so and why, and shows the free port seedpipe listens on instead; only when no port could be bound does the running value read `not listening` (see [outbound-only mode](#outbound-only-mode)). **API reference** opens the [API docs page](http-api.md) (`/api/docs`), where you can also try each call.
 
