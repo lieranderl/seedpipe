@@ -3826,6 +3826,8 @@ public final class LibraryActivity extends Activity {
         private boolean sampling;
         /** Polls until the next {@link #sample}. */
         private int untilSample;
+        /** The prebuffer session last heard of, or -1: its stream is the one to show the numbers of. */
+        private long session = -1;
         /** The Seedpipe service stopped: there is no server for the stream URL any more. */
         private boolean serviceGone;
         /** After a failed poll or a pause, ask again with POST, which also restores a lapsed lease. */
@@ -3994,6 +3996,7 @@ public final class LibraryActivity extends Activity {
             if (sampling || stopped || serviceGone || untilSample-- > 0) return;
             untilSample = 1;
             sampling = true;
+            long own = session;
             try {
                 sampler.execute(() -> {
                     JSONObject telemetry = null;
@@ -4005,7 +4008,7 @@ public final class LibraryActivity extends Activity {
                     JSONObject live = telemetry;
                     main.post(() -> {
                         sampling = false;
-                        if (live != null && !done && !isDestroyed()) stats.update(live, index);
+                        if (live != null && !done && !isDestroyed()) stats.update(live, SeedpipeApi.stream(live, own));
                     });
                 });
             } catch (RejectedExecutionException closing) {
@@ -4015,6 +4018,7 @@ public final class LibraryActivity extends Activity {
 
         private void update(SeedpipeApi.Prebuffer status) {
             restart = false;
+            session = status.session;
             if (status.ready && !stopped) {
                 launch();
                 return;
@@ -4137,19 +4141,10 @@ public final class LibraryActivity extends Activity {
             view.setContentDescription(I18n.t("Streaming statistics"));
         }
 
-        /** Fill in from a torrent status; `file` picks the stream to describe (-1: the first). */
-        void update(JSONObject status, int file) {
+        /** Fill in from a torrent status and, of its streams, the one to describe (null: none). */
+        void update(JSONObject status, JSONObject stream) {
             JSONObject peers = orEmpty(status.optJSONObject("peers"));
             JSONObject transfer = orEmpty(status.optJSONObject("transfer"));
-            JSONObject stream = null;
-            JSONArray streams = status.optJSONArray("streams");
-            for (int i = 0; streams != null && i < streams.length(); i++) {
-                JSONObject candidate = streams.optJSONObject(i);
-                if (candidate != null && (file < 0 || candidate.optInt("file_index", -1) == file)) {
-                    stream = candidate;
-                    break;
-                }
-            }
             set("Download", rate(transfer.optLong("download_bytes_per_sec")));
             set("Peers", I18n.f("%d of %d", peers.optInt("connected"), peers.optInt("target")));
             set("Sending to you", String.valueOf(peers.optInt("unchoked")));
@@ -4301,7 +4296,8 @@ public final class LibraryActivity extends Activity {
                     }
                     if (live != null) {
                         Stats stats = (Stats) box.getTag();
-                        stats.update(live, -1);
+                        JSONArray streams = live.optJSONArray("streams");
+                        stats.update(live, streams == null ? null : streams.optJSONObject(0));
                         box.setVisibility(View.VISIBLE);
                     }
                     main.postDelayed(detailStats, DETAIL_STATS_MS);
@@ -4319,7 +4315,8 @@ public final class LibraryActivity extends Activity {
         View previous = getCurrentFocus();
         overlay = view;
         syncBack();
-        root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        // Under the message, which would be hidden behind it otherwise.
+        root.addView(view, root.indexOfChild(message), new FrameLayout.LayoutParams(-1, -1));
         focus.requestFocus();
         screens.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         screens.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);

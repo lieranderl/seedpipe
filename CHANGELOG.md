@@ -86,6 +86,14 @@ date when cutting the release.
   player froze and its built-in one played on as if nothing had been pressed,
   because the TV did not recognize that Seedpipe supports seeking.
 
+- On the Android app's buffering screen, **Video needs**, **Buffered ahead** and
+  **Health** are those of your own playback. When someone else watched the same
+  file from the same server, they could be the other viewer's.
+
+- On a phone or tablet without a browser, **Open page** under **Settings >
+  Support Seedpipe** says that no app can open the page. The message was hidden
+  behind the screen.
+
 ## [1.6.1] - 2026-12-26
 
 If you use the Lampa plugin, restart Lampa after updating Seedpipe: until then

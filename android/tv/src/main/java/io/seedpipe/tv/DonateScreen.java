@@ -39,8 +39,9 @@ final class DonateScreen implements LibraryActivity.Panel {
         view.setClickable(true);
         LinearLayout page = new LinearLayout(app);
         page.setGravity(Gravity.CENTER_VERTICAL);
-        // Inside the TV title-safe area, as the other QR panels.
-        page.setPadding(app.dp(72), app.dp(36), app.dp(72), app.dp(36));
+        // Inside the TV title-safe area, as the other QR panels. Where Open page can fail, with room
+        // under the buttons for the message that says so (not quite enough at the largest font sizes).
+        page.setPadding(app.dp(72), app.dp(36), app.dp(72), app.dp(app.isTv() ? 36 : 72));
         page.setClipChildren(false);
         image = new ImageView(app);
         square = app.qrSquare(image, I18n.t("QR code that opens the ways to donate"));
