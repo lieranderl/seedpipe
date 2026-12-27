@@ -504,12 +504,13 @@ check('an estimated position starts 10 s earlier, where the server buffers', fun
     var sent = [];
     var ajax = $.ajax;
     $.ajax = function (options) {
-        if (/play$/.test(options.url)) sent.push(JSON.parse(options.data).start_bytes);
+        var body = options.data && JSON.parse(options.data);
+        if (/play$/.test(options.url)) sent.push(body.start_ms, body.start_bytes);
         ajax(options);
     };
     assert.deepStrictEqual(shown.map(timeline), [[1790, 50], [1200, 33], [0, 0], [0, 0], [5, 1]]);
     // Lampa opens where the server resumes, which knows the byte.
-    assert.deepStrictEqual(sent, [undefined, undefined, undefined, undefined, undefined]);
+    assert.deepStrictEqual(sent, new Array(10).fill(undefined));
 
     // Lampa already has the time as an older plugin stored it, then as this one does.
     [[1800, 1790, 1], [1790, 1790, 0], [2000, 2000, 0]].forEach(function (step) {
@@ -568,7 +569,8 @@ check('a position only Lampa has: the server buffers from there', function () {
         var startOf = function (row) {
             calls.length = 0;
             row.handlers['hover:enter']();
-            return calls[0][2].start_bytes;
+            var body = calls[0][2];
+            return body.start_ms === undefined ? body.start_bytes : [body.start_ms / 1000, body.start_bytes];
         };
         var at = function (time, percent, duration) { return { time: time, percent: percent, duration: duration }; };
         var mark = function (ms, more) { return Object.assign({ resume_in_progress: true, resume_position_ms: ms, duration_ms: 7200000 }, more); };
@@ -585,14 +587,14 @@ check('a position only Lampa has: the server buffers from there', function () {
             at(2400, 33, 7200),
             // Left to the server from 90% on; the first 10 s start over.
             at(6400, 89, 7200), at(6480, 90, 7200), at(8, 0, 7200),
-            // No length known: no byte to ask for.
+            // No length known: no byte to go by, only the time.
             at(2400, 33, 0),
             // A mark without a time, one that is over, and one just too far behind.
             at(2400, 33, 7200), at(2400, 33, 7200), at(2400, 33, 7200)
         ]).map(startOf);
         assert.deepStrictEqual(starts, [
-            333333, 333333, undefined, undefined, 400000,
-            888888, undefined, 0, undefined, 333333, 333333, 333333
+            [2400, 333333], [2400, 333333], undefined, undefined, [2400, 400000],
+            [6400, 888888], undefined, [0, 0], [2400, undefined], [2400, 333333], [2400, 333333], [2400, 333333]
         ]);
 
         // Prepare warms the same place.
@@ -600,13 +602,49 @@ check('a position only Lampa has: the server buffers from there', function () {
         calls.length = 0;
         choose(rows[0], 'prepare');
         assert.strictEqual(calls[0][1], '/play');
-        assert.strictEqual(calls[0][2].start_bytes, 333333);
+        assert.deepStrictEqual([calls[0][2].start_ms, calls[0][2].start_bytes], [2400000, 333333]);
+        // With the byte the server answers, which may know better.
+        var play = routes['POST /api/v1/play'].json;
+        play.start_bytes = 300000;
+        play.resume_position_ms = 600000;
+        var buffered = function (row) {
+            calls.length = 0;
+            choose(row, 'prepare');
+            assert.match(calls[1].slice(0, 2).join(' '), /^POST \/torrents\/aa\/files\/\d\/prebuffer/);
+            return [calls[1][2].start_ms, calls[1][2].start_bytes];
+        };
+        assert.deepStrictEqual(buffered(rows[1]), [2400000, 300000]);
+        // Where the server resumes: at its time, or from the start.
+        assert.deepStrictEqual(buffered(rows[2]), [600000, 300000]);
+        delete play.resume_position_ms;
+        play.start_bytes = 0;
+        assert.deepStrictEqual(buffered(rows[3]), [undefined, 0]);
 
         // Another release's position counts only once confirmed: this one starts where the server says.
         store.seedpipe_movie_positions = [{ key: 'http://tv:7373|tmdb|42', hash: 'bb', time: 2400, duration: 7200 }];
         assert.strictEqual(startOf(open([{ path: ['Film.mkv'] }], [at(2400, 33, 7200)], { id: 42, title: 'Film' })[0]), undefined);
         assert.strictEqual(player.data.timeline.time, 0);
         delete store.seedpipe_movie_positions;
+    });
+});
+
+check('a server up to 1.7.0 refuses a time: it gets the byte alone', function () {
+    withTorrent(function (open, calls) {
+        var answer = $.ajax;
+        $.ajax = function (options) {
+            if (!/"start_ms"/.test(options.data)) return answer(options);
+            calls.push('refused');
+            options.error({ status: 400, responseText: '{"detail":"unknown field `start_ms`"}', getResponseHeader: function () { return null; } });
+        };
+        // It answers with the byte it was given.
+        routes['POST /api/v1/play'] = { json: Object.assign({}, routes['POST /api/v1/play'].json, { start_bytes: 333333 }) };
+        var rows = open([{}], [{ time: 2400, percent: 33, duration: 7200 }]);
+        choose(rows[0], 'prepare');
+        var sent = calls.map(function (call) { return call === 'refused' ? call : [call[1], call[2].start_ms, call[2].start_bytes]; });
+        assert.deepStrictEqual(sent, [
+            'refused', ['/play', undefined, 333333],
+            'refused', ['/torrents/aa/files/0/prebuffer', undefined, 333333]
+        ]);
     });
 });
 
@@ -671,7 +709,7 @@ check('a position from elsewhere: not the player\'s own, nor one the server know
         moved({ data: { hash: 'there', road: { time: 4800, percent: 67, duration: 7200 } } });
         calls.length = 0;
         row.handlers['hover:enter']();
-        assert.strictEqual(calls[0][2].start_bytes, 666666);
+        assert.deepStrictEqual([calls[0][2].start_ms, calls[0][2].start_bytes], [4800000, 666666]);
         assert.strictEqual(player.data.timeline.time, 4800);
     });
 });
@@ -926,7 +964,7 @@ check('continue a manually selected release after confirming its cut', function 
     select.last.onSelect(select.last.items[0]);
     assert.match(select.last.items[0].title, /00:47:12/);
     select.last.onSelect(select.last.items[0]);
-    assert.strictEqual(calls[0].start_bytes, 56640);
+    assert.deepStrictEqual([calls[0].start_ms, calls[0].start_bytes], [2832000, 56640]);
     assert.strictEqual(player.data.timeline.time, 2832);
     routes['GET /api/v1/torrents/aa/files/0/info'].json.duration_ms = 6300000;
     row.handlers['hover:long']();

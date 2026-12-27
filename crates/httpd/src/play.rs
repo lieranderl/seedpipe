@@ -31,6 +31,8 @@ use crate::{
 struct PlayInput {
     link: String,
     file: Option<u32>,
+    /// Where the player will open the file, when not where Resume does.
+    start_ms: Option<u64>,
     start_bytes: Option<u64>,
     prebuffer_seconds: Option<api::BufferInput>,
     ttl_seconds: Option<u64>,
@@ -65,7 +67,8 @@ struct Play {
     /// The signed playlist of the torrent's media files.
     playlist: String,
     expires_in_seconds: Option<u64>,
-    /// Where warming starts: `start_bytes`, else where Resume does.
+    /// Where warming starts: `start_bytes`, else where Resume does. For a time,
+    /// `prebuffer.start_bytes` is nearer once the film's index was read.
     start_bytes: u64,
     /// Where the player should start ([`seedpipe_engine::Resume::start`]).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -79,7 +82,7 @@ struct Play {
 const BAD_PLAY: Problem = Problem::new(
     StatusCode::BAD_REQUEST,
     "invalid-play-request",
-    "send a JSON object with link and optional file, start_bytes, prebuffer_seconds (0 or more, or \"auto\"), ttl_seconds, wait_seconds (0 to 120) and temporary",
+    "send a JSON object with link and optional file, start_ms, start_bytes, prebuffer_seconds (0 or more, or \"auto\"), ttl_seconds, wait_seconds (0 to 120) and temporary",
 );
 const PLAY_MEDIA_TYPE: Problem = Problem::new(
     StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -153,13 +156,18 @@ pub(crate) async fn play(
         .filter(|&i| files.get(i as usize).is_some_and(|f| !f.padding))
         .ok_or_else(|| api::FILE_NOT_FOUND.into_response())?;
     let file = &files[index as usize];
-    let resume = record
-        .as_ref()
-        .and_then(|record| record.resume_of(index)?.start(file.len));
-    let start = input
-        .start_bytes
-        .or(resume.map(|resume| resume.bytes))
-        .unwrap_or(0);
+    let mark = record.as_ref().and_then(|record| record.resume_of(index));
+    let resume = mark.and_then(|mark| mark.start(file.len));
+    let (start_ms, start_bytes) = match (input.start_ms, input.start_bytes) {
+        (None, None) => resume.map_or((None, None), |at| (Some(at.ms), Some(at.bytes))),
+        (Some(ms), None) => (
+            Some(ms),
+            mark.filter(|mark| mark.duration().is_some())
+                .map(|mark| mark.byte_at(ms, file.len)),
+        ),
+        given => given,
+    };
+    let start = start_bytes.unwrap_or(0);
     if start >= file.len.max(1) {
         return Err(BAD_PLAY.into_response());
     }
@@ -171,9 +179,15 @@ pub(crate) async fn play(
     let prebuffer = if ask != BufferAsk::Secs(0.0) {
         let file = index.to_string();
         Some(
-            api::prebuffer(&engine, &ih, &file, start, ask)
-                .await
-                .map_err(IntoResponse::into_response)?,
+            api::prebuffer(
+                &engine,
+                &ih,
+                &file,
+                api::warm_from(start_ms, start_bytes),
+                ask,
+            )
+            .await
+            .map_err(IntoResponse::into_response)?,
         )
     } else {
         None

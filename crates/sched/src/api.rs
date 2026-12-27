@@ -91,12 +91,28 @@ pub enum Event {
     /// Like `ReaderOpen`, for a reader nobody consumes from: a prebuffer that warms
     /// a file before its player connects. Its moves are seeks, never playback-rate
     /// samples, and a player that takes over its plan (continuation) inherits its
-    /// window but no consumption state.
+    /// window but no consumption state. With `end` it wants nothing past that:
+    /// it gets a header or an index before it goes where the player will start.
     PrebufferOpen {
         id: ReaderId,
         file: FileIdx,
         pos: u64,
+        end: Option<u64>,
         hints: MediaHints,
+    },
+    /// Prebuffer `id` goes on from `pos`, up to `end` or the end of the file.
+    PrebufferMoved {
+        id: ReaderId,
+        pos: u64,
+        end: Option<u64>,
+    },
+    /// Prebuffer `id` waits for a player that has opened the file elsewhere
+    /// first: players read a film's start and its index before they go to the
+    /// time they were given. While `on`, the file's players get what they need
+    /// next and little more, so that the prebuffer keeps all it has.
+    PrebufferHold {
+        id: ReaderId,
+        on: bool,
     },
     /// The reader's position moved (sent on piece boundaries or discontinuities).
     ReaderMoved {

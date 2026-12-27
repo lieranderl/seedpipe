@@ -14,6 +14,20 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Added
+
+- `POST .../prebuffer` and `POST /api/v1/play` take `start_ms`, the time at which
+  the player will start. The server finds the place of that time in the film's
+  own index. A prebuffer session reports it back as `start_ms`.
+
+### Fixed
+
+- **A film that goes on where you stopped has that place in its buffer.** Before,
+  the buffer was filled tens of megabytes too far on, and dropped again while the
+  player opened the film at its beginning. So playback loaded from nothing after
+  the jump. This applies to every player and to Lampa, for MKV, WebM, MP4 and MOV
+  files, and also to positions saved by earlier versions.
+
 ## [1.7.0] - 2026-12-27
 
 ### Added

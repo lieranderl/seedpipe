@@ -293,6 +293,7 @@ fn prebuffer(h: &mut H, id: u64, pos: u64) -> Vec<Command> {
         id: ReaderId(id),
         file: FileIdx(0),
         pos,
+        end: None,
         hints: MediaHints::default(),
     })
 }
@@ -308,6 +309,158 @@ fn prebuffer_move_gets_no_seek_window() {
     h.moved(1, 300 * PL);
     assert_eq!(h.s.reader_info(ReaderId(1)).unwrap().critical, 300..304);
     assert_eq!(h.s.rescue_readers().count(), 0);
+}
+
+/// A prebuffer gets a film's head and index first, and nothing past them, then
+/// goes to the place the index names.
+#[test]
+fn prebuffer_wants_nothing_past_its_end_until_it_moves_on() {
+    let mut h = swarm(SchedConfig::default(), PL, &[5e6; 4]);
+    h.ev(Event::PrebufferOpen {
+        id: ReaderId(1),
+        file: FileIdx(0),
+        pos: 0,
+        end: Some(2 * MIB),
+        hints: MediaHints::default(),
+    });
+    h.ev(Event::PrebufferTarget {
+        id: ReaderId(1),
+        bytes: 20 * MIB,
+    });
+    assert_eq!(wanted_end(&h, 1) as u64, 2 * MIB / PL);
+    let mut go = |pos, end| {
+        h.ev(Event::PrebufferMoved {
+            id: ReaderId(1),
+            pos,
+            end,
+        });
+        let i = h.s.reader_info(ReaderId(1)).unwrap();
+        (i.critical.start, wanted_end(&h, 1))
+    };
+    assert_eq!(go(1000 * PL, Some(1000 * PL + 1)), (1000, 1001));
+    // With an end at or before its start it wants nothing.
+    assert_eq!(go(1000 * PL + 5, Some(3)), (0, 0));
+    let (start, end) = go(300 * PL, None);
+    assert!(start == 300 && end >= 380, "{start}..{end}");
+}
+
+/// A TV's cache cannot hold the start of a film and the place where it goes on:
+/// while the player only opens the film, the place stays.
+#[test]
+fn a_held_prebuffer_keeps_its_window_beside_an_opening_player() {
+    let mut h = H::seek(PL as u32, 512 * MIB, 32 * MIB, SchedConfig::tv());
+    for s in 0..4 {
+        h.join(s, None, true);
+        h.sample(s, 5e6, ticks::ms(30));
+        h.unchoke(s);
+    }
+    prebuffer(&mut h, 1, 1000 * PL);
+    h.ev(Event::PrebufferTarget {
+        id: ReaderId(1),
+        bytes: 20 * MIB,
+    });
+    let ahead = |h: &H, id| h.s.reader_info(ReaderId(id)).unwrap().readahead_bytes;
+    let alone = ahead(&h, 1);
+    assert!(alone >= 18 * MIB, "{alone}");
+    let hold = |h: &mut H, on| {
+        h.ev(Event::PrebufferHold {
+            id: ReaderId(1),
+            on,
+        });
+    };
+    hold(&mut h, true);
+    h.open(2, 0, None);
+    // Rate changes do not take it back.
+    for bps in [1_000_000, 9_000_000] {
+        h.ev(Event::ReaderHints {
+            file: FileIdx(0),
+            hints: MediaHints {
+                bytes_per_sec: Some(bps),
+                ..MediaHints::default()
+            },
+        });
+        let (place, start) = (ahead(&h, 1), ahead(&h, 2));
+        assert!(place >= 14 * MIB, "{place} of {alone} at {bps}");
+        assert!((2 * MIB..=4 * MIB).contains(&start), "{start} at {bps}");
+    }
+    // One that comes back for what it played is the same player.
+    h.open(3, PL, None);
+    assert!(ahead(&h, 3) <= 4 * MIB, "{}", ahead(&h, 3));
+    h.ev(Event::ReaderClosed(ReaderId(3)));
+    // The player stays at the start after all: it gets the cache.
+    hold(&mut h, false);
+    let (place, start) = (ahead(&h, 1), ahead(&h, 2));
+    assert!(place < 12 * MIB && start > 4 * MIB, "{place} {start}");
+    // No hold for a player.
+    h.ev(Event::PrebufferHold {
+        id: ReaderId(2),
+        on: true,
+    });
+    assert_eq!((ahead(&h, 1), ahead(&h, 2)), (place, start));
+}
+
+/// Who plays the film already is not opening it, so a prebuffer's hold takes
+/// nothing from them.
+#[test]
+fn a_hold_leaves_a_player_that_was_there_before_alone() {
+    let mut h = H::seek(PL as u32, 512 * MIB, 32 * MIB, SchedConfig::tv());
+    h.open(1, 200 * PL, None);
+    h.ev(Event::Tick);
+    prebuffer(&mut h, 2, 1000 * PL);
+    let ahead = |h: &H, id| h.s.reader_info(ReaderId(id)).unwrap().readahead_bytes;
+    let before = ahead(&h, 1);
+    h.now += ticks::secs(1);
+    h.ev(Event::PrebufferHold {
+        id: ReaderId(2),
+        on: true,
+    });
+    h.open(3, 0, None);
+    assert!(ahead(&h, 3) <= 4 * MIB, "{}", ahead(&h, 3));
+    assert!(ahead(&h, 1) >= before / 2, "{before} {}", ahead(&h, 1));
+    // Its next request goes on where it was.
+    h.open(4, 200 * PL + 1, None);
+    assert!(ahead(&h, 4) > 4 * MIB, "{}", ahead(&h, 4));
+}
+
+/// In a larger cache both fit: the player has some of the film ahead at its start,
+/// the prebuffer all it was asked for.
+#[test]
+fn an_opening_player_gets_what_a_held_prebuffer_leaves() {
+    let ahead = |cap| {
+        let mut h = H::seek(PL as u32, 1024 * MIB, cap, SchedConfig::default());
+        h.ev(Event::ReaderHints {
+            file: FileIdx(0),
+            hints: MediaHints {
+                bytes_per_sec: Some(4_000_000),
+                ..MediaHints::default()
+            },
+        });
+        prebuffer(&mut h, 1, 2000 * PL);
+        h.ev(Event::PrebufferTarget {
+            id: ReaderId(1),
+            bytes: 60 * MIB,
+        });
+        h.ev(Event::PrebufferHold {
+            id: ReaderId(1),
+            on: true,
+        });
+        h.open(2, 0, None);
+        h.ev(Event::ReaderHints {
+            file: FileIdx(0),
+            hints: MediaHints {
+                bytes_per_sec: Some(4_000_000),
+                ..MediaHints::default()
+            },
+        });
+        [1, 2].map(|id| h.s.reader_info(ReaderId(id)).unwrap().readahead_bytes)
+    };
+    let [place, start] = ahead(256 * MIB);
+    assert!(place >= 60 * MIB, "{place}");
+    assert!((20 * MIB..=44 * MIB).contains(&start), "{start}");
+    // Without room for both, the place comes first.
+    let [place, start] = ahead(80 * MIB);
+    assert!(place >= 40 * MIB, "{place}");
+    assert!(start <= 4 * MIB, "{start}");
 }
 
 /// A player that opens inside a prebuffer's window starts playback: it gets
@@ -988,6 +1141,7 @@ fn burst_demand_names_the_cap_a_prebuffer_needs() {
         id: ReaderId(1),
         file: FileIdx(0),
         pos: 0,
+        end: None,
         hints: MediaHints {
             bytes_per_sec: Some(8_000_000),
             ..MediaHints::default()

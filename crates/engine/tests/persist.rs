@@ -323,7 +323,9 @@ async fn only_another_players_stream_ends_a_reported_time() {
     read(&mut first, 6 * MIB).await;
     let mark = sampled().await.resume_of(0).unwrap();
     assert_eq!(mark.position_ms, Some(150_000));
-    assert!(mark.offset >= 9 * MIB, "at {}", mark.offset);
+    // Where the picture was then, a little behind what the player had read.
+    let place = 2 * MIB..3 * MIB;
+    assert!(place.contains(&mark.offset), "at {}", mark.offset);
     drop(first);
 
     let mut second = t.open(FileIdx(0), 3 * MIB).unwrap();
@@ -350,7 +352,7 @@ async fn only_another_players_stream_ends_a_reported_time() {
 
 /// A time from another device or source, with nothing streaming here: Resume
 /// buffers neither the last stream's place nor a prebuffer's, but where that
-/// time is. While a player streams, its own place is.
+/// time is. While a player streams, it is near that player's own place.
 #[tokio::test]
 async fn a_time_without_a_stream_does_not_take_an_old_place() {
     const MIB: u64 = 1024 * 1024;
@@ -386,7 +388,12 @@ async fn a_time_without_a_stream_does_not_take_an_old_place() {
     };
     drop(stream);
     closed(&t).await;
-    assert_eq!(report(&eng, 400_000).await, 12 * MIB);
+    // The place of a time by the file's even rate, and how far a player that was
+    // at `stream` reads ahead of its picture at most.
+    let even = |ms| 16 * MIB * ms / 600_000;
+    let near = |stream| stream - even(60_000);
+    assert!(even(400_000) > near(12 * MIB));
+    assert_eq!(report(&eng, 400_000).await, even(400_000));
     eng.shutdown().await;
 
     // Started again with what a file keeps: no stream was seen since.
@@ -395,17 +402,18 @@ async fn a_time_without_a_stream_does_not_take_an_old_place() {
     store.save_record(&record).unwrap();
     let eng = Engine::start_with_store(cfg(), store).await;
     eng.restore().await.unwrap();
-    assert_eq!(report(&eng, 400_000).await, 12 * MIB, "no news");
+    assert_eq!(report(&eng, 400_000).await, even(400_000), "no news");
     // Playing there, it reports again and again.
     for ms in [150_000, 153_000, 165_000] {
-        assert_eq!(report(&eng, ms).await, 16 * MIB * ms / 600_000);
+        assert_eq!(report(&eng, ms).await, even(ms));
     }
     let t = eng.torrent(&fx.info_hash).await.unwrap();
     t.prebuffer(FileIdx(0), 10 * MIB, 1.0).unwrap();
     assert_eq!(report(&eng, 300_000).await, 8 * MIB, "prebuffer");
     let mut stream = t.open(FileIdx(0), 10 * MIB).unwrap();
     let first = stream.next().await.unwrap().unwrap().len() as u64;
-    let place = 10 * MIB + first;
+    let place = near(10 * MIB + first);
+    assert!(place > even(181_000));
     assert_eq!(report(&eng, 180_000).await, place, "a player");
     // It closed: its last report still goes with its place.
     drop(stream);

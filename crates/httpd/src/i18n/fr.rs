@@ -126,8 +126,8 @@ pub(super) const API: &[(&str, &str)] = &[
         "envoyez l’en-tête Content-Type: application/json (le corps peut être vide)",
     ),
     (
-        "send a JSON object with link and optional file, start_bytes, prebuffer_seconds (0 or more, or \"auto\"), ttl_seconds and wait_seconds (0 to 120)",
-        "envoyez un objet JSON avec link et, si nécessaire, file, start_bytes, prebuffer_seconds (0 ou plus, ou « auto »), ttl_seconds et wait_seconds (de 0 à 120)",
+        "send a JSON object with link and optional file, start_ms, start_bytes, prebuffer_seconds (0 or more, or \"auto\"), ttl_seconds, wait_seconds (0 to 120) and temporary",
+        "envoyez un objet JSON avec link et, si nécessaire, file, start_ms, start_bytes, prebuffer_seconds (0 ou plus, ou « auto »), ttl_seconds, wait_seconds (de 0 à 120) et temporary",
     ),
     (
         "send a JSON object with optional file and ttl_seconds",
@@ -138,8 +138,8 @@ pub(super) const API: &[(&str, &str)] = &[
         "envoyez un objet JSON avec position_ms et, si nécessaire, duration_ms, en millisecondes",
     ),
     (
-        "send no body or a JSON object with optional start_bytes (below the file size) and seconds (non-negative, or \"auto\")",
-        "laissez le corps vide ou envoyez un objet JSON avec les champs facultatifs start_bytes (inférieur à la taille du fichier) et seconds (0 ou plus, ou « auto »)",
+        "send no body or a JSON object with optional start_ms, start_bytes (below the file size) and seconds (non-negative, or \"auto\")",
+        "laissez le corps vide ou envoyez un objet JSON avec les champs facultatifs start_ms, start_bytes (inférieur à la taille du fichier) et seconds (0 ou plus, ou « auto »)",
     ),
     (
         "send no body or a JSON object",

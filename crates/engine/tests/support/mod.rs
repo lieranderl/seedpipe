@@ -88,6 +88,48 @@ pub fn matroska(len: usize, duration_ms: f64, seed: u64) -> Vec<u8> {
     file
 }
 
+/// `len` bytes of a Matroska film whose index (Cues), at `index`, puts each
+/// playback time of `places` (ms) at a file offset; noise otherwise.
+pub fn film(len: usize, duration_ms: f64, index: u64, places: &[(u64, u64)], seed: u64) -> Vec<u8> {
+    fn el(id: &[u8], body: &[u8]) -> Vec<u8> {
+        let mut v = id.to_vec();
+        v.push(0x01);
+        v.extend_from_slice(&(body.len() as u64).to_be_bytes()[1..]);
+        v.extend_from_slice(body);
+        v
+    }
+    let uint = |id: &[u8], n: u64| el(id, &n.to_be_bytes());
+    let cues_id = [0x1C, 0x53, 0xBB, 0x6B];
+    let mut file = el(&[0x1A, 0x45, 0xDF, 0xA3], &el(&[0x42, 0x82], b"matroska"));
+    let data = file.len() as u64 + 12;
+    file.extend_from_slice(&[0x18, 0x53, 0x80, 0x67, 0x01]);
+    file.extend_from_slice(&(len as u64 - data).to_be_bytes()[1..]);
+    // SeekHead: the Cues. Then Info with the duration, and one video track.
+    let seek = [
+        el(&[0x53, 0xAB], &cues_id),
+        uint(&[0x53, 0xAC], index - data),
+    ]
+    .concat();
+    file.extend(el(&[0x11, 0x4D, 0x9B, 0x74], &el(&[0x4D, 0xBB], &seek)));
+    let duration = el(&[0x44, 0x89], &duration_ms.to_be_bytes());
+    file.extend(el(&[0x15, 0x49, 0xA9, 0x66], &duration));
+    let track = [uint(&[0xD7], 1), uint(&[0x83], 1)].concat();
+    file.extend(el(&[0x16, 0x54, 0xAE, 0x6B], &el(&[0xAE], &track)));
+    // An empty Cluster ends the headers.
+    file.extend(el(&[0x1F, 0x43, 0xB6, 0x75], &[]));
+    file.extend(pattern(len - file.len(), seed));
+    let points = places.iter().flat_map(|&(ms, at)| {
+        let positions = [uint(&[0xF7], 1), uint(&[0xF1], at - data)].concat();
+        el(
+            &[0xBB],
+            &[uint(&[0xB3], ms), el(&[0xB7], &positions)].concat(),
+        )
+    });
+    let cues = el(&cues_id, &points.collect::<Vec<u8>>());
+    file[index as usize..][..cues.len()].copy_from_slice(&cues);
+    file
+}
+
 /// A torrent: its metadata and full content.
 pub struct Fixture {
     pub meta_info: Vec<u8>,

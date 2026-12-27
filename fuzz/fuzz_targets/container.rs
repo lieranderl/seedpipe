@@ -3,11 +3,13 @@
 use libfuzzer_sys::fuzz_target;
 use seedpipe_engine::{
     container::{Probed, duration_ms},
+    places::SeekIndex,
     probe,
 };
 
 // The container header readers: the resume-time prober over a file whose bytes
-// are only partly in memory, and the stream-rate prober over a head slice.
+// are only partly in memory, the stream-rate prober over a head slice, and the
+// reader of the seek index that one finds.
 // Input: an 8-byte little-endian claimed file length (at least the body's),
 // a 2-byte count of resident bytes, then the body.
 fuzz_target!(|data: &[u8]| {
@@ -26,6 +28,22 @@ fuzz_target!(|data: &[u8]| {
         if let Some(r) = probe::index_range(bytes, len) {
             assert!(r.start < r.end && r.end <= len, "{r:?} past {len}");
             assert!(r.end - r.start <= probe::MAX_INDEX, "{r:?}");
+        }
+    }
+    // And where that index puts a time, once it is in memory: inside the file.
+    if let Some(index) = SeekIndex::locate(body, 0, len) {
+        let read = |off: u64, buf: &mut [u8]| {
+            let Some(there) = usize::try_from(off).ok().and_then(|off| body.get(off..)) else {
+                return 0;
+            };
+            let n = there.len().min(buf.len());
+            buf[..n].copy_from_slice(&there[..n]);
+            n
+        };
+        if let Ok(places) = index.read(len, &read) {
+            for ms in [0, 1000, u64::from(u32::MAX), u64::MAX] {
+                assert!(places.at(ms).start < len, "{ms} ms is past {len}");
+            }
         }
     }
     let mut reads = 0u32;

@@ -364,6 +364,7 @@ impl<D: Driver> Sim<'_, D> {
             id: rid,
             file: FileIdx(file),
             pos,
+            end: None,
             hints: MediaHints::default(),
         });
         let pl = &mut self.players[pi];

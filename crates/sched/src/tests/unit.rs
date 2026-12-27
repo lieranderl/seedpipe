@@ -2736,6 +2736,7 @@ fn prebuffer_moves_are_seeks_and_hand_over_no_rate() {
         id: ReaderId(1),
         file: FileIdx(0),
         pos: 0,
+        end: None,
         hints: MediaHints::default(),
     });
     // The caller re-aims the session a little forward, well inside its readahead:
@@ -3083,6 +3084,7 @@ fn prebuffer_does_not_inherit_a_consumption_rate() {
         id: ReaderId(2),
         file: seedpipe_types::FileIdx(0),
         pos: 300 * MIB,
+        end: None,
         hints: crate::MediaHints::default(),
     });
     let r2 = h.s.readers.iter().find(|r| r.id == ReaderId(2)).unwrap();

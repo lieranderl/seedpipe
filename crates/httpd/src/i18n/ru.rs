@@ -123,8 +123,8 @@ pub(super) const API: &[(&str, &str)] = &[
         "отправьте Content-Type: application/json (тело может быть пустым)",
     ),
     (
-        "send a JSON object with link and optional file, start_bytes, prebuffer_seconds (0 or more, or \"auto\"), ttl_seconds and wait_seconds (0 to 120)",
-        "отправьте JSON-объект с link и необязательными file, start_bytes, prebuffer_seconds (0 или больше, или «auto»), ttl_seconds и wait_seconds (от 0 до 120)",
+        "send a JSON object with link and optional file, start_ms, start_bytes, prebuffer_seconds (0 or more, or \"auto\"), ttl_seconds, wait_seconds (0 to 120) and temporary",
+        "отправьте JSON-объект с link и необязательными file, start_ms, start_bytes, prebuffer_seconds (0 или больше, или «auto»), ttl_seconds, wait_seconds (от 0 до 120) и temporary",
     ),
     (
         "send a JSON object with optional file and ttl_seconds",
@@ -135,8 +135,8 @@ pub(super) const API: &[(&str, &str)] = &[
         "отправьте JSON-объект с position_ms и необязательным duration_ms, в миллисекундах",
     ),
     (
-        "send no body or a JSON object with optional start_bytes (below the file size) and seconds (non-negative, or \"auto\")",
-        "отправьте пустое тело или JSON-объект с необязательными start_bytes (меньше размера файла) и seconds (неотрицательным, или «auto»)",
+        "send no body or a JSON object with optional start_ms, start_bytes (below the file size) and seconds (non-negative, or \"auto\")",
+        "отправьте пустое тело или JSON-объект с необязательными start_ms, start_bytes (меньше размера файла) и seconds (неотрицательным, или «auto»)",
     ),
     (
         "send no body or a JSON object",

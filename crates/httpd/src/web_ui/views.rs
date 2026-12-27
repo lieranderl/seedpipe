@@ -2605,6 +2605,7 @@ mod tests {
             shared: true,
             file_index: 2,
             start_bytes: 0,
+            start_ms: None,
             ready_bytes: if ready { 8 << 20 } else { 2 << 20 },
             target_bytes: 8 << 20,
             asked_bytes: 8 << 20,

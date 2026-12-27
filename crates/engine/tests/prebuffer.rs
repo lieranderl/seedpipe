@@ -3,19 +3,27 @@
 
 mod support;
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use futures::StreamExt;
 use seedpipe_engine::{
-    AddOptions, Engine, EngineConfig, FileReader, PrebufferStatus, StreamHealth, TorrentHandle,
+    AddOptions, Engine, EngineConfig, FileReader, Link, MemStore, PrebufferStatus, StreamHealth,
+    TorrentHandle, WarmFrom, WarmSession,
 };
-use seedpipe_types::FileIdx;
-use support::{Faults, Fixture, late_seeder, pattern, seeder};
+use seedpipe_types::{FileIdx, PieceIdx};
+use support::{Faults, Fixture, film, late_seeder, pattern, seeder};
 
 const MIB: u64 = 1 << 20;
 
 async fn engine(lease: Duration) -> Engine {
-    Engine::start(EngineConfig {
+    Engine::start(config(lease)).await
+}
+
+fn config(lease: Duration) -> EngineConfig {
+    EngineConfig {
         cache_bytes: 64 << 20,
         hash_threads: Some(2),
         dht: false,
@@ -26,8 +34,7 @@ async fn engine(lease: Duration) -> Engine {
         pause_after: Duration::from_millis(300),
         prebuffer_lease: lease,
         ..EngineConfig::default()
-    })
-    .await
+    }
 }
 
 async fn add(eng: &Engine, fx: &Fixture) -> TorrentHandle {
@@ -405,5 +412,193 @@ async fn peek_does_not_hold_the_lease_and_a_repost_clears_the_handoff() {
     }
     drop(tail);
     t.cancel_prebuffer(FileIdx(1));
+    eng.shutdown().await;
+}
+
+/// 160 MiB playing for 80 s, with most of the bytes in its second half: 40 s are
+/// at 60 MiB, not at the 80 MiB an even bitrate would have. The index is near
+/// the end, as in most films.
+fn uneven_film() -> Fixture {
+    let len = 160 * MIB;
+    let places = [
+        (0, MIB),
+        (20_000, 30 * MIB),
+        (40_000, 60 * MIB),
+        (60_000, 110 * MIB),
+    ];
+    Fixture::with_data(
+        256 * 1024,
+        &[("movie.mkv".to_string(), len)],
+        film(len as usize, 80_000.0, 150 * MIB + 4096, &places, 21),
+    )
+}
+
+fn has_byte(t: &TorrentHandle, at: u64) -> bool {
+    t.has_piece(PieceIdx((at / (256 * 1024)) as u32))
+}
+
+/// Resuming a film: its index alone says where a time is, and the player opens it
+/// at the start and reads that index before it goes there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_for_a_time_warms_where_the_films_index_puts_it() {
+    let fx = uneven_film();
+    let eng = engine(Duration::from_secs(60)).await;
+    let (peer, gate) = late_seeder(&fx).await;
+    let options = AddOptions {
+        peers: vec![peer],
+        ..AddOptions::default()
+    };
+    let t = eng.add(fx.meta(), options).unwrap();
+    let file = FileIdx(0);
+    let at = |ms| WarmFrom::time(ms, Some(20 * MIB));
+
+    let first = t.warm(file, at(41_000), 3.0, WarmSession::Shared).unwrap();
+    assert_eq!((first.start, first.start_ms), (20 * MIB, Some(41_000)));
+    assert!(!first.ready);
+    gate.notify_one();
+    let warmed = wait_for("the place of the time", 20, || {
+        // Asked again and again, it does not start over.
+        let again = t.warm(file, at(41_000), 3.0, WarmSession::Shared).unwrap();
+        assert_eq!(again.id, first.id);
+        assert!(!again.ready || again.start == 60 * MIB, "{again:?}");
+        again.ready.then_some(again)
+    })
+    .await;
+    assert_eq!(warmed.ready_bytes, warmed.target_bytes);
+    assert_eq!(warmed.start_ms, Some(41_000));
+    assert_eq!(t.stream_statuses()[0].start, 60 * MIB);
+    assert!(!has_byte(&t, 20 * MIB), "nothing was fetched at the guess");
+
+    // The player opens the film at its start, longer than any other session of
+    // the file would last, and then finds the place warm.
+    let player = t.open(file, 0).unwrap();
+    tokio::time::sleep(Duration::from_millis(6500)).await;
+    assert!(t.prebuffer_status(file).is_some_and(|s| s.ready));
+    assert!(has_byte(&t, 60 * MIB));
+    drop(player);
+    let mut player = t.open(file, 60 * MIB).unwrap();
+    let bytes = player.next().await.unwrap().unwrap();
+    assert!(bytes[..] == fx.data[60 * MIB as usize..][..bytes.len()]);
+    wait_for("the player to take over", 3, || {
+        (prebuffers(&t) == 0).then_some(())
+    })
+    .await;
+
+    // The index is known now: another time goes to its place at once.
+    let next = t.warm(file, at(60_600), 3.0, WarmSession::Shared).unwrap();
+    assert_eq!((next.start, next.start_ms), (110 * MIB, Some(60_600)));
+    // From the beginning is no time to look up.
+    let start = WarmFrom::time(0, Some(MIB));
+    let start = t.warm(file, start, 3.0, WarmSession::Shared).unwrap();
+    assert_eq!((start.id, start.start, start.start_ms), (next.id, 0, None));
+    eng.shutdown().await;
+}
+
+/// A swarm that starts slowly: the player opens the film before anyone knows where
+/// the time is, and the index comes after the session settled for an estimate.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_late_index_still_names_the_place() {
+    let fx = uneven_film();
+    let eng = engine(Duration::from_secs(60)).await;
+    let (peer, gate) = late_seeder(&fx).await;
+    let options = AddOptions {
+        peers: vec![peer],
+        ..AddOptions::default()
+    };
+    let t = eng.add(fx.meta(), options).unwrap();
+    let file = FileIdx(0);
+    let from = WarmFrom::time(41_000, None);
+    let session = t.warm(file, from, 3.0, WarmSession::Shared).unwrap();
+    assert_eq!((session.start, session.ready), (0, false));
+    let player = t.open(file, 0).unwrap();
+    tokio::time::sleep(Duration::from_millis(20_500)).await;
+    assert_eq!(prebuffers(&t), 1, "the session outlives the opening");
+    gate.notify_one();
+    wait_for("the place of the time", 8, || {
+        let status = t.prebuffer_peek(file)?;
+        (status.ready && status.start == 60 * MIB).then_some(())
+    })
+    .await;
+
+    // Once the player goes somewhere else the session is not kept for it as long.
+    t.warm(file, from, 3.0, WarmSession::Shared).unwrap();
+    drop(player);
+    let opens = t.open(file, 150 * MIB).unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let plays = t.open(file, 100 * MIB).unwrap();
+    wait_for("the end of the session", 8, || {
+        (prebuffers(&t) == 0).then_some(())
+    })
+    .await;
+    drop((opens, plays));
+    eng.shutdown().await;
+}
+
+/// Without an index a session settles for the caller's guess, or without one for
+/// the time at the film's average rate.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_time_in_a_film_without_an_index_is_estimated() {
+    let len = 40 * MIB;
+    let fx = Fixture::with_data(
+        256 * 1024,
+        &[("movie.webm".to_string(), len)],
+        webm(len as usize, 40.0),
+    );
+    let eng = engine(Duration::from_secs(60)).await;
+    let t = add(&eng, &fx).await;
+    for (guess, start) in [(Some(20 * MIB), 20 * MIB), (None, 10 * MIB)] {
+        let from = WarmFrom::time(10_000, guess);
+        let session = t.warm(FileIdx(0), from, 2.0, WarmSession::New).unwrap();
+        let ready = wait_for("a buffer", 10, || {
+            let status = t.prebuffer_session_status(session.id, FileIdx(0))?;
+            status.ready.then_some(status)
+        })
+        .await;
+        assert_eq!((ready.start, ready.start_ms), (start, Some(10_000)));
+    }
+    eng.shutdown().await;
+}
+
+/// A client that knows only bytes gives the one the saved mark resumes at: it
+/// means the mark's time. The mark learns the place as well, so a listing tells
+/// the next client the right byte.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_byte_of_a_saved_time_stands_for_the_time() {
+    let fx = uneven_film();
+    let store = Arc::new(MemStore::default());
+    let eng = Engine::start_with_store(config(Duration::from_secs(60)), store).await;
+    let link = Link::Torrent([b"d4:info", &fx.meta_info[..], b"e"].concat());
+    let peers = AddOptions {
+        peers: vec![seeder(&fx, Faults::default()).await],
+        ..AddOptions::default()
+    };
+    let (t, _) = eng.add_link_with_outcome(&link, peers).await.unwrap();
+    let file = FileIdx(0);
+    let saved = eng.set_resume_time(fx.info_hash, 0, 41_000, Some(80_000));
+    saved.await.unwrap();
+    let resume = || eng.record(&fx.info_hash).unwrap().resume_of(0).unwrap();
+    let start = resume().start(160 * MIB).unwrap();
+    assert_eq!((start.ms, start.bytes), (41_000, 82 * MIB), "by the rate");
+
+    // Rounded otherwise by the client.
+    let first = t.prebuffer(file, start.bytes + 7, 3.0).unwrap();
+    assert_eq!(first.start_ms, Some(41_000));
+    let warmed = wait_for("a buffer", 20, || {
+        t.prebuffer_status(file).filter(|s| s.ready)
+    })
+    .await;
+    assert_eq!(warmed.start, 60 * MIB);
+    wait_for("the mark's place", 10, || {
+        (resume().offset == 60 * MIB).then_some(())
+    })
+    .await;
+    // Asked again with the byte of before, or with the mark's new one.
+    for byte in [start.bytes + 7, 60 * MIB] {
+        let again = t.prebuffer(file, byte, 3.0).unwrap();
+        assert_eq!((again.id, again.start), (first.id, 60 * MIB), "{byte}");
+    }
+    // Another byte is a place of its own.
+    let other = t.prebuffer(file, 100 * MIB, 3.0).unwrap();
+    assert_eq!((other.start, other.start_ms), (100 * MIB, None));
     eng.shutdown().await;
 }
