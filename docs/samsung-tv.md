@@ -37,7 +37,7 @@ From 2025 on, Crystal UHD and Full HD models have the letter at the end, as in U
 - to install: a computer with Windows, macOS or Linux, or an Android phone. For a TV from 2021 or 2022 a computer is easier: it can install without a Samsung account, and an Android phone never can. Use the same computer or phone for every update later;
 - the TV and that computer or phone on the same home network. Guest Wi-Fi often keeps devices apart. Switch a VPN off;
 - to add films later: any phone, an iPhone too, or a computer;
-- to watch: a Samsung account on the TV, because Samsung's store wants one for the app that opens Lampa.
+- to watch: a Samsung account on the TV, because Samsung's store wants one to install Lampa.
 
 > [!WARNING]
 > Where this page says **restart**, it means holding the power button or pulling the plug. Never choose **Reset** in the TV's menus (**Factory Data Reset**, **Reset Smart Hub**). A factory reset deletes all your apps and accounts and can make you pair the remote again.
@@ -148,16 +148,16 @@ If the address has changed already, see [Lampa's errors](#in-lampa).
 
 ## Watch in Lampa
 
-Lampa is a free app by other developers that shows your films as posters and plays them. It opens inside Media Station X, an app from Samsung's store. Lampa needs no account. Samsung's store needs one: sign in on the TV with a Samsung account if it asks.
+Lampa is a free app by other developers that shows your films as posters and plays them. Lampa needs no account. Samsung's store needs one: sign in on the TV with a Samsung account if it asks.
 
 **Prepare:** on the phone, open the web console at **Library** and leave it open. On the TV, open Seedpipe and take a photo of **Plugin address for Lampa on this TV**. It looks like `http://192.168.1.50:7373/seedpipe.js`. You need the address from your own screen: `127.0.0.1` does not work on a Samsung TV, because there an app can reach only itself under it.
 
 **Open Lampa:**
 
-1. On the TV open **Apps**, search for **Media Station X** and install it.
-2. In it open **Settings > Start Parameter > Setup** and type only `lampa.mx`, without `http://`. Leave the security lock (HTTPS) off and confirm.
-3. If Lampa does not open, close Media Station X and open it again. If a **Link Validation** window appears, choose **Continue**.
-4. Lampa's first screen is in Russian: choose your language there.
+1. On the TV open **Apps**, search for **Lampa**, install it and open it.
+2. Lampa's first screen is in Russian: choose your language there.
+
+If your TV's store does not have Lampa, install **Media Station X** from it instead, which can open Lampa. In it open **Settings > Start Parameter > Setup** and type only `lampa.mx`, without `http://`. Leave the security lock (HTTPS) off and confirm. If Lampa does not open, close Media Station X and open it again. If a **Link Validation** window appears, choose **Continue**.
 
 **Add Seedpipe:**
 
@@ -174,7 +174,7 @@ If the picture stays black or there is no sound, open **Settings > Player > Play
 
 ## Every day
 
-- **After the TV was switched off, open Seedpipe first** and wait for **Running**. Then open Media Station X: it opens Lampa. Seedpipe does not start by itself.
+- **After the TV was switched off, open Seedpipe first** and wait for **Running**. Then open Lampa. Seedpipe does not start by itself.
 - **Your phone** stays signed in: save the web console as a bookmark.
 - You can leave Seedpipe while you watch: the server goes on.
 - **Another phone:** choose **New code** on the TV and scan the QR code. A code works once and for up to 5 minutes.
@@ -243,7 +243,7 @@ This deletes the library and the settings too. If the server was running, it sto
 | "Seedpipe is not running" or "cannot be reached" | Open Seedpipe on the TV and try again. If it says **Running**, compare the TV's address with the plugin's: it may have changed |
 | The TV has a new address | **Settings > Extensions**, choose the Seedpipe plugin, then **Change link**. Enter the new address, close Lampa and open it again. Do not add the plugin a second time. Then [reserve the address](#keep-the-tvs-address) |
 | Access was not allowed | Wait half a minute, choose **Connect** again and allow it on the phone within 5 minutes |
-| The key says `https://`, not `http://` | Lampa was opened over HTTPS and cannot reach Seedpipe. Set `lampa.mx` in Media Station X again, with the security lock off |
+| The key says `https://`, not `http://` | Lampa was opened over HTTPS and cannot reach Seedpipe. If you use Media Station X, set `lampa.mx` there again, with the security lock off |
 | The film stops and loads | Too few people share it, or it is too large for your connection. Try another release |
 
 ## Report a problem
