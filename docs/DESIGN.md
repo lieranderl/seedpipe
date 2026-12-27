@@ -571,7 +571,7 @@ Progress is a block accepted for the waited piece or for a piece in the reader's
 
 - `stream stuck` (10 s) and `stream failed` have the same fields: `holders` (peers with the piece), `unchoked`, `peers`, `known` (addresses), `down` and `need` (rates), `file`, `at`, `piece`, `piece_size`, `served` and `cache`, which is that of all torrents. The failure's `cause` comes first. No peers and none known means that nobody was found; known ones only, that none could be reached; no holders, that nobody has this part; nobody unchoked, that all refuse; `down` below `need`, a slow swarm.
 - Each `stream stuck` has one ending: `stream went on`, `stream closed while waiting` (both with `waited_s`) or `stream failed`.
-- `stream paused` counts the waits that reached the 3 s step in streams that had served bytes: the first at once, then one line per torrent in 5 minutes at most, with what came since. Per torrent, as every range request is a new stream, and for the same reason a stream's first wait is no pause. The player may have covered such a wait from its own buffer.
+- `stream paused` counts the waits that reached the 3 s step in streams that had served bytes: the first at once, then one line per torrent in 5 minutes at most, with what came since, also when the film is closed by then. Per torrent, as every range request is a new stream, and for the same reason a stream's first wait is no pause. The player may have covered such a wait from its own buffer.
 - `network changed` is a warning while a stream plays, at most once a minute, with the `trigger` (`route` or `peer_loss`) and how many peers were dropped; otherwise a debug line.
 
 **Network resilience**

@@ -601,6 +601,11 @@ impl Actor {
                 let at = self.next_rechoke;
                 wake = Some(wake.map_or(at, |other| other.min(at)));
             }
+            // Also asleep: else they would come up when the film is next opened.
+            if self.pause_log.last.is_some() {
+                let at = self.pause_log.next;
+                wake = Some(wake.map_or(at, |other| other.min(at)));
+            }
             let mut wake = wake.map(|t| self.clock.instant(t));
             // Readers go idle without telling the actor; look again every few seconds.
             if self
@@ -664,6 +669,8 @@ impl Actor {
             }
             match first {
                 Some(m) => stop |= self.handle(m, &mut done),
+                // Woken for the log only: the scheduler stays suspended.
+                None if matches!(self.activity, Activity::Asleep) => {}
                 None => self.feed(Event::Tick),
             }
             for _ in 1..TURN_BATCH {
@@ -681,6 +688,7 @@ impl Actor {
                 self.follow_index();
             }
             self.sweep_health(now);
+            self.log_pauses(now);
             self.aim_prebuffers();
             if !stop {
                 self.update_activity();
@@ -1331,7 +1339,7 @@ impl Actor {
 
     fn close_reader(&mut self, id: ReaderId) {
         // While it is still there: it may have been closed in the middle of one.
-        self.log_pauses();
+        self.take_pauses();
         if self.readers.remove(&id).is_some() {
             self.counters
                 .readers
@@ -1737,7 +1745,7 @@ impl Actor {
             return;
         }
         self.last_health = now;
-        self.log_pauses();
+        self.take_pauses();
         let prebuffers: Vec<_> = self
             .readers
             .iter()
@@ -2568,10 +2576,8 @@ impl Actor {
         }
     }
 
-    /// Say that the film pauses, now and then: a stream that goes on before the
-    /// 10 s warning leaves no other trace. A player with a buffer of its own may
-    /// have hidden some of it.
-    fn log_pauses(&mut self) {
+    /// Collect the readers' pauses for the log.
+    fn take_pauses(&mut self) {
         let mut log = std::mem::take(&mut self.pause_log);
         for (&id, st) in &self.readers {
             let new = st.take_pauses();
@@ -2580,7 +2586,13 @@ impl Actor {
             }
         }
         self.pause_log = log;
-        if let Some((pauses, last)) = self.pause_log.due(self.clock.now()) {
+    }
+
+    /// Say that the film pauses, now and then: a stream that goes on before the
+    /// 10 s warning leaves no other trace. A player with a buffer of its own may
+    /// have hidden some of it.
+    fn log_pauses(&mut self, now: Tick) {
+        if let Some((pauses, last)) = self.pause_log.due(now) {
             warn_stall!(
                 &last,
                 "stream paused: waits over 3 s",

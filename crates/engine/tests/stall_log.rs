@@ -212,7 +212,9 @@ async fn a_failed_stream_says_why_and_ends_there() {
 
 /// A stream waits for each piece. Its first wait is no pause, as every seek is a
 /// new stream. The later ones make one line, also when the player connects again.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+/// What came after it follows 5 minutes later, also when nobody watches by then:
+/// not with the next film night.
+#[tokio::test]
 async fn a_film_that_keeps_pausing_makes_one_line() {
     const PIECE: usize = 256 * 1024;
     let fx = Fixture::new(PIECE as u32, &[8 * PIECE as u64], 304);
@@ -249,6 +251,11 @@ async fn a_film_that_keeps_pausing_makes_one_line() {
     let went_on = of(second).iter().filter(|l| l.contains("went on")).count();
     assert!(went_on > 1, "it paused again: {:#?}", of(second));
     assert_eq!((paused(first), paused(second)), (1, 0));
+
+    tokio::time::pause();
+    tokio::time::sleep(Duration::from_secs(301)).await;
+    tokio::time::resume();
+    assert_eq!((paused(first), paused(second)), (1, 1), "{:#?}", of(second));
     eng.shutdown().await;
 }
 
