@@ -6,7 +6,7 @@ Seedpipe for Samsung TVs runs the server on the TV itself: no box, computer or r
 
 Samsung's store does not have the app. You install it through the TV's Developer Mode, which lets the TV take an app from your own computer or phone. This page is for people who have never used it. Plan half an hour for the first time.
 
-**This is the first release for Samsung TVs.** It works on the one TV that we tried, from 2022. [What has been tried](#what-has-been-tried) says which steps nobody has done yet. If you install it, [tell us how it went](#report-a-problem), also when it works.
+**This is the first release for Samsung TVs.** It works on the one TV that we tried, from 2022, installed with Apps2Samsung from a Mac. [What has been tried](#what-has-been-tried) says which steps nobody has done yet. If you install it, [tell us how it went](#report-a-problem), also when it works.
 
 1. [Before you start](#before-you-start)
 2. [Install](#install)
@@ -46,13 +46,13 @@ From 2025 on, Crystal UHD and Full HD models have the letter at the end, as in U
 
 ### 1. Install Apps2Samsung on the computer or phone
 
-[Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung) is a free tool by other developers. It signs an app for your TV and sends it there. Open its [latest release](https://github.com/Apps2Samsung/Apps2Samsung/releases/latest) and take one file under **Assets**:
+[Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung) is a free tool by other developers. It signs an app for your TV and sends it there. We installed Seedpipe with it from a Mac. Windows, Linux and Android should work too. Open its [latest release](https://github.com/Apps2Samsung/Apps2Samsung/releases/latest) and take one file under **Assets**:
 
 | Yours | File ends with | The first start |
 |---|---|---|
-| Windows 10 or 11 | `win-x64.msi` | If Windows says "Windows protected your PC", choose **More info > Run anyway**. The installer can close without a message: open **Apps2Samsung** from the Start menu. If Smart App Control blocks it and shows no such button, use another computer or an Android phone. Do not turn that protection off: often it cannot be turned on again |
 | Mac with an Apple chip | `macos-arm64.dmg` | Drag the app to **Applications** and open it. If macOS refuses, choose **Done**, not **Move to Trash**. Then open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. Allow it to find devices on the local network. It needs macOS 15 or newer |
 | Mac with an Intel chip | `macos-x64.dmg` | The same |
+| Windows 10 or 11 | `win-x64.msi` | If Windows says "Windows protected your PC", choose **More info > Run anyway**. The installer can close without a message: open **Apps2Samsung** from the Start menu. If Smart App Control blocks it and shows no such button, use another computer or an Android phone. Do not turn that protection off: often it cannot be turned on again |
 | Linux | `linux-x64.deb`, `.rpm` or `.AppImage` | Make the AppImage executable |
 | Android phone | `android.apk` | Open the downloaded file. When Android asks, allow the browser to install apps |
 
@@ -98,11 +98,13 @@ If it still asks for a restart, pull the TV's plug out of the wall, wait one to 
 ### 6. Install Seedpipe
 
 1. On the same computer or phone, open Seedpipe's [latest release](https://github.com/lieranderl/seedpipe/releases/latest) and scroll down to **Assets**. Show all files if the list is shortened. Download the one that ends with `samsung-tizen.tpk`. Releases have it from 1.7.0 on. The files named `seedpipe-tv` are for Android TV.
-2. Hand it to Apps2Samsung:
-   - on a computer, choose **Install a file…** at the top right and pick the `.tpk`. The installation starts at once;
-   - on an Android phone, go down to **Your own package**, tap **WGT / TPK** and pick the file.
+2. In Apps2Samsung choose **Install a file…** at the top right and pick the `.tpk`. The installation starts at once. On an Android phone, go down to **Your own package** instead, tap **WGT / TPK** and pick the file.
 3. If it asks you to **Sign in with Samsung**, do. A TV from 2023 or newer takes only apps that are signed for it with a Samsung account, and Apps2Samsung makes that signature. The account needs an e-mail address. On a phone **Sign in with Google** does not work: if you use it, first add a password to the account at [account.samsung.com](https://account.samsung.com) under **Security and privacy**, then sign in with the e-mail address and that password. On a computer you sign in in the browser and then go back to Apps2Samsung. Finish the sign-in within 5 minutes.
 4. Wait for a window that says **has been successfully installed!** The QR code in it leads to a donation page for Apps2Samsung. Seedpipe's own QR code is on the TV.
+
+![Apps2Samsung on a Mac: 1, the button Install a file at the top right; 2, the TV with the progress of the installation; 3, the message that Seedpipe has been successfully installed](images/samsung-install.png)
+
+If Seedpipe was on the TV before and came from another computer, phone or tool, [remove](#remove) it first and restart the TV. This deletes its library.
 
 ### 7. Open Seedpipe
 
