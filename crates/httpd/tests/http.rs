@@ -918,6 +918,10 @@ async fn it_ranges_and_status_codes() {
     let r = request(addr, "GET", &path(&t, 1), &[("Range", "bytes=1000-1999")]).await;
     assert_eq!(r.status, 206);
     assert_eq!(r.header("content-range"), Some("bytes 1000-1999/700000"));
+    // Samsung TVs know these names by this spelling only.
+    for name in ["Accept-Ranges", "Content-Length", "Content-Range"] {
+        assert!(r.headers.iter().any(|(k, _)| k == name), "{name}");
+    }
     assert!(r.body == fx.data[base + 1000..base + 2000]);
     let r = request(addr, "GET", &path(&t, 1), &[("Range", "bytes=-100")]).await;
     assert_eq!(r.status, 206);

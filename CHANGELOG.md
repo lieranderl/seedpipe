@@ -50,6 +50,12 @@ date when cutting the release.
   Warnings and errors stay on standard error, and the first line on standard
   output is still the HTTP address.
 
+### Fixed
+
+- Seeking works in Lampa on a Samsung TV. After a jump forward, its **Tizen**
+  player froze and its built-in one played on as if nothing had been pressed,
+  because the TV did not recognize that Seedpipe supports seeking.
+
 ## [1.6.1] - 2026-12-26
 
 If you use the Lampa plugin, restart Lampa after updating Seedpipe: until then

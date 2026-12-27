@@ -425,6 +425,9 @@ async fn serve_limited(
                 .timer(hyper_util::rt::TokioTimer::new())
                 .header_read_timeout(HEADER_READ_TIMEOUT)
                 .keep_alive(true)
+                // Samsung TVs read header names by their usual spelling only: with
+                // `accept-ranges` their players take a film for one without seeking.
+                .title_case_headers(true)
                 .serve_connection(io, svc);
             tokio::pin!(conn);
             tokio::select! {
