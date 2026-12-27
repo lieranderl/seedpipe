@@ -86,7 +86,9 @@ prepare_state_dir() {
 
 # Without $1 the daemon only keeps no events.log.
 prepare_events_dir() {
-	mkdir -p "$1" && chmod 700 "$1" && chown seedpipe:seedpipe "$1"
+	# The manual setup's daemon ran as root and closed this one to others.
+	mkdir -p "$EVENTS_DIR" && chown root:root "$EVENTS_DIR" && chmod 755 "$EVENTS_DIR" &&
+		mkdir -p "$1" && chmod 700 "$1" && chown seedpipe:seedpipe "$1"
 }
 
 start_instance() {
