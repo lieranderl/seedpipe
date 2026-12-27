@@ -48,10 +48,20 @@ namespace Seedpipe
         // Starts the server ($0 with the settings $1 and the log $2), puts its pid
         // into $3, waits, and logs how it ended: 137 is a kill, as when the TV needs
         // memory. This shell does so also after the TV has ended the service.
+        // The TV does not end the server with the app it removes. The loop does,
+        // once the settings are gone for longer than an update may take.
         private const string Launcher =
             "\"$0\" $4 serve --config \"$1\" &\n" +
-            "echo $! >\"$3\"\n" +
-            "wait $!\n" +
+            "server=$!\n" +
+            "echo $server >\"$3\"\n" +
+            "(\n" +
+            "  missed=0\n" +
+            "  while kill -0 $server && sleep 5 && [ $missed -lt 6 ]; do\n" +
+            "    if [ -e \"$1\" ]; then missed=0; else missed=$((missed + 1)); fi\n" +
+            "  done\n" +
+            "  [ $missed -lt 6 ] || { kill $server; sleep 15; kill -9 $server; }\n" +
+            ") 2>/dev/null &\n" +
+            "wait $server\n" +
             "code=$?\n" +
             "echo \"--- $(date -u +%Y-%m-%dT%H:%M:%SZ) ended: $code\"";
         private static readonly Regex Counters = new Regex("^seedpipe_(" + string.Join("|", new[] {
@@ -362,6 +372,21 @@ namespace Seedpipe
             return command != null && command.Contains("seedpipe") && command.Contains("config.json");
         }
 
+        // A server that an app removed since had started with the same settings
+        // file, and that this one may stop. It knows another token.
+        private RunInfo Leftover()
+        {
+            try
+            {
+                foreach (var process in Directory.GetDirectories("/proc"))
+                    if (int.TryParse(Path.GetFileName(process), out var pid) &&
+                        (Files.Read(process + "/cmdline") ?? "").EndsWith("\0serve\0--config\0" + ConfigFile + "\0") && Files.Signal(pid, 0))
+                        return new RunInfo { Pid = pid, Boot = BootId() };
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { /* not for this app to see */ }
+            return null;
+        }
+
         // Its process group and session: the TV ends an app by its group.
         private static string Group(string pid)
         {
@@ -462,7 +487,9 @@ namespace Seedpipe
             }
             if (problem == null)
             {
-                answer["state"] = "foreign";
+                var leftover = Leftover() != null;
+                answer["state"] = leftover ? "stopped" : "foreign";
+                answer["outdated"] = leftover; // a start ends it first
             }
             else if (Alive(run))
             {
@@ -603,6 +630,7 @@ namespace Seedpipe
         {
             var token = Token(false);
             var run = ReadRun();
+            if (!Alive(run)) run = Leftover();
             var clock = Stopwatch.StartNew();
             var killed = false;
             var (problem, code, _) = await Call("POST", "/api/v1/shutdown", token);

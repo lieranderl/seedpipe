@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Runs the service as webOS would and takes the server through a TV's day:
-// start, app closed, Lampa asks for access, report, killed, stop.
+// start, app closed, Lampa asks for access, report, killed, stop, app removed.
 //
 //   packaging/webos/test/test.js SERVICE_DIR
 //
@@ -15,7 +15,6 @@ const os = require('os');
 const path = require('path');
 const tv = require('./tv.js');
 
-const service = path.resolve(process.argv[2] || '');
 if (!process.argv[2]) {
   console.error('Usage: test.js SERVICE_DIR');
   process.exit(2);
@@ -23,6 +22,9 @@ if (!process.argv[2]) {
 const base = 'http://127.0.0.1:7373';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'seedpipe-webos-'));
 const data = path.join(dir, 'data');
+// A copy, to remove as the TV removes an app.
+const service = path.join(dir, 'service');
+fs.cpSync(process.argv[2], service, { recursive: true });
 process.env.SEEDPIPE_WEBOS_DIRS = ['/proc/seedpipe', data].join(':');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -167,6 +169,22 @@ async function main() {
   assert.match(failed.detail, /--- ended: [1-9]/);
   assert.equal((await call('status')).state, 'stopped');
   fs.writeFileSync(config, good);
+
+  console.log('an update, then the app removed');
+  await call('start');
+  await until('running');
+  fs.renameSync(service, service + '.away');
+  await sleep(12000);
+  fs.renameSync(service + '.away', service);
+  await sleep(6000);
+  assert.equal((await fetch(base + '/healthz')).status, 200);
+  fs.renameSync(service, service + '.away');
+  await sleep(20000);
+  assert.equal((await fetch(base + '/healthz')).status, 200);
+  await sleep(25000);
+  await assert.rejects(fetch(base + '/healthz'));
+  assert.match(fs.readFileSync(log, 'utf8'), /--- ended: 0, [^\n]*\n$/);
+  fs.renameSync(service + '.away', service);
 
   console.log('no folder');
   await sleep(6000); // the next service process reads the variable again
