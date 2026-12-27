@@ -108,7 +108,7 @@ There is no message when it works: the guide closes and the page **Apps** appear
 
 On the TV press **Home** and open **Seedpipe**, usually at the end of the row of apps. The first start can take up to a minute. Then you see this:
 
-![Seedpipe on an LG TV: Running, the address for Lampa, the web console's address, a QR code with a one-time code, and the buttons Stop, New code and Report](images/lg-app.png)
+![Seedpipe on an LG TV: Running, two addresses for Lampa, the web console's address, a QR code with a one-time code, and the buttons Stop, New code and Report](images/lg-app.png)
 
 The installation is done. Dev Manager has saved the TV, so you do not need **Key Server** and the passphrase again. The TV turns Key Server off at every restart, and that is normal.
 
@@ -137,7 +137,7 @@ Lampa is a free app by other developers that shows your films as posters and pla
 **Add Seedpipe:**
 
 1. In Lampa open **Settings > Extensions > Add Plugin**. The first time, Lampa warns about plugins by others: choose **Install Plugin**.
-2. Type `http://127.0.0.1:7373/seedpipe.js`, this time with `http://`. One key types `http://` at once. The address is the same on every LG TV and never changes.
+2. Type `http://127.0.0.1:7373/seedpipe.js`, this time with `http://`. One key types `http://` at once. This address is the same on every LG TV and never changes. Seedpipe's screen shows a second one below it: keep that for [when the first does not work](#in-lampa).
 3. Finish with the **Ready** key. The remote's **Back** button throws away what you typed.
 4. Lampa says **Plugin connected successfully**. Its entry may be called **Untitled** at first.
 5. Open **Settings > Seedpipe > Connect**. If there is no **Seedpipe** section, close Lampa and open it again. Lampa shows a two-digit number. You can ignore its words about `seedpipe access`: they are for computers.
@@ -167,7 +167,7 @@ When it has ended, the TV deletes Seedpipe and every other app that you installe
 - You can leave Seedpipe while you watch: the server goes on.
 - **Another phone:** choose **New code** on the TV and scan the QR code. A code works once and for up to 5 minutes.
 - **A computer:** open the **Web console** address from the TV and type the one-time code into the second field, **Or a pairing code**.
-- **If the bookmark does not open,** open Seedpipe on the TV and scan the QR code again. The server was off, or the router has given the TV another address. An address reservation (DHCP reservation) for the TV in the router prevents the second. Lampa does not need it.
+- **If the bookmark does not open,** open Seedpipe on the TV and scan the QR code again. The server was off, or the router has given the TV another address. An address reservation (DHCP reservation) for the TV in the router prevents the second. Lampa needs it only if you gave it the second plugin address.
 - **Large films:** a TV has little memory. Start with films of up to 10–15 GB.
 - **Uploading:** Seedpipe uploads while you watch, as BitTorrent does. To turn that off, switch on **Settings > Network & cache > Disable uploading** in the web console and choose **Save for next start**. It works at once.
 
@@ -228,6 +228,7 @@ Dev Manager 1.99.22 has no button to remove Seedpipe.
 | What you see | What to do |
 |---|---|
 | The plugin shows **404**, or Lampa "failed to test" it | Seedpipe is not running, or the address has a typing mistake. Open Seedpipe, compare every character, then choose the plugin and **Change link** |
+| It stays so, though Seedpipe says **Running** and the address is right | Choose the plugin and **Change link**, and enter the second address from Seedpipe's screen. It looks like `http://192.168.1.50:7373/seedpipe.js`. It stops working when the router gives the TV another address: then enter the new one, or [reserve the address](#every-day) |
 | "Seedpipe is not running" or "cannot be reached" | Open Seedpipe on the TV, wait for **Running** and try again |
 | Access was not allowed | Wait half a minute, choose **Connect** again and allow it on the phone within 5 minutes |
 | The key says `https://`, not `http://` | Lampa was opened over HTTPS. Set `lampa.mx` in Media Station X again, with the security lock off |

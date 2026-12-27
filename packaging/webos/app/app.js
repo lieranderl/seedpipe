@@ -31,6 +31,7 @@
       scan: 'Point your phone\'s camera here to open the web console',
       codeNote: 'One-time code for one phone or computer. For another, select New code.',
       lampa: 'Plugin address for Lampa on this TV',
+      lampaElse: 'If it does not work: ',
       console: 'Web console, from a phone or computer on the same network',
       noNetwork: 'no network',
       token: 'Token to sign in to the console',
@@ -72,6 +73,7 @@
       scan: 'Наведите камеру телефона: откроется веб-консоль',
       codeNote: 'Одноразовый код для одного телефона или компьютера. Для другого выберите «Новый код».',
       lampa: 'Адрес плагина для Lampa на этом телевизоре',
+      lampaElse: 'Если не работает: ',
       console: 'Веб-консоль: откройте на телефоне или компьютере в той же сети',
       noNetwork: 'нет сети',
       token: 'Токен для входа в консоль',
@@ -181,7 +183,10 @@
     say('state', text[state] || state);
     say('note', details.join('\n'));
     if (running) {
-      say('lampa', 'http://127.0.0.1:' + answer.port + '/seedpipe.js');
+      // 127.0.0.1 never changes, the router can give the TV another address.
+      var plugin = ':' + answer.port + '/seedpipe.js';
+      var lan = answer.lan && answer.lan[0];
+      say('lampa', 'http://127.0.0.1' + plugin + (lan ? '\n' + text.lampaElse + 'http://' + lan + plugin : ''));
       say('console', (answer.lan || []).map(function (address) {
         return 'http://' + address + ':' + answer.port + '/ui';
       }).join('   ') || text.noNetwork);

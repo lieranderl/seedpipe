@@ -16,7 +16,7 @@ body {
 h1 {
   display: flex;
   align-items: center;
-  margin: 0 0 40px;
+  margin: 0 0 24px;
   font-size: 56px;
   font-weight: 600;
 }
@@ -57,7 +57,7 @@ dl { margin: 36px 0 0; }
 
 dt { color: #b3bcc5; font-size: 28px; }
 
-dd { margin: 0 0 18px; font-size: 38px; }
+dd { margin: 0 0 18px; font-size: 38px; line-height: 1.3; white-space: pre-line; }
 
 #request {
   margin-top: 36px;
@@ -68,7 +68,7 @@ dd { margin: 0 0 18px; font-size: 38px; }
 
 #ask { margin-bottom: 20px; font-size: 38px; white-space: pre-line; word-wrap: break-word; }
 
-#buttons { margin-top: 36px; }
+#buttons { margin-top: 28px; }
 
 button {
   min-width: 300px;

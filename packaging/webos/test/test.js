@@ -79,6 +79,8 @@ async function main() {
   console.log('Lampa');
   const plugin = await fetch(base + '/seedpipe.js');
   assert.equal(plugin.status, 200);
+  // The second address on the screen, for a TV that keeps Lampa from the first.
+  if (first.lan[0]) assert.equal((await fetch(`http://${first.lan[0]}:7373/seedpipe.js`)).status, 200);
   const asked = await post('/api/v1/access/ask', { name: 'Lampa' });
   const [request] = (await call('status')).requests;
   assert.equal(request.name, 'Lampa');

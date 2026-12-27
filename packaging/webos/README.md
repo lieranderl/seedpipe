@@ -10,7 +10,7 @@ it. Every release carries it, next to the [package for Samsung TVs](../tizen).
 | Not named | A build before 1.7.0: a tester reports that everything works, with Lampa installed as an app of its own |
 
 The app has one screen: it starts the server when opened, shows how it is, the
-address for Lampa and for the web console, answers Lampa's request for access
+addresses for Lampa and for the web console, answers Lampa's request for access
 and makes a report to send back. A QR code opens the web console on a phone and
 signs it in, with the one-time code of `seedpipe pair`. The token is on the
 screen only when the server gives no code: people post photos of it. The library
