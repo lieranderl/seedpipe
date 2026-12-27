@@ -128,7 +128,7 @@ use reader::ReaderState;
 #[derive(Clone, Debug)]
 pub struct EngineConfig {
     /// Payload memory cap (DESIGN §6). Raised to 4 pieces of the largest-piece
-    /// torrent registered, up to [`PAYLOAD_CEILING_BYTES`] (or this, if larger).
+    /// torrent in use, up to [`PAYLOAD_CEILING_BYTES`] (or this, if larger).
     pub cache_bytes: u64,
     /// Cache burst (DESIGN §6.4): the most the payload cap may grow to, in
     /// total, while a reader is download-bound and more readahead would make it
@@ -495,7 +495,8 @@ impl Drop for AddingEntry {
 struct EngineInner {
     cfg: EngineConfig,
     pool: SlabPool,
-    /// The cache burst (lock after `torrents`, never before).
+    /// The cache burst (lock after `torrents` and a torrent's `prebuffers`, and
+    /// before its `streams`).
     burst: std::sync::Mutex<burst::Controller>,
     hash: HashPool,
     clock: Arc<MonoClock>,
@@ -818,12 +819,19 @@ impl Engine {
             tokio::spawn(burst::run(Arc::downgrade(&inner), cancel.clone()));
         }
         tokio::spawn(temporary::run(Arc::downgrade(&inner), cancel.clone()));
+        let settled = (!bursts).then(|| Arc::downgrade(&inner));
         let sweeper = tokio::spawn(async move {
             let mut every = tokio::time::interval(Duration::from_secs(1));
             loop {
                 tokio::select! {
                     () = cancel.cancelled() => return,
-                    _ = every.tick() => pool.sweep(),
+                    _ = every.tick() => {
+                        // Without a burst no other task lowers a raised cap.
+                        if let Some(inner) = settled.as_ref().and_then(std::sync::Weak::upgrade) {
+                            burst::settle(&inner);
+                        }
+                        pool.sweep();
+                    }
                 }
             }
         });
@@ -1643,15 +1651,13 @@ impl Engine {
         if registry.contains_key(&ih) {
             return Err(EngineError::Exists);
         }
-        // R3: the cap holds at least 4 pieces of every torrent, within the ceiling.
+        // R3: the cap must be able to hold 4 pieces of every torrent, within the
+        // ceiling. It is raised once the torrent is used (`burst::raise`).
         let piece_len = meta.geometry.piece_len() as u64;
         let limit = self.inner.cfg.payload_ceiling();
         if piece_len * 4 > limit {
             return Err(EngineError::PieceTooLarge { piece_len, limit });
         }
-        let cap = self.payload_cap(&registry, piece_len);
-        let mut sched = self.inner.cfg.sched.clone();
-        sched.cap_bytes = cap;
 
         let (tx, rx) = mpsc::channel(INBOX);
         let counters = Arc::new(TorrentCounters {
@@ -1679,7 +1685,7 @@ impl Engine {
             cancel: cancel.clone(),
             activity: activity_tx,
             network_changes: self.inner.network_changes.subscribe(),
-            sched,
+            sched: self.inner.cfg.sched.clone(),
             pause_after: self.inner.cfg.pause_after.as_micros() as u64,
             sleep_after: self
                 .inner
@@ -1757,6 +1763,7 @@ impl Engine {
                 cancel,
                 tasks: std::sync::Mutex::new(Vec::new()),
                 streams: std::sync::Mutex::new(Vec::new()),
+                used: AtomicBool::new(false),
                 places,
                 prebuffers: std::sync::Mutex::new(Vec::new()),
                 min_window: self.inner.cfg.sched.min_window,
@@ -1783,27 +1790,18 @@ impl Engine {
         Ok(handle)
     }
 
-    /// The payload cap for `registry` plus a torrent with `piece_len` pieces
-    /// (0: none): `cache_bytes`, raised to hold 4 pieces of each, or the cache
-    /// burst's cap while that is higher. Applies it to the pool and wakes every
-    /// registered torrent when it changed, so removing a large-piece torrent
-    /// lowers it again. A lower cap goes no further than what is charged; the
-    /// burst controller's ticks take it the rest of the way
-    /// ([`burst::Controller::set_base`]). Returns the pool's cap.
-    fn payload_cap(&self, registry: &HashMap<Id20, TorrentHandle>, piece_len: u64) -> u64 {
-        let largest = registry
-            .values()
-            .map(|t| t.meta().geometry.piece_len() as u64)
-            .fold(piece_len, u64::max);
-        let base = self.inner.cfg.cache_bytes.max(largest * 4);
-        let (cap, applied) = lock(&self.inner.burst).set_base(base, &self.inner.pool);
+    /// Lower the payload cap to what the torrents left in `registry` need, now
+    /// that one went. It goes no further than what is charged; the controller's
+    /// ticks take it the rest of the way ([`burst::Controller::set_base`]).
+    fn lower_payload_cap(&self, registry: &HashMap<Id20, TorrentHandle>) {
+        let applied = {
+            let mut ctl = lock(&self.inner.burst);
+            let base = burst::base_for(registry.values(), self.inner.cfg.cache_bytes);
+            ctl.set_base(base, &self.inner.pool).1
+        };
         if applied == burst::Applied::Changed {
-            if base > self.inner.cfg.cache_bytes {
-                tracing::warn!(cap = base, "memory cap raised to hold 4 pieces");
-            }
             burst::wake(registry.values());
         }
-        cap
     }
 
     /// Remove a torrent: end its streams, close its peers, free its memory, and
@@ -1833,7 +1831,7 @@ impl Engine {
             let mut registry = self.registry_mut();
             let handle = registry.remove(info_hash);
             if handle.is_some() {
-                self.payload_cap(&registry, 0);
+                self.lower_payload_cap(&registry);
             }
             handle
         };
@@ -1907,9 +1905,12 @@ struct TorrentInner {
     tasks: std::sync::Mutex<Vec<JoinHandle<()>>>,
     /// Open streams, for [`TorrentHandle::status`]; dead entries are pruned there.
     streams: std::sync::Mutex<Vec<StreamEntry>>,
+    /// A stream or prebuffer was opened: until then the torrent fetches nothing.
+    used: AtomicBool,
     /// Where times are in the files streamed lately, from their seek indexes.
     places: places::Shared,
-    /// Prebuffer sessions, at most one per file (lock before `streams`).
+    /// Prebuffer sessions, at most one per file (lock before the engine's `burst`
+    /// and before `streams`).
     prebuffers: std::sync::Mutex<Vec<prebuffer::Session>>,
     /// The scheduler's smallest readahead: the prebuffer target bound until the
     /// actor reports a reader's actual window.
@@ -1953,6 +1954,20 @@ impl TorrentInner {
         match self.refusal() {
             Some(refused) => Err(refused),
             None => Ok(id),
+        }
+    }
+
+    /// List a stream about to open, then make room for its pieces: in that
+    /// order, so a controller tick in between counts the torrent as in use.
+    fn enlist(&self, entry: StreamEntry) {
+        {
+            let mut streams = lock(&self.streams);
+            streams.retain(|e| e.state.strong_count() > 0);
+            streams.push(entry);
+        }
+        self.used.store(true, Ordering::Release);
+        if let Some(engine) = self.engine.upgrade() {
+            burst::raise(&engine, self.meta.geometry.piece_len() as u64);
         }
     }
 }
@@ -2184,6 +2199,15 @@ impl TorrentHandle {
             })
     }
 
+    /// Whether the payload cap must hold 4 of its pieces (R3): from its first
+    /// stream or prebuffer until it is idle, so not between a player's range
+    /// requests. A failed torrent serves nothing and needs none.
+    pub(crate) fn in_use(&self) -> bool {
+        self.inner.used.load(Ordering::Acquire)
+            && lock(&self.inner.failed).is_none()
+            && !self.is_idle()
+    }
+
     /// Whether the torrent was added to play without keeping
     /// ([`AddOptions::temporary`]): it is not stored and goes once idle.
     pub fn is_temporary(&self) -> bool {
@@ -2317,6 +2341,15 @@ impl TorrentHandle {
             false,
         ));
         let pos = f.offset + start;
+        self.inner.enlist(StreamEntry {
+            id,
+            file,
+            start,
+            end,
+            opened: self.inner.clock.now(),
+            state: Arc::downgrade(&state),
+            track_resume,
+        });
         self.inner
             .ctl
             .try_send(ActorMsg::ReaderOpen {
@@ -2326,19 +2359,6 @@ impl TorrentHandle {
                 state: state.clone(),
             })
             .map_err(|_| EngineError::Busy)?;
-        {
-            let mut streams = lock(&self.inner.streams);
-            streams.retain(|e| e.state.strong_count() > 0);
-            streams.push(StreamEntry {
-                id,
-                file,
-                start,
-                end,
-                opened: self.inner.clock.now(),
-                state: Arc::downgrade(&state),
-                track_resume,
-            });
-        }
         self.inner
             .counters
             .engine

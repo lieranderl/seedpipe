@@ -1296,7 +1296,7 @@ impl Engine {
                 return;
             }
             let handle = registry.remove(ih);
-            self.payload_cap(&registry, 0);
+            self.lower_payload_cap(&registry);
             handle
         };
         let Some(handle) = handle else { return };

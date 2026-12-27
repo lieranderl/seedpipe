@@ -17,6 +17,11 @@
 //!   to read, partial pieces, torrents in the middle of a turn) is retried on the
 //!   next tick, every 500 ms, until the cap is back at its target.
 //!
+//! It also holds the floor under the cap, 4 pieces of every torrent in use (R3):
+//! [`raise`] lifts it before a stream opens, and a tick lets it down once no
+//! such torrent needs it. Without a configured burst, ticks run only for that
+//! ([`settle`]).
+//!
 //! The limit is the configured burst ([`crate::EngineConfig::cache_burst_bytes`])
 //! within what the platform allows above the configured cap
 //! ([`crate::Engine::set_burst_allowance`]): the desktop daemon computes that from
@@ -41,9 +46,11 @@ pub(crate) const EVERY: Duration = Duration::from_millis(500);
 const STALE: Tick = ticks::secs(3);
 
 /// The controller's state, behind the engine's `burst` mutex (lock it after
-/// the torrent registry, never before).
+/// the torrent registry and before a torrent's streams).
 pub(crate) struct Controller {
     policy: Burst,
+    /// The configured cap: the base while no torrent in use has larger pieces.
+    cache: u64,
     /// Most total cap configured; not above the base: off.
     max: u64,
     /// What the platform allows above the base.
@@ -51,8 +58,6 @@ pub(crate) struct Controller {
     /// The cap was raised above the base by this controller and is not back yet:
     /// only then does it lower the pool's cap (a cap set by anyone else is theirs).
     raised: bool,
-    /// The controller's task runs ([`run`]): a burst was configured at start.
-    driven: bool,
 }
 
 /// What [`Controller::step`] did to the cap, so actors can be woken (outside the lock).
@@ -68,7 +73,7 @@ pub struct BurstStatus {
     pub state: BurstState,
     /// The pool's cap now.
     pub cap: u64,
-    /// The configured cap (raised to hold 4 pieces of every torrent).
+    /// The configured cap (raised to hold 4 pieces of every torrent in use).
     pub base: u64,
     /// The cap the burst wants now.
     pub target: u64,
@@ -81,21 +86,26 @@ pub struct BurstStatus {
 }
 
 impl Controller {
-    pub(crate) fn new(base: u64, max: u64, allowance: u64) -> Self {
+    pub(crate) fn new(cache: u64, max: u64, allowance: u64) -> Self {
         let mut ctl = Self {
-            policy: Burst::new(BurstConfig::default(), base),
+            policy: Burst::new(BurstConfig::default(), cache),
+            cache,
             max,
             allowance,
             raised: false,
-            driven: max > base,
         };
         ctl.relimit();
         ctl
     }
 
-    /// Whether the cap can ever burst (a configured burst above the base cap).
+    /// Whether the cap can ever burst (a configured burst above the configured cap).
     pub(crate) fn configured(&self) -> bool {
-        self.max > self.policy.base()
+        self.max > self.cache
+    }
+
+    /// Whether the cap is raised for large pieces, or not back from that yet.
+    fn floored(&self) -> bool {
+        self.raised || self.policy.base() > self.cache
     }
 
     fn relimit(&mut self) {
@@ -108,19 +118,22 @@ impl Controller {
         self.policy.set_limit(limit);
     }
 
-    /// A new base cap (torrents added or removed), applied to `pool` under the
-    /// same lock as the controller's ticks, so a grow step cannot be lost in
-    /// between. Returns the pool's cap after it.
+    /// A new base cap (a large-piece torrent came into use, or fell idle or went),
+    /// applied to `pool` under the same lock as the controller's ticks, so a grow
+    /// step cannot be lost in between. Returns the pool's cap after it.
     ///
     /// The cap wanted is the base, or the burst's target while it is raised. A
     /// higher one is set at once. A lower one (the burst shrinking, a
     /// large-piece torrent gone, a smaller allowance) is reached as the
     /// controller's ticks reach it: evicting what no reader protects and
     /// lowering the cap no further than what is charged ([`SlabPool::lower_cap`]),
-    /// the rest on the next ticks. Without the controller's task (no burst
-    /// configured) the cap is set as before the burst existed.
+    /// the rest on the next ticks.
     pub(crate) fn set_base(&mut self, base: u64, pool: &SlabPool) -> (u64, Applied) {
         self.policy.set_base(base);
+        if !self.raised {
+            // No burst is running: what is left of a higher base is not one.
+            self.policy.set_limit(base);
+        }
         self.relimit();
         let want = if self.raised {
             self.policy.target().max(base)
@@ -128,7 +141,7 @@ impl Controller {
             base
         };
         let cap = pool.cap_bytes();
-        if want >= cap || !self.driven {
+        if want >= cap {
             if want == cap {
                 self.raised &= want > base;
                 return (cap, Applied::Unchanged);
@@ -161,6 +174,8 @@ impl Controller {
     pub(crate) fn status(&self, pool: &SlabPool) -> BurstStatus {
         let cap = pool.cap_bytes();
         let state = match self.policy.state(cap) {
+            // Giving back what large pieces needed is no burst.
+            _ if !self.configured() => BurstState::Off,
             // A cap someone else raised is not a burst to shrink.
             BurstState::Shrinking if !self.raised => BurstState::Idle,
             state => state,
@@ -243,27 +258,76 @@ pub(crate) fn demand_of(counters: &TorrentCounters, now: Tick) -> BurstDemand {
 }
 
 /// The demand of every torrent, merged.
-pub(crate) fn demand(torrents: &[TorrentHandle], now: Tick) -> BurstDemand {
+pub(crate) fn demand<'a>(
+    torrents: impl IntoIterator<Item = &'a TorrentHandle>,
+    now: Tick,
+) -> BurstDemand {
     torrents
-        .iter()
+        .into_iter()
         .map(|t| demand_of(t.counters(), now))
         .fold(BurstDemand::NONE, BurstDemand::merge)
 }
 
+/// The base cap for `torrents`: `cache`, raised to hold 4 pieces of each one in
+/// use (R3).
+pub(crate) fn base_for<'a>(
+    torrents: impl IntoIterator<Item = &'a TorrentHandle>,
+    cache: u64,
+) -> u64 {
+    torrents
+        .into_iter()
+        .filter(|t| t.in_use())
+        .map(|t| 4 * t.meta().geometry.piece_len() as u64)
+        .fold(cache, u64::max)
+}
+
+/// Make room for 4 pieces of `piece_len` bytes (R3) before a stream that needs
+/// them reads. Its torrent already counts as in use, so no tick takes the room
+/// away again. The registry is not needed, nor locked: callers hold other locks.
+pub(crate) fn raise(inner: &EngineInner, piece_len: u64) {
+    let base = 4 * piece_len;
+    {
+        let mut ctl = crate::lock(&inner.burst);
+        if base <= ctl.policy.base() {
+            return;
+        }
+        ctl.set_base(base, &inner.pool);
+    }
+    tracing::warn!(cap = base, "memory cap raised to hold 4 pieces");
+}
+
 /// One controller tick on the engine.
 pub(crate) fn tick(inner: &EngineInner) {
-    let torrents: Vec<TorrentHandle> = inner
+    // Held until the base is set: a torrent added and opened in between would
+    // lose the room it was just given.
+    let torrents = inner
         .torrents
         .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .values()
-        .cloned()
-        .collect();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let now = inner.clock.now();
-    let demand = demand(&torrents, now);
-    let applied = crate::lock(&inner.burst).step(now, demand, &inner.pool);
-    if applied == Applied::Changed {
-        wake(&torrents);
+    let demand = demand(torrents.values(), now);
+    let changed = {
+        let mut ctl = crate::lock(&inner.burst);
+        let mut changed = false;
+        if ctl.policy.base() > ctl.cache {
+            let base = base_for(torrents.values(), ctl.cache);
+            if base != ctl.policy.base() {
+                changed = ctl.set_base(base, &inner.pool).1 == Applied::Changed;
+            }
+        }
+        changed | (ctl.step(now, demand, &inner.pool) == Applied::Changed)
+    };
+    if changed {
+        wake(torrents.values());
+    }
+}
+
+/// A tick for an engine without a burst, which has no controller task: only
+/// while the cap is raised for large pieces, else one look at the controller.
+pub(crate) fn settle(inner: &EngineInner) {
+    let floored = crate::lock(&inner.burst).floored();
+    if floored {
+        tick(inner);
     }
 }
 
@@ -576,6 +640,54 @@ mod tests {
         assert!(used(&pool) <= 8);
         assert_eq!(ctl.status(&pool).state, BurstState::Idle);
         wake(&mut a);
+    }
+
+    /// Without a burst, a cap raised for large pieces comes down as one does: no
+    /// further than what is charged, then by the ticks. It is no burst to report.
+    #[test]
+    fn a_raised_cap_comes_down_without_a_burst() {
+        let pool = pool(8);
+        let mut ctl = Controller::new(8 * SL, 0, 0);
+        assert!(!ctl.floored());
+        assert_eq!(ctl.set_base(32 * SL, &pool), (32 * SL, Applied::Changed));
+        let mut a = torrent(&pool, 16);
+        for p in 0..16 {
+            assert!(download(&mut a, p));
+        }
+        for p in 0..2 {
+            assert!(a.mark_evictable(PieceIdx(p), true, u64::from(p)));
+        }
+        a.end_turn();
+        assert_eq!(ctl.set_base(8 * SL, &pool), (28 * SL, Applied::Changed));
+        assert!(ctl.floored(), "not back yet");
+        let status = ctl.status(&pool);
+        assert_eq!((status.state, status.target), (BurstState::Off, 8 * SL));
+        wake(&mut a);
+        for p in 2..16 {
+            assert!(a.mark_evictable(PieceIdx(p), true, u64::from(p)));
+        }
+        a.end_turn();
+        assert_eq!(ctl.step(0, BurstDemand::NONE, &pool), Applied::Changed);
+        assert_eq!((pool.cap_bytes(), used(&pool)), (8 * SL, 8));
+        assert!(!ctl.floored());
+        wake(&mut a);
+    }
+
+    /// What is left of a base raised for large pieces is no burst: a reader that
+    /// is download-bound then starts one from the configured cap.
+    #[test]
+    fn a_burst_starts_afresh_after_a_raised_base() {
+        let pool = pool(64);
+        let mut ctl = Controller::new(64 * SL, 512 * SL, u64::MAX);
+        ctl.set_base(400 * SL, &pool);
+        ctl.step(0, bound(1.0), &pool);
+        assert_eq!(pool.cap_bytes(), 400 * SL, "far from full: no growth");
+        assert_eq!(ctl.set_base(64 * SL, &pool), (64 * SL, Applied::Changed));
+        assert_eq!(
+            ctl.step(ticks::secs(1), bound(1.0), &pool),
+            Applied::Changed
+        );
+        assert_eq!(pool.cap_bytes(), 192 * SL, "one step, not back to 400");
     }
 
     #[test]

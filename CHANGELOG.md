@@ -27,6 +27,12 @@ date when cutting the release.
   player opened the film at its beginning. So playback loaded from nothing after
   the jump. This applies to every player and to Lampa, for MKV, WebM, MP4 and MOV
   files, and also to positions saved by earlier versions.
+- **Memory goes back to the cache size after a torrent with very large pieces.**
+  Such a torrent needs more memory than the cache, up to 256 MiB. Before, the
+  extra memory stayed in use for up to 30 minutes after you stopped watching it,
+  and the next film filled it. On Samsung and LG TVs, and wherever the cache burst
+  is off, it stayed for as long as that film played. Now it goes back within
+  seconds, and a torrent that you only add takes none of it.
 
 ## [1.7.0] - 2026-12-27
 

@@ -135,7 +135,7 @@ API встроен в `seedpipe serve`. Схемы управляющих зап
 | `seedpipe_sched_request_timeouts_total` | counter | | Запросы, которые не дождались ответа и переданы другому пиру. |
 | `seedpipe_sched_piece_resets_total` | counter | `reason`: `hash_fail`, `abandon` | Части, сброшенные и начатые заново. |
 | `seedpipe_sched_evictions_total` | counter | | Проверенные части, вытесненные из памяти. |
-| `seedpipe_cache_configured_bytes`, `seedpipe_cache_capacity_bytes` | gauge | | Заданный размер кеша и действующий лимит (поднимается, чтобы вместить четыре части самого крупного торрента, или увеличивается при росте кеша). |
+| `seedpipe_cache_configured_bytes`, `seedpipe_cache_capacity_bytes` | gauge | | Заданный размер кеша и действующий лимит (поднимается, чтобы вместить четыре части используемого торрента, или увеличивается при росте кеша). |
 | `seedpipe_cache_burst_limit_bytes`, `seedpipe_cache_burst_target_bytes` | gauge | | До какого предела кеш может вырасти сейчас и к какому лимиту он идёт (заданный лимит, если кеш не растёт). |
 | `seedpipe_cache_charged_bytes`, `seedpipe_cache_live_bytes`, `seedpipe_cache_orphan_bytes`, `seedpipe_cache_hot_free_bytes` | gauge | | Кеш, учтённый в лимите, слэбы с данными, занятые слэбы освобождённых резервов, свободные слэбы, память которых ещё не возвращена системе. |
 | `seedpipe_cache_arenas`, `seedpipe_cache_arenas_unmapped_total` | gauge, counter | | Отображённые в память арены и простаивавшие арены, возвращённые системе. |
