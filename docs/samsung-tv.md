@@ -179,7 +179,7 @@ If the address of that computer or phone has changed since, do steps 3 to 5 agai
 
 ## Remove
 
-1. Open Seedpipe and choose **Stop**.
+1. Open Seedpipe and choose **Stop**. Otherwise the server goes on until the TV restarts.
 2. On the TV open **Apps > App Settings** (2021: the gear at the top), choose **Seedpipe** and then **Delete**. On a 2026 TV, hold **OK** on the app instead.
 
 This deletes the library and the settings too. **Remove** on the Home screen only takes the tile away.
@@ -197,7 +197,7 @@ This deletes the library and the settings too. **Remove** on the Home screen onl
 | It asks for a restart again and again, or "its debug port isn't responding" | Pull the plug for one to two minutes. If that does not help, update the TV, check that Developer mode is still **On** and pull the plug again. A big update can delete a Seedpipe that is already installed |
 | Installing worked before and does not now | Look for **Develop Mode** at the top of the Apps screen. If it is not there, do steps 3 to 5 again |
 | "Access Denied" on Samsung's sign-in page | Choose **Copy sign-in link** and open it in another browser |
-| "Replace seedpipe?", "Author certificate not match" or a different signing certificate | Choose **Cancel**: **Remove and install** deletes your library. The Seedpipe on the TV came from another computer, phone or tool: install from that one, see [Update](#update). If you cannot, [remove](#remove) it on the TV and install again. That deletes the library too |
+| "Replace seedpipe?", "Author certificate not match" or a different signing certificate | Choose **Cancel**: **Remove and install** deletes your library. The Seedpipe on the TV came from another computer, phone or tool: install from that one, see [Update](#update). If you cannot, [remove](#remove) it on the TV, **Stop** first, and install again. That deletes the library too |
 | The signing certificate has expired, or **The Tizen certificate has ended** | If Apps2Samsung offers **Try anyway**, choose it. If the TV refuses, check the date and time on the TV. Leave Apps2Samsung's setting for signing as it was. If a TV from 2021 or 2022 still refuses, install from an Android phone with a Samsung account, and [remove](#remove) an older Seedpipe first |
 | Insufficient space | Delete apps that you do not need |
 
@@ -206,7 +206,7 @@ This deletes the library and the settings too. **Remove** on the Home screen onl
 | What you see | What to do |
 |---|---|
 | **The server went away by itself** | The TV may have needed the memory. Choose **Start**. If it comes back often, try a smaller film and [report it](#report-a-problem) |
-| **Another program uses port 7373** | An older Seedpipe is still running. Pull the plug for 10 seconds and open the app again |
+| **Another program uses port 7373** | An older Seedpipe is still running, for example because it was deleted without **Stop**. Restart the TV as in [step 5](#5-restart-the-tv), then open the app again |
 | **The server does not answer** | **Stop**, then **Start**. If that does not help, pull the plug for 10 seconds |
 | **The server did not start** | Read the last lines. "No space left" means that the TV is full: delete apps. Otherwise restart the TV and try again, then [report it](#report-a-problem) with a photo |
 | **no network** instead of an address | Connect the TV to your network. The address and the QR code then appear by themselves |
