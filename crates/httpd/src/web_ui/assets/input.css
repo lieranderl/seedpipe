@@ -6,6 +6,7 @@
 @source "../../api_docs/assets/try.js";
 @source "../actions.rs";
 @source "../settings.rs";
+@source "../donate.rs";
 @source "../engine_settings.rs";
 @source "../network_access.rs";
 @source "../posters.rs";
@@ -18,6 +19,8 @@
 @source "./index.html";
 /* Toggled by data-class:…, which Tailwind reads as a variant, not a class. */
 @source inline("input-error file-input-error badge-success");
+/* An event of an element (settings.rs), not a class. */
+@source not inline("data-on:toggle");
 @source "./add.html";
 @source "./edit.html";
 @source "./login.html";

@@ -42,6 +42,7 @@ runs:
         ipk=$(ls "$PWD"/dist/*.ipk)
         (cd "$lg" && ar x "$ipk" data.tar.gz && tar -xzf data.tar.gz)
         packaging/webos/test/choose.js
+        packaging/webos/test/support.js
         packaging/webos/test/test.js "$lg/usr/palm/services/io.seedpipe.webos.service"
         unzip -q dist/*.tpk -d "$samsung"
         dotnet run --project packaging/tizen/test -- "$samsung"

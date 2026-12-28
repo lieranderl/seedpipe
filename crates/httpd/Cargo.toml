@@ -13,6 +13,8 @@ seedpipe-types.workspace = true
 seedpipe-wire.workspace = true
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json", "query", "multipart"] }
 datastar = { version = "=0.4.3", features = ["axum"], optional = true }
+# The codes of the ways to donate; the daemon and the TV app draw theirs with it.
+qrcodegen = { version = "1.8.0", optional = true }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 futures.workspace = true
@@ -48,7 +50,7 @@ serde_json = { version = "1.0.157", optional = true }
 yaml_serde = { version = "0.10.7", optional = true }
 
 [features]
-web-ui = ["dep:datastar", "axum/form", "hls"]
+web-ui = ["dep:datastar", "dep:qrcodegen", "axum/form", "hls"]
 # Desktop HLS (not on Android): MKV converted on demand by
 # seedpipe-hls-worker, for the console and the API (`serve --web-hls`).
 hls = ["dep:tempfile", "dep:tokio-util"]

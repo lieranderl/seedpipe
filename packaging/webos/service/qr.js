@@ -1,7 +1,8 @@
 // The text a phone scans, as a QR code. One kind only (ISO/IEC 18004):
 // version 4, 33 by 33 modules, error correction M, bytes, mask 0. It holds 62
 // bytes, and the console's address with a one-time code needs 45 at most.
-// ES5 and Node 0.12 only: the TVs up to webOS 4 have nothing newer.
+// ES5 and Node 0.12 only: the TVs up to webOS 4 have nothing newer. The app's
+// page has a copy (build.sh), which must work without the service.
 'use strict';
 
 var SIZE = 33;
@@ -57,7 +58,7 @@ function codewords(text) {
 }
 
 // Rows of 1 for dark and 0 for light, or null for a text too long.
-module.exports = function (text) {
+function qr(text) {
   var words = codewords(text);
   if (!words) return null;
   var rows = [];
@@ -107,4 +108,6 @@ module.exports = function (text) {
   return rows.map(function (row) {
     return row.map(function (dark) { return dark ? 1 : 0; }).join('');
   });
-};
+}
+
+if (typeof module === 'object') module.exports = qr;

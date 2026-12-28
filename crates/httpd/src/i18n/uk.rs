@@ -1120,12 +1120,24 @@ pub(super) const UI: &[(&str, &str)] = &[
         "The developers collect no personal data.",
         "Розробники не збирають персональних даних.",
     ),
-    ("Donate", "Підтримати"),
+    ("Support Seedpipe", "Підтримати Seedpipe"),
     (
-        "seedpipe is free. Donations pay for development time and test devices.",
-        "seedpipe безкоштовний. Пожертви покривають витрати на розробку та пристрої для тестування.",
+        "Seedpipe is free. Donations pay for development time and test devices.",
+        "Seedpipe безкоштовний. Внески покривають витрати на розробку та пристрої для тестування.",
     ),
-    ("Ways to donate", "Як підтримати"),
+    (
+        "Russian bank cards and ЮMoney wallets, in roubles.",
+        "Картки російських банків і гаманці ЮMoney, у рублях.",
+    ),
+    (
+        "Does not take Russian bank cards.",
+        "Не приймає картки російських банків.",
+    ),
+    ("Crypto", "Криптовалюта"),
+    (
+        "USDT, USDC or BTC. Opens the page with the addresses.",
+        "USDT, USDC або BTC. Відкриється сторінка з адресами.",
+    ),
     ("Updates", "Оновлення"),
     ("is available.", "уже доступний."),
     ("Up to date.", "Установлено останню версію."),
