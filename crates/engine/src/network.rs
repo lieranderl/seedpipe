@@ -11,7 +11,7 @@ use seedpipe_wire::Id20;
 use tokio::{net::UdpSocket, time};
 use tokio_util::sync::CancellationToken;
 
-use crate::{Engine, EngineInner};
+use crate::{Engine, EngineInner, TorrentCounters};
 
 const ROUTE_CHECK: Duration = Duration::from_secs(5);
 /// How often the interface addresses are read (one `getifaddrs` or
@@ -20,6 +20,10 @@ const ADDRESS_CHECK: Duration = Duration::from_secs(30);
 const DHT_SETTLE: Duration = Duration::from_millis(500);
 const DHT_MAX_SETTLE: Duration = Duration::from_secs(2);
 const DHT_RECHECK: Duration = Duration::from_millis(125);
+
+/// At most one warning in this long: a network that comes and goes must not
+/// push everything else out of the few lines that are kept.
+const WARN_EVERY: Duration = Duration::from_secs(60);
 
 type Routes = (Option<IpAddr>, Option<IpAddr>);
 
@@ -110,6 +114,22 @@ impl AddressWatch {
     }
 }
 
+/// When the log last had a warning that the network changed.
+#[derive(Default)]
+struct ChangeLog(Option<time::Instant>);
+
+impl ChangeLog {
+    /// Whether a change at `now` is worth a warning: a film `plays`, and loses
+    /// its peers. Else it is for the debug log.
+    fn warns(&mut self, plays: bool, now: time::Instant) -> bool {
+        let warns = plays && self.0.is_none_or(|last| now >= last + WARN_EVERY);
+        if warns {
+            self.0 = Some(now);
+        }
+        warns
+    }
+}
+
 pub(crate) async fn monitor(engine: Weak<EngineInner>, cancel: CancellationToken) {
     let mut interval = time::interval(ROUTE_CHECK);
     interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
@@ -117,6 +137,7 @@ pub(crate) async fn monitor(engine: Weak<EngineInner>, cancel: CancellationToken
     address_check.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
     let mut addresses = AddressWatch::default();
     let mut previous = None;
+    let mut log = ChangeLog::default();
     let mut peer_counts = HashMap::<Id20, (usize, usize)>::new();
     let mut dht = DhtSettle::default();
     loop {
@@ -164,7 +185,13 @@ pub(crate) async fn monitor(engine: Weak<EngineInner>, cancel: CancellationToken
                 .is_some_and(|old| moved(old, routes, here));
             let bulk_loss = sample_peer_loss(&engine, &mut peer_counts);
             if route_changed || bulk_loss {
-                tracing::debug!(route_changed, bulk_loss, "network changed");
+                let trigger = if route_changed { "route" } else { "peer_loss" };
+                let (plays, peers) = playing_and_peers(&engine);
+                if log.warns(plays, time::Instant::now()) {
+                    tracing::warn!(%trigger, dropped_peers = peers, "network changed");
+                } else {
+                    tracing::debug!(%trigger, dropped_peers = peers, "network changed");
+                }
                 // Going offline has nobody to tell; coming back does.
                 if route_changed && routes != (None, None) {
                     engine.reannounce();
@@ -182,14 +209,30 @@ pub(crate) async fn monitor(engine: Weak<EngineInner>, cancel: CancellationToken
     }
 }
 
+/// Whether a stream of the torrent plays, rather than being paused.
+fn plays(counters: &TorrentCounters) -> bool {
+    counters.readers.load(Ordering::Relaxed) > counters.readers_paused.load(Ordering::Relaxed)
+}
+
+/// Whether anything plays, and how many peers are connected in all: a network
+/// change drops every one of them.
+fn playing_and_peers(engine: &Engine) -> (bool, usize) {
+    let torrents = engine.list();
+    let counters = || torrents.iter().map(|t| t.counters());
+    (
+        counters().any(plays),
+        counters()
+            .map(|c| c.peers_open.load(Ordering::Relaxed))
+            .sum(),
+    )
+}
+
 fn sample_peer_loss(engine: &Engine, peer_counts: &mut HashMap<Id20, (usize, usize)>) -> bool {
     let mut bulk_loss = false;
     let mut current = HashMap::new();
     for torrent in engine.list() {
         let counters = torrent.counters();
-        if counters.readers.load(Ordering::Relaxed)
-            <= counters.readers_paused.load(Ordering::Relaxed)
-        {
+        if !plays(counters) {
             continue;
         }
         let peers = counters.peers.load(Ordering::Relaxed);
@@ -266,6 +309,19 @@ mod tests {
         assert!(dht.observe(dual, false, ms(10750)));
         assert_eq!(dht.next_probe(ms(10750)), None);
         assert!(!dht.observe(dual, false, ms(15000)));
+    }
+
+    #[test]
+    fn a_change_is_a_warning_during_playback_once_a_minute() {
+        let start = time::Instant::now();
+        let secs = |n| start + Duration::from_secs(n);
+        let mut log = ChangeLog::default();
+        assert!(!log.warns(false, secs(0)), "nothing plays");
+        assert!(log.warns(true, secs(5)));
+        assert!(!log.warns(true, secs(10)));
+        assert!(!log.warns(true, secs(64)));
+        assert!(!log.warns(false, secs(65)));
+        assert!(log.warns(true, secs(65)));
     }
 
     #[test]

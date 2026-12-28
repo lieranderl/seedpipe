@@ -130,9 +130,26 @@ namespace Seedpipe
                 Check("no code without the web console", File.ReadAllText(settings) != kept && (await Pair()).ToString() == "{}");
                 File.WriteAllText(settings, kept);
 
+                // A film that nobody has: the server gives up after 30 s.
+                // Private, so without the DHT: peers there claim to have any torrent.
+                http.DefaultRequestHeaders.Add("X-Seedpipe-Token", (string)now["token"]);
+                var film = new StringContent("d4:infod6:lengthi1e4:name4:Film12:piece lengthi16384e6:pieces20:" + new string('x', 20) + "7:privatei1eee",
+                    System.Text.Encoding.ASCII, "application/x-bittorrent");
+                var added = await http.PostAsync("http://127.0.0.1:7373/api/v1/torrents", film);
+                var hash = JsonDocument.Parse(await added.Content.ReadAsStringAsync()).RootElement.GetProperty("info_hash").GetString();
+                var failed = false;
+                try { await http.GetByteArrayAsync("http://127.0.0.1:7373/stream/" + hash + "/0"); } catch (Exception e) when (e is HttpRequestException || e is IOException) { failed = true; }
+                await http.DeleteAsync("http://127.0.0.1:7373/api/v1/torrents/" + hash);
+                // A player that tries again is a new stream each time.
+                File.AppendAllText(Path.Combine(data, "seedpipe.log"), "2026-12-27T00:56:01.0Z  WARN stuck holders=0 stream=1\n" +
+                    "2026-12-27T00:56:32.0Z  WARN stuck holders=0 stream=22\n2026-12-27T00:57:03.0Z  WARN stuck holders=1 stream=22\n");
+
                 var report = await http.GetStringAsync("http://127.0.0.1:7374/report");
                 Console.WriteLine(report);
                 Check("the report hides the token and a phone's code", !report.Contains((string)now["token"]) && !report.Contains(newer) && report.Contains("State: running"));
+                Check("the report says why a film stopped", failed && report.Contains("stream_stall_failures_total{cause=\"no_holder\"} 1") && report.Contains("stream_watchdog_escalations_total{level=\"3\"} 1"));
+                Check("the same line of two streams is there once", report.Contains("\n(2 times) 2026-12-27T00:56:32.0Z  WARN stuck holders=0 stream=22") &&
+                    report.Contains("\n2026-12-27T00:57:03.0Z  WARN stuck holders=1 stream=22"));
                 Check("and copies no server without need", report.Contains("bin/seedpipe: ok") && !report.Contains(data + "/seedpipe"));
             }
 

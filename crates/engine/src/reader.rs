@@ -16,7 +16,7 @@ use bytes::Bytes;
 use futures::Stream;
 use seedpipe_sched::StreamError;
 use seedpipe_store::TorrentShared;
-use seedpipe_types::{FileIdx, Geometry, PieceIdx, ReaderId, SLAB_LEN, Tick};
+use seedpipe_types::{FileIdx, Geometry, PieceIdx, ReaderId, SLAB_LEN, Tick, ticks};
 use tokio::{sync::mpsc, time::Instant};
 
 use seedpipe_types::Clock;
@@ -25,6 +25,30 @@ use crate::{EngineMetrics, StreamHealth, actor::ActorMsg, clock::MonoClock};
 
 /// Position updates are sent on piece boundaries, at most this often.
 const MOVED_EVERY: Duration = Duration::from_millis(50);
+/// Watchdog steps (DESIGN §10): a wait that reached this one (3 s) may have paused
+/// the film, one that reached the next (10 s) is warned of.
+const PAUSED: u8 = 2;
+const STUCK: u8 = 3;
+
+/// What the log is to say about a reader's waits.
+#[derive(Debug, Default)]
+struct WaitLog {
+    /// The watchdog step that the wait under way reached. The end of one that was
+    /// warned of is logged too, once.
+    step: u8,
+    /// The reader failed or was dropped: nothing more to say about it.
+    over: bool,
+    /// Pauses the actor has not taken yet ([`ReaderState::take_pauses`]).
+    pauses: Pauses,
+}
+
+/// How many times a film paused, and for how long in all. The first wait of a
+/// stream does not count: every seek is a new stream.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Pauses {
+    pub count: u32,
+    pub waited: Tick,
+}
 
 /// State shared between a reader and its torrent's actor.
 pub(crate) struct ReaderState {
@@ -38,6 +62,7 @@ pub(crate) struct ReaderState {
     pub prebuffer: bool,
     failed: Mutex<Option<StreamError>>,
     waker: Mutex<Option<Waker>>,
+    waits: Mutex<WaitLog>,
     /// Set when an event could not be sent (actor inbox full); the actor sweeps.
     pub moved_dirty: AtomicBool,
     /// Piece + 1 whose `ReaderWaiting` could not be sent (0 = none).
@@ -126,6 +151,7 @@ impl ReaderState {
             prebuffer,
             failed: Mutex::default(),
             waker: Mutex::default(),
+            waits: Mutex::default(),
             moved_dirty: AtomicBool::default(),
             waiting_dirty: AtomicU64::default(),
             closed: AtomicBool::default(),
@@ -167,8 +193,54 @@ impl ReaderState {
         m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Actor side: end the stream with `err` and wake the reader.
-    pub fn fail(&self, err: StreamError) {
+    /// Actor side: the wait under way reached watchdog step `step`. `warn` says so
+    /// in the log if it is that long, unless the wait just ended or was warned of
+    /// before: each warning gets one ending.
+    pub fn escalate(&self, step: u8, warn: impl FnOnce()) {
+        let mut waits = Self::lock(&self.waits);
+        if waits.over || step <= waits.step || self.waiting_since.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        if step >= STUCK {
+            warn();
+        }
+        waits.step = step;
+    }
+
+    /// Reader side: the wait under way, if any, is over at `now`. Returns how long
+    /// it took if the actor warned of it.
+    fn end_wait(&self, now: Tick, dropped: bool) -> Option<Tick> {
+        let mut waits = Self::lock(&self.waits);
+        let failed = waits.over;
+        waits.over |= dropped;
+        let since = self.waiting_since.swap(0, Ordering::AcqRel);
+        let step = std::mem::take(&mut waits.step);
+        if since == 0 || failed {
+            return None;
+        }
+        let waited = now.saturating_sub(since);
+        if step >= PAUSED && self.served.load(Ordering::Relaxed) > 0 {
+            waits.pauses.count += 1;
+            waits.pauses.waited += waited;
+        }
+        (step >= STUCK).then_some(waited)
+    }
+
+    /// Actor side: the pauses since the last call.
+    pub fn take_pauses(&self) -> Pauses {
+        std::mem::take(&mut Self::lock(&self.waits).pauses)
+    }
+
+    /// Actor side: end the stream with `err` and wake the reader. `warn` says so
+    /// in the log, which is the ending of an earlier warning too.
+    pub fn fail(&self, err: StreamError, warn: impl FnOnce()) {
+        {
+            let mut waits = Self::lock(&self.waits);
+            if !waits.over {
+                warn();
+            }
+            waits.over = true;
+        }
         *Self::lock(&self.failed) = Some(err);
         if let Some(w) = Self::lock(&self.waker).take() {
             w.wake();
@@ -334,10 +406,18 @@ impl Stream for FileReader {
                 this.unregister();
                 this.waiting = None;
                 this.state.waiting_dirty.store(0, Ordering::Release);
-                if this.state.waiting_since.swap(0, Ordering::AcqRel) != 0 {
-                    this.state
-                        .wait_ended
-                        .store(this.clock.now().max(1), Ordering::Release);
+                // Only this reader starts a wait: no lock on the way without one.
+                if this.state.waiting_since.load(Ordering::Acquire) != 0 {
+                    let now = this.clock.now().max(1);
+                    let warned = this.state.end_wait(now, false);
+                    this.state.wait_ended.store(now, Ordering::Release);
+                    if let Some(waited) = warned {
+                        tracing::warn!(
+                            waited_s = waited / ticks::secs(1),
+                            stream = this.id.0,
+                            "stream went on"
+                        );
+                    }
                 }
                 let len = frame.len() as u64;
                 if this.state.served.fetch_add(len, Ordering::Relaxed) == 0 {
@@ -406,11 +486,27 @@ impl Stream for FileReader {
 impl Drop for FileReader {
     fn drop(&mut self) {
         self.unregister();
+        // "closed" is the player, a write that timed out, or the server's end:
+        // they look the same from here.
+        let why = match self.state.failure() {
+            _ if self.pos >= self.end => "all_sent",
+            Some(ReadError::Removed) => "removed",
+            Some(ReadError::Stalled(_)) => "failed",
+            None => "closed",
+        };
         tracing::info!(
             stream = self.id.0,
             served = self.state.served.load(Ordering::Relaxed),
+            %why,
             "stream closed"
         );
+        if let Some(waited) = self.state.end_wait(self.clock.now(), true) {
+            tracing::warn!(
+                waited_s = waited / ticks::secs(1),
+                stream = self.id.0,
+                "stream closed while waiting"
+            );
+        }
         if !self.send(ActorMsg::ReaderClosed(self.id)) {
             self.state.closed.store(true, Ordering::Release);
         }
@@ -464,6 +560,72 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Each warning of a wait gets one ending, also when the wait ends or the
+    /// reader goes while the actor is about to warn.
+    #[test]
+    fn a_warned_wait_ends_once() {
+        const S: Tick = ticks::secs(1);
+        let st = ReaderState::new(FileIdx(0), 1, 0, false);
+        let warned = std::cell::Cell::new(0);
+        let warn = || warned.set(warned.get() + 1);
+        let wait = |from| st.waiting_since.store(from, Ordering::Release);
+
+        st.escalate(STUCK, warn);
+        assert_eq!(warned.get(), 0, "the data came first");
+        wait(S);
+        st.escalate(STUCK, warn);
+        st.escalate(STUCK, warn);
+        assert_eq!(warned.get(), 1, "one wait, one warning");
+        assert_eq!(st.end_wait(20 * S, false), Some(19 * S));
+        assert_eq!(st.end_wait(20 * S, false), None);
+        wait(21 * S);
+        assert_eq!(st.end_wait(24 * S, false), None, "not warned of");
+
+        wait(30 * S);
+        st.escalate(STUCK, warn);
+        let err = StreamError::StallTimeout {
+            holders: 0,
+            peers: 0,
+            cause: seedpipe_sched::StallCause::NoHolder,
+        };
+        st.fail(err, warn);
+        assert_eq!(warned.get(), 3);
+        assert_eq!(st.end_wait(60 * S, true), None, "the failure was the end");
+
+        let st = ReaderState::new(FileIdx(0), 1, 0, false);
+        st.waiting_since.store(S, Ordering::Release);
+        assert_eq!(st.end_wait(5 * S, true), None);
+        st.fail(err, warn);
+        assert_eq!(warned.get(), 3, "dropped before it failed");
+    }
+
+    #[test]
+    fn only_long_waits_after_the_first_bytes_are_pauses() {
+        const S: Tick = ticks::secs(1);
+        let st = ReaderState::new(FileIdx(0), 1, 0, false);
+        let wait = |secs: Tick| {
+            st.waiting_since.store(S, Ordering::Release);
+            for (step, after) in [(1, 1), (PAUSED, 3), (STUCK, 10)] {
+                if secs >= after {
+                    st.escalate(step, || ());
+                }
+            }
+            st.end_wait(S + secs * S, false);
+        };
+        wait(9);
+        assert_eq!(st.take_pauses(), Pauses::default(), "a seek's own wait");
+        st.served.store(1, Ordering::Relaxed);
+        wait(2);
+        wait(3);
+        wait(12);
+        let pauses = Pauses {
+            count: 2,
+            waited: 15 * S,
+        };
+        assert_eq!(st.take_pauses(), pauses);
+        assert_eq!(st.take_pauses(), Pauses::default(), "taken");
     }
 
     /// A wake consumes the reader's registration. If the piece is evicted

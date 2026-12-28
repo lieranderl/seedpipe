@@ -39,7 +39,7 @@ use crate::{
     peer::{self, PeerCtx, PeerEv},
     places::{Place, SeekIndex},
     probe,
-    reader::ReaderState,
+    reader::{Pauses, ReaderState},
     smartban::{SmartBan, Suspect},
     telemetry::{SchedulerTelemetry, TransferRates},
 };
@@ -85,6 +85,9 @@ const WARM_PEERS: usize = 8;
 /// [`BURST_EVERY`]. When it ends, the lowest-scoring extra peers are dropped.
 const BURST_FOR: Tick = ticks::secs(30);
 const BURST_EVERY: Tick = ticks::secs(60);
+/// At most one line in this long about a film that keeps pausing. Per torrent: a
+/// player that connects again is a new stream each time, and few lines are kept.
+const PAUSES_EVERY: Tick = ticks::secs(300);
 
 pub(crate) enum ActorMsg {
     Peer {
@@ -307,6 +310,83 @@ impl Burst {
     }
 }
 
+/// Where a stream waits and who could serve it, for its warnings: they are often
+/// all there is of a problem, in a photo of a TV. So no names or addresses, and
+/// units a person can read.
+#[derive(Debug)]
+struct Stall {
+    stream: ReaderId,
+    /// Peers with the piece it waits for, peers that let us download, peers
+    /// connected, addresses known.
+    holders: usize,
+    unchoked: usize,
+    peers: usize,
+    known: usize,
+    /// The download rate and the media rate.
+    down: String,
+    need: String,
+    file: u32,
+    /// How far into the file, in percent.
+    at: u64,
+    piece: u32,
+    piece_size: String,
+    served: String,
+    /// The cache of all torrents, used of cap.
+    cache: String,
+}
+
+/// Warn with a [`Stall`]'s fields, after those given.
+macro_rules! warn_stall {
+    ($stall:expr, $message:literal $(, $name:ident = $value:expr)*) => {{
+        let s: &Stall = $stall;
+        tracing::warn!(
+            $($name = %$value,)*
+            holders = s.holders,
+            unchoked = s.unchoked,
+            peers = s.peers,
+            known = s.known,
+            down = %s.down,
+            need = %s.need,
+            file = s.file,
+            at = %format_args!("{}%", s.at),
+            piece = s.piece,
+            piece_size = %s.piece_size,
+            served = %s.served,
+            cache = %s.cache,
+            stream = s.stream.0,
+            $message
+        );
+    }};
+}
+
+/// The pauses of a torrent's streams that the log does not have yet.
+#[derive(Debug, Default)]
+struct PauseLog {
+    pauses: Pauses,
+    /// How it was at the last of them.
+    last: Option<Stall>,
+    /// No line before this tick.
+    next: Tick,
+}
+
+impl PauseLog {
+    fn add(&mut self, new: Pauses, last: Stall) {
+        self.pauses.count += new.count;
+        self.pauses.waited += new.waited;
+        self.last = Some(last);
+    }
+
+    /// The pauses to log at `now`, if there are any and it is time.
+    fn due(&mut self, now: Tick) -> Option<(Pauses, Stall)> {
+        if now < self.next {
+            return None;
+        }
+        let last = self.last.take()?;
+        self.next = now.saturating_add(PAUSES_EVERY);
+        Some((std::mem::take(&mut self.pauses), last))
+    }
+}
+
 struct PeerEntry {
     epoch: u64,
     addr: SocketAddr,
@@ -376,6 +456,7 @@ pub(crate) struct Actor {
     network_changes: watch::Receiver<()>,
     activity: Activity,
     burst: Burst,
+    pause_log: PauseLog,
     /// When the next periodic rechoke and optimistic rotation are due.
     next_rechoke: Tick,
     next_optimistic: Tick,
@@ -459,6 +540,7 @@ impl Actor {
             network_changes,
             activity: Activity::Quiet(Tick::MAX),
             burst: Burst::default(),
+            pause_log: PauseLog::default(),
             next_rechoke: 0,
             next_optimistic: 0,
             optimistic: None,
@@ -517,6 +599,11 @@ impl Actor {
                 && self.peers.iter().flatten().any(|e| e.interested)
             {
                 let at = self.next_rechoke;
+                wake = Some(wake.map_or(at, |other| other.min(at)));
+            }
+            // Also asleep: else they would come up when the film is next opened.
+            if self.pause_log.last.is_some() {
+                let at = self.pause_log.next;
                 wake = Some(wake.map_or(at, |other| other.min(at)));
             }
             let mut wake = wake.map(|t| self.clock.instant(t));
@@ -582,6 +669,8 @@ impl Actor {
             }
             match first {
                 Some(m) => stop |= self.handle(m, &mut done),
+                // Woken for the log only: the scheduler stays suspended.
+                None if matches!(self.activity, Activity::Asleep) => {}
                 None => self.feed(Event::Tick),
             }
             for _ in 1..TURN_BATCH {
@@ -599,6 +688,7 @@ impl Actor {
                 self.follow_index();
             }
             self.sweep_health(now);
+            self.log_pauses(now);
             self.aim_prebuffers();
             if !stop {
                 self.update_activity();
@@ -1248,6 +1338,8 @@ impl Actor {
     }
 
     fn close_reader(&mut self, id: ReaderId) {
+        // While it is still there: it may have been closed in the middle of one.
+        self.take_pauses();
         if self.readers.remove(&id).is_some() {
             self.counters
                 .readers
@@ -1653,6 +1745,7 @@ impl Actor {
             return;
         }
         self.last_health = now;
+        self.take_pauses();
         let prebuffers: Vec<_> = self
             .readers
             .iter()
@@ -1740,10 +1833,10 @@ impl Actor {
                 if next == StreamHealth::TooSlow {
                     tracing::warn!(
                         target: "seedpipe_engine",
-                        torrent = %self.meta.name,
-                        file = st.file.0,
                         download_bps = download,
                         needed_bps = needed,
+                        file = st.file.0,
+                        stream = id.0,
                         "connection too slow for smooth playback"
                     );
                 } else {
@@ -2375,21 +2468,29 @@ impl Actor {
                         .engine
                         .stall_warnings
                         .fetch_add(1, Ordering::Relaxed);
-                    tracing::warn!(
-                        stream = reader.0,
-                        level,
-                        "stream stuck: waiting for data over 10 s"
-                    );
                 } else {
                     tracing::info!(stream = reader.0, level, "stream waiting for data");
                 }
+                if let Some(st) = self.readers.get(&reader) {
+                    st.escalate(level, || {
+                        warn_stall!(
+                            &self.stall(reader, st),
+                            "stream stuck: waiting for data over 10 s"
+                        );
+                    });
+                }
             }
             Command::Fail { reader, err } => {
-                tracing::warn!(stream = reader.0, ?err, "stream failed: no data, giving up");
                 if let Some(st) = self.readers.get(&reader) {
                     let StreamError::StallTimeout { cause, .. } = err;
                     self.counters.engine.stream_failures.inc(cause as usize);
-                    st.fail(err);
+                    st.fail(err, || {
+                        warn_stall!(
+                            &self.stall(reader, st),
+                            "stream failed: no data, giving up",
+                            cause = crate::metrics::STALL_CAUSES[cause as usize]
+                        );
+                    });
                 }
             }
             Command::Disconnect { peer, why } => {
@@ -2437,6 +2538,70 @@ impl Actor {
         }
     }
 
+    /// What the warnings about a reader say.
+    fn stall(&self, id: ReaderId, st: &ReaderState) -> Stall {
+        let mb = |n: u64| format!("{:.1}MB/s", n as f64 / 1e6);
+        let pos = st.pos.load(Ordering::Acquire);
+        let (base, len) = self
+            .meta
+            .file(st.file)
+            .map_or((0, 1), |f| (f.offset, f.len.max(1)));
+        let piece = self.meta.geometry.piece_at(pos);
+        let needed = st.needed_bps.load(Ordering::Relaxed);
+        let (mut peers, mut unchoked) = (0, 0);
+        for (i, _) in self.peers.iter().enumerate().filter(|(_, e)| {
+            // One that is being disconnected no longer counts.
+            e.as_ref().is_some_and(|e| !e.closing)
+        }) {
+            peers += 1;
+            let info = self.sched.peer_info(PeerSlot(i as u32));
+            unchoked += usize::from(info.is_some_and(|p| !p.choked));
+        }
+        let pool = self.store.pool().stats();
+        let mib = |slabs: u64| (slabs * u64::from(seedpipe_types::SLAB_LEN)) >> 20;
+        Stall {
+            stream: id,
+            holders: piece.map_or(0, |p| self.sched.holders(p.usize()).len()),
+            unchoked,
+            peers,
+            known: self.counters.known_peers.load(Ordering::Relaxed),
+            down: mb(self.dl_smooth.get()),
+            need: if needed == 0 { "?".into() } else { mb(needed) },
+            file: st.file.0,
+            at: pos.saturating_sub(base) * 100 / len,
+            piece: piece.map_or(0, |p| p.get()),
+            piece_size: format!("{}KiB", self.meta.geometry.piece_len() >> 10),
+            served: format!("{:.1}MB", st.served.load(Ordering::Relaxed) as f64 / 1e6),
+            cache: format!("{}/{}MiB", mib(pool.used), mib(pool.cap)),
+        }
+    }
+
+    /// Collect the readers' pauses for the log.
+    fn take_pauses(&mut self) {
+        let mut log = std::mem::take(&mut self.pause_log);
+        for (&id, st) in &self.readers {
+            let new = st.take_pauses();
+            if new.count > 0 {
+                log.add(new, self.stall(id, st));
+            }
+        }
+        self.pause_log = log;
+    }
+
+    /// Say that the film pauses, now and then: a stream that goes on before the
+    /// 10 s warning leaves no other trace. A player with a buffer of its own may
+    /// have hidden some of it.
+    fn log_pauses(&mut self, now: Tick) {
+        if let Some((pauses, last)) = self.pause_log.due(now) {
+            warn_stall!(
+                &last,
+                "stream paused: waits over 3 s",
+                waits = pauses.count,
+                waited_s = pauses.waited / ticks::secs(1)
+            );
+        }
+    }
+
     /// `piece` failed before and has now verified: ban whoever sent a block of
     /// the failed copy that differs from the verified bytes.
     fn judge_senders(&mut self, piece: PieceIdx, verified: &seedpipe_store::VerifiedPiece) {
@@ -2451,7 +2616,8 @@ impl Actor {
             .collect();
         let bad = smart.verified(piece.get(), |b| digests.get(usize::from(b)).copied());
         for (id, who) in bad {
-            tracing::warn!(%who, %piece, "peer banned: it sent bad data for a piece that verified later");
+            // Whom: `add_ban` says it, at debug level only.
+            tracing::warn!(%piece, "peer banned: it sent bad data for a piece that verified later");
             self.ban(id, who);
         }
     }
@@ -2551,6 +2717,45 @@ mod tests {
         assert!(b.active(t0 + BURST_EVERY));
         assert_eq!(Burst::extra(40), 10);
         assert_eq!(Burst::extra(2), 4);
+    }
+
+    /// The first pause is logged at once, later ones together every 5 minutes,
+    /// also when the last of them is over by then.
+    #[test]
+    fn pauses_are_logged_together() {
+        const S: Tick = ticks::secs(1);
+        let pause = |count, secs: Tick| Pauses {
+            count,
+            waited: secs * S,
+        };
+        let stall = |piece| Stall {
+            stream: ReaderId(1),
+            holders: 1,
+            unchoked: 1,
+            peers: 1,
+            known: 1,
+            down: String::new(),
+            need: String::new(),
+            file: 0,
+            at: 0,
+            piece,
+            piece_size: String::new(),
+            served: String::new(),
+            cache: String::new(),
+        };
+        let mut log = PauseLog::default();
+        assert!(log.due(1000 * S).is_none(), "no pause, no line");
+        log.add(pause(1, 4), stall(1));
+        let (first, _) = log.due(1000 * S).unwrap();
+        assert_eq!(first, pause(1, 4));
+        log.add(pause(1, 3), stall(2));
+        log.add(pause(2, 9), stall(3));
+        assert!(log.due(1299 * S).is_none());
+        let (rest, last) = log.due(1300 * S).unwrap();
+        assert_eq!((rest, last.piece), (pause(3, 12), 3));
+        assert!(log.due(1700 * S).is_none(), "nothing new");
+        log.add(pause(1, 5), stall(4));
+        assert_eq!(log.due(1701 * S).unwrap().0, pause(1, 5));
     }
 
     #[test]

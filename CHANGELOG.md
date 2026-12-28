@@ -26,6 +26,19 @@ date when cutting the release.
   under **Network access** and the address of another Seedpipe that is asked for
   access copy the same way. On a TV nothing changes.
 
+### Changed
+
+- **The recent warnings say why a film stopped.** When a stream waits for 10
+  seconds or gives up, the line now has the number of peers and how many of them
+  have the missing part, the speed and the speed the film needs, the place in the
+  film and the state of the cache. A second line says whether the film went on or
+  was closed. New lines report a film that keeps pausing, at most one in 5
+  minutes, and a network change that dropped the peers during playback.
+- These lines no longer name the film or show the address of a banned peer, so
+  they are safer to post. Only an error inside Seedpipe still names the torrent.
+- On LG and Samsung TVs the report counts streams that gave up by cause, and
+  shows a line that comes back for each new attempt of the player only once.
+
 ### Fixed
 
 - **A film that goes on where you stopped has that place in its buffer.** Before,

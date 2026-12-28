@@ -117,12 +117,24 @@ async function main() {
   assert.equal(crypto.createHash('sha1').update(drawn).digest('hex'), '3e91e76bfec4d31b444ae84020abe6de0cc4c51f');
   assert.deepEqual([qr('x'.repeat(62)).length, qr('x'.repeat(63))], [33, null]);
 
+  console.log('a film that nobody has');
+  // Private, so without the DHT: peers there claim to have any torrent.
+  const headers = { 'X-Seedpipe-Token': first.token, 'Content-Type': 'application/x-bittorrent' };
+  const film = `d4:infod6:lengthi1e4:name4:Film12:piece lengthi16384e6:pieces20:${'x'.repeat(20)}7:privatei1eee`;
+  const { info_hash: hash } = await (await fetch(base + '/api/v1/torrents', { method: 'POST', headers, body: film })).json();
+  // The server gives up after 30 s.
+  await assert.rejects(fetch(`${base}/stream/${hash}/0`, { headers }).then((response) => response.text()));
+  assert.ok((await fetch(`${base}/api/v1/torrents/${hash}`, { method: 'DELETE', headers })).ok);
+
   console.log('report');
   fs.appendFileSync(path.join(data, 'seedpipe.log'), [
     'WARN slow torrent=Some Film (2024) file=0 peer=203.0.113.9:6881',
     `WARN could not save info_hash=${'dd82'.repeat(10)} error=full`,
     '2026-12-27T00:55:19.8Z  WARN no name retry_in=1.5s addr="a"',
-    '2026-12-27T00:55:26.3Z  WARN no name retry_in=2.7s addr="a"', '',
+    '2026-12-27T00:55:26.3Z  WARN no name retry_in=2.7s addr="a"',
+    '2026-12-27T00:56:01.0Z  WARN stuck holders=0 stream=1',
+    '2026-12-27T00:56:32.0Z  WARN stuck holders=0 stream=22',
+    '2026-12-27T00:57:03.0Z  WARN stuck holders=1 stream=22', '',
   ].join('\n'));
   const { text, file } = await call('report', { tv: 'TEST' });
   console.log(text.replace(/^/gm, '  | '));
@@ -131,6 +143,11 @@ async function main() {
   assert.ok(text.includes('WARN slow torrent=… file=0 peer=x.x.x.x:6881'));
   assert.ok(text.includes('WARN could not save info_hash=… error=full'));
   assert.ok(text.includes('\n(2 times) 2026-12-27T00:55:26.3Z  WARN no name') && !text.includes('00:55:19.8Z'));
+  // A player that tries again is a new stream each time.
+  assert.ok(text.includes('\n(2 times) 2026-12-27T00:56:32.0Z  WARN stuck holders=0 stream=22'));
+  assert.ok(text.includes('\n2026-12-27T00:57:03.0Z  WARN stuck holders=1 stream=22'));
+  assert.ok(text.includes('stream_stall_failures_total{cause="no_holder"} 1'));
+  assert.ok(text.includes('stream_watchdog_escalations_total{level="3"} 1'));
   assert.match(text, /asked directly: .*127\.0\.0\.1: A .*; AAAA /);
 
   console.log('a server of another package');

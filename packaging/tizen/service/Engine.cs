@@ -68,6 +68,7 @@ namespace Seedpipe
             "dht_nodes", "peers", "peers_discovered_total", "peer_dials_total", "inbound_connections_total",
             "magnet_resolutions_total", "torrents", "downloaded_bytes_total", "hash_failures_total",
             "stream_opens_total", "stream_served_bytes_total", "stream_failures_total", "stall_warnings_total",
+            "stream_stall_failures_total", "stream_watchdog_escalations_total",
             "stream_first_byte_seconds_(sum|count)", "host_memory_available_bytes", "http_connections_refused_total"
         }) + ")[ {]");
 
@@ -436,8 +437,9 @@ namespace Seedpipe
         }
 
         // The log's last lines, without what is nobody else's business: people post
-        // photos of them. A line that came back, but for its time, is there once,
-        // where it was last, with how many times.
+        // photos of them. A line that came back, but for its time and its stream (a
+        // player that tries again is a new one), is there once, where it was last,
+        // with how many times.
         private string LogTail(int lines, string token)
         {
             var text = Files.Read(LogFile) ?? "";
@@ -446,7 +448,7 @@ namespace Seedpipe
             var seen = new Dictionary<string, (string line, int times)>();
             foreach (var line in text.Trim().Split('\n').Reverse())
             {
-                var same = Regex.Replace(Regex.Replace(line, @"^\d{4}-\S+Z\s+", ""), @" retry_in=\S+", "");
+                var same = Regex.Replace(Regex.Replace(line, @"^\d{4}-\S+Z\s+", ""), @" retry_in=\S+| stream=\d+", "");
                 if (seen.TryGetValue(same, out var entry)) seen[same] = (entry.line, entry.times + 1);
                 else if (order.Count < lines) { seen[same] = (line, 1); order.Add(same); }
             }

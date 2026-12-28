@@ -104,8 +104,7 @@ impl Scheduler {
     }
 
     /// Number of connected peers holding a piece (for diagnostics).
-    #[allow(dead_code)]
-    pub(crate) fn holders(&self, p: usize) -> SmallVec<[PeerSlot; 8]> {
+    pub fn holders(&self, p: usize) -> SmallVec<[PeerSlot; 8]> {
         self.peers
             .iter()
             .flatten()

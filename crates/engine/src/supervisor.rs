@@ -142,9 +142,10 @@ pub(crate) async fn supervise(
         let give_up = panics.len() >= MAX_RESTARTS;
         panics.push_back(now);
         tracing::error!(
-            torrent = %seed.meta.name,
             panic = %why,
             restart = !give_up,
+            // Last: a long name must not cut off the rest in the kept lines.
+            torrent = %seed.meta.name,
             "torrent actor panicked"
         );
         let Some(torrent) = torrent.upgrade() else {
