@@ -24,6 +24,7 @@ import java.util.Map;
 final class DonateScreen implements LibraryActivity.Panel {
     private final LibraryActivity app;
     private final FrameLayout view;
+    private final LinearLayout page, text;
     private final FrameLayout square;
     private final ImageView image;
     private final TextView address;
@@ -37,20 +38,17 @@ final class DonateScreen implements LibraryActivity.Panel {
         view = new FrameLayout(app);
         view.setBackgroundColor(LibraryActivity.BACKGROUND);
         view.setClickable(true);
-        LinearLayout page = new LinearLayout(app);
+        page = new LinearLayout(app);
         page.setGravity(Gravity.CENTER_VERTICAL);
-        // Inside the TV title-safe area, as the other QR panels. Where Open page can fail, with room
-        // under the buttons for the message that says so (not quite enough at the largest font sizes).
-        boolean narrow = app.isNarrow();
-        page.setPadding(app.edge(72), app.dp(36), app.edge(72), app.dp(app.isTv() ? 36 : 72));
+        // Where Open page can fail, with room under the buttons for the message that says so
+        // (not quite enough at the largest font sizes).
+        page.setPadding(0, app.dp(36), 0, app.dp(app.isTv() ? 36 : 72));
         page.setClipChildren(false);
-        if (narrow) page.setOrientation(LinearLayout.VERTICAL);
         image = new ImageView(app);
         square = app.qrSquare(image, I18n.t("QR code that opens the ways to donate"));
-        page.addView(square, narrow ? LibraryActivity.margins(app.dp(255), app.dp(255), 0, 0, 0, app.dp(28))
-                : LibraryActivity.margins(app.dp(255), app.dp(255), 0, 0, app.dp(48), 0));
+        page.addView(square);
 
-        LinearLayout text = app.column();
+        text = app.column();
         text.setClipChildren(false);
         text.addView(LibraryActivity.bold(app.label(I18n.t("Support Seedpipe"), 28, LibraryActivity.TEXT)));
         text.addView(app.label(I18n.t("Seedpipe is free. Donations pay for development time and test devices."), 17, LibraryActivity.MUTED),
@@ -78,13 +76,16 @@ final class DonateScreen implements LibraryActivity.Panel {
         Button done = app.button(I18n.t("Done"), LibraryActivity.SECONDARY, this::close);
         buttons.addView(done, new LinearLayout.LayoutParams(-2, app.dp(48)));
         text.addView(buttons, LibraryActivity.margins(-2, -2, 0, app.dp(14), 0, 0));
-        page.addView(text, narrow ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1));
+        page.addView(text);
+        fit();
 
         LibraryActivity.FitToScreen fit = new LibraryActivity.FitToScreen(app);
         fit.addView(page, new FrameLayout.LayoutParams(-1, -1));
         view.addView(fit, new FrameLayout.LayoutParams(-1, -1));
         select(methods.get(0));
     }
+
+    @Override public void fit() { app.stack(page, square, app.dp(255), text); }
 
     private View row(Donate.Method method) {
         String name = I18n.t(method.name()), hint = I18n.t(method.hint());

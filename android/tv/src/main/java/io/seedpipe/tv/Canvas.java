@@ -7,7 +7,7 @@ package io.seedpipe.tv;
  * 2). On phones and tablets the same layout runs too, and a display with less room than
  * that canvas gets a lower density, so the TV layout fits it scaled down rather than being cut
  * or crowded. A display with more room keeps its own density: the layout already grows to fill
- * a wider screen. Turned upright it keeps that density, and a phone is then {@link #narrow}.
+ * a wider screen. Turned upright it keeps that density, and a phone or small tablet is then {@link #narrow}.
  */
 final class Canvas {
     static final int WIDTH_DP = 960, HEIGHT_DP = 540;
@@ -15,7 +15,8 @@ final class Canvas {
     static final int LEAST_DPI = 160;
     /**
      * Below this width what stands side by side on a TV is stacked. A phone held upright is about
-     * 540 dp wide, a tablet at least 720 dp, where the TV's columns still fit.
+     * 540 dp wide and a small tablet 600 dp; a larger one is at least 720 dp, where the TV's columns
+     * still fit.
      */
     static final int NARROW_DP = 700;
 

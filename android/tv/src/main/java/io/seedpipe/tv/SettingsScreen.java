@@ -311,6 +311,12 @@ final class SettingsScreen {
         hint.setEllipsize(TextUtils.TruncateAt.END);
     }
 
+    /** A row's value, at its end. On a narrow screen a long one wraps, else it left the name and hint no room. */
+    private void fitValue(TextView value) {
+        value.setGravity(Gravity.END);
+        if (app.isNarrow()) value.setMaxWidth(app.dp(220));
+    }
+
     /** On a narrow screen names and hints wrap: the rows, built 76 dp high, grow with them. */
     private void growRows(LinearLayout page) {
         int height = app.dp(76);
@@ -341,7 +347,7 @@ final class SettingsScreen {
         LinearLayout values = app.column();
         values.setGravity(Gravity.END);
         TextView value = LibraryActivity.bold(app.label(valueText(key), 18, LibraryActivity.TEXT));
-        value.setGravity(Gravity.END);
+        fitValue(value);
         values.addView(value);
         boolean unused = unused(key);
         if (unused) {
@@ -383,7 +389,11 @@ final class SettingsScreen {
         fitHint(hint);
         texts.addView(hint, LibraryActivity.margins(-1, -2, 0, app.dp(2), 0, 0));
         row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
-        if (!current.isEmpty()) row.addView(LibraryActivity.bold(app.label(current, 18, LibraryActivity.TEXT)), LibraryActivity.margins(-2, -2, app.dp(16), 0, 0, 0));
+        if (!current.isEmpty()) {
+            TextView value = LibraryActivity.bold(app.label(current, 18, LibraryActivity.TEXT));
+            if (app.isNarrow()) fitValue(value);
+            row.addView(value, LibraryActivity.margins(-2, -2, app.dp(16), 0, 0, 0));
+        }
         row.setContentDescription(current.isEmpty() ? name + ". " + hintText : name + ", " + current);
         row.setOnFocusChangeListener((view, focused) -> app.lift(view, focused));
         row.setOnClickListener(view -> { if (!app.busy) action.run(); });
