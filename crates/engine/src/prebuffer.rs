@@ -250,17 +250,16 @@ impl TorrentHandle {
             store_ask(&s.state, ask);
             if !s.is_from(from) {
                 s.from = from;
-                let pos = {
+                {
                     let mut aim = s.state.aim();
                     *aim = self.aim(file, from);
                     let pos = offset + aim.start;
                     s.state.pos.store(pos, Ordering::Release);
-                    pos
-                };
+                }
                 if self
                     .inner
                     .ctl
-                    .try_send(ActorMsg::ReaderMoved { id: s.id, pos })
+                    .try_send(ActorMsg::ReaderMoved(s.id))
                     .is_err()
                 {
                     s.state.moved_dirty.store(true, Ordering::Release);

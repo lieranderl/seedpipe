@@ -1,5 +1,5 @@
 //! Timers: request timeouts (reassign, keep the old request open), duplicate
-//! lateness checks, expiry of cancelled/timed-out entries, snub and idle rules, the
+//! lateness checks, expiry of cancelled/timed-out entries, snub, idle and dead rules, the
 //! periodic eta snapshot, and `next_wakeup`.
 //!
 //! Each peer keeps a lower bound of its earliest timer (`next_due`); a turn only walks
@@ -8,7 +8,7 @@
 use seedpipe_types::{SlabBudget, Tick, ticks};
 
 use crate::api::{Command, DropReason};
-use crate::peer::ReqState;
+use crate::peer::{Peer, ReqState};
 use crate::reader::RState;
 use crate::{NEVER, Scheduler};
 
@@ -28,8 +28,26 @@ impl Scheduler {
                 self.peer_timers(s, now, out);
             }
         }
+        for s in 0..self.peers.len() {
+            if let Some(p) = &self.peers[s]
+                && self.dead_due(p) <= now
+            {
+                let (peer, why) = (p.slot, DropReason::Idle);
+                out.push(Command::Disconnect { peer, why });
+                self.remove_peer(s);
+            }
+        }
         self.reader_timers(now, budget, out);
         self.run_late_dups(now, budget, out);
+    }
+
+    /// When `p` counts as dead: it has had requests open for `dead_after`, and no
+    /// peer was heard in that time.
+    fn dead_due(&self, p: &Peer) -> Tick {
+        if p.choked || p.open_entries == 0 {
+            return NEVER;
+        }
+        self.heard_at.max(p.unchoked_since).max(p.open_since) + self.cfg.dead_after
     }
 
     fn peer_timers(&mut self, s: usize, now: Tick, out: &mut Vec<Command>) {
@@ -129,6 +147,9 @@ impl Scheduler {
 
     pub(crate) fn compute_wake(&self) -> Tick {
         let mut t = self.peers_next_due().min(self.eviction_retry_at);
+        for p in self.peers.iter().flatten() {
+            t = t.min(self.dead_due(p));
+        }
         for r in &self.readers {
             if let RState::Lingering(until) = r.st {
                 t = t.min(until);

@@ -19,7 +19,7 @@
 use std::{
     sync::{
         Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -48,6 +48,8 @@ pub struct RateLimit {
     changed: Notify,
     /// Ordinary blocks wait their turn here; critical blocks skip it.
     turn: tokio::sync::Mutex<()>,
+    /// Blocks in [`take`](Self::take).
+    waiting: AtomicUsize,
 }
 
 #[derive(Debug)]
@@ -66,6 +68,22 @@ impl Bucket {
     }
 }
 
+/// Counts a block for as long as it lives, also when its peer is dropped.
+struct Waits<'a>(&'a AtomicUsize);
+
+impl<'a> Waits<'a> {
+    fn new(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(count)
+    }
+}
+
+impl Drop for Waits<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 impl RateLimit {
     /// `rate` in bytes per second; 0 is unlimited, others are raised to [`MIN_RATE`].
     pub fn new(rate: u64) -> Self {
@@ -77,6 +95,7 @@ impl RateLimit {
             }),
             changed: Notify::new(),
             turn: tokio::sync::Mutex::new(()),
+            waiting: AtomicUsize::new(0),
         };
         limit.set(rate);
         limit
@@ -85,6 +104,11 @@ impl RateLimit {
     /// Bytes per second; 0 is unlimited.
     pub fn get(&self) -> u64 {
         self.rate.load(Ordering::Relaxed)
+    }
+
+    /// Whether a block waits for this limit now.
+    pub fn holds_back(&self) -> bool {
+        self.waiting.load(Ordering::Relaxed) > 0
     }
 
     /// Change the limit. Waiting blocks re-check under the new one; debt carries
@@ -116,6 +140,7 @@ impl RateLimit {
         if self.get() == 0 {
             return;
         }
+        let _waits = Waits::new(&self.waiting);
         let _turn = if critical {
             None
         } else {
@@ -285,12 +310,14 @@ mod tests {
         let limit = RateLimit::new(MIN_RATE);
         let start = Instant::now();
         limit.take(BLOCK_LEN as usize, false).await;
+        assert!(!limit.holds_back());
         let dropped = tokio::time::timeout(
             Duration::from_millis(100),
             limit.take(BLOCK_LEN as usize, false),
         )
         .await;
         assert!(dropped.is_err());
+        assert!(!limit.holds_back(), "it no longer waits");
         limit.take(BLOCK_LEN as usize, false).await;
         assert_eq!(start.elapsed(), Duration::from_secs(1));
     }
@@ -310,6 +337,7 @@ mod tests {
             })
         };
         tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(limit.holds_back());
         limit.set(MIN_RATE);
         limit.set(1);
         let waited = waiter.await.unwrap_or(Duration::ZERO);

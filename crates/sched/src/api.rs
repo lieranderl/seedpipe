@@ -332,8 +332,13 @@ pub struct SchedConfig {
     /// Snubbed after this many timeouts with no data, or this long without a block.
     pub snub_timeouts: u32,
     pub snub_after: Tick,
-    /// Disconnect a peer unchoked this long with no data.
+    /// Disconnect a peer unchoked this long with no data. Also how long a
+    /// timed-out request stays open for a late answer.
     pub idle_disconnect: Tick,
+    /// Disconnect a peer that has had requests open this long while no peer sent a
+    /// block: the connections are dead, and new ones must get their chance before
+    /// a waiting reader fails (`stall_ladder[3]`).
+    pub dead_after: Tick,
     /// A peer connected this long that has choked us throughout, is snubbed or
     /// holds nothing we lack may be swapped for a fresh one (`DropReason::Replaced`).
     pub replace_after: Tick,
@@ -641,6 +646,7 @@ impl Default for SchedConfig {
             snub_timeouts: 3,
             snub_after: ticks::secs(15),
             idle_disconnect: ticks::secs(60),
+            dead_after: ticks::secs(20),
             replace_after: ticks::secs(60),
             stall_ladder: [
                 ticks::secs(1),

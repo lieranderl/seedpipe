@@ -1644,6 +1644,8 @@ fn snub_and_timeout_rules() {
     let cfg = SchedConfig {
         req_timeout_min: ticks::secs(20),
         req_timeout_max: ticks::secs(30),
+        // The only peer: not to be taken for a dead connection.
+        dead_after: ticks::secs(3600),
         ..no_dup()
     };
     let mut h = H::new(256 * KIB as u32, 64 * MIB, 256 * MIB, cfg);
@@ -1675,6 +1677,97 @@ fn snub_and_timeout_rules() {
     }
     assert_eq!(seen, Some(T0 + ticks::secs(60)));
     assert!(h.s.peer_info(PeerSlot(0)).is_none());
+}
+
+/// Run the timers from now to `until` and return who was dropped as idle, and
+/// when; `each` runs after every turn. No reader may fail.
+fn dropped_idle(h: &mut H, until: Tick, mut each: impl FnMut(&mut H)) -> Vec<(Tick, u32)> {
+    let mut dropped = Vec::new();
+    while let Some(w) = h.s.next_wakeup().filter(|&w| w <= until) {
+        h.at(w);
+        for c in h.tick() {
+            match c {
+                Command::Disconnect { peer, why } => {
+                    assert_eq!(why, DropReason::Idle);
+                    dropped.push((h.now, peer.0));
+                }
+                Command::Fail { .. } => panic!("the reader failed at {}", h.now - T0),
+                _ => {}
+            }
+        }
+        each(h);
+    }
+    dropped
+}
+
+/// Peers 0 and 1 are asked for the reader's first pieces.
+fn asked_two() -> H {
+    let mut h = H::new(256 * KIB as u32, 64 * MIB, 256 * MIB, no_dup());
+    for slot in 0..2 {
+        h.join(slot, None, true);
+        h.sample(slot, MIB as f64, ticks::ms(50));
+        h.unchoke(slot);
+    }
+    h.open(1, 0, None);
+    for slot in 0..2 {
+        assert!(h.s.peer_info(PeerSlot(slot)).unwrap().on_wire > 0);
+    }
+    h
+}
+
+/// Connections that all went silent are dropped before the reader that waits
+/// for them fails (30 s), so that new ones get a chance.
+#[test]
+fn dead_connections_go_before_the_reader_fails() {
+    let mut h = asked_two();
+    h.ev(Event::ReaderWaiting {
+        id: ReaderId(1),
+        piece: PieceIdx(0),
+    });
+    let at = T0 + ticks::secs(20);
+    let dropped = dropped_idle(&mut h, T0 + ticks::secs(29), |_| {});
+    assert_eq!(dropped, [(at, 0), (at, 1)]);
+}
+
+/// While another peer sends, the network works: a silent peer has its 60 s.
+#[test]
+fn a_silent_peer_keeps_its_time_while_another_sends() {
+    let mut h = asked_two();
+    let mut next = T0;
+    let dropped = dropped_idle(&mut h, T0 + ticks::secs(61), |h| {
+        if h.now < next {
+            return;
+        }
+        next = h.now + ticks::secs(5);
+        let of_1 = &h.s.peers[1].as_ref().unwrap().reqs;
+        let key = of_1
+            .iter()
+            .find(|e| e.state == crate::peer::ReqState::Live)
+            .unwrap()
+            .key;
+        h.deliver(1, key);
+    });
+    assert_eq!(dropped, [(T0 + ticks::secs(60), 0)]);
+}
+
+/// Only the time with requests open counts, not a rest before them (a full
+/// cache), nor a wait for the engine's download limit.
+#[test]
+fn a_rest_or_our_own_limit_is_no_silence() {
+    let mut h = H::new(256 * KIB as u32, 64 * MIB, 256 * MIB, no_dup());
+    h.join(0, None, true);
+    h.sample(0, MIB as f64, ticks::ms(50));
+    h.unchoke(0);
+    let asked = T0 + ticks::secs(10);
+    h.at(asked);
+    h.open(1, 0, None);
+    let dropped = dropped_idle(&mut h, asked + ticks::secs(19), |_| {});
+    assert_eq!(dropped, []);
+    let held = asked + ticks::secs(19);
+    h.at(held);
+    h.s.note_throttled(held);
+    let dropped = dropped_idle(&mut h, held + ticks::secs(20), |_| {});
+    assert_eq!(dropped, [(held + ticks::secs(20), 0)]);
 }
 
 #[test]
@@ -1747,6 +1840,8 @@ fn watchdog_ladder_steps() {
 fn watchdog_fail_with_blocks(every: Tick, feed_until: Tick) -> (Tick, StallCause) {
     let cfg = SchedConfig {
         stall_hard_limit: ticks::secs(300),
+        // The holder stays, however slow it is.
+        dead_after: ticks::secs(3600),
         ..SchedConfig::default()
     };
     let mut h = H::new(MIB as u32, 64 * MIB, 64 * MIB, cfg);

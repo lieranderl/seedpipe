@@ -149,6 +149,8 @@ pub(crate) struct Peer {
     pub hint_turn: bool,
     /// Live plus timed-out entries.
     pub open_entries: u32,
+    /// When `open_entries` last went from 0 to 1.
+    pub open_since: Tick,
     pub rate: RateEst,
     /// Windowed max of `rate` (two 5 s buckets): the bandwidth the peer has shown.
     /// Pipeline depth uses it, so gaps where we had nothing to ask (app-limited)
@@ -251,6 +253,7 @@ impl Peer {
             crit_live: 0,
             hint_turn: false,
             open_entries: 0,
+            open_since: now,
             rate: RateEst::new(cfg.peer_rate_tau),
             bw: [0.0; 2],
             bw_epoch: 0,

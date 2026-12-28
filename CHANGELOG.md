@@ -67,6 +67,17 @@ date when cutting the release.
   conversion froze the picture without a word. Now the player says that playback
   stopped, **Retry** goes on from the same place, and the log has a warning with
   the reason.
+- **When one film loses most of its peers, the others keep theirs.** Seedpipe took
+  such a loss for a network change and dropped every connection, also those of the
+  other films and the last good ones of the same film, which could stop playback
+  for some seconds. Now it does so only when no data arrives any more, or when the
+  network really changed.
+- **Playback survives connections that went dead without closing**, as when a
+  router or a VPN restarts. Seedpipe waited 60 seconds for such peers, but a film
+  that waits stops with an error after 30. When every peer is silent it now
+  connects again after 20 seconds.
+- With hundreds of megabytes a second, or a peer that sends a flood of small
+  messages, a stream could in rare cases wait for good, without an error.
 
 ## [1.7.0] - 2026-12-27
 

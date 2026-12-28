@@ -1025,6 +1025,9 @@ impl Scheduler {
         if pr.live == 0 {
             pr.busy_since = now;
         }
+        if pr.open_entries == 0 {
+            pr.open_since = now;
+        }
         pr.reqs.push_back(WireReq {
             key,
             generation,

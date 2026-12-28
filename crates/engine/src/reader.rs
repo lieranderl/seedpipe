@@ -346,11 +346,7 @@ impl FileReader {
         };
         if due {
             self.last_moved = Some((piece, now));
-            let sent = self.send(ActorMsg::ReaderMoved {
-                id: self.id,
-                pos: self.pos,
-            });
-            if !sent {
+            if !self.send(ActorMsg::ReaderMoved(self.id)) {
                 self.state.moved_dirty.store(true, Ordering::Release);
             }
         }
@@ -385,10 +381,7 @@ impl Stream for FileReader {
         this.state.idle_since.store(0, Ordering::Release);
         if this.state.paused.swap(false, Ordering::AcqRel) {
             this.state.pos.store(this.pos, Ordering::Release);
-            if !this.send(ActorMsg::ReaderMoved {
-                id: this.id,
-                pos: this.pos,
-            }) {
+            if !this.send(ActorMsg::ReaderMoved(this.id)) {
                 this.state.moved_dirty.store(true, Ordering::Release);
             }
         }
