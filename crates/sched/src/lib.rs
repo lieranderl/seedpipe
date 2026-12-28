@@ -172,6 +172,9 @@ pub struct Scheduler {
     /// The engine's download limit is what holds the torrent back
     /// (`set_link_bound`): no peer is judged slow.
     pub(crate) link_bound: bool,
+    /// When a block last came from any peer, or was held back by us
+    /// (`note_throttled`).
+    pub(crate) heard_at: Tick,
     pub(crate) median_lat: Tick,
     pub(crate) scratch_cands: Vec<fill::Cand>,
     pub(crate) scratch_late: Vec<(u32, BlockKey, Gen)>,
@@ -263,6 +266,7 @@ impl Scheduler {
             slow_unproductive: 0,
             fast_at_drop: 0,
             link_bound: false,
+            heard_at: 0,
             median_lat: cfg.default_lat,
             scratch_cands: Vec::with_capacity(256),
             scratch_late: Vec::with_capacity(64),
@@ -295,6 +299,12 @@ impl Scheduler {
     /// so turnover judges no peer slow while it is set.
     pub fn set_link_bound(&mut self, bound: bool) {
         self.link_bound = bound;
+    }
+
+    /// Blocks wait for the engine's download limit now: that no peer is heard
+    /// says nothing about the connections (`SchedConfig::dead_after`).
+    pub fn note_throttled(&mut self, now: Tick) {
+        self.heard_at = self.heard_at.max(now);
     }
 
     /// Release payload and peer state before sleeping. Paused readers keep their

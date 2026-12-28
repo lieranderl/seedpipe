@@ -45,6 +45,10 @@ date when cutting the release.
   other films and the last good ones of the same film, which could stop playback
   for some seconds. Now it does so only when no data arrives any more, or when the
   network really changed.
+- **Playback survives connections that went dead without closing**, as when a
+  router or a VPN restarts. Seedpipe waited 60 seconds for such peers, but a film
+  that waits stops with an error after 30. When every peer is silent it now
+  connects again after 20 seconds.
 - With hundreds of megabytes a second, or a peer that sends a flood of small
   messages, a stream could in rare cases wait for good, without an error.
 

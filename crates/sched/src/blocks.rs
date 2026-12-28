@@ -381,6 +381,7 @@ impl Scheduler {
         let g = self.lay.gblock(key);
         let len = self.geom.block_size(key) as u64;
         let s = peer.0 as usize;
+        self.heard_at = now;
 
         // Peer side: the request is answered, whatever happens to the data.
         let mut entry: Option<WireReq> = None;

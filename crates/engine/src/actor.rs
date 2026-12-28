@@ -1155,6 +1155,9 @@ impl Actor {
             let limit = self.limits.download.get();
             self.sched
                 .set_link_bound(limit > 0 && self.rates.down * 5 >= limit * 4);
+            if self.limits.download.holds_back() {
+                self.sched.note_throttled(now);
+            }
             let replaceable = if matches!(self.activity, Activity::Active) {
                 self.sched.replaceable(now)
             } else {

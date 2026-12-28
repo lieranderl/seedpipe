@@ -473,6 +473,7 @@ With every new switch off (`without_seek_gate().without_burst_gate()`) the sim r
 - Timeout = clamp(4 × RTT EWMA, 2 s, 15 s). On timeout the block is reassigned and the old request stays open, so a late arrival is still accepted.
 - 3 timeouts with no data, or 15 s with no block while requests are outstanding, marks the peer snubbed: depth 1, no critical work.
 - 60 s unchoked with no data disconnects the peer.
+- **Dead connections.** A peer that has had requests open for `dead_after` (20 s) while no peer of the torrent sent a block is disconnected too. A router or VPN that forgets its connections closes none of them: every peer goes silent, new connections would work, and a waiting stream fails after 30 s, so the old ones must be gone by then. A block from any peer restarts the clock, so one silent peer among good ones keeps its 60 s, and a rest with nothing asked (a full cache) does not count. Nor does the time in which blocks wait for our own download limit (`note_throttled`): at 16 KiB/s a peer may wait its turn for longer than that. The limit of this rule is a torrent whose peers together send less than a block in 20 s (about 800 B/s): it reconnects.
 
 **Peer scoring and replacement** (`sched/src/score.rs`)
 
@@ -844,8 +845,9 @@ Failing random seeds are saved as regression cases.
 | `stale_gen_dropped` | Mismatched generation is ignored |
 | `hash_fail_strikes_and_bans` | Ban after 2 sole-source failures. Mixed-source failures only record contributors |
 | `snub_and_timeout_rules` | Snub and disconnect timings as in §8 |
+| `dead_connections_go_before_the_reader_fails`, `a_silent_peer_keeps_its_time_while_another_sends`, `a_rest_or_our_own_limit_is_no_silence` | All peers silent: each goes 20 s after it was asked, before the reader fails; with one that sends, the silent one goes after 60 s; a rest before the request and a wait for the download limit do not count |
 | `watchdog_ladder_steps` | Actions at 1, 3, 10 and 30 s, with `Fail` at 30 s ± 0.25 s |
-| `watchdog_spares_a_piece_still_arriving_until_the_hard_limit`, `watchdog_counts_the_stall_timeout_from_the_last_block` | A block every 20 s keeps a wait alive until the 300 s hard limit (`hard_limit`); after the last block, `Fail` comes 30 s later (`no_progress`) |
+| `watchdog_spares_a_piece_still_arriving_until_the_hard_limit`, `watchdog_counts_the_stall_timeout_from_the_last_block` | With a holder that is never taken for dead, a block every 20 s keeps a wait alive until the 300 s hard limit (`hard_limit`); after the last block, `Fail` comes 30 s later (`no_progress`) |
 
 **`store`**
 
