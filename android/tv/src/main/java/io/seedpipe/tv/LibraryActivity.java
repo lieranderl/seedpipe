@@ -163,6 +163,16 @@ public final class LibraryActivity extends Activity {
     private boolean tv;
 
     boolean isTv() { return tv; }
+    /** A phone held upright ({@link Canvas#narrow}): what is side by side on a TV is stacked. */
+    private boolean narrow;
+
+    boolean isNarrow() { return narrow; }
+
+    /**
+     * A screen's margin left and right, in pixels: {@code wide} dp, a TV's title-safe area or more, but
+     * 20 dp on a narrow screen, where four posters then fit side by side.
+     */
+    int edge(int wide) { return dp(narrow ? 20 : wide); }
     /** The display's own density, and the one the layout runs at, on a phone or tablet. */
     private int ownDpi, fittedDpi;
     /** Detail's scrolling files and actions, kept across a redraw on a touch screen. */
@@ -171,6 +181,14 @@ public final class LibraryActivity extends Activity {
     private int[] fittedSize;
     /** The window changed size while playback or a request was in flight: refit once it ends. */
     private boolean refitPending;
+    /**
+     * Until when (uptime) a refit waits for what follows a player's close: saving its place and
+     * offering the next file. {@link #settled} ends it early.
+     */
+    private long settling;
+    private static final long SETTLE_MS = 5000;
+    /** How long a dialog just shown may take to get the focus of the window under it. */
+    private static final long DIALOG_FOCUS_MS = 300;
     /**
      * The Detail page (its torrent's hash) or Settings (its unsaved edits, as JSON) open when the
      * activity was rebuilt, to open again once the library loads.
@@ -353,6 +371,8 @@ public final class LibraryActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        // Not in the manifest, which cannot tell a TV from a phone.
+        if (tv) setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         RemoteServer.load(this);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) backDispatch = new BackDispatch(this, this::back);
         density = getResources().getDisplayMetrics().density;
@@ -460,6 +480,8 @@ public final class LibraryActivity extends Activity {
         if (focused && !tv) fullScreen();
         // A link that waited for this ({@link #openPending}), before an offer takes the focus again.
         if (focused && focusBy != 0) openPending();
+        // A dialog that put a refit off has closed.
+        if (focused && !tv) refitWhenIdle();
         if (focused && updates != null) updates.maybeOffer();
     }
 
@@ -480,6 +502,7 @@ public final class LibraryActivity extends Activity {
         ownDpi = base.getResources().getConfiguration().densityDpi;
         fittedSize = windowSize(base);
         fittedDpi = Canvas.fitDensityDpi(fittedSize[0], fittedSize[1], ownDpi);
+        narrow = Canvas.narrow(fittedSize[0], fittedDpi);
         if (fittedDpi == ownDpi) return;
         // Only what differs: the rest of the configuration still follows the system's. The sizes
         // in dp are fixed with it, so a window of another size rebuilds the activity.
@@ -507,14 +530,19 @@ public final class LibraryActivity extends Activity {
     }
 
     /**
-     * A phone stays in landscape (the manifest), but a tablet or a foldable may turn or unfold,
-     * and Android 16+ lets every large screen rotate: a window of another size is fitted anew by
+     * A phone or tablet may turn, and a foldable unfold: a window of another size is fitted anew by
      * building the activity again (its state is saved like any recreation's). A phone turned
-     * the other way round keeps its size and is left as it is.
+     * from one landscape side to the other keeps its size and is left as it is.
      */
     @Override public void onConfigurationChanged(Configuration next) {
         super.onConfigurationChanged(next);
-        if (screenLanguage == I18n.language() && (tv || java.util.Arrays.equals(windowSize(this), fittedSize))) return;
+        // It stays until the player starts.
+        if (!tv && buffering != null) buffering.fit();
+        if (screenLanguage == I18n.language() && (tv || java.util.Arrays.equals(windowSize(this), fittedSize))) {
+            // Turned back before it was refitted.
+            if (!tv) refitPending = false;
+            return;
+        }
         refitPending = true;
         refitWhenIdle();
     }
@@ -523,13 +551,34 @@ public final class LibraryActivity extends Activity {
      * Rebuilds the activity for a new language or window size ({@link #onConfigurationChanged}), but not while
      * buffering, a waiting player start, a request, the choice of a link's file or a link about to be opened
      * is in flight: a recreation would drop them (the saved state holds none), so the screen keeps the old fit
-     * until they end.
+     * until they end. A phone or tablet, which turns in the middle of anything, also waits for an open dialog
+     * (it takes the window's focus, and may hold typed text) and for what follows a player's close.
      */
     private void refitWhenIdle() {
+        if (!tv && refitPending) {
+            long wait = settling - SystemClock.uptimeMillis();
+            if (wait > 0) {
+                main.postDelayed(this::refitWhenIdle, wait);
+                return;
+            }
+            // Stopped, as behind the player: the player's answer comes after this.
+            if (stopped || !hasWindowFocus()) return;
+        }
         if (!refitPending || busy || buffering != null || pendingLaunch != null || videoChoice != null
                 || (loaded && pendingOpen != null) || isFinishing() || isDestroyed()) return;
         refitPending = false;
         recreate();
+    }
+
+    /** What follows the player's close is done. */
+    private void settled() {
+        settling = 0;
+        refitSoon();
+    }
+
+    /** {@link #refitWhenIdle} after something ended that may have opened a dialog: once that has the focus. */
+    private void refitSoon() {
+        main.postDelayed(this::refitWhenIdle, tv ? 0 : DIALOG_FOCUS_MS);
     }
 
     /**
@@ -801,6 +850,7 @@ public final class LibraryActivity extends Activity {
         playedList = null;
         // The engine notes where the stream stopped; give it a moment, then show it.
         if (played != null) {
+            settling = SystemClock.uptimeMillis() + SETTLE_MS;
             main.postDelayed(() -> {
                 refreshDetailFiles(played);
                 refreshContinue();
@@ -893,12 +943,12 @@ public final class LibraryActivity extends Activity {
         backdrop.setLayerSize(0, dp(GLOW), dp(GLOW));
         backdrop.setLayerGravity(0, Gravity.TOP | Gravity.RIGHT);
         home.setBackground(backdrop);
-        home.setPadding(dp(48), dp(27), dp(48), 0);
+        home.setPadding(edge(48), dp(27), edge(48), 0);
         // Clip children so rows scrolled up stay below the hero; the rows area reaches into
         // the side padding itself so a zoomed, ringed card is never cut at the edge.
         home.setClipToPadding(false);
         screens.addView(home, new FrameLayout.LayoutParams(-1, -1));
-        home.addView(topBar(), new LinearLayout.LayoutParams(-1, dp(44)));
+        home.addView(topBar(), new LinearLayout.LayoutParams(-1, narrow ? -2 : dp(44)));
         if (RemoteServer.inUse()) {
             // Whose library this is. It lies over the hero's empty top, so the rows keep their place.
             TextView server = label(I18n.t("Server") + "  ·  " + RemoteServer.name(), 15, SOFT);
@@ -911,7 +961,7 @@ public final class LibraryActivity extends Activity {
         FrameLayout heroBox = new FrameLayout(this);
         LinearLayout heroText = column();
         heroText.setGravity(Gravity.BOTTOM);
-        heroText.setPadding(0, 0, dp(200), dp(6));
+        heroText.setPadding(0, 0, narrow ? 0 : dp(200), dp(6));
         heroEyebrow = caps(label("", 15, ACCENT_SOFT));
         heroTitle = bold(label("", 34, TEXT));
         heroTitle.setSingleLine(true);
@@ -938,11 +988,11 @@ public final class LibraryActivity extends Activity {
         // Home clips this scroller to its frame; inside it nothing clips, so zoomed cards
         // keep their focus ring and rows scroll off into the side margins.
         rowsScroll.setClipChildren(false);
-        rowsScroll.setPadding(dp(48), 0, dp(48), dp(27));
+        rowsScroll.setPadding(edge(48), 0, edge(48), dp(27));
         rows = column();
         rows.setClipChildren(false);
         rowsScroll.addView(rows, new FrameLayout.LayoutParams(-1, -2));
-        home.addView(rowsScroll, margins(-1, 0, -dp(48), 0, -dp(48), 0, 1));
+        home.addView(rowsScroll, margins(-1, 0, -edge(48), 0, -edge(48), 0, 1));
 
         notice = column();
         notice.setGravity(Gravity.CENTER);
@@ -964,7 +1014,7 @@ public final class LibraryActivity extends Activity {
         message.setVisibility(View.GONE);
         // Bottom-right: the screens keep their actions on the left, so the message never covers them.
         FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
-        place.setMargins(dp(48), 0, dp(48), dp(27));
+        place.setMargins(edge(48), 0, edge(48), dp(27));
         root.addView(message, place);
         setContentView(root);
     }
@@ -974,6 +1024,9 @@ public final class LibraryActivity extends Activity {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setClipChildren(false);
         bar.setClipToPadding(false);
+        // On a narrow screen the tabs and Search get a line of their own, under the buttons.
+        LinearLayout tabLine = narrow ? new LinearLayout(this) : bar;
+        tabLine.setClipChildren(false);
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.seedpipe);
         mark.setContentDescription("Seedpipe");
@@ -987,7 +1040,7 @@ public final class LibraryActivity extends Activity {
         LinearLayout tabRow = new LinearLayout(this);
         tabRow.setClipChildren(false);
         tabsScroll.addView(tabRow, new FrameLayout.LayoutParams(-2, -2));
-        bar.addView(tabsScroll, new LinearLayout.LayoutParams(-2, -2));
+        tabLine.addView(tabsScroll, new LinearLayout.LayoutParams(-2, -2));
         for (int i = 0; i < tabNames.length; i++) {
             int index = i;
             Button button = button(tabNames[i], TAB, () -> selectTab(index));
@@ -997,7 +1050,7 @@ public final class LibraryActivity extends Activity {
             tabRow.addView(button, margins(-2, dp(40), 0, 0, dp(4), 0));
         }
         searchButton = button(searchLabel(), TAB, this::search);
-        bar.addView(searchButton, new LinearLayout.LayoutParams(-2, dp(40)));
+        tabLine.addView(searchButton, new LinearLayout.LayoutParams(-2, dp(40)));
         status = label(I18n.t("Starting…"), 15, SOFT);
         status.setSingleLine(true);
         status.setEllipsize(TextUtils.TruncateAt.END);
@@ -1026,16 +1079,22 @@ public final class LibraryActivity extends Activity {
         phoneButton.setContentDescription(I18n.t("Manage from your phone"));
         bar.addView(phoneButton, margins(-2, dp(40), 0, 0, dp(8), 0));
         bar.addView(iconButton(R.drawable.settings, I18n.t("Settings"), this::openSettings), new LinearLayout.LayoutParams(dp(40), dp(40)));
-        topBar = bar;
+        topBar = tabLine;
         fitTopBar();
-        return bar;
+        if (!narrow) return bar;
+        LinearLayout both = column();
+        both.setClipChildren(false);
+        both.addView(bar, new LinearLayout.LayoutParams(-1, dp(44)));
+        both.addView(tabLine, margins(-1, dp(44), 0, dp(8), 0, 0));
+        return both;
     }
 
     /**
      * Longer words (Russian, a search in the Search button) or a narrow window push Settings off
      * the screen. When the buttons and at least the torrent count do not fit, in this order:
      * tighten the tabs, show Add as "+" and shorten a search in the Search button; show Phone as
-     * an icon; leave out the logo; let the tabs scroll in the room that remains.
+     * an icon; leave out the logo; let the tabs scroll in the room that remains. On a narrow screen
+     * only the tabs and Search share the line, so the logo stays.
      */
     private void fitTopBar() {
         scrollTabs(0);
@@ -1043,7 +1102,11 @@ public final class LibraryActivity extends Activity {
         showPhoneIcon(false);
         searchButton.setMaxWidth(dp(SEARCH_W));
         tightenTopBar(false);
-        if (topBarOverflow() > 0) {
+        if (narrow) {
+            tightenTopBar(true);
+            showPhoneIcon(true);
+            scrollTabs(shrinkSearch(topBarOverflow()));
+        } else if (topBarOverflow() > 0) {
             tightenTopBar(true);
             if (shrinkSearch(topBarOverflow()) > 0) {
                 showPhoneIcon(true);
@@ -1102,6 +1165,7 @@ public final class LibraryActivity extends Activity {
     private int topBarOverflow() {
         int any = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
         topBar.measure(any, any);
+        if (narrow) return topBar.getMeasuredWidth() - (getResources().getDisplayMetrics().widthPixels - 2 * edge(48));
         int needed = topBar.getMeasuredWidth() - status.getMeasuredWidth() + status.getCompoundPaddingStart()
                 + (int) Math.ceil(status.getPaint().measureText("000"));
         return needed - (getResources().getDisplayMetrics().widthPixels - 2 * dp(48));
@@ -1583,7 +1647,7 @@ public final class LibraryActivity extends Activity {
     /** A category tab: every match in wrapped rows, so D-pad down walks the grid. */
     private void addGrid(String header, List<JSONObject> items) {
         rows.addView(rowHeader(header));
-        int width = getResources().getConfiguration().screenWidthDp - 96;
+        int width = getResources().getConfiguration().screenWidthDp - (narrow ? 40 : 96);
         int columns = Math.max(1, (width + CARD_GAP) / (CARD_W + CARD_GAP));
         for (int start = 0; start < items.size(); start += columns) {
             rows.addView(cardLine(items.subList(start, Math.min(items.size(), start + columns))),
@@ -1615,7 +1679,8 @@ public final class LibraryActivity extends Activity {
         LinearLayout line = new LinearLayout(this);
         line.setClipChildren(false);
         // The frame's ring margin hangs into the padding, so the posters line up with the headers.
-        line.setPadding(dp(8 - RING), dp(10 - RING), dp(8), dp(10 - RING));
+        // It clips to its padding: a narrow grid has no room to spare on the right.
+        line.setPadding(dp(8 - RING), dp(10 - RING), dp(narrow ? 0 : 8), dp(10 - RING));
         for (JSONObject torrent : items) {
             line.addView(card(torrent), margins(dp(CARD_W + 2 * RING), dp(CARD_H + 2 * RING), 0, 0, dp(CARD_GAP - 2 * RING), 0));
         }
@@ -2563,6 +2628,7 @@ public final class LibraryActivity extends Activity {
                         int ended = last != null ? last.index : index;
                         if (finishedIn(files, ended, since)) offerNext(hash, ended, files);
                         else if (hash.equals(playAll)) playAll = null; // Stopped part-way: Play all ends.
+                        settled();
                     });
                 } catch (Exception error) {
                     Log.d(TAG, "File list for the next episode failed", error);
@@ -2588,19 +2654,16 @@ public final class LibraryActivity extends Activity {
 
         detail.removeAllViews();
         LinearLayout page = new LinearLayout(this);
-        page.setPadding(dp(48), dp(27), dp(40), 0);
+        page.setPadding(edge(48), dp(27), dp(narrow ? 12 : 40), 0);
         page.setClipChildren(false);
 
-        LinearLayout side = column();
-        int posterHeight = detailPosterHeight();
+        LinearLayout left = column();
+        int posterHeight = narrow ? 210 : detailPosterHeight();
         int posterWidth = posterHeight * 2 / 3;
-        side.addView(tile(torrent, posterWidth, posterHeight, 24), new LinearLayout.LayoutParams(dp(posterWidth), dp(posterHeight)));
-        info(side, I18n.t("Size"), 16).setText(size(torrent.optLong("size_bytes")));
-        detailSeeders = info(side, I18n.t("Seeders"), 8);
-        detailState = info(side, I18n.t("State"), 8);
-        showSeedersAndState(torrent);
-        side.getChildAt(0).setContentDescription(I18n.f("Poster for %s", name));
-        page.addView(side, new LinearLayout.LayoutParams(dp(200), -1));
+        View poster = tile(torrent, posterWidth, posterHeight, 24);
+        poster.setContentDescription(I18n.f("Poster for %s", name));
+        left.addView(poster, new LinearLayout.LayoutParams(dp(posterWidth), dp(posterHeight)));
+        if (!narrow) page.addView(left, new LinearLayout.LayoutParams(dp(200), -1));
 
         ScrollView scroll = new ScrollView(this);
         detailScroll = scroll;
@@ -2611,22 +2674,35 @@ public final class LibraryActivity extends Activity {
         scroll.setFadingEdgeLength(dp(40));
         LinearLayout body = column();
         body.setClipChildren(false);
-        body.setPadding(dp(8), 0, dp(8), dp(27));
+        body.setPadding(narrow ? 0 : dp(8), 0, dp(8), dp(27));
+        // On a narrow screen the poster scrolls with the rest, the title and the facts beside it.
+        LinearLayout head = body, facts = left;
+        if (narrow) {
+            head = facts = column();
+            LinearLayout top = new LinearLayout(this);
+            top.addView(left, new LinearLayout.LayoutParams(-2, -2));
+            top.addView(head, margins(0, -2, dp(20), 0, 0, 0, 1));
+            body.addView(top, new LinearLayout.LayoutParams(-1, -2));
+        }
         String category = categoryNames[categoryIndex(torrent.optString("category"))];
-        body.addView(caps(label(category + "  ·  " + I18n.plural(videos.size(), "%d video file", "%d video files"),
+        head.addView(caps(label(category + "  ·  " + I18n.plural(videos.size(), "%d video file", "%d video files"),
                 15, MUTED)));
         TextView heading = bold(label(name, 32, TEXT));
         heading.setMaxLines(2);
         heading.setEllipsize(TextUtils.TruncateAt.END);
-        body.addView(heading, margins(-1, -2, 0, dp(6), 0, 0));
+        head.addView(heading, margins(-1, -2, 0, dp(6), 0, 0));
         String own = str(torrent, "name");
         if (own != null && !own.equals(name)) {
             // The format and the release group are only in the torrent's own name.
             TextView line = label(own, 15, MUTED);
             line.setMaxLines(2);
             line.setEllipsize(TextUtils.TruncateAt.END);
-            body.addView(line, margins(-1, -2, 0, dp(4), 0, 0));
+            head.addView(line, margins(-1, -2, 0, dp(4), 0, 0));
         }
+        info(facts, I18n.t("Size"), 16).setText(size(torrent.optLong("size_bytes")));
+        detailSeeders = info(facts, I18n.t("Seeders"), 8);
+        detailState = info(facts, I18n.t("State"), 8);
+        showSeedersAndState(torrent);
         String magnet = str(torrent, "magnet_uri");
         boolean temporary = temporary(torrent);
         detailTemporary = temporary;
@@ -2700,7 +2776,7 @@ public final class LibraryActivity extends Activity {
                     margins(-1, -2, 0, dp(10), 0, 0));
         }
         scroll.addView(body, new FrameLayout.LayoutParams(-1, -2));
-        page.addView(scroll, margins(0, -1, dp(32), 0, 0, 0, 1));
+        page.addView(scroll, margins(0, -1, narrow ? 0 : dp(32), 0, 0, 0, 1));
         detail.addView(page, new FrameLayout.LayoutParams(-1, -1));
 
         home.setVisibility(View.GONE);
@@ -2751,11 +2827,11 @@ public final class LibraryActivity extends Activity {
     }
 
     /** Adds a fact under Detail's poster, its name over its value (returned), so both get the full width. */
-    private TextView info(LinearLayout side, String name, int top) {
-        side.addView(label(name, 15, MUTED), margins(-1, -2, 0, dp(top), 0, 0));
+    private TextView info(LinearLayout facts, String name, int top) {
+        facts.addView(label(name, 15, MUTED), margins(-1, -2, 0, dp(top), 0, 0));
         TextView value = label("", 16, TEXT);
         value.setMaxLines(FACT_LINES);
-        side.addView(value);
+        facts.addView(value);
         return value;
     }
 
@@ -3897,6 +3973,7 @@ public final class LibraryActivity extends Activity {
         private final Runnable poll = this::poll;
         private Stats stats;
         private View view;
+        private View content;
         private View previous;
         private ProgressBar progress;
         private TextView amount;
@@ -4010,7 +4087,15 @@ public final class LibraryActivity extends Activity {
 
             FrameLayout.LayoutParams centre = new FrameLayout.LayoutParams(dp(640), -2, Gravity.CENTER);
             screen.addView(content, centre);
+            this.content = content;
+            if (!tv) fit();
             return screen;
+        }
+
+        /** On a phone or tablet, as it is turned: no wider than the window. */
+        void fit() {
+            content.getLayoutParams().width = Math.min(dp(640), windowSize(LibraryActivity.this)[0] - 2 * dp(20));
+            content.requestLayout();
         }
 
         private void schedule() {
@@ -4183,7 +4268,7 @@ public final class LibraryActivity extends Activity {
             main.removeCallbacks(poll);
             if (buffering == this) buffering = null;
             closeOverlay(view, previous);
-            main.post(LibraryActivity.this::refitWhenIdle);
+            refitSoon();
         }
 
         /** Best-effort DELETE of the lease, off the main thread. */
@@ -4481,22 +4566,23 @@ public final class LibraryActivity extends Activity {
             LinearLayout page = new LinearLayout(LibraryActivity.this);
             page.setGravity(Gravity.CENTER_VERTICAL);
             // Inside the TV title-safe area (5% of 960 x 540 dp: 48 x 27 dp), with room to spare.
-            page.setPadding(dp(72), dp(36), dp(72), dp(36));
+            page.setPadding(edge(72), dp(36), edge(72), dp(36));
             page.setClipChildren(false);
+            if (narrow) page.setOrientation(LinearLayout.VERTICAL);
             if (code != null) {
                 codeColumn = column();
                 codeColumn.setClipChildren(false);
                 ImageView image = new ImageView(LibraryActivity.this);
                 showCode(image, code);
                 codeColumn.addView(qrSquare(image, description), new LinearLayout.LayoutParams(-1, dp(255)));
-                page.addView(codeColumn, margins(dp(255), -2, 0, 0, dp(48), 0));
+                page.addView(codeColumn, narrow ? margins(dp(255), -2, 0, 0, 0, dp(28)) : margins(dp(255), -2, 0, 0, dp(48), 0));
             }
             text.setClipChildren(false);
             text.addView(caps(label(eyebrow, 15, ACCENT_SOFT)));
             TextView title = bold(label(heading, 28, TEXT));
             title.setMaxLines(3);
             text.addView(title, margins(-1, -2, 0, dp(4), 0, dp(4)));
-            page.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+            page.addView(text, narrow ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1));
             FitToScreen fit = new FitToScreen(LibraryActivity.this);
             fit.addView(page, new FrameLayout.LayoutParams(-1, -1));
             view.addView(fit, new FrameLayout.LayoutParams(-1, -1));
@@ -4550,7 +4636,7 @@ public final class LibraryActivity extends Activity {
 
         void show() {
             Button done = button(I18n.t("Done"), SECONDARY, this::close);
-            LinearLayout under = codeColumn != null ? codeColumn : text;
+            LinearLayout under = codeColumn != null && !narrow ? codeColumn : text;
             if (extraName == null) {
                 under.addView(done, margins(-2, dp(48), 0, dp(18), 0, 0));
             } else {
@@ -4600,7 +4686,7 @@ public final class LibraryActivity extends Activity {
             view.setClickable(true);
             page.setClipChildren(false);
             // Inside the TV title-safe area, as the QR panel.
-            page.setPadding(dp(72), dp(36), dp(72), dp(36));
+            page.setPadding(edge(72), dp(36), edge(72), dp(36));
             page.addView(caps(label(eyebrow, 15, ACCENT_SOFT)));
             page.addView(bold(label(heading, 28, TEXT)), margins(-1, -2, 0, dp(4), 0, dp(14)));
             rest = Format.chunks(body.toString(), PIECE_LINES);
@@ -5046,6 +5132,7 @@ public final class LibraryActivity extends Activity {
         playing = null;
         playingLast = -1;
         if (file == null) return;
+        settling = SystemClock.uptimeMillis() + SETTLE_MS;
         int id = playId;
         Bundle extras = result == null ? null : result.getExtras();
         long position = extras == null ? -1 : number(extras, "position", "position_ms", "extra_position");
@@ -5066,7 +5153,10 @@ public final class LibraryActivity extends Activity {
             // played to the end, as after VLC (given a moment to note where the stream stopped).
             long since = playedSince;
             if (hash.equals(playAll)) main.postDelayed(() -> offerNextIfFinished(hash, index, null, since, id), 1500);
-            else returnToSender(id);
+            else {
+                returnToSender(id);
+                settled();
+            }
             return;
         }
         SeedpipeApi client = RemoteServer.client();
@@ -5091,11 +5181,15 @@ public final class LibraryActivity extends Activity {
                         boolean next = ended && offerNext(hash, index, files);
                         if (!ended && hash.equals(playAll)) playAll = null; // Stopped part-way: Play all ends.
                         if (!next) returnToSender(id);
+                        settled();
                     });
                 } catch (Exception error) {
                     Log.w(TAG, "Saving the resume position failed", error);
                     // The engine's own byte offset still marks the place.
-                    main.post(() -> returnToSender(id));
+                    main.post(() -> {
+                        returnToSender(id);
+                        settled();
+                    });
                 }
             });
         } catch (RejectedExecutionException closing) {
@@ -5207,7 +5301,7 @@ public final class LibraryActivity extends Activity {
         if (pendingOpen != null) main.post(this::openPending);
         main.post(updates::requestEnded);
         // After the result, which may start buffering or a player and so put the refit off again.
-        main.post(this::refitWhenIdle);
+        refitSoon();
         return true;
     }
 
