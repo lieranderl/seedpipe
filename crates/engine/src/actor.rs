@@ -357,6 +357,23 @@ macro_rules! warn_stall {
     }};
 }
 
+/// Warn that a film is too slow, or how often it was. The hosts keep one line about
+/// each spell, and tell by `times` and `stream` which one a later line replaces.
+fn warn_slow(spell: &health::SlowSpell) {
+    let again = spell.times > 1;
+    tracing::warn!(
+        target: "seedpipe_engine",
+        times = again.then_some(spell.times),
+        within_s = again.then(|| spell.lasted() / ticks::secs(1)),
+        lowest_bps = again.then_some(spell.lowest),
+        download_bps = (!again).then_some(spell.lowest),
+        needed_bps = spell.needed,
+        file = spell.file.0,
+        stream = spell.stream.0,
+        "connection too slow for smooth playback"
+    );
+}
+
 /// The pauses of a torrent's streams that the log does not have yet.
 #[derive(Debug, Default)]
 struct PauseLog {
@@ -455,6 +472,7 @@ pub(crate) struct Actor {
     activity: Activity,
     burst: Burst,
     pause_log: PauseLog,
+    slow_log: health::SlowLog,
     /// When the next periodic rechoke and optimistic rotation are due.
     next_rechoke: Tick,
     next_optimistic: Tick,
@@ -539,6 +557,7 @@ impl Actor {
             activity: Activity::Quiet(Tick::MAX),
             burst: Burst::default(),
             pause_log: PauseLog::default(),
+            slow_log: health::SlowLog::default(),
             next_rechoke: 0,
             next_optimistic: 0,
             optimistic: None,
@@ -602,6 +621,9 @@ impl Actor {
             // Also asleep: else they would come up when the film is next opened.
             if self.pause_log.last.is_some() {
                 let at = self.pause_log.next;
+                wake = Some(wake.map_or(at, |other| other.min(at)));
+            }
+            if let Some(at) = self.slow_log.due_at() {
                 wake = Some(wake.map_or(at, |other| other.min(at)));
             }
             let mut wake = wake.map(|t| self.clock.instant(t));
@@ -685,6 +707,7 @@ impl Actor {
             if std::mem::take(&mut self.verified) {
                 self.follow_index();
             }
+            self.log_slow(now);
             self.sweep_health(now);
             self.log_pauses(now);
             self.aim_prebuffers();
@@ -703,6 +726,8 @@ impl Actor {
                 break;
             }
         }
+        // What it has not said yet, it never will.
+        self.log_slow(Tick::MAX);
         // Messages still queued (or racing in) after the stop: readers opened in
         // that window must end too, not wait forever.
         rx.close();
@@ -1756,7 +1781,7 @@ impl Actor {
         if self.readers.is_empty() || now.saturating_sub(self.last_health) < HEALTH_EVERY {
             return;
         }
-        self.last_health = now;
+        let looks = (std::mem::replace(&mut self.last_health, now), now);
         self.take_pauses();
         let prebuffers: Vec<_> = self
             .readers
@@ -1845,23 +1870,18 @@ impl Actor {
             let next = health::verdict(prev, &input);
             if next != prev {
                 st.health.store(next.to_u8(), Ordering::Relaxed);
-                if next == StreamHealth::TooSlow {
-                    tracing::warn!(
-                        target: "seedpipe_engine",
-                        download_bps = download,
-                        needed_bps = needed,
-                        file = st.file.0,
-                        stream = id.0,
-                        "connection too slow for smooth playback"
-                    );
-                } else {
-                    tracing::debug!(
-                        stream = id.0,
-                        health = next.as_str(),
-                        download_bps = download,
-                        needed_bps = needed,
-                        "stream health"
-                    );
+                tracing::debug!(
+                    stream = id.0,
+                    health = next.as_str(),
+                    download_bps = download,
+                    needed_bps = needed,
+                    "stream health"
+                );
+            }
+            if next == StreamHealth::TooSlow {
+                let stream = (st.file, id);
+                if let Some(first) = self.slow_log.slow(looks, stream, download, needed) {
+                    warn_slow(&first);
                 }
             }
         }
@@ -2614,6 +2634,13 @@ impl Actor {
                 waits = pauses.count,
                 waited_s = pauses.waited / ticks::secs(1)
             );
+        }
+    }
+
+    /// Say how often a film was too slow since the first time.
+    fn log_slow(&mut self, now: Tick) {
+        for spell in self.slow_log.due(now) {
+            warn_slow(&spell);
         }
     }
 

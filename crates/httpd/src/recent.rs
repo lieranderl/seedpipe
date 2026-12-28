@@ -8,6 +8,10 @@
 //! ended with a clean stop. Lines are few (warnings are rare), so each is
 //! written as it comes, unbuffered and without `fsync`: a kill loses nothing
 //! the kernel already has.
+//!
+//! A warning that comes back may sum up the earlier ones, with ` times=N` after its
+//! message. It then takes the place of the earlier line and keeps its age, that of
+//! the first time. The file has them all until it is rewritten.
 
 use std::{
     collections::VecDeque,
@@ -75,6 +79,23 @@ impl Line {
         })
     }
 
+    /// Whether this line, `message times=N ... stream=S`, says how often `earlier`
+    /// came back: that has the same message and stream.
+    fn sums_up(&self, earlier: &Self) -> bool {
+        let Some((message, fields)) = self.text.split_once(" times=") else {
+            return false;
+        };
+        let Some((_, stream)) = fields.rsplit_once(" stream=") else {
+            return false;
+        };
+        let fields = earlier.text.strip_prefix(message);
+        self.level == earlier.level
+            && fields
+                .filter(|fields| fields.starts_with(' '))
+                .and_then(|fields| fields.rsplit_once(" stream="))
+                .is_some_and(|(_, earlier)| earlier == stream)
+    }
+
     /// As shown at `now` (Unix seconds): `-2h5m WARN text`.
     fn shown(&self, now: u64, out: &mut String) {
         use std::fmt::Write as _;
@@ -91,7 +112,7 @@ impl Line {
 
 struct Recent {
     lines: VecDeque<Line>,
-    previous: Vec<Line>,
+    previous: VecDeque<Line>,
     file: Option<File>,
     written: usize,
     stops: String,
@@ -99,7 +120,7 @@ struct Recent {
 
 static RECENT: Mutex<Recent> = Mutex::new(Recent {
     lines: VecDeque::new(),
-    previous: Vec::new(),
+    previous: VecDeque::new(),
     file: None,
     written: 0,
     stops: String::new(),
@@ -107,6 +128,18 @@ static RECENT: Mutex<Recent> = Mutex::new(Recent {
 
 fn recent() -> MutexGuard<'static, Recent> {
     RECENT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Keep `line`: in the place of the one it sums up, else as the newest of [`LINES`].
+fn keep(lines: &mut VecDeque<Line>, line: Line) {
+    if let Some(earlier) = lines.iter_mut().rfind(|earlier| line.sums_up(earlier)) {
+        earlier.text = line.text;
+        return;
+    }
+    if lines.len() >= LINES {
+        lines.pop_front();
+    }
+    lines.push_back(line);
 }
 
 /// `text` cut to `max` bytes at a character boundary.
@@ -125,11 +158,8 @@ impl Recent {
             level,
             text: cut(text, LINE_MAX).replace('\n', " "),
         };
-        if self.lines.len() >= LINES {
-            self.lines.pop_front();
-        }
         let stored = line.stored();
-        self.lines.push_back(line);
+        keep(&mut self.lines, line);
         let Some(file) = &mut self.file else {
             return;
         };
@@ -163,9 +193,10 @@ pub fn keep_in(dir: &Path) -> bool {
     }
     let path = dir.join(FILE_NAME);
     if let Ok(old) = std::fs::read_to_string(&path) {
-        let mut previous: Vec<Line> = old.lines().filter_map(Line::parse).collect();
-        let extra = previous.len().saturating_sub(LINES);
-        previous.drain(..extra);
+        let mut previous = VecDeque::new();
+        for line in old.lines().filter_map(Line::parse) {
+            keep(&mut previous, line);
+        }
         recent.previous = previous;
     }
     let Ok(mut file) = File::create(&path) else {
@@ -223,7 +254,7 @@ pub fn this_run(now: u64) -> String {
 /// says how it ended; empty when no previous run left any.
 pub fn previous_run(now: u64) -> String {
     let recent = recent();
-    let Some(last) = recent.previous.last() else {
+    let Some(last) = recent.previous.back() else {
         return String::new();
     };
     let mut out = if last.level == Level::Note && last.text == STOPPED {
@@ -242,6 +273,50 @@ pub fn previous_run(now: u64) -> String {
 mod tests {
     use super::*;
 
+    /// The lines about a film that is too slow again and again become one with a
+    /// count, as old as the first. Another film, a later time and other warnings keep
+    /// theirs.
+    #[test]
+    fn a_line_that_sums_up_takes_the_place_of_the_earlier_one() {
+        let first = "engine: too slow download_bps=9 file=0 stream=7";
+        let other_film = "engine: too slow download_bps=5 file=0 stream=70";
+        let stuck = "engine: stream stuck file=0 stream=7";
+        let fifteen = "engine: too slow times=15 lowest_bps=4 file=0 stream=7";
+        let forty = "engine: too slow times=40 lowest_bps=3 file=0 stream=7";
+        let later = "engine: too slow download_bps=8 file=0 stream=7";
+        let twice = "engine: too slow times=2 lowest_bps=6 file=0 stream=7";
+        // Its first line is gone, or it is about something else.
+        let unknown = "engine: too slow times=3 lowest_bps=6 file=0 stream=8";
+        let no_stream = "engine: too slow times=3";
+        let warn = |at, text: &str| Line {
+            at,
+            level: Level::Warn,
+            text: text.to_owned(),
+        };
+        let mut lines = VecDeque::new();
+        let texts = [
+            first, other_film, stuck, fifteen, forty, later, twice, unknown, no_stream,
+        ];
+        for (at, text) in (0..).zip(texts) {
+            keep(&mut lines, warn(at, text));
+        }
+        let kept: Vec<_> = lines.iter().map(|l| (l.at, l.text.as_str())).collect();
+        let expected = [
+            (0, forty),
+            (1, other_film),
+            (2, stuck),
+            (5, twice),
+            (7, unknown),
+            (8, no_stream),
+        ];
+        assert_eq!(kept, expected);
+        let error = Line {
+            level: Level::Error,
+            ..warn(9, forty)
+        };
+        assert!(!lines.iter().any(|line| error.sums_up(line)));
+    }
+
     /// One test, as the lines are process-wide: they are kept newest first
     /// with their age, cut and capped, written to the file, and read back by
     /// the next run as the previous one, which knows how that run ended.
@@ -251,7 +326,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("events.log"),
-            "100 NOTE started 1.0.0\ngarbage\n160 WARN peer port busy\n",
+            "100 NOTE started 1.0.0\ngarbage\n130 WARN slow rate=1 stream=3\n\
+             150 WARN slow times=5 stream=3\n160 WARN peer port busy\n\
+             170 WARN slow times=9 stream=3\n",
         )
         .unwrap();
         note_event("before the directory is known");
@@ -281,7 +358,7 @@ mod tests {
         let previous = previous_run(220);
         assert_eq!(
             previous,
-            "ended without a clean stop (killed, crashed or power lost)\n-1m WARN peer port busy\n-2m NOTE started 1.0.0"
+            "ended without a clean stop (killed, crashed or power lost)\n-1m WARN peer port busy\n-1m WARN slow times=9 stream=3\n-2m NOTE started 1.0.0"
         );
 
         // A second keep_in changes nothing; the file holds this run so far.

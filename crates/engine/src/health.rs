@@ -2,7 +2,7 @@
 //! smoothly. The actor computes a verdict per open reader about once a second from
 //! a few scalars and stores it in the reader's shared state.
 
-use seedpipe_types::{Tick, ticks};
+use seedpipe_types::{FileIdx, ReaderId, Tick, ticks};
 
 /// How well a stream keeps up. Ordered "worse is greater", so `max()` gives the
 /// worst of several.
@@ -164,6 +164,105 @@ pub(crate) fn verdict(prev: StreamHealth, i: &Input) -> StreamHealth {
                 StreamHealth::Unknown
             }
         }
+    }
+}
+
+/// A film that was not too slow for this long, as it was fast enough, paused or
+/// closed, gets a warning of its own the next time. Until then its slow times are one
+/// spell, which the log sums up for the first time after as long,
+const SLOW_SPELL: Tick = ticks::secs(300);
+/// and again after this long, while it goes on.
+const SLOW_EVERY: Tick = ticks::secs(600);
+
+/// A film that gets too slow again and again: its speed swings around the one it
+/// needs.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SlowSpell {
+    pub file: FileIdx,
+    /// The first stream that was slow. Every line about the spell names it, so that
+    /// the later ones can take the place of the first.
+    pub stream: ReaderId,
+    /// How often the film got too slow, in whichever stream,
+    pub times: u32,
+    /// the lowest download rate meanwhile, and the media rate.
+    pub lowest: u64,
+    pub needed: Option<u64>,
+    since: Tick,
+    /// When it was last too slow.
+    last: Tick,
+    /// The `times` that the log has, and when it gets the next ones.
+    logged: u32,
+    next: Tick,
+}
+
+impl SlowSpell {
+    /// From the first time to the last.
+    pub fn lasted(&self) -> Tick {
+        self.last.saturating_sub(self.since)
+    }
+}
+
+/// What a torrent's log has of its slow films, by file: a player that seeks or
+/// connects again is a new stream each time.
+#[derive(Debug, Default)]
+pub(crate) struct SlowLog(Vec<SlowSpell>);
+
+impl SlowLog {
+    /// `stream` of `file` is too slow at `now`; the streams were last looked at at
+    /// `before`. Returns the spell if it begins here, which is to be logged at once.
+    /// Call [`SlowLog::due`] first: it ends the spells that are over.
+    pub fn slow(
+        &mut self,
+        (before, now): (Tick, Tick),
+        (file, stream): (FileIdx, ReaderId),
+        download: u64,
+        needed: Option<u64>,
+    ) -> Option<SlowSpell> {
+        if let Some(s) = self.0.iter_mut().find(|s| s.file == file) {
+            // Not while another stream of the film still was: that is one time.
+            s.times += u32::from(s.last < before);
+            s.last = now;
+            s.lowest = s.lowest.min(download);
+            s.needed = needed.or(s.needed);
+            return None;
+        }
+        let spell = SlowSpell {
+            file,
+            stream,
+            times: 1,
+            lowest: download,
+            needed,
+            since: now,
+            last: now,
+            logged: 1,
+            next: now.saturating_add(SLOW_SPELL),
+        };
+        self.0.push(spell);
+        Some(spell)
+    }
+
+    /// When [`SlowLog::due`] next has something to log.
+    pub fn due_at(&self) -> Option<Tick> {
+        let unsaid = self.0.iter().filter(|s| s.times > s.logged);
+        unsaid
+            .map(|s| s.next.min(s.last.saturating_add(SLOW_SPELL)))
+            .min()
+    }
+
+    /// The spells to sum up in the log at `now`: those that went on, now and then,
+    /// and those that are over.
+    pub fn due(&mut self, now: Tick) -> Vec<SlowSpell> {
+        let mut due = Vec::new();
+        self.0.retain_mut(|s| {
+            let over = now.saturating_sub(s.last) >= SLOW_SPELL;
+            if s.times > s.logged && (over || now >= s.next) {
+                s.logged = s.times;
+                s.next = now.saturating_add(SLOW_EVERY);
+                due.push(*s);
+            }
+            !over
+        });
+        due
     }
 }
 
@@ -347,5 +446,78 @@ mod tests {
         let mut i = known(0);
         i.needed = Some(0);
         assert_eq!(verdict(Ok, &i), Unknown, "a zero rate is no rate");
+    }
+
+    const FILM: (FileIdx, ReaderId) = (FileIdx(0), ReaderId(7));
+
+    /// A film whose speed swings around what it needs all evening: its first line at
+    /// once, then the number of times now and then.
+    #[test]
+    fn a_film_at_its_limit_makes_few_lines() {
+        const S: Tick = ticks::secs(1);
+        let start = ticks::secs(1000);
+        let mut log = SlowLog::default();
+        let mut lines = Vec::new();
+        for t in 0..7200 {
+            let now = start + t * S;
+            lines.extend(log.due(now).iter().map(|s| (t, s.times, s.lowest)));
+            // Slow for 5 s of every 20, each time in another stream.
+            if t % 20 < 5 {
+                let stream = (FILM.0, ReaderId(7 + t / 20));
+                let first = log.slow((now - S, now), stream, 9 * MB - t, Some(10 * MB));
+                assert_eq!(first.is_some(), t == 0, "after {t} s");
+                lines.extend(first.iter().map(|s| (t, s.times, s.lowest)));
+            }
+        }
+        // Not 360 of them.
+        let summed = (300..7200)
+            .step_by(600)
+            .map(|t| (t, t as u32 / 20, 9 * MB - (t - 16)));
+        let expected: Vec<_> = [(0, 1, 9 * MB)].into_iter().chain(summed).collect();
+        assert_eq!(expected.len(), 13);
+        assert_eq!(lines, expected);
+        // The film is over: the rest comes when the spell is, once.
+        let at = log.due_at().unwrap();
+        assert_eq!(at, start + 7184 * S + SLOW_SPELL);
+        assert!(log.due(at - 1).is_empty());
+        let [last] = log.due(at)[..] else {
+            panic!("{log:?}");
+        };
+        assert_eq!((last.times, last.stream), (360, FILM.1));
+        assert_eq!((last.lasted(), last.needed), (7184 * S, Some(10 * MB)));
+        assert_eq!((log.due_at(), log.0.len()), (None, 0));
+    }
+
+    #[test]
+    fn a_later_slow_time_and_another_film_have_their_own_lines() {
+        const S: Tick = ticks::secs(1);
+        let mut log = SlowLog::default();
+        // The numbers summed up at `t` seconds, and whether `film` gets a first line.
+        let mut slow = |t: u64, film| {
+            let summed: Vec<u32> = log.due(t * S).iter().map(|s| s.times).collect();
+            let look = ((t - 1) * S, t * S);
+            (summed, log.slow(look, film, MB, None).is_some())
+        };
+        assert_eq!(slow(10, FILM), (vec![], true));
+        assert_eq!(slow(10, (FileIdx(1), ReaderId(8))), (vec![], true));
+        // Slow all the while is once, however long and in however many streams.
+        let second = (FILM.0, ReaderId(9));
+        for t in 11..700 {
+            assert_eq!(slow(t, FILM), (vec![], false));
+            if t > 12 {
+                assert_eq!(slow(t, second), (vec![], false));
+            }
+        }
+        assert_eq!(slow(998, second), (vec![], false));
+        assert_eq!(slow(998, FILM), (vec![2], false));
+        // Fine for 5 minutes, then slow again.
+        assert_eq!(slow(1297, FILM), (vec![], false));
+        assert_eq!(slow(1597, FILM), (vec![3], true));
+        // One time only leaves nothing to say, two do when the torrent stops.
+        assert_eq!(log.due_at(), None);
+        log.slow((1599 * S, 1600 * S), FILM, MB, None);
+        let times: Vec<u32> = log.due(Tick::MAX).iter().map(|s| s.times).collect();
+        assert_eq!(times, [2]);
+        assert!(log.due(Tick::MAX).is_empty());
     }
 }
