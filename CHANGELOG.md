@@ -51,6 +51,14 @@ date when cutting the release.
   minutes, and a network change that dropped the peers during playback.
 - These lines no longer name the film or show the address of a banned peer, so
   they are safer to post. Only an error inside Seedpipe still names the torrent.
+- **A film at the limit of your connection no longer fills these warnings.** Each
+  time its speed fell below what the film needs, there was another `connection too
+  slow` line, often several a minute. Now **Recent warnings** has one line for it,
+  which later says how often the film was too slow (`times`), within how many
+  seconds of the first time, and the lowest speed. The log gets the first line at
+  once and the count at most every 5 to 10 minutes, so less is written to the
+  device's storage. After 5 minutes without trouble the next time gets a line of
+  its own, and other warnings come as before.
 - On LG and Samsung TVs the report counts streams that gave up by cause, and
   shows a line that comes back for each new attempt of the player only once.
 - **On Samsung and LG TVs, UPnP and NAT-PMP are on**, as on Android TV: Seedpipe
