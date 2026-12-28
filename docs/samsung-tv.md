@@ -111,10 +111,23 @@ If it still asks for a restart, pull the TV's plug out of the wall, wait one to 
 
 ### 6. Install Seedpipe
 
+There are two ways. **On an Android phone take the second:** Apps2Samsung 3.3.1 gives a file from its list a wrong name there, and the TV may refuse it.
+
+**From Apps2Samsung's list of apps, on a computer:**
+
+1. Leave Apps2Samsung open, with your TV ready as in step 5. It must be version 3.3.1 or newer.
+2. Open **[Seedpipe in Apps2Samsung](https://apps2samsung.com/install/?app=Seedpipe)** on the same computer and let the browser open the program. If nothing opens, go to **Install** in Apps2Samsung and type `Seedpipe` into **Search apps**.
+3. Choose **Install on** with your TV's name. The program downloads our latest release itself. If the button is grey and says **Choose the TV first**, close Seedpipe's page, wait until the TV appears and open the link again. Leave **Install under a new package id** off: it does nothing for Seedpipe.
+
+**With the file, on a computer or a phone:**
+
 1. On the same computer or phone, open Seedpipe's [latest release](https://github.com/lieranderl/seedpipe/releases/latest) and scroll down to **Assets**. Show all files if the list is shortened. Download the one that ends with `samsung-tizen.tpk`. Releases have it from 1.7.0 on. The files named `seedpipe-tv` are for Android TV.
 2. In Apps2Samsung choose **Install a file…** at the top right and pick the `.tpk`. The installation starts at once. On an Android phone, go down to **Your own package** instead, tap **WGT / TPK** and pick the file.
-3. If it asks you to **Sign in with Samsung**, do. A TV from 2023 or newer takes only apps that are signed for it with a Samsung account, and Apps2Samsung makes that signature. The account needs an e-mail address. On a phone **Sign in with Google** does not work: if you use it, first add a password to the account at [account.samsung.com](https://account.samsung.com) under **Security and privacy**, then sign in with the e-mail address and that password. On a computer you sign in in the browser and then go back to Apps2Samsung. Finish the sign-in within 5 minutes.
-4. Wait for a window that says **has been successfully installed!** The QR code in it leads to a donation page for Apps2Samsung. Seedpipe's own QR code is on the TV.
+
+**Then, both ways:**
+
+1. If Apps2Samsung asks you to **Sign in with Samsung**, do. A TV from 2023 or newer takes only apps that are signed for it with a Samsung account, and Apps2Samsung makes that signature. The account needs an e-mail address. On a phone **Sign in with Google** does not work: if you use it, first add a password to the account at [account.samsung.com](https://account.samsung.com) under **Security and privacy**, then sign in with the e-mail address and that password. On a computer you sign in in the browser and then go back to Apps2Samsung. Finish the sign-in within 5 minutes.
+2. Wait for a window that says **has been successfully installed!** The QR code in it leads to a donation page for Apps2Samsung. Seedpipe's own QR code is on the TV.
 
 ![Apps2Samsung on a Mac: 1, the button Install a file at the top right; 2, the TV with the progress of the installation; 3, the message that Seedpipe has been successfully installed](images/samsung-install.png)
 
@@ -188,7 +201,7 @@ If the picture stays black or there is no sound, open **Settings > Player > Play
 
 Seedpipe does not update itself on a Samsung TV. The web console tells you when a new version is out. Its words about **Settings > About > Check for updates** on the TV are for the Android TV app.
 
-1. Download the new `.tpk` and install it as in [step 6](#6-install-seedpipe), over the old version. **Do not delete the old app**: your films, settings and Lampa's access stay only if you install over it.
+1. Install the new version as in [step 6](#6-install-seedpipe), over the old one. It can reach Apps2Samsung's list a few hours after our release. **Do not delete the old app**: your films, settings and Lampa's access stay only if you install over it.
 2. Open Seedpipe once, so that the new version starts.
 
 Use the computer or phone that you used the first time. From another one the TV can refuse the update, because the signature is different. On a TV from 2021 or 2022 another computer should work too, but do not change between a computer and a phone. If you installed with a Samsung account, you can move the signature: in Apps2Samsung, **Settings > Backup and diagnostics > Export certificate…**, then **Import certificate…** on the other device.
@@ -268,5 +281,6 @@ Nobody has done these yet. We wrote those steps from the tools' own instructions
 
 - any other TV, and so installing with a Samsung account on a TV from 2023 or newer;
 - installing or updating from Windows, Linux or an Android phone;
+- installing or updating from Apps2Samsung's list of apps;
 - watching a long film to its end, a night in standby and a night switched off;
 - installing after 1 January 2027. One of the certificates for TVs from 2021 and 2022 ends that day. By Tizen's published code the TV should still accept the app, and we will try it.
