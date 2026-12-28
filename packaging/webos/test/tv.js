@@ -5,9 +5,10 @@
 //
 //   packaging/webos/test/tv.js APP_DIR SERVICE_DIR    then open the address it prints
 //
-// SERVICE_DIR needs bin/seedpipe: unpack the .ipk (`ar x`, then data.tar.gz),
-// or put a build for this computer there. TV_NODE is the Node.js that runs the
-// service; LG's older TVs have 0.12.2.
+// APP_DIR is the package's: build.sh adds qr.js to it. SERVICE_DIR needs
+// bin/seedpipe: unpack the .ipk (`ar x`, then data.tar.gz), or put a build for
+// this computer there. TV_NODE is the Node.js that runs the service; LG's older
+// TVs have 0.12.2.
 'use strict';
 
 const { spawn } = require('child_process');

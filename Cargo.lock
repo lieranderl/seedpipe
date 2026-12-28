@@ -2411,6 +2411,7 @@ dependencies = [
  "librqbit-sha1-wrapper",
  "miniz_oxide",
  "proptest",
+ "qrcodegen",
  "reqwest",
  "ring",
  "rustls-webpki",

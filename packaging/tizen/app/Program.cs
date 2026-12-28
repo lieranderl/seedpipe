@@ -16,16 +16,16 @@ namespace Seedpipe
     internal sealed class Program : NUIApplication
     {
         private const string Service = "io.seedpipe.tizen.service";
-        private static readonly Color Ground = new Color(0.098f, 0.118f, 0.141f, 1);
-        private static readonly Color Bright = new Color(0.945f, 0.953f, 0.961f, 1);
-        private static readonly Color Dim = new Color(0.702f, 0.737f, 0.773f, 1);
-        private static readonly Color Idle = new Color(0.227f, 0.267f, 0.310f, 1);
-        private static readonly Color Focused = new Color(0.859f, 0.251f, 0.145f, 1);
-        private static readonly Color White = new Color(1, 1, 1, 1);
-        private static readonly Color Black = new Color(0, 0, 0, 1);
-        private const int Module = 10; // the smallest square of a QR code, in pixels
+        public static readonly Color Ground = new Color(0.098f, 0.118f, 0.141f, 1);
+        public static readonly Color Bright = new Color(0.945f, 0.953f, 0.961f, 1);
+        public static readonly Color Dim = new Color(0.702f, 0.737f, 0.773f, 1);
+        public static readonly Color Idle = new Color(0.227f, 0.267f, 0.310f, 1);
+        public static readonly Color Selected = new Color(0.333f, 0.376f, 0.424f, 1);
+        public static readonly Color Focused = new Color(0.859f, 0.251f, 0.145f, 1);
 
         private ServiceClient service;
+        private View screen; // how the server is
+        private Support support; // the ways to donate in its place, or null
         private TextLabel state;
         private TextLabel note;
         private TextLabel hint;
@@ -45,9 +45,7 @@ namespace Seedpipe
         private JsonElement? latest; // what the service said then
         private string request = ""; // the access request on the screen
         private readonly List<TextLabel> phone = new List<TextLabel>(); // what is under the QR code
-        private View square; // the QR code on the screen
-        private readonly List<View> dark = new List<View>(); // on it
-        private string drawn = ""; // its address
+        private QrSquare square; // with that code
         private JsonElement? pair; // a one-time code for a phone, and its QR code
         private double paired = double.NegativeInfinity; // when it was asked for, by `clock`
         private bool pairing; // it is being asked for
@@ -62,6 +60,8 @@ namespace Seedpipe
             var window = Window.Instance;
             window.BackgroundColor = Ground;
             window.KeyEvent += OnKey;
+            screen = new View { Size2D = new Size2D(1920, 1080) };
+            window.GetDefaultLayer().Add(screen);
 
             Add(Label(120, 60, 1680, 80, 56, Bright), "Seedpipe " + Release());
             state = Label(120, 170, 1680, 70, 48, Bright);
@@ -81,6 +81,7 @@ namespace Seedpipe
                 phone.Add(label);
                 Add(label, "");
             }
+            square = new QrSquare(screen, 1570, 170, 10);
             Show("checking", null);
 
             LaunchService();
@@ -102,6 +103,7 @@ namespace Seedpipe
         protected override void OnPause()
         {
             visible = false;
+            CloseSupport(); // the app opens on how the server is
             // Its code may have expired when the app comes back.
             pair = null;
             if (last == "running") Show(last, latest);
@@ -134,7 +136,7 @@ namespace Seedpipe
 
         // --- The screen --------------------------------------------------------
 
-        private static TextLabel Label(int x, int y, int width, int height, int size, Color color)
+        public static TextLabel Label(int x, int y, int width, int height, int size, Color color)
         {
             return new TextLabel
             {
@@ -147,10 +149,10 @@ namespace Seedpipe
             };
         }
 
-        private static void Add(TextLabel label, string text)
+        private void Add(TextLabel label, string text)
         {
             label.Text = text;
-            Window.Instance.GetDefaultLayer().Add(label);
+            screen.Add(label);
         }
 
         private static string String(JsonElement? answer, string name)
@@ -169,7 +171,7 @@ namespace Seedpipe
             changed = DateTime.UtcNow;
             foreach (var (view, _) in buttons)
             {
-                Window.Instance.GetDefaultLayer().Remove(view);
+                screen.Remove(view);
                 view.Dispose();
             }
             buttons.Clear();
@@ -188,44 +190,6 @@ namespace Seedpipe
         private void Paint()
         {
             for (var i = 0; i < buttons.Count; i++) buttons[i].view.BackgroundColor = i == focus ? Focused : Idle;
-        }
-
-        // The QR code with the light border it needs: a white square, and on it each
-        // row's dark stretches.
-        private void Draw(string url, string[] rows)
-        {
-            if (url == drawn) return;
-            drawn = url;
-            if (square != null)
-            {
-                Window.Instance.GetDefaultLayer().Remove(square);
-                foreach (var part in dark)
-                {
-                    square.Remove(part);
-                    part.Dispose();
-                }
-                dark.Clear();
-                square.Dispose();
-                square = null;
-            }
-            if (url == "") return;
-            var side = (rows.Length + 8) * Module;
-            square = Square(1570 - side / 2, 170, side, side, White);
-            for (var y = 0; y < rows.Length; y++)
-                for (int x = 0, end; x < rows.Length; x = end + 1)
-                {
-                    for (end = x; end < rows.Length && rows[y][end] == '1';) end++;
-                    if (end == x) continue;
-                    var part = Square((x + 4) * Module, (y + 4) * Module, (end - x) * Module, Module, Black);
-                    square.Add(part);
-                    dark.Add(part);
-                }
-            Window.Instance.GetDefaultLayer().Add(square);
-        }
-
-        private static View Square(int x, int y, int width, int height, Color color)
-        {
-            return new View { Position2D = new Position2D(x, y), Size2D = new Size2D(width, height), BackgroundColor = color };
         }
 
         private void Show(string name, JsonElement? answer)
@@ -256,6 +220,7 @@ namespace Seedpipe
             var addresses = Addresses(answer);
             if (asks != null)
             {
+                CloseSupport(); // Lampa does not wait long for an answer
                 // An app on this TV comes from the TV's network address.
                 var from = String(asks, "address");
                 if (String(asks, "local") == "True" || addresses.Contains(from)) from = Text.Of("thisTv");
@@ -281,17 +246,32 @@ namespace Seedpipe
             for (var i = 0; i < facts.Count; i++) facts[i].Text = lines[i] ?? "";
             hint.Text = running ? Text.Of("hint") : "";
 
-            Draw(offers ? String(pair, "url") : "", offers ? pair.Value.GetProperty("qr").EnumerateArray().Select(r => r.GetString()).ToArray() : null);
+            square.Draw(offers ? String(pair, "url") : "", offers ? pair.Value.GetProperty("qr").EnumerateArray().Select(r => r.GetString()).ToArray() : null);
             phone[0].Text = offers ? Text.Of("scan") : "";
             phone[1].Text = offers ? String(pair, "code") : "";
             phone[2].Text = offers ? Text.Of("once") : "";
 
             var id = request;
+            (string, Action) donate = (Text.Of("support"), OpenSupport);
             if (asks != null) SetButtons(0, (Text.Of("deny"), () => _ = Decide(id, false)), (Text.Of("allow"), () => _ = Decide(id, true)));
-            else if (offers) SetButtons(1, (Text.Of("stop"), () => _ = Stop()), (Text.Of("newCode"), () => { paired = double.NegativeInfinity; _ = Poll(); }));
-            else if (running || name == "stuck") SetButtons(-1, (Text.Of("stop"), () => _ = Stop()));
-            else if (name == "stopped" || name == "crashed" || name == "failed" || name == "service") SetButtons(0, (Text.Of("start"), () => _ = Start()));
+            else if (offers) SetButtons(1, (Text.Of("stop"), () => _ = Stop()), (Text.Of("newCode"), () => { paired = double.NegativeInfinity; _ = Poll(); }), donate);
+            else if (running || name == "stuck") SetButtons(-1, (Text.Of("stop"), () => _ = Stop()), donate);
+            else if (name == "stopped" || name == "crashed" || name == "failed" || name == "service") SetButtons(0, (Text.Of("start"), () => _ = Start()), donate);
             else SetButtons(0);
+        }
+
+        private void OpenSupport()
+        {
+            screen.Hide();
+            support = new Support();
+        }
+
+        private void CloseSupport()
+        {
+            if (support == null) return;
+            support.Close();
+            support = null;
+            screen.Show();
         }
 
         private static List<string> Addresses(JsonElement? answer)
@@ -397,16 +377,30 @@ namespace Seedpipe
         private void OnKey(object sender, Window.KeyEventArgs e)
         {
             var name = e.Key.KeyPressedName;
+            // Meant for what the request has just taken the place of.
+            if (request != "" && DateTime.UtcNow - changed < TimeSpan.FromSeconds(0.7)) return;
             if (e.Key.State == Key.StateType.Up)
             {
                 // On release: a key held down is one press. One that comes right
                 // after a change of the buttons was meant for the earlier ones.
-                if ((name == "Return" || name == "Select") && focus >= 0 && focus < buttons.Count &&
+                var ok = name == "Return" || name == "Select";
+                var back = name == "XF86Back" || name == "Escape";
+                if (support != null)
+                {
+                    if (back || ok && support.Done) CloseSupport();
+                    return;
+                }
+                if (ok && focus >= 0 && focus < buttons.Count &&
                     DateTime.UtcNow - changed > TimeSpan.FromSeconds(0.7)) buttons[focus].press();
-                if (name == "XF86Back" || name == "Escape") Exit();
+                if (back) Exit();
                 return;
             }
             var step = name == "Left" || name == "Up" ? -1 : name == "Right" || name == "Down" ? 1 : 0;
+            if (support != null)
+            {
+                if (step != 0) support.Move(step);
+                return;
+            }
             if (step == 0 || buttons.Count == 0) return;
             focus = Math.Max(0, Math.Min(buttons.Count - 1, focus + step));
             Paint();

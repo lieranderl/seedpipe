@@ -6,7 +6,7 @@ namespace Seedpipe
     // What the screen says, in English and Russian.
     internal static class Text
     {
-        private static readonly bool Russian = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru";
+        public static readonly bool Russian = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru";
 
         private static readonly Dictionary<string, (string en, string ru)> All = new Dictionary<string, (string, string)>
         {
@@ -43,7 +43,16 @@ namespace Seedpipe
             ["allow"] = ("Allow", "Разрешить"),
             ["deny"] = ("Don't allow", "Не разрешать"),
             ["hint"] = ("You can leave this app: the server goes on. After the TV was switched off, open the app again.",
-                "Приложение можно закрыть: сервер продолжит работать. После выключения телевизора откройте приложение снова.")
+                "Приложение можно закрыть: сервер продолжит работать. После выключения телевизора откройте приложение снова."),
+            ["support"] = ("Support Seedpipe", "Поддержать Seedpipe"),
+            ["supportWhy"] = ("Seedpipe is free. Donations pay for development time and test devices.",
+                "Seedpipe бесплатен. Пожертвования идут на время разработки и тестовые устройства."),
+            ["supportScan"] = ("Open your phone camera and point it at the code.", "Откройте камеру телефона и наведите её на код."),
+            ["yoomoney"] = ("Russian bank cards and ЮMoney wallets, in roubles.", "Карты российских банков и кошельки ЮMoney, в рублях."),
+            ["kofi"] = ("Does not take Russian bank cards.", "Не принимает карты российских банков."),
+            ["crypto"] = ("Crypto", "Криптовалюта"),
+            ["cryptoHint"] = ("USDT, USDC or BTC. Opens the page with the addresses.", "USDT, USDC или BTC. Откроется страница с адресами."),
+            ["done"] = ("Done", "Готово")
         };
 
         public static string Of(string name)

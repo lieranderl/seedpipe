@@ -21,6 +21,13 @@ it runs the plugin of the old version.
 
 ### Added
 
+- **Support Seedpipe** in the Samsung and LG apps and in the web console, as in
+  the Android app: a QR code for each way to donate, ЮMoney, Ko-fi and, for
+  crypto, the page with the addresses. On the TVs it is a button on Seedpipe's
+  screen; Up and Down change the code, and Back or **Done** closes it. The web
+  console has it as a section of **Settings**, with a link beside each code, in
+  place of the line under **About**. A phone shows only the links.
+
 - **Choose the episode before it plays.** When another app, such as NUM, hands the
   Android app a torrent with several videos, **Play** (and **Play at once**) now
   shows them in a list instead of starting the first one. The list opens on the
