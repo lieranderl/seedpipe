@@ -11,7 +11,7 @@ use std::{
 };
 
 use futures::StreamExt;
-use seedpipe_engine::{AddOptions, Engine, EngineConfig, FileReader, TorrentHandle};
+use seedpipe_engine::{AddOptions, Engine, EngineConfig, FileReader, StreamHealth, TorrentHandle};
 use seedpipe_types::{FileIdx, ticks};
 use support::{Faults, Fixture, paused_seeder, seeder};
 use tracing::{Level, field::Field};
@@ -283,6 +283,77 @@ async fn a_slow_film_is_named_by_its_stream() {
     assert!(!slow.contains("torrent="), "{slow}");
     reading.abort();
     eng.shutdown().await;
+}
+
+/// Play the torrent's film from `at` until that is too slow, then close it. Returns
+/// the stream's number.
+async fn slow_from(t: &TorrentHandle, at: u64) -> u64 {
+    let mut r = t.open(FileIdx(0), at).unwrap();
+    let id = r.id().0;
+    let reading = tokio::spawn(async move { read(&mut r, usize::MAX).await });
+    let every = Duration::from_millis(20);
+    tokio::time::timeout(Duration::from_secs(40), async {
+        while t.stream_statuses()[0].health != StreamHealth::TooSlow {
+            tokio::time::sleep(every).await;
+        }
+        reading.abort();
+        while !t.stream_statuses().is_empty() {
+            tokio::time::sleep(every).await;
+        }
+    })
+    .await
+    .expect("too slow, then closed");
+    id
+}
+
+/// A film whose speed is near the one it needs gets too slow again and again, in a new
+/// stream whenever the player connects again. That makes one line, and one with the
+/// number of times: after a while, also when nobody watches by then, or when the
+/// server stops.
+#[tokio::test]
+async fn a_film_that_is_slow_again_and_again_is_counted() {
+    let slow = Faults {
+        rate_bps: Some(100 * 1024),
+        ..Faults::default()
+    };
+    let (one, two) = (
+        Fixture::new(64 * 1024, &[4 << 20], 309),
+        Fixture::new(64 * 1024, &[4 << 20], 310),
+    );
+    let eng = engine(60_000).await;
+    let one = add(&eng, &one, vec![seeder(&one, slow).await]);
+    let first = slow_from(&one, 0).await;
+    let second = slow_from(&one, 1 << 20).await;
+    let third = slow_from(&one, 2 << 20).await;
+    let too_slow = |id| {
+        let mut all = of(id);
+        all.retain(|l| l.contains("connection too slow for smooth playback"));
+        all
+    };
+    let said = too_slow(first);
+    assert_eq!(said.len(), 1, "{said:#?}");
+    assert!(!said[0].contains("times="), "{said:#?}");
+    tokio::time::pause();
+    tokio::time::sleep(Duration::from_secs(301)).await;
+    tokio::time::resume();
+    let said = too_slow(first);
+    assert_eq!(said.len(), 2, "{said:#?}");
+    let sum = "for smooth playback times=3 within_s=";
+    assert!(said[1].contains(sum), "{said:#?}");
+    assert!(said[1].contains(" lowest_bps="), "{said:#?}");
+    assert!(said[1].contains(" file=0 stream="), "{said:#?}");
+    assert_eq!((too_slow(second), too_slow(third)), (vec![], vec![]));
+
+    // Another film has lines of its own.
+    let two = add(&eng, &two, vec![seeder(&two, slow).await]);
+    let other = slow_from(&two, 0).await;
+    slow_from(&two, 1 << 20).await;
+    assert_eq!(too_slow(other).len(), 1);
+    eng.shutdown().await;
+    let said = too_slow(other);
+    assert_eq!(said.len(), 2, "{said:#?}");
+    assert!(said[1].contains(" times=2 "), "{said:#?}");
+    assert_eq!(too_slow(first).len(), 2, "nothing left to say");
 }
 
 /// A pause that outlasts the warm phase drops the peers and what was read ahead. The
