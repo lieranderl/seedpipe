@@ -1,6 +1,6 @@
 # Privacy policy
 
-Effective date: 2026-12-27
+Effective date: 2026-12-28
 
 This policy covers seedpipe: the `seedpipe` command line and daemon, its web console, the Seedpipe Android TV app ("the TV app" below), the apps for [Samsung and LG TVs](#samsung-and-lg-tvs), the Lampa plugin it serves and the Seedpipe browser extension.
 
@@ -125,7 +125,7 @@ When you choose an external player, the app hands it a link to the video on the 
 The apps for Samsung and LG TVs start the same daemon on the TV, so everything above about the daemon applies. The differences:
 
 - **On your home network from the first start.** The web console, LAN control and web apps are on, and every request needs the management token or a one-time pairing code. The QR code on the TV's screen holds such a code, never the token. An app asking for access, such as Lampa, gets nothing until you allow it.
-- **Off:** DLNA, UPnP and NAT-PMP.
+- **Off:** DLNA. Up to version 1.7.0, UPnP and NAT-PMP were off as well. Later versions have them on, also after an update, as in the [table above](#third-parties-contacted-and-when).
 - **Where the data is.** Samsung: the app's own data folder. LG: the first of these that the TV allows: `/media/developer/seedpipe`, `/media/internal/.seedpipe`, `/media/developer/temp/seedpipe`, `/tmp/seedpipe` (lost when the TV is switched off); the report shows which. The list, history, settings, token and logs are all there.
 - **The report** of the LG app is made only when you select **Report**, shown on the TV's screen and kept in the data folder. The app sends it to nobody. It leaves out the token, the torrents' names and other people's addresses.
 - **Samsung only:** the app's service answers the app's screen on port 7374, inside the TV.

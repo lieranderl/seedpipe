@@ -171,6 +171,7 @@ When it has ended, the TV deletes Seedpipe and every other app that you installe
 - **A computer:** open the **Web console** address from the TV and type the one-time code into the second field, **Or a pairing code**.
 - **If the bookmark does not open,** open Seedpipe on the TV and scan the QR code again. The server was off, or the router has given the TV another address. An address reservation (DHCP reservation) for the TV in the router prevents the second. Lampa needs it only if you gave it the second plugin address.
 - **Large films:** a TV has little memory. Start with films of up to 10–15 GB.
+- **Your router:** Seedpipe asks it to let other people's torrent programs connect to the TV (UPnP and NAT-PMP), which helps with films that few people share. It opens the BitTorrent port only, never the web console. To turn that off, switch off **UPnP port mapping** and **NAT-PMP and PCP port mapping** under **Settings > Network & cache** in the web console and choose **Save and restart**. Do this while no film is playing: the server restarts.
 - **Uploading:** Seedpipe uploads while you watch, as BitTorrent does. To turn that off, switch on **Settings > Network & cache > Disable uploading** in the web console and choose **Save for next start**. It works at once.
 
 ## Update

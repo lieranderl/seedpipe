@@ -301,11 +301,28 @@ module.exports = function (options) {
     return token;
   }
 
+  // Up to 1.7.0 these settings turned UPnP and NAT-PMP off. What they say is fixed
+  // in the web console, so an update takes it out: both are then on, as on Android
+  // TV, and can be switched off there.
+  function unlock(file, config) {
+    if (!('no_upnp' in config || 'no_natpmp' in config)) return;
+    delete config.no_upnp;
+    delete config.no_natpmp;
+    try {
+      writePrivate(file, JSON.stringify(config, null, 2) + '\n');
+    } catch (_) {
+      remove(file + '.new'); // the old settings do as well, until the next start
+    }
+  }
+
   // The server's settings, made at the first start and kept after that.
   function settings(dir, create) {
     var file = path.join(dir, 'config.json');
     var config = readJson(file);
-    if (config && config.token) return config;
+    if (config && config.token) {
+      if (create) unlock(file, config);
+      return config;
+    }
     if (!create) return null;
     config = {
       listen: '0.0.0.0:' + port,
@@ -317,8 +334,6 @@ module.exports = function (options) {
       state_dir: path.join(dir, 'state'),
       profile: 'tv',
       cache_burst: 'off',
-      no_upnp: true,
-      no_natpmp: true,
       // The server refuses DLNA to its own device, so it is no use to this TV,
       // and it shows the library to the whole network without a token.
       dlna: false

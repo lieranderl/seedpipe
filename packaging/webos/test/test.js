@@ -64,7 +64,15 @@ async function main() {
   const first = await until('running');
   assert.match(first.token, /^[0-9A-Z]{4}-[0-9A-Z]{4}$/);
   assert.equal(first.dataDir, data);
-  assert.equal(fs.statSync(path.join(data, 'config.json')).mode & 0o777, 0o600);
+  const config = path.join(data, 'config.json');
+  assert.equal(fs.statSync(config).mode & 0o777, 0o600);
+  // On, and not greyed out in the web console.
+  const ports = async () => {
+    const response = await fetch(base + '/api/v1/settings', { headers: { 'X-Seedpipe-Token': first.token } });
+    const { running, locked } = await response.json();
+    return [running.upnp, running.natpmp, locked.includes('upnp'), locked.includes('natpmp')];
+  };
+  assert.deepEqual(await ports(), [true, true, false, false]);
 
   console.log('the server outlives the service');
   assert.equal(serviceRuns(), true);
@@ -153,10 +161,16 @@ async function main() {
   console.log('a server of another package');
   const old = run();
   fs.writeFileSync(path.join(data, 'run.json'), JSON.stringify({ ...old, build: '0' }));
+  // With the settings that it made up to 1.7.0.
+  const made = JSON.parse(fs.readFileSync(config));
+  fs.writeFileSync(config, JSON.stringify({ ...made, no_upnp: true, no_natpmp: true }));
   assert.equal((await call('status')).outdated, true);
   assert.equal((await call('start')).state, 'starting');
   const renewed = await until('running');
   assert.deepEqual([renewed.outdated, renewed.token, run().pid === old.pid], [false, first.token, false]);
+  assert.deepEqual(await ports(), [true, true, false, false]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(config)), made);
+  assert.equal(fs.statSync(config).mode & 0o777, 0o600);
 
   console.log('a long log');
   const log = path.join(data, 'seedpipe.log');
@@ -180,7 +194,6 @@ async function main() {
   assert.match(fs.readFileSync(path.join(data, 'seedpipe.log'), 'utf8'), /--- ended: 0, [^\n]*\n$/);
 
   console.log('a start that fails');
-  const config = path.join(data, 'config.json');
   const good = fs.readFileSync(config);
   fs.writeFileSync(config, JSON.stringify({ ...JSON.parse(good), listen: 'nowhere' }));
   const failed = await call('start');

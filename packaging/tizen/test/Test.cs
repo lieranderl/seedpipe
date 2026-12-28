@@ -94,6 +94,8 @@ namespace Seedpipe
             Check("says its address, token and memory", ((List<string>)now["lan"]).Count > 0 && ((string)now["token"]).Length == 9 && ((string)now["memory"]).EndsWith("kB"), now);
             var pid = Pid(data);
             Check("saves a film's position every 5 minutes", File.ReadAllText("/proc/" + pid + "/environ").Split('\0').Contains("SEEDPIPE_SAVE_EVERY=5"));
+            var ports = await Ports((string)now["token"]);
+            Check("UPnP and NAT-PMP are on and can be changed", ports == "True True ", ports);
             Check("a second start leaves it", (string)(await engine.Start())["state"] == "running" && Pid(data) == pid);
 
             using (var http = new HttpClient())
@@ -186,11 +188,16 @@ namespace Seedpipe
 
             var file = Path.Combine(data, "run.json");
             File.WriteAllText(file, File.ReadAllText(file).Replace(" (", " (0"));
+            // With the settings that it made up to 1.7.0.
+            var config = Path.Combine(data, "config.json");
+            var made = File.ReadAllText(config);
+            File.WriteAllText(config, made.Replace("{", "{\n  \"no_upnp\": true,\n  \"no_natpmp\": true,"));
             pid = Pid(data);
             Check("sees another package's server", (bool)(await engine.Status())["outdated"]);
             await engine.Start();
             now = await Until(engine, "running");
             Check("replaces it", (string)now["state"] == "running" && Pid(data) != pid && !(bool)now["outdated"], now);
+            Check("and frees its UPnP and NAT-PMP switches", File.ReadAllText(config) == made && await Ports((string)now["token"]) == "True True ", File.ReadAllText(config));
 
             // The TV deletes the app and its data, and leaves the server running.
             var token = (string)now["token"];
@@ -296,6 +303,20 @@ namespace Seedpipe
             await new Engine(Path.Combine(args[0], "bin"), Path.Combine(args[0], "res"), args[1], new[] { args[2] }).Start();
             await Task.Delay(-1);
             return 0;
+        }
+
+        // Whether UPnP and NAT-PMP run, and which of them are greyed out in the web
+        // console.
+        private static async Task<string> Ports(string token)
+        {
+            using (var http = new HttpClient())
+            {
+                http.DefaultRequestHeaders.Add("X-Seedpipe-Token", token);
+                var settings = JsonDocument.Parse(await http.GetStringAsync("http://127.0.0.1:7373/api/v1/settings")).RootElement;
+                var running = settings.GetProperty("running");
+                return running.GetProperty("upnp") + " " + running.GetProperty("natpmp") + " " +
+                    string.Join(" ", settings.GetProperty("locked").EnumerateArray().Select(l => l.GetString()).Where(l => l == "upnp" || l == "natpmp"));
+            }
         }
 
         // The server's copies, and the one that is remembered to find names.
