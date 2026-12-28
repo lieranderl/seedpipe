@@ -290,6 +290,8 @@ final class I18nUk {
         "Lampa plugin on another device", "Плагін Lampa на іншому пристрої",
         "Management token", "Токен керування",
         "API for other devices (Control from network is on)", "API для інших пристроїв (керування з мережі ввімкнено)",
+        "Copy", "Копіювати",
+        "Copied", "Скопійовано",
         "QR code with the magnet link for %s", "QR-код із magnet-посиланням для %s",
         "Send to your phone", "Надіслати на телефон",
         "Scan to copy this magnet link", "Відскануйте, щоб скопіювати magnet-посилання",

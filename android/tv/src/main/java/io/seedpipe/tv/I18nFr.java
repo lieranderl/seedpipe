@@ -290,6 +290,8 @@ final class I18nFr {
         "Lampa plugin on another device", "Extension Lampa sur un autre appareil",
         "Management token", "Jeton de gestion",
         "API for other devices (Control from network is on)", "API pour les autres appareils (contrôle réseau activé)",
+        "Copy", "Copier",
+        "Copied", "Copié",
         "QR code with the magnet link for %s", "Code QR du lien magnet de %s",
         "Send to your phone", "Envoyer au téléphone",
         "Scan to copy this magnet link", "Scannez pour copier ce lien magnet",

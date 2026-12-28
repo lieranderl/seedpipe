@@ -288,6 +288,8 @@ final class I18nZh {
         "Lampa plugin on another device", "其他设备上的 Lampa 插件",
         "Management token", "管理令牌",
         "API for other devices (Control from network is on)", "供其他设备使用的 API（网络控制已开启）",
+        "Copy", "复制",
+        "Copied", "已复制",
         "QR code with the magnet link for %s", "%s 的磁力链接二维码",
         "Send to your phone", "发送到手机",
         "Scan to copy this magnet link", "扫码复制此磁力链接",

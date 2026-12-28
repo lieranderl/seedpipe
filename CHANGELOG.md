@@ -20,6 +20,12 @@ date when cutting the release.
   the player will start. The server finds the place of that time in the film's
   own index. A prebuffer session reports it back as `start_ms`.
 
+- In the Android app on a phone or tablet, tap an address on the **Phone** screen
+  to copy it, such as the Lampa plugin's: its text could not be selected. The
+  one-time code, the management token, a torrent's magnet link, the server URL
+  under **Network access** and the address of another Seedpipe that is asked for
+  access copy the same way. On a TV nothing changes.
+
 ### Changed
 
 - **The recent warnings say why a film stopped.** When a stream waits for 10
