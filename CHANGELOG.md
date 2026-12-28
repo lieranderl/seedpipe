@@ -16,6 +16,14 @@ date when cutting the release.
 
 ### Added
 
+- **Choose the episode before it plays.** When another app, such as NUM, hands the
+  Android app a torrent with several videos, **Play** (and **Play at once**) now
+  shows them in a list instead of starting the first one. The list opens on the
+  file that would have started: the one you stopped in, the next one after those
+  you watched, or the first episode. Vimu, MX Player, DDD Video Player and Just+
+  still get the other episodes too, and VLC those after the one you choose. A
+  film with only samples and extras beside it plays at once, as before.
+
 - `POST .../prebuffer` and `POST /api/v1/play` take `start_ms`, the time at which
   the player will start. The server finds the place of that time in the film's
   own index. A prebuffer session reports it back as `start_ms`.
