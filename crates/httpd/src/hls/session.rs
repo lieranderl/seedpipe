@@ -55,6 +55,7 @@ const FAILED: u8 = 2;
 const UNSUPPORTED: u8 = 3;
 const SEEK_FAILED: u8 = 4;
 const MANIFEST: &str = "index.m3u8";
+const ENDLIST: &str = "#EXT-X-ENDLIST";
 /// The file a worker creates once GStreamer has loaded.
 const LOADED: &str = "loaded";
 
@@ -289,6 +290,15 @@ impl Hls {
         sign(&self.0.key, id, expires)
     }
 
+    /// Make session `id` look unused for [`IDLE`].
+    #[cfg(all(test, unix))]
+    pub(super) fn abandon(&self, id: &str) {
+        if let Some(session) = self.0.get(id) {
+            let mut touched = session.touched.lock().unwrap_or_else(|e| e.into_inner());
+            *touched = touched.checked_sub(IDLE).unwrap_or(*touched);
+        }
+    }
+
     /// Subtitle `file` (`{track}.vtt`) of session `id`: `204` until the
     /// worker has written a cue.
     pub(crate) async fn subtitle(&self, id: &str, file: &str) -> Result<Response, StatusCode> {
@@ -340,7 +350,22 @@ impl Hls {
     pub(crate) async fn asset(&self, id: &str, file: &str) -> Result<Response, StatusCode> {
         let session = self.0.get(id).ok_or(StatusCode::NOT_FOUND)?;
         if file == MANIFEST {
-            let manifest = session.manifest().await.ok_or(StatusCode::NOT_FOUND)?;
+            // Read before the file, so that a conversion failing meanwhile
+            // still counts as running below.
+            let ended = session.ended.load(Ordering::Acquire);
+            // No segment will follow: a playlist that never grows would freeze
+            // the player without an error.
+            if !matches!(ended, STARTING | COMPLETE) {
+                return Err(StatusCode::NOT_FOUND);
+            }
+            let mut manifest = session.manifest().await.ok_or(StatusCode::NOT_FOUND)?;
+            // The worker also writes the end just before it exits with an
+            // error, and a player would take that for the end of the film.
+            if ended != COMPLETE
+                && let Some(end) = manifest.rfind(ENDLIST)
+            {
+                manifest.truncate(end);
+            }
             session.touch();
             return Ok((
                 [
@@ -673,6 +698,28 @@ async fn disk_limit_exceeded(directory: &FsPath) -> bool {
     false
 }
 
+/// Log why a conversion failed. Not the source URL, which opens the film.
+fn failed(reason: impl std::fmt::Display) -> u8 {
+    tracing::warn!(%reason, "HLS conversion stopped");
+    FAILED
+}
+
+/// Whether the worker was told to stop: Ctrl-C and a service manager send the
+/// daemon's signal to the worker too, which is no failure.
+fn told_to_stop(status: std::process::ExitStatus) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        // SIGHUP, SIGINT, SIGTERM
+        matches!(status.signal(), Some(1 | 2 | 15))
+    }
+    #[cfg(not(unix))]
+    {
+        // STATUS_CONTROL_C_EXIT
+        status.code() == Some(-1073741510)
+    }
+}
+
 async fn convert(session: &Session, mut command: Command, mut stop: watch::Receiver<bool>) {
     if *stop.borrow_and_update() {
         return;
@@ -690,17 +737,32 @@ async fn convert(session: &Session, mut command: Command, mut stop: watch::Recei
                         return;
                     }
                     result = child.wait() => {
-                        break match result.map(|status| status.code()) {
-                            Ok(Some(0)) if session.manifest().await.is_some() => COMPLETE,
-                            Ok(Some(3)) => UNSUPPORTED,
-                            Ok(Some(4)) => SEEK_FAILED,
-                            _ => FAILED,
+                        break match result {
+                            Ok(status) => match status.code() {
+                                Some(0) if session.manifest().await.is_some() => COMPLETE,
+                                Some(3) => {
+                                    // An answer about the file, unless it
+                                    // played already.
+                                    if session.manifest().await.is_some() {
+                                        failed(format_args!("the worker failed ({status})"));
+                                    }
+                                    UNSUPPORTED
+                                }
+                                Some(4) => SEEK_FAILED,
+                                _ if told_to_stop(status) => FAILED,
+                                _ => failed(format_args!("the worker failed ({status})")),
+                            },
+                            Err(error) => failed(format_args!("the worker failed ({error})")),
                         };
                     }
                     _ = tick.tick() => {
-                        if session.idle() || disk_limit_exceeded(session.directory.path()).await {
+                        if session.idle() {
                             let _ = child.kill().await;
                             break FAILED;
+                        }
+                        if disk_limit_exceeded(session.directory.path()).await {
+                            let _ = child.kill().await;
+                            break failed("its files outgrew the limit");
                         }
                         if !published {
                             published = session.manifest().await.is_some() && session.timing().await.is_some();
@@ -713,7 +775,7 @@ async fn convert(session: &Session, mut command: Command, mut stop: watch::Recei
                             }
                             if !published && start_overdue(born, loaded, Instant::now()) {
                                 let _ = child.kill().await;
-                                break FAILED;
+                                break failed("it published nothing in time");
                             }
                         }
                     }

@@ -1662,7 +1662,8 @@ paths:
         The stream URL of a session, and the segments its manifest names
         (relative, so they keep the signed path). The path is the credential:
         no header is needed, and it opens this session only, until it expires
-        or the session ends. Without a token on the server, only loopback
+        or the session ends. The manifest has #EXT-X-ENDLIST only once the
+        whole file is converted. Without a token on the server, only loopback
         clients are answered (as for /stream). Cache-Control is no-store;
         responses carry X-Content-Type-Options nosniff, a sandbox CSP and
         Referrer-Policy no-referrer.
@@ -1682,7 +1683,7 @@ paths:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
         '404':
-          description: The session ended, the manifest is not published yet, or no such segment; hls-unavailable when desktop HLS is off.
+          description: The session ended, its conversion failed (for the manifest; the status says failed), the manifest is not published yet, or no such segment; hls-unavailable when desktop HLS is off.
   /hls/{id}/{expires}/{signature}/subs/{file}:
     parameters:
       - $ref: '#/components/parameters/HlsSession'

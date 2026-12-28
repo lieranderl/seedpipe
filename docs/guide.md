@@ -208,6 +208,9 @@ files and the MKV's supported embedded text tracks. ASS styling and image
 subtitles require an external player. HEVC playback depends on the
 browser and system decoder. Up to two HLS sessions can run at once.
 Leaving the page or staying paused for ten seconds releases the session.
+If the conversion stops part-way, for example after minutes without peers,
+the player says so and keeps your place, **Retry** goes on from there, and
+the log has a warning with the reason.
 Web apps can use the same conversion through the API, with or without
 `--web-ui`; see [Desktop HLS](http-api.md#desktop-hls).
 
