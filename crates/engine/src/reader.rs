@@ -75,6 +75,8 @@ pub(crate) struct ReaderState {
     pub idle_since: AtomicU64,
     /// The actor reported this reader Paused; the next poll resumes it.
     pub paused: AtomicBool,
+    /// Clock tick of the first poll after the last pause (0 = never paused).
+    pub resumed: AtomicU64,
     /// Clock tick since which the reader has waited for a piece (0 = not waiting).
     pub waiting_since: AtomicU64,
     /// Bytes handed to the player so far.
@@ -159,6 +161,7 @@ impl ReaderState {
             pos: AtomicU64::default(),
             idle_since: AtomicU64::default(),
             paused: AtomicBool::default(),
+            resumed: AtomicU64::default(),
             waiting_since: AtomicU64::default(),
             served: AtomicU64::default(),
             wait_ended: AtomicU64::default(),
@@ -380,6 +383,9 @@ impl Stream for FileReader {
         // Being polled: not idle. A reader the actor paused resumes with its position.
         this.state.idle_since.store(0, Ordering::Release);
         if this.state.paused.swap(false, Ordering::AcqRel) {
+            this.state
+                .resumed
+                .store(this.clock.now(), Ordering::Release);
             this.state.pos.store(this.pos, Ordering::Release);
             if !this.send(ActorMsg::ReaderMoved(this.id)) {
                 this.state.moved_dirty.store(true, Ordering::Release);

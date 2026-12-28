@@ -49,8 +49,12 @@ impl std::fmt::Display for StreamHealth {
     }
 }
 
-/// No verdict before a reader is this old.
+/// No verdict before a reader is this old, or has read this long since a pause.
 pub(crate) const WARM_UP: Tick = ticks::secs(5);
+/// Nor before this while nothing has arrived, if the player has some of the film:
+/// it plays from its own buffer while the peers come back. When it really waits,
+/// the stall warning says so by then.
+const NO_DATA: Tick = ticks::secs(10);
 /// ρ = download / needed thresholds: enter below, leave above.
 const TOO_SLOW_ENTER: f64 = 1.0;
 const TOO_SLOW_LEAVE: f64 = 1.15;
@@ -101,7 +105,7 @@ impl Smoothed {
 /// What one verdict looks at.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Input {
-    /// Time since the reader opened.
+    /// Time since the reader opened, or went on after a pause.
     pub age: Tick,
     /// Media rate (bytes/s): probed, else the sampled playback rate.
     pub needed: Option<u64>,
@@ -116,7 +120,8 @@ pub(crate) struct Input {
     pub waiting: Option<Tick>,
     /// Bytes handed to the player.
     pub served: u64,
-    /// Time since the reader last stopped waiting (or opened), while not waiting.
+    /// Time since the reader last stopped waiting (or opened, or went on after a
+    /// pause), while not waiting.
     pub flowing: Tick,
     /// The scheduler's stall threshold that pokes discovery (stall_ladder[1], 3 s).
     pub stall_after: Tick,
@@ -127,7 +132,7 @@ pub(crate) fn verdict(prev: StreamHealth, i: &Input) -> StreamHealth {
     if i.all_resident {
         return StreamHealth::Ok;
     }
-    if i.age < WARM_UP {
+    if i.age < WARM_UP || (i.age < NO_DATA && i.download == 0 && i.served > 0) {
         return StreamHealth::Unknown;
     }
     match i.needed.filter(|&n| n > 0) {
@@ -282,6 +287,25 @@ mod tests {
         let mut i = known(0);
         i.age = ticks::secs(4);
         assert_eq!(verdict(Unknown, &i), Unknown, "warm-up");
+        i.age = ticks::secs(5);
+        assert_eq!(
+            verdict(Unknown, &i),
+            TooSlow,
+            "a player still without a byte"
+        );
+        i.served = MB;
+        i.age = ticks::secs(9);
+        assert_eq!(
+            verdict(Ok, &i),
+            Unknown,
+            "it has a buffer, the peers may come"
+        );
+        i.download = 1;
+        assert_eq!(verdict(Ok, &i), TooSlow, "data arrives, and slowly");
+        i.download = 0;
+        i.age = ticks::secs(10);
+        assert_eq!(verdict(Ok, &i), TooSlow, "nothing came");
+        i.age = ticks::secs(4);
         i.all_resident = true;
         assert_eq!(verdict(Unknown, &i), Ok, "fully resident is Ok at once");
         i.age = ticks::secs(60);

@@ -1141,8 +1141,10 @@ impl Actor {
             self.counters
                 .upload_bps
                 .store(if awake { self.rates.up } else { 0 }, Ordering::Relaxed);
-            // Only streams read the smoothed rate: a new session starts afresh.
-            if self.readers.is_empty() || matches!(self.activity, Activity::Asleep) {
+            // Only streams read the smoothed rate: a new session starts afresh, and
+            // so does one that goes on after a pause, which asked for nothing.
+            let reading = |r: &Arc<ReaderState>| !r.paused.load(Ordering::Acquire);
+            if !self.readers.values().any(reading) || matches!(self.activity, Activity::Asleep) {
                 self.dl_smooth = health::Smoothed::default();
             } else {
                 self.dl_smooth.update(self.rates.down, now);
@@ -1820,9 +1822,12 @@ impl Actor {
                     .saturating_sub(pl)
                     .max(1);
             let waiting = st.waiting_since.load(Ordering::Acquire);
-            let flowing_from = st.wait_ended.load(Ordering::Acquire).max(st.opened);
+            // After a pause it starts anew: the peers may be gone, and what was
+            // read ahead.
+            let started = st.resumed.load(Ordering::Acquire).max(st.opened);
+            let flowing_from = st.wait_ended.load(Ordering::Acquire).max(started);
             let input = health::Input {
-                age: now.saturating_sub(st.opened),
+                age: now.saturating_sub(started),
                 needed,
                 download,
                 all_resident,

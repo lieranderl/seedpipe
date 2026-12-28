@@ -84,6 +84,10 @@ async fn line(parts: &[&str], within: u64) -> String {
 
 /// An engine whose watchdog warns after 80 ms and gives up after `fail` ms.
 async fn engine(fail: u64) -> Engine {
+    Engine::start(config(fail)).await
+}
+
+fn config(fail: u64) -> EngineConfig {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| tracing::subscriber::set_global_default(Capture).unwrap());
     let mut cfg = EngineConfig {
@@ -96,7 +100,7 @@ async fn engine(fail: u64) -> Engine {
         ..EngineConfig::default()
     };
     cfg.sched.stall_ladder = [20, 40, 80, fail].map(ticks::ms);
-    Engine::start(cfg).await
+    cfg
 }
 
 fn add(eng: &Engine, fx: &Fixture, peers: Vec<std::net::SocketAddr>) -> TorrentHandle {
@@ -278,6 +282,51 @@ async fn a_slow_film_is_named_by_its_stream() {
     assert!(slow.contains(" file=0 stream="), "{slow}");
     assert!(!slow.contains("torrent="), "{slow}");
     reading.abort();
+    eng.shutdown().await;
+}
+
+/// A pause that outlasts the warm phase drops the peers and what was read ahead. The
+/// player goes on from its own buffer until they are back, so that is no slow
+/// connection. One that stays without data is.
+#[tokio::test]
+async fn a_film_that_goes_on_after_a_long_pause_is_not_slow() {
+    const SECOND: usize = 256 * 1024;
+    let fx = Fixture::new(64 * 1024, &[24 << 20], 307);
+    let (peer, open) = paused_seeder(&fx).await;
+    let mut cfg = config(60_000);
+    // Less than the film, so that it is not all in memory before the pause.
+    cfg.cache_bytes = 16 << 20;
+    let eng = Engine::start(cfg).await;
+    let t = add(&eng, &fx, vec![peer]);
+    open.send(true).unwrap();
+    let mut r = t.open(FileIdx(0), 0).unwrap();
+    let end = format!(" stream={}", r.id().0);
+    let slow = || {
+        let all = lines("connection too slow");
+        all.into_iter().filter(|l| l.ends_with(&end)).count()
+    };
+    let mut every = tokio::time::interval(Duration::from_millis(250));
+    for _ in 0..24 {
+        every.tick().await;
+        read(&mut r, SECOND / 4).await;
+    }
+    let playing = &t.stream_statuses()[0];
+    assert!(playing.needed_bps.is_some(), "it is judged: {playing:?}");
+
+    for (back_after, warnings) in [(7, 0), (12, 1)] {
+        tokio::time::pause();
+        tokio::time::sleep(Duration::from_secs(630)).await;
+        tokio::time::resume();
+        assert!(t.status().asleep);
+        open.send(false).unwrap();
+        let goes_on = tokio::time::Instant::now();
+        let back = async {
+            tokio::time::sleep_until(goes_on + Duration::from_secs(back_after)).await;
+            open.send(true).unwrap();
+        };
+        tokio::join!(back, read(&mut r, 8 * SECOND));
+        assert_eq!(slow(), warnings, "back after {back_after} s");
+    }
     eng.shutdown().await;
 }
 
