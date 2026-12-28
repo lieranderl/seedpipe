@@ -6,7 +6,7 @@ mod support;
 use std::time::Duration;
 
 use seedpipe_engine::{AddOptions, Engine, EngineConfig, EngineError, Link};
-use seedpipe_types::SLAB_LEN;
+use seedpipe_types::{FileIdx, SLAB_LEN};
 use support::{Fixture, late_seeder};
 
 const MIB: u64 = 1 << 20;
@@ -28,11 +28,11 @@ fn cap(eng: &Engine) -> u64 {
     eng.pool().stats().cap * SLAB_LEN as u64
 }
 
-/// The cap rises to hold 4 pieces of a large-piece torrent, falls back to
-/// `cache_bytes` when it is removed, and a torrent needing more than the
-/// ceiling is refused instead of raising it (to 1 GiB with 256 MiB pieces).
+/// The cap rises to hold 4 pieces of a large-piece torrent once it is played,
+/// falls back to `cache_bytes` when it is removed, and a torrent needing more than
+/// the ceiling is refused instead of raising it (to 1 GiB with 256 MiB pieces).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn payload_cap_follows_registered_torrents_within_the_ceiling() {
+async fn payload_cap_follows_torrents_in_use_within_the_ceiling() {
     let eng = engine(8 * MIB).await;
     let small = Fixture::new(64 * 1024, &[100_000], 1);
     eng.add(small.meta(), AddOptions::default()).unwrap();
@@ -40,7 +40,10 @@ async fn payload_cap_follows_registered_torrents_within_the_ceiling() {
 
     let large = Fixture::new(16 << 20, &[1000], 2);
     let t = eng.add(large.meta(), AddOptions::default()).unwrap();
+    assert_eq!(cap(&eng), 8 * MIB, "nothing is played yet");
+    let reader = t.open(FileIdx(0), 0).unwrap();
     assert_eq!(cap(&eng), 64 * MIB, "raised to 4 pieces");
+    drop(reader);
     eng.remove(&t.info_hash()).await.unwrap();
     assert_eq!(
         cap(&eng),

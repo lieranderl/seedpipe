@@ -135,7 +135,7 @@ Where management over plain HTTP is loopback-only (`seedpipe serve` without `--l
 | `seedpipe_sched_request_timeouts_total` | counter | | Requests that timed out and went to another peer. |
 | `seedpipe_sched_piece_resets_total` | counter | `reason`: `hash_fail`, `abandon` | Pieces dropped and restarted. |
 | `seedpipe_sched_evictions_total` | counter | | Verified pieces evicted from memory. |
-| `seedpipe_cache_configured_bytes`, `seedpipe_cache_capacity_bytes` | gauge | | Configured cache size, and the cap in effect (raised to hold four pieces of the largest torrent, or grown by the cache burst). |
+| `seedpipe_cache_configured_bytes`, `seedpipe_cache_capacity_bytes` | gauge | | Configured cache size, and the cap in effect (raised to hold four pieces of a torrent in use, or grown by the cache burst). |
 | `seedpipe_cache_burst_limit_bytes`, `seedpipe_cache_burst_target_bytes` | gauge | | The most the cache burst may grow the cap to now, and the cap it is heading for (the configured cap when it is not bursting). |
 | `seedpipe_cache_charged_bytes`, `seedpipe_cache_live_bytes`, `seedpipe_cache_orphan_bytes`, `seedpipe_cache_hot_free_bytes` | gauge | | Cache charged against the cap, slabs holding data, live slabs of released reservations, free slabs still committed. |
 | `seedpipe_cache_arenas`, `seedpipe_cache_arenas_unmapped_total` | gauge, counter | | Arenas mapped, and idle arenas unmapped. |

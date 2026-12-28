@@ -41,6 +41,12 @@ date when cutting the release.
 
 ### Fixed
 
+- **Memory goes back to the cache size after a torrent with very large pieces.**
+  Such a torrent needs more memory than the cache, up to 256 MiB. Before, the
+  higher limit stayed for up to 30 minutes after you stopped watching it, and the
+  next film filled it. On Samsung and LG TVs, and wherever the cache burst is off,
+  that memory stayed in use for as long as that film played. Now it goes back
+  within seconds, and a torrent that you only add does not raise the limit.
 - **A film that goes on where you stopped has that place in its buffer.** Before,
   the buffer was filled tens of megabytes too far on, and dropped again while the
   player opened the film at its beginning. So playback loaded from nothing after

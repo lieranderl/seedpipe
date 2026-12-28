@@ -180,7 +180,7 @@ impl Engine {
                 let details = lock(&t.inner.details).clone();
                 lock(&self.inner.removed).push(t.meta().clone(), details, Instant::now());
             }
-            self.payload_cap(&registry, 0);
+            self.lower_payload_cap(&registry);
             handle
         };
         let Some(handle) = handle else { return };
