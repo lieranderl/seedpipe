@@ -38,6 +38,10 @@ date when cutting the release.
   they are safer to post. Only an error inside Seedpipe still names the torrent.
 - On LG and Samsung TVs the report counts streams that gave up by cause, and
   shows a line that comes back for each new attempt of the player only once.
+- In the web console of the Android app, **Recent stops** under
+  **Settings > About** is collapsed until you open it, like **Recent warnings**
+  and **Previous run**, and says how many stops it lists. It now stands above
+  them, after the other About rows.
 
 ### Fixed
 
