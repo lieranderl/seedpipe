@@ -290,6 +290,8 @@ final class I18nBe {
         "Lampa plugin on another device", "Убудова Lampa на іншай прыладзе",
         "Management token", "Токен кіравання",
         "API for other devices (Control from network is on)", "API для іншых прылад (кіраванне з сеткі ўключана)",
+        "Copy", "Скапіяваць",
+        "Copied", "Скапіявана",
         "QR code with the magnet link for %s", "QR-код з magnet-спасылкай для %s",
         "Send to your phone", "Адправіць на тэлефон",
         "Scan to copy this magnet link", "Адсканіруйце, каб скапіяваць magnet-спасылку",
