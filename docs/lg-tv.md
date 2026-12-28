@@ -6,7 +6,7 @@ Seedpipe for LG TVs runs the server on the TV itself: no box, computer or root i
 
 LG's store does not have the app. You install it through LG's Developer Mode, which lets the TV take an app from your own computer. This page is for people who have never used it. Plan 45 minutes for the first time.
 
-**This is the first release for LG TVs.** A tester who had an earlier build reports that everything works on their TV. This version has run only in our tests on a computer. [What has been tried](#what-has-been-tried) has the details. If you install it, [tell us how it went](#report-a-problem), also when it works.
+**The app for LG TVs is new: it first came out with version 1.7.0.** A tester who had an earlier build reports that everything works on their TV. This version has run only in our tests on a computer. [What has been tried](#what-has-been-tried) has the details. If you install it, [tell us how it went](#report-a-problem), also when it works.
 
 1. [Before you start](#before-you-start)
 2. [Install](#install)
@@ -253,7 +253,7 @@ The app can make a report, also when the server did not start.
 
 - On an LG TV: a tester reports that everything works, with Lampa installed as an app of its own, not in Media Station X. The report names neither the TV's model nor the build, which was an earlier one.
 - On an LG G5 with webOS 26, with our first build: a tester installed it by our first guide, which also used webOS Dev Manager. The app started, and Lampa connected to it. It found no peers, so nothing played. Later builds look for them in another way.
-- In LG's TV simulator and in tests on a computer, with the present version: downloading, playing, seeking, updating over the old version and the QR code.
+- In LG's TV simulator and in tests on a computer, with version 1.7.0: downloading, playing, seeking, updating over the old version and the QR code. Later versions have run only in our automatic tests on a computer.
 
 Nobody has done these yet. We wrote those steps from the tools' own instructions and program code, and from what other people report:
 

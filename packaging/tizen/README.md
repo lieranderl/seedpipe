@@ -7,7 +7,7 @@ install and use it. Every release carries it, next to the
 
 | TV | What has been tried |
 |---|---|
-| QE65S95B (2022), Tizen 6.5 | The app installs with the test certificates, and over an older version it keeps token and torrents. The server runs from the app's folder with 9 to 50 MB of memory, finds names and peers, and starts and stops in a row. Lampa connects at the network address; films play and seek in both of its players. The release's package installs with Apps2Samsung on a Mac and runs. Not yet tried: a full-length film, standby, a night off |
+| QE65S95B (2022), Tizen 6.5 | The app installs with the test certificates, and over an older version it keeps token and torrents. The server runs from the app's folder with 9 to 50 MB of memory, finds names and peers, and starts and stops in a row. Lampa connects at the network address; films play and seek in both of its players. The release's package installs with Apps2Samsung on a Mac and runs, and an update with it keeps the library. A film goes on after a pause of more than 5 minutes. Not yet tried: a full-length film, standby, a night off |
 
 The app has one main screen: it starts the server when opened, shows how it is, the
 address for Lampa and for the web console, and answers Lampa's request for

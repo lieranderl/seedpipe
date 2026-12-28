@@ -85,7 +85,7 @@ Torrents added from Lampa keep a link to the card's page in that Lampa (its addr
 
 ### Continue from another release
 
-After watching part of a single-file movie through the Lampa plugin, pick another release from the same Lampa card. Long-press its file and choose **Continue from another release**. Confirm that it is the same cut. A known duration difference greater than 30 seconds stops the transfer. Seedpipe estimates a byte offset for warming and sends the playback time separately to Lampa. This requires a player that reports and honors timeline positions. The plugin keeps positions for up to 100 movie cards in local Lampa storage.
+After watching part of a single-file movie through the Lampa plugin, pick another release from the same Lampa card. Long-press its file and choose **Continue from another release**. Confirm that it is the same cut. A known duration difference greater than 30 seconds stops the transfer. Seedpipe finds the place of that time in the new file's own index and buffers from there; for a file without an index it estimates the place. Lampa gets the time itself. This requires a player that reports and honors timeline positions. The plugin keeps positions for up to 100 movie cards in local Lampa storage.
 
 ### Inspect a file before playback
 

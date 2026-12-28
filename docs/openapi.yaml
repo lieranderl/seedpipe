@@ -2116,7 +2116,8 @@ components:
       description: >-
         Whether the download keeps up with playback, judged about once a second from the
         download rate and the media bitrate. unknown during the first 5 seconds of a
-        stream or while there is too little to judge.
+        stream and after a pause (up to 10 while nothing has arrived yet), or while
+        there is too little to judge.
     Prebuffer:
       type: object
       required: [session_id, shared, file_index, start_bytes, ready_bytes, target_bytes, asked_bytes, memory_limited, percent, ready, health, needed_bytes_per_sec, download_bytes_per_sec, eta_ms, auto, seconds]

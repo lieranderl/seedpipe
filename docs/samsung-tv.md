@@ -6,7 +6,7 @@ Seedpipe for Samsung TVs runs the server on the TV itself: no box, computer or r
 
 Samsung's store does not have the app. You install it through the TV's Developer Mode, which lets the TV take an app from your own computer or phone. This page is for people who have never used it. Plan half an hour for the first time.
 
-**This is the first release for Samsung TVs.** It works on the one TV that we tried, from 2022, installed with Apps2Samsung from a Mac. [What has been tried](#what-has-been-tried) says which steps nobody has done yet. If you install it, [tell us how it went](#report-a-problem), also when it works.
+**The app for Samsung TVs is new: it first came out with version 1.7.0.** It works on the one TV that we tried, from 2022, installed with Apps2Samsung from a Mac. [What has been tried](#what-has-been-tried) says which steps nobody has done yet. If you install it, [tell us how it went](#report-a-problem), also when it works.
 
 1. [Before you start](#before-you-start)
 2. [Install](#install)
@@ -262,11 +262,11 @@ Open an [issue](https://github.com/lieranderl/seedpipe/issues/new/choose) in Eng
 
 ## What has been tried
 
-On a QE65S95B from 2022 with Tizen 6.5: installing with Apps2Samsung on a Mac, updating over the old version, the QR code, adding films, playing and seeking in Lampa with both players, and going on with a film from where it stopped.
+On a QE65S95B from 2022 with Tizen 6.5: installing with Apps2Samsung on a Mac and updating with it over the old version, the QR code, adding films, playing and seeking in Lampa with both players, going on with a film from where it stopped and after a pause of more than 5 minutes, and the switches for UPnP and NAT-PMP.
 
 Nobody has done these yet. We wrote those steps from the tools' own instructions and program code:
 
 - any other TV, and so installing with a Samsung account on a TV from 2023 or newer;
-- installing from Windows, Linux or an Android phone, and updating with Apps2Samsung: our updates came from a script of our own;
+- installing or updating from Windows, Linux or an Android phone;
 - watching a long film to its end, a night in standby and a night switched off;
 - installing after 1 January 2027. One of the certificates for TVs from 2021 and 2022 ends that day. By Tizen's published code the TV should still accept the app, and we will try it.

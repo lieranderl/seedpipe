@@ -14,7 +14,27 @@ date when cutting the release.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-28
+
+If you use the Lampa plugin, restart Lampa after updating Seedpipe: until then
+it runs the plugin of the old version.
+
 ### Added
+
+- **Choose the episode before it plays.** When another app, such as NUM, hands the
+  Android app a torrent with several videos, **Play** (and **Play at once**) now
+  shows them in a list instead of starting the first one. The list opens on the
+  first episode or, for a torrent in your library, on the one you stopped in or the
+  next one after those you watched. Vimu, MX Player, DDD Video Player and Just+
+  still get the other episodes too, and VLC those after the one you choose, unless
+  you go on with one you stopped in. A film with only samples and extras beside it
+  plays at once, as before.
+
+- In the Android app on a phone or tablet, tap an address on the **Phone** screen
+  to copy it, such as the Lampa plugin's: its text could not be selected. The
+  one-time code, the management token, a torrent's magnet link, the server URL
+  under **Network access** and the address of another Seedpipe that is asked for
+  access copy the same way. On a TV nothing changes.
 
 - **Support Seedpipe** in the Samsung and LG apps and in the web console, as in
   the Android app: a QR code for each way to donate, ЮMoney, Ko-fi and, for
@@ -23,25 +43,18 @@ date when cutting the release.
   console has it as a section of **Settings**, with a link beside each code, in
   place of the line under **About**. A phone shows only the links.
 
-- **Choose the episode before it plays.** When another app, such as NUM, hands the
-  Android app a torrent with several videos, **Play** (and **Play at once**) now
-  shows them in a list instead of starting the first one. The list opens on the
-  file that would have started: the one you stopped in, the next one after those
-  you watched, or the first episode. Vimu, MX Player, DDD Video Player and Just+
-  still get the other episodes too, and VLC those after the one you choose. A
-  film with only samples and extras beside it plays at once, as before.
-
 - `POST .../prebuffer` and `POST /api/v1/play` take `start_ms`, the time at which
   the player will start. The server finds the place of that time in the film's
   own index. A prebuffer session reports it back as `start_ms`.
 
-- In the Android app on a phone or tablet, tap an address on the **Phone** screen
-  to copy it, such as the Lampa plugin's: its text could not be selected. The
-  one-time code, the management token, a torrent's magnet link, the server URL
-  under **Network access** and the address of another Seedpipe that is asked for
-  access copy the same way. On a TV nothing changes.
-
 ### Changed
+
+- **On Samsung and LG TVs, UPnP and NAT-PMP are on**, as on Android TV: Seedpipe
+  asks the router to open its BitTorrent port, so that more peers can connect,
+  which helps with films that few people share. Only that port is opened, not the
+  web console. Both switches under **Settings > Network & cache** were greyed out
+  and can now be changed. A TV that already has Seedpipe gets this with the
+  update, and keeps its token and library.
 
 - **The recent warnings say why a film stopped.** When a stream waits for 10
   seconds or gives up, the line now has the number of peers and how many of them
@@ -49,42 +62,40 @@ date when cutting the release.
   film and the state of the cache. A second line says whether the film went on or
   was closed. New lines report a film that keeps pausing, at most one in 5
   minutes, and a network change that dropped the peers during playback.
+
 - These lines no longer name the film or show the address of a banned peer, so
-  they are safer to post. Only an error inside Seedpipe still names the torrent.
+  they are safer to post. Two rare kinds still tell which torrent it was: an error
+  inside Seedpipe has its name (`torrent=`), and a problem with reading or saving a
+  torrent has its info hash (`info_hash=`). Remove these before you post.
+
 - **A film at the limit of your connection no longer fills these warnings.** Each
   time its speed fell below what the film needs, there was another `connection too
   slow` line, often several a minute. Now **Recent warnings** has one line for it,
   which later says how often the film was too slow (`times`), within how many
   seconds of the first time, and the lowest speed. The log gets the first line at
   once and the count at most every 5 to 10 minutes, so less is written to the
-  device's storage. After 5 minutes without trouble the next time gets a line of
-  its own, and other warnings come as before.
-- On LG and Samsung TVs the report counts streams that gave up by cause, and
-  shows a line that comes back for each new attempt of the player only once.
-- **On Samsung and LG TVs, UPnP and NAT-PMP are on**, as on Android TV: Seedpipe
-  asks the router to open its BitTorrent port, so that more peers can connect,
-  which helps with films that few people share. Only that port is opened, not the
-  web console. Both switches under **Settings > Network & cache** were greyed out
-  and can now be changed. A TV that already has Seedpipe gets this with the
-  update, and keeps its token and library.
+  device's storage. When Seedpipe has run for 5 minutes without trouble, the next
+  time gets a line of its own, and other warnings come as before.
+
+- On LG TVs, **Report** counts the streams that gave up, by cause, and shows a line
+  that comes back for each new attempt of the player only once.
+
+- When Lampa asks for access on a Samsung or LG TV, keys in the first 0.7 seconds
+  no longer reach the buttons of that question, so a quick press meant for the
+  screen before does not answer it.
+
 - In the web console of the Android app, **Recent stops** under
   **Settings > About** is collapsed until you open it, like **Recent warnings**
   and **Previous run**, and says how many stops it lists. It now stands above
   them, after the other About rows.
 
+- In the REST API, the HLS manifest of a conversion that failed answers `404` (its
+  status says `failed`), and `#EXT-X-ENDLIST` appears only once the whole file is
+  converted. `resume_offset` is now about where the reported time is in the file,
+  not how far the player had read ahead.
+
 ### Fixed
 
-- **Memory goes back to the cache size after a torrent with very large pieces.**
-  Such a torrent needs more memory than the cache, up to 256 MiB. Before, the
-  higher limit stayed for up to 30 minutes after you stopped watching it, and the
-  next film filled it. On Samsung and LG TVs, and wherever the cache burst is off,
-  that memory stayed in use for as long as that film played. Now it goes back
-  within seconds, and a torrent that you only add does not raise the limit.
-- **A film that goes on where you stopped has that place in its buffer.** Before,
-  the buffer was filled tens of megabytes too far on, and dropped again while the
-  player opened the film at its beginning. So playback loaded from nothing after
-  the jump. This applies to every player and to Lampa, for MKV, WebM, MP4 and MOV
-  files, and also to positions saved by earlier versions.
 - **Playback goes on after a long pause.** The server closed the connection of a
   player that had read nothing for 5 minutes, and some players cannot continue
   after that. A paused player now keeps its connection for up to 12 hours. A
@@ -94,23 +105,40 @@ date when cutting the release.
   hours, unless you removed it or Seedpipe was restarted. The Android TV app's
   links to players last 12 hours too, not 4.
 
+- **A film that goes on where you stopped has that place in its buffer.** Before,
+  the buffer was filled tens of megabytes too far on, and dropped again while the
+  player opened the film at its beginning. So playback loaded from nothing after
+  the jump. This applies to every player and to Lampa, for MKV, WebM, MP4 and MOV
+  files, and also to positions saved by earlier versions.
+
+- **When one film loses most of its peers, the others keep theirs.** Seedpipe took
+  such a loss for a network change and dropped every connection, also those of the
+  other films and the last good ones of the same film, which could stop playback
+  for some seconds. Now it does so only when no data arrives any more, or when the
+  network really changed.
+
+- **Playback survives connections that went dead without closing**, as when a
+  router or a VPN restarts. Seedpipe waited 60 seconds for such peers, but a film
+  that waits stops with an error after 30. When every peer is silent it now
+  connects again after 20 seconds.
+
 - **An MKV that breaks off in the browser keeps your place.** With `--web-hls`,
   a film whose peers were gone for a few minutes was marked watched and lost its
   position, and Play all went on to the next episode. Other failures of the
   conversion froze the picture without a word. Now the player says that playback
   stopped, **Retry** goes on from the same place, and the log has a warning with
   the reason.
-- **When one film loses most of its peers, the others keep theirs.** Seedpipe took
-  such a loss for a network change and dropped every connection, also those of the
-  other films and the last good ones of the same film, which could stop playback
-  for some seconds. Now it does so only when no data arrives any more, or when the
-  network really changed.
-- **Playback survives connections that went dead without closing**, as when a
-  router or a VPN restarts. Seedpipe waited 60 seconds for such peers, but a film
-  that waits stops with an error after 30. When every peer is silent it now
-  connects again after 20 seconds.
-- With hundreds of megabytes a second, or a peer that sends a flood of small
-  messages, a stream could in rare cases wait for good, without an error.
+
+- **Memory goes back to the cache size after a torrent with very large pieces.**
+  Such a torrent needs more memory than the cache, up to 256 MiB. Before, the
+  higher limit stayed for up to 30 minutes after you stopped watching it, and the
+  next film filled it. On Samsung and LG TVs, and wherever the cache burst is off,
+  that memory stayed in use for as long as that film played. Now it goes back
+  within seconds, and a torrent that you only add does not raise the limit.
+
+- In rare cases a film could wait forever without an error: at download speeds of
+  hundreds of megabytes a second, or when a peer sent a flood of small messages.
+  Now it goes on, or stops with an error if nobody has the missing part.
 
 ## [1.7.0] - 2026-12-27
 
