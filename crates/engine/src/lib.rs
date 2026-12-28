@@ -1612,7 +1612,7 @@ impl Engine {
         details: TorrentDetails,
     ) -> Result<(TorrentHandle, bool), EngineError> {
         let info_hash = meta.info_hash;
-        match self.add_with_details(meta, opts, details) {
+        match self.add_with_details(Arc::new(meta), opts, details) {
             Ok(t) => {
                 self.persist_new(&t).await;
                 Ok((t, true))
@@ -1627,19 +1627,18 @@ impl Engine {
 
     /// Add a torrent whose metadata is known and start fetching on demand.
     pub fn add(&self, meta: Meta, opts: AddOptions) -> Result<TorrentHandle, EngineError> {
-        self.add_with_details(meta, opts, TorrentDetails::default())
+        self.add_with_details(Arc::new(meta), opts, TorrentDetails::default())
     }
 
     fn add_with_details(
         &self,
-        meta: impl Into<Arc<Meta>>,
+        meta: Arc<Meta>,
         opts: AddOptions,
         details: TorrentDetails,
     ) -> Result<TorrentHandle, EngineError> {
         if self.inner.cancel.is_cancelled() {
             return Err(EngineError::ShuttingDown);
         }
-        let meta = meta.into();
         let ih = meta.info_hash;
         let temporary = Arc::new(AtomicBool::new(opts.temporary));
         let mut registry = self.registry_mut();

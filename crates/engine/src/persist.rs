@@ -617,7 +617,7 @@ impl Engine {
         let details = rec.details.clone();
         let repair = repair.then(|| (rec, meta.info_bytes.to_vec()));
         let t = match self.add_with_details(
-            meta,
+            Arc::new(meta),
             AddOptions {
                 peers: Vec::new(),
                 sources,

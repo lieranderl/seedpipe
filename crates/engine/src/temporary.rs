@@ -82,15 +82,9 @@ impl Engine {
     /// link outlived it. One the user removed stays removed.
     pub async fn torrent_to_play(&self, info_hash: &Id20) -> Result<TorrentHandle, EngineError> {
         match self.torrent(info_hash).await {
-            Err(EngineError::NotFound) => {}
-            found => return found,
+            Err(EngineError::NotFound) => self.bring_back(info_hash).await,
+            found => found,
         }
-        // Detached, as other adds: a player that hangs up must not leave it half done.
-        let engine = self.clone();
-        let ih = *info_hash;
-        tokio::spawn(async move { engine.bring_back(&ih).await })
-            .await
-            .map_err(|_| EngineError::Busy)?
     }
 
     /// A file of a temporary torrent that [`Engine::torrent_to_play`] would bring back.
@@ -101,7 +95,8 @@ impl Engine {
 
     async fn bring_back(&self, info_hash: &Id20) -> Result<TorrentHandle, EngineError> {
         // One at a time, and not while the old one still stops: the player's
-        // next request, or another's, finds the torrent back.
+        // next request, or another's, finds the torrent back. Nothing waits once
+        // it is added, so a player that hangs up leaves nothing half done.
         let _lifecycle = self.inner.wake.lock().await;
         if let Some(t) = self.get(info_hash) {
             return Ok(t);
