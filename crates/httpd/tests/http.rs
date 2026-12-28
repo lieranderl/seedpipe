@@ -674,6 +674,84 @@ async fn the_stream_shortcut_adds_a_temporary_torrent_when_asked() {
     engine.shutdown().await;
 }
 
+/// A paused player may let go of its connection for longer than its temporary
+/// torrent stays: its link brings the torrent back. The API still reports it
+/// gone, and one that nobody played or that the user removed stays so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_players_link_brings_a_removed_temporary_torrent_back() {
+    let files = [("film.mkv".to_string(), 100_000), ("film.srt".into(), 500)];
+    let film = Fixture::named(16 * 1024, &files, 95);
+    let unplayed = Fixture::new(16 * 1024, &[100_000], 96);
+    let peer = seeder(&film, Faults::default()).await;
+    let tracker = format!("http://{}/announce", tracker(vec![peer]).await);
+    let engine = Engine::start(EngineConfig {
+        dht: false,
+        upnp: false,
+        // A peer port, so trackers are asked at all.
+        listen: Some("127.0.0.1:0".parse().unwrap()),
+        sleep_after: Duration::from_millis(100),
+        temporary_linger: Duration::from_millis(100),
+        ..EngineConfig::default()
+    })
+    .await;
+    for fx in [&film, &unplayed] {
+        let torrent = [
+            format!("d8:announce{}:{tracker}4:info", tracker.len()).as_bytes(),
+            &fx.meta_info,
+            b"e",
+        ]
+        .concat();
+        let temporary = AddOptions {
+            temporary: true,
+            ..AddOptions::default()
+        };
+        let link = seedpipe_engine::Link::Torrent(torrent);
+        engine.add_link(&link, temporary).await.unwrap();
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(seedpipe_httpd::serve(
+        engine.clone(),
+        listener,
+        std::future::pending(),
+    ));
+    let link = |fx: &Fixture| format!("/stream/{}/0", fx.info_hash.as_string());
+    let api = format!("/api/v1/torrents/{}", film.info_hash.as_string());
+    let gone = async || {
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while request(addr, "GET", &api, &[]).await.status != 404 {
+            assert!(std::time::Instant::now() < until, "still there");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let whole = request(addr, "GET", &link(&film), &[]).await;
+    assert!(whole.status == 200 && whole.body == film.data[..100_000]);
+    gone().await;
+    let never = request(addr, "GET", &link(&unplayed), &[]).await;
+    assert_eq!(never.status, 404);
+
+    // The size is known without the torrent, so asking for it brings nothing back.
+    let head = request(addr, "HEAD", &link(&film), &[]).await;
+    assert_eq!(head.status, 200);
+    assert_eq!(head.header("content-length"), Some("100000"));
+    let subtitle = format!("/stream/{}/1.vtt", film.info_hash.as_string());
+    let head = request(addr, "HEAD", &subtitle, &[]).await;
+    assert_eq!(head.status, 200);
+    assert!(engine.list().is_empty());
+    let range = [("Range", "bytes=50000-")];
+    let rest = request(addr, "GET", &link(&film), &range).await;
+    assert_eq!(rest.status, 206);
+    assert!(
+        rest.body == film.data[50_000..100_000],
+        "the rest of the film"
+    );
+
+    assert_eq!(request(addr, "DELETE", &api, &[]).await.status, 204);
+    let removed = request(addr, "GET", &link(&film), &range).await;
+    assert_eq!(removed.status, 404);
+    engine.shutdown().await;
+}
+
 #[tokio::test]
 async fn torrent_registration_reports_creation_once_and_structured_errors() {
     let fx = Fixture::new(64 * 1024, &[1024 * 1024], 92);

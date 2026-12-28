@@ -387,15 +387,27 @@ pub(crate) async fn serve_vtt(engine: Engine, ih: &str, file: &str, method: &Met
     let (Ok(info_hash), Ok(index)) = (ih.parse::<Id20>(), file.parse::<u32>()) else {
         return status(StatusCode::NOT_FOUND, "no such subtitle\n");
     };
-    let t = match tokio::time::timeout(crate::LOAD_TIMEOUT, engine.torrent(&info_hash)).await {
-        Ok(Ok(t)) => t,
-        Ok(Err(EngineError::NotFound)) => {
-            return status(StatusCode::NOT_FOUND, "no such torrent\n");
-        }
-        Ok(Err(_)) | Err(_) => return crate::busy(),
-    };
     let fidx = FileIdx(index);
-    let Some((len, ext, lang)) = t.meta().file(fidx).filter(|f| !f.padding).and_then(|f| {
+    let (t, file) = if method == Method::HEAD {
+        let file = match engine.entry(&info_hash) {
+            Some(entry) => entry.file(index),
+            None => engine.removed_file(&info_hash, index),
+        };
+        (None, file)
+    } else {
+        let load = engine.torrent_to_play(&info_hash);
+        match tokio::time::timeout(crate::LOAD_TIMEOUT, load).await {
+            Ok(Ok(t)) => {
+                let file = t.meta().file(fidx).map(StoredFile::from);
+                (Some(t), file)
+            }
+            Ok(Err(EngineError::NotFound)) => {
+                return status(StatusCode::NOT_FOUND, "no such torrent\n");
+            }
+            Ok(Err(_)) | Err(_) => return crate::busy(),
+        }
+    };
+    let Some((len, ext, lang)) = file.as_ref().filter(|f| !f.padding).and_then(|f| {
         let name = f.path.last()?;
         let ext = subtitle_ext(name).filter(|ext| converts(ext))?;
         let stem = name
@@ -411,9 +423,7 @@ pub(crate) async fn serve_vtt(engine: Engine, ih: &str, file: &str, method: &Met
             "subtitle file too large\n",
         );
     }
-    let body = if method == Method::HEAD {
-        Body::empty()
-    } else {
+    let body = if let Some(t) = t {
         let Ok(_permit) = CONVERSIONS.try_acquire() else {
             return crate::busy();
         };
@@ -439,6 +449,8 @@ pub(crate) async fn serve_vtt(engine: Engine, ih: &str, file: &str, method: &Met
         } else {
             text
         })
+    } else {
+        Body::empty()
     };
     let mut response = body.into_response();
     response.headers_mut().insert(

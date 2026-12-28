@@ -1112,6 +1112,72 @@ async fn two_paused_streams_of_a_file_are_saved_once() {
     eng.shutdown().await;
 }
 
+/// A film left paused on one device keeps its stream for hours. Watched further
+/// on another, it goes on from there, whether that player tells the time or not;
+/// and once the first one plays on, its place counts again.
+#[tokio::test]
+async fn a_long_paused_stream_leaves_the_mark_to_other_viewers() {
+    const MIB: u64 = 1024 * 1024;
+    let fx = Fixture::new(256 * 1024, &[64 * MIB], 33);
+    let link = Link::Torrent(swarm(&fx).await);
+    let eng = Engine::start_with_store(cfg(), Arc::new(MemStore::default())).await;
+    let added = eng.add_link_with_outcome(&link, Default::default()).await;
+    let (t, _) = added.unwrap();
+    let play = async |stream: &mut seedpipe_engine::FileReader, bytes: u64| {
+        let mut read = 0;
+        while read < bytes {
+            read += stream.next().await.unwrap().unwrap().len() as u64;
+        }
+        read
+    };
+    // Idle time, with the clock moved on.
+    let pass = async |secs: u64| {
+        tokio::time::pause();
+        tokio::time::sleep(Duration::from_secs(secs)).await;
+        tokio::time::resume();
+    };
+    let mark = || {
+        let record = eng.record(&fx.info_hash).unwrap();
+        let mark = record.resume_of(0).unwrap();
+        (mark.position_ms, mark.offset)
+    };
+    let mut tv = t.open(FileIdx(0), 0).unwrap();
+    let mut tv_at = play(&mut tv, 5 * MIB).await;
+    pass(3600).await;
+    assert_eq!(mark(), (None, tv_at));
+
+    let mut phone = t.open(FileIdx(0), 16 * MIB).unwrap();
+    let phone_at = 16 * MIB + play(&mut phone, 5 * MIB).await;
+    pass(15).await;
+    drop(phone);
+    pass(3600).await;
+    assert_eq!(mark(), (None, phone_at), "the TV is still paused");
+
+    tv_at += play(&mut tv, 5 * MIB).await;
+    pass(15).await;
+    assert_eq!(mark(), (None, tv_at), "it plays on");
+    pass(3600).await;
+
+    // Another player tells the time. The TV plays on, past what is read ahead of a picture.
+    let told = eng.set_resume_time(fx.info_hash, 0, 1_800_000, Some(3_600_000));
+    told.await.unwrap();
+    pass(15).await;
+    assert_eq!(mark().0, Some(1_800_000));
+    tv_at += play(&mut tv, 5 * MIB).await;
+    pass(15).await;
+    assert_eq!(mark(), (None, tv_at), "it plays on");
+    pass(3600).await;
+
+    // Forgotten, and not brought back by the TV before it plays on.
+    eng.clear_resume(fx.info_hash, 0).await.unwrap();
+    pass(15).await;
+    assert!(eng.record(&fx.info_hash).unwrap().resume_of(0).is_none());
+    tv_at += play(&mut tv, 5 * MIB).await;
+    pass(15).await;
+    assert_eq!(mark(), (None, tv_at), "it plays on");
+    eng.shutdown().await;
+}
+
 /// CDX-3: a caller that goes away while its resume write is in the store must
 /// not let that older write land after a newer one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1308,6 +1374,77 @@ async fn a_temporary_torrent_is_not_stored_and_goes_once_idle() {
     })
     .await;
     assert_eq!(eng.stored_count(), 0);
+    eng.shutdown().await;
+}
+
+/// A player paused for long may have closed its connection, and its torrent is
+/// gone: by its link the film goes on, still temporary. Not one the user
+/// removed, and not one nobody played.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removed_temporary_torrent_comes_back_for_its_player() {
+    let fx = Fixture::new(64 * 1024, &[512 * 1024 + 3], 43);
+    let link = Link::Torrent(swarm(&fx).await);
+    let other = Fixture::new(64 * 1024, &[256 * 1024], 44);
+    let other_link = Link::Torrent(swarm(&other).await);
+    let eng = Engine::start_with_store(
+        EngineConfig {
+            sleep_after: Duration::from_millis(100),
+            temporary_linger: Duration::from_millis(100),
+            ..cfg()
+        },
+        Arc::new(MemStore::default()),
+    )
+    .await;
+    let details = seedpipe_engine::TorrentDetails {
+        title: Some("The film".into()),
+        ..Default::default()
+    };
+    for (link, details) in [(&link, details.clone()), (&other_link, Default::default())] {
+        let temporary = seedpipe_engine::AddOptions {
+            temporary: true,
+            ..Default::default()
+        };
+        eng.add_link_with_details(link, temporary, details)
+            .await
+            .unwrap();
+    }
+    let t = eng.get(&fx.info_hash).unwrap();
+    let first = t.open(FileIdx(0), 0).unwrap().next().await.unwrap();
+    assert_eq!(first.unwrap()[..], fx.data[..64 * 1024]);
+    drop(t);
+    let gone = async |ih| eventually("still there", 15, || eng.entry(ih).is_none()).await;
+    gone(&fx.info_hash).await;
+    gone(&other.info_hash).await;
+    assert!(matches!(
+        eng.torrent(&fx.info_hash).await,
+        Err(EngineError::NotFound)
+    ));
+    assert!(matches!(
+        eng.torrent_to_play(&other.info_hash).await,
+        Err(EngineError::NotFound)
+    ));
+
+    // A player may ask twice at once: both get the same torrent.
+    let (a, b) = tokio::join!(
+        eng.torrent_to_play(&fx.info_hash),
+        eng.torrent_to_play(&fx.info_hash)
+    );
+    let (a, b) = (a.unwrap(), b.unwrap());
+    assert!(a.is_temporary() && b.is_temporary());
+    assert_eq!(eng.entry(&fx.info_hash).unwrap().details(), details);
+    assert_eq!(eng.stored_count(), 0);
+    let rest = read_all(a.open(FileIdx(0), 64 * 1024).unwrap()).await;
+    assert!(rest == fx.data[64 * 1024..], "the rest of the film");
+    drop((a, b));
+
+    // It goes again, and comes back again, until it is removed.
+    gone(&fx.info_hash).await;
+    eng.torrent_to_play(&fx.info_hash).await.unwrap();
+    eng.remove(&fx.info_hash).await.unwrap();
+    assert!(matches!(
+        eng.torrent_to_play(&fx.info_hash).await,
+        Err(EngineError::NotFound)
+    ));
     eng.shutdown().await;
 }
 

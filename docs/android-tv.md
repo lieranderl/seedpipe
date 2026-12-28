@@ -52,7 +52,7 @@ A torrent's detail screen has **Edit** for its category, display title and poste
 
 **Remove all**, below the last row on Home, removes every torrent shown there at once, after asking: the whole library, or on a category tab or with a search only the ones shown. The number on the button says how many. To remove a single torrent, use **Remove** on its detail screen.
 
-A torrent played from another app, or added from [Lampa](lampa.md) with **Keep torrents in Seedpipe** off, is temporary: its card and its detail screen have an amber **Temporary** badge with a clock, and Home's line above the rows says **Temporary · removed when idle**. It is not saved in the library, saves no positions, and is removed 5 minutes after nothing plays from it. A long pause in the player keeps it (after VLC, which does not report back, up to about 15 minutes). **Keep** on its detail screen saves it as an ordinary torrent and the marker goes, as **Keep** does in the web console.
+A torrent played from another app, or added from [Lampa](lampa.md) with **Keep torrents in Seedpipe** off, is temporary: its card and its detail screen have an amber **Temporary** badge with a clock, and Home's line above the rows says **Temporary · removed when idle**. It is not saved in the library, saves no positions, and is removed 5 minutes after nothing plays from it. After a long pause the film still goes on: for 12 hours from the start, unless you removed the torrent or Seedpipe stopped, the player's link brings it back. **Keep** on its detail screen saves it as an ordinary torrent and the marker goes, as **Keep** does in the web console.
 
 ### Playing
 
@@ -146,7 +146,7 @@ While another server is in use:
 
 The address is plain HTTP unless it starts with `https://`, so the token and the video cross the network unencrypted: use it only on a network you trust. An `https://` address needs a certificate Android trusts, so a self-signed one does not work. The token is kept in the app's private storage and is not shown.
 
-A temporary torrent paused for a long time may be removed by the other server, because Android can suspend the app while a player is on screen. **Keep** on its page avoids that.
+A temporary torrent paused for a long time may be removed by the other server, because Android can suspend the app while a player is on screen. The player's link brings it back; with a server up to 1.7.0 it does not, and **Keep** on its page avoids that.
 
 ## Network access
 

@@ -27,6 +27,14 @@ date when cutting the release.
   player opened the film at its beginning. So playback loaded from nothing after
   the jump. This applies to every player and to Lampa, for MKV, WebM, MP4 and MOV
   files, and also to positions saved by earlier versions.
+- **Playback goes on after a long pause.** The server closed the connection of a
+  player that had read nothing for 5 minutes, and some players cannot continue
+  after that. A paused player now keeps its connection for up to 12 hours. A
+  torrent played without being kept (**Keep torrents in Seedpipe** off in Lampa,
+  or **Play** on a link from another app) was also removed during the pause, and
+  then no player could continue. Now playing on brings it back for up to 12
+  hours, unless you removed it or Seedpipe was restarted. The Android TV app's
+  links to players last 12 hours too, not 4.
 
 ## [1.7.0] - 2026-12-27
 

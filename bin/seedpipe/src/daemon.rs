@@ -2800,7 +2800,7 @@ impl Remote {
     }
 
     /// Count `hash` as in use every minute, for as long as this is polled: a
-    /// player paused for long loses its connection, and the daemon would remove
+    /// player paused for long may lose its connection, and the daemon would remove
     /// a temporary torrent 5 minutes later. Best effort.
     pub(crate) async fn hold(&self, hash: Id20) -> std::convert::Infallible {
         let path = format!("{TORRENTS}/{}/playback", hash.as_string());

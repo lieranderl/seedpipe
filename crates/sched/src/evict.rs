@@ -349,7 +349,7 @@ impl Scheduler {
         if self.pieces[p].st != PState::Verified {
             return;
         }
-        let on = !self.protected(p as u32);
+        let on = self.asleep || !self.protected(p as u32);
         if self.pieces[p].evictable != on {
             self.pieces[p].evictable = on;
             out.push(Command::MarkEvictable {

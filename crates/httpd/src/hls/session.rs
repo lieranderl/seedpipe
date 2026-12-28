@@ -181,8 +181,9 @@ impl Hls {
 
     /// Start converting file `file` of torrent `ih` from `start_ms`, with
     /// Matroska audio track `audio` (the worker's choice without one).
-    /// Returns the new session's id.
-    pub(crate) fn begin(
+    /// Returns the new session's id. The console closes its session soon after a
+    /// pause and starts another to go on.
+    pub(crate) async fn begin(
         &self,
         ih: &str,
         file: u32,
@@ -192,6 +193,7 @@ impl Hls {
         if start_ms > MAX_START_MS {
             return Err(Refusal::BadStart);
         }
+        crate::bring_back(&self.0.engine, ih, file, crate::hls_candidate).await;
         let entry = crate::api::get_entry(&self.0.engine, ih).map_err(|_| Refusal::NotFound)?;
         if !entry.file(file).is_some_and(|file| {
             !file.padding

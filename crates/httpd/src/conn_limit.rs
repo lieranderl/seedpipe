@@ -29,6 +29,7 @@ pub(crate) static DROPPED: AtomicU64 = AtomicU64::new(0);
 
 /// A listener's connection slots.
 pub(crate) struct Limits {
+    slots: usize,
     total: Arc<Semaphore>,
     per_client: usize,
     clients: Mutex<HashMap<IpAddr, usize>>,
@@ -47,12 +48,14 @@ pub(crate) enum Refusal {
 /// A connection's slot, given back when it drops.
 pub(crate) struct Slot {
     _permit: OwnedSemaphorePermit,
-    client: Option<(Arc<Limits>, IpAddr)>,
+    limits: Arc<Limits>,
+    client: Option<IpAddr>,
 }
 
 impl Limits {
     pub(crate) fn new(total: usize, per_client: usize) -> Arc<Self> {
         Arc::new(Self {
+            slots: total,
             total: Arc::new(Semaphore::new(total)),
             per_client,
             clients: Mutex::default(),
@@ -81,8 +84,26 @@ impl Limits {
         OPEN.fetch_add(1, Ordering::Relaxed);
         Ok(Slot {
             _permit: permit,
-            client: client.map(|client| (self.clone(), client)),
+            limits: self.clone(),
+            client,
         })
+    }
+}
+
+impl Slot {
+    /// Whether over half of the slots, or of this client's share, are taken.
+    pub(crate) fn crowded(&self) -> bool {
+        let limits = &self.limits;
+        limits.slots - limits.total.available_permits() > limits.slots / 2
+            || self.client.is_some_and(|client| {
+                let clients = limits
+                    .clients
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                clients
+                    .get(&client)
+                    .is_some_and(|&n| n > limits.per_client / 2)
+            })
     }
 }
 
@@ -100,10 +121,11 @@ impl Refusal {
 impl Drop for Slot {
     fn drop(&mut self) {
         OPEN.fetch_sub(1, Ordering::Relaxed);
-        let Some((limits, client)) = &self.client else {
+        let Some(client) = &self.client else {
             return;
         };
-        let mut clients = limits
+        let mut clients = self
+            .limits
             .clients
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
@@ -282,6 +304,60 @@ mod tests {
             .expect("a silent connection is closed after the grace")
             .expect("join")
             .expect("serve");
+    }
+
+    /// A paused player reads nothing for hours and then takes the rest; any
+    /// other client that stops reading is dropped after a few minutes, and so
+    /// is a player while over half of the slots are taken.
+    #[tokio::test]
+    async fn a_paused_player_keeps_its_connection() {
+        const BODY: usize = 64 << 20;
+        let file = |played: bool| async move {
+            let chunk = axum::body::Bytes::from_static(&[7; 64 * 1024]);
+            let chunks =
+                std::iter::repeat_n(chunk, BODY / (64 * 1024)).map(Ok::<_, std::io::Error>);
+            let body = axum::body::Body::from_stream(futures::stream::iter(chunks));
+            let mut response = axum::response::Response::new(body);
+            if played {
+                response.extensions_mut().insert(crate::PlayedFile);
+            }
+            response
+        };
+        let app = axum::Router::new()
+            .route("/film", axum::routing::get(move || file(true)))
+            .route("/other", axum::routing::get(move || file(false)));
+        // What a client gets that reads nothing for `pause`.
+        let after = async |path: &str, pause: Duration, slots: usize| {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind");
+            let addr = listener.local_addr().expect("address");
+            let server = tokio::spawn(crate::serve_limited(
+                app.clone(),
+                listener,
+                Box::pin(std::future::pending()),
+                None,
+                Limits::new(slots, slots),
+            ));
+            let mut socket = tokio::net::TcpStream::connect(addr).await.expect("connect");
+            let request =
+                format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+            socket.write_all(request.as_bytes()).await.expect("write");
+            // Until every buffer on the way is full.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            tokio::time::pause();
+            tokio::time::sleep(pause).await;
+            tokio::time::resume();
+            let mut got = Vec::new();
+            let _ = socket.read_to_end(&mut got).await;
+            server.abort();
+            got.len()
+        };
+        let (short, long) = (Duration::from_secs(6 * 60), Duration::from_secs(11 * 3600));
+        assert!(after("/film", long, 8).await > BODY, "the whole film");
+        assert!(after("/other", short, 8).await < BODY);
+        assert!(after("/film", long + long, 8).await < BODY, "for a day");
+        assert!(after("/film", short, 1).await < BODY, "while crowded");
     }
 
     #[test]
