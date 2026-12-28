@@ -131,8 +131,9 @@ namespace Seedpipe
                 File.WriteAllText(settings, kept);
 
                 // A film that nobody has: the server gives up after 30 s.
+                // Private, so without the DHT: peers there claim to have any torrent.
                 http.DefaultRequestHeaders.Add("X-Seedpipe-Token", (string)now["token"]);
-                var film = new StringContent("d4:infod6:lengthi1e4:name4:Film12:piece lengthi16384e6:pieces20:" + new string('x', 20) + "ee",
+                var film = new StringContent("d4:infod6:lengthi1e4:name4:Film12:piece lengthi16384e6:pieces20:" + new string('x', 20) + "7:privatei1eee",
                     System.Text.Encoding.ASCII, "application/x-bittorrent");
                 var added = await http.PostAsync("http://127.0.0.1:7373/api/v1/torrents", film);
                 var hash = JsonDocument.Parse(await added.Content.ReadAsStringAsync()).RootElement.GetProperty("info_hash").GetString();

@@ -118,8 +118,9 @@ async function main() {
   assert.deepEqual([qr('x'.repeat(62)).length, qr('x'.repeat(63))], [33, null]);
 
   console.log('a film that nobody has');
+  // Private, so without the DHT: peers there claim to have any torrent.
   const headers = { 'X-Seedpipe-Token': first.token, 'Content-Type': 'application/x-bittorrent' };
-  const film = `d4:infod6:lengthi1e4:name4:Film12:piece lengthi16384e6:pieces20:${'x'.repeat(20)}ee`;
+  const film = `d4:infod6:lengthi1e4:name4:Film12:piece lengthi16384e6:pieces20:${'x'.repeat(20)}7:privatei1eee`;
   const { info_hash: hash } = await (await fetch(base + '/api/v1/torrents', { method: 'POST', headers, body: film })).json();
   // The server gives up after 30 s.
   await assert.rejects(fetch(`${base}/stream/${hash}/0`, { headers }).then((response) => response.text()));
