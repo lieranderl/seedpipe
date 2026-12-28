@@ -156,7 +156,7 @@ final class SettingsScreen {
         page.addView(category, LibraryActivity.margins(-1, app.dp(76), 0, 0, 0, 0));
         boolean playsLinks = app.playsLinks();
         View links = actionRow(LibraryActivity.PLAY_LINKS, I18n.t("Links from other apps"),
-                I18n.t("Whether a torrent another app opens here plays without a question."),
+                I18n.t("Whether a torrent another app opens here plays without the “Add torrent?” question."),
                 I18n.t(playsLinks ? "Play at once" : "Ask first"), () -> setPlaysLinks(!playsLinks));
         page.addView(links, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
         page.addView(LibraryActivity.bold(app.label(I18n.t("Server"), 32, LibraryActivity.TEXT)), LibraryActivity.margins(-1, -2, 0, app.dp(28), 0, app.dp(14)));

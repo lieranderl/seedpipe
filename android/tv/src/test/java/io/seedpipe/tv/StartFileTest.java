@@ -88,6 +88,50 @@ final class StartFileTest {
         eq(null, StartFile.list(List.of(one), one));
     }
 
+    /** Play on a link asks which file only where there is a choice: not for a film and its extras. */
+    static void testAChoiceNeedsSeveralFilesToPlay() {
+        Video one = file(0, "Show/Show.S01E01.mkv", 900);
+        Video two = file(1, "Show/Show.S01E02.mkv", 900);
+        Video sample = file(2, "Show/Sample/sample.mkv", 20);
+        Video track = file(3, "Show/Sound/Show.S01E01.mka", 90);
+        check(StartFile.several(List.of(one, two)), "two episodes");
+        check(StartFile.several(List.of(one, two, sample, track)), "two episodes, a sample and a sound track");
+        check(!StartFile.several(List.of(one)), "one episode");
+        check(!StartFile.several(List.of(one, sample, track)), "one episode, its sample and sound track");
+        check(!StartFile.several(List.of()), "nothing to play");
+        // Two films in one torrent, though Play alone would take the larger.
+        Video film = file(4, "Film.mkv", 9000);
+        Video other = file(5, "Another film.mkv", 2000);
+        check(StartFile.several(List.of(film, other)), "two films");
+        check(!StartFile.several(List.of(film, file(6, "Extras/Interview.mkv", 200))), "a film and an extra");
+    }
+
+    /** The film of a disc is one choice, however many files it has; its episodes are several. */
+    static void testADiscWithOneFilmIsNoChoice() {
+        Video menu = file(0, "Film/VIDEO_TS/VIDEO_TS.VOB", 1);
+        Video part = file(1, "Film/VIDEO_TS/VTS_01_1.VOB", 1024);
+        Video rest = file(2, "Film/VIDEO_TS/VTS_01_2.VOB", 700);
+        check(!StartFile.several(List.of(menu, part, rest)), "the parts of a DVD's film");
+        check(StartFile.several(List.of(menu, part, rest, file(3, "Film/VIDEO_TS/VTS_02_1.VOB", 900))), "two titles");
+        Video film = file(4, "Film/BDMV/STREAM/00001.m2ts", 25_000);
+        Video clip = file(5, "Film/BDMV/STREAM/00002.m2ts", 30);
+        check(!StartFile.several(List.of(film, clip)), "a Blu-ray's film and a clip");
+        check(StartFile.several(List.of(film, clip, file(6, "Film/BDMV/STREAM/00003.m2ts", 24_000))), "two episodes");
+        check(StartFile.several(List.of(file(7, "Film CD1.avi", 700), file(8, "Film CD2.avi", 700))), "two CDs");
+    }
+
+    /** The list to choose from leaves out separate sound tracks, but keeps what playback would start with. */
+    static void testAChoiceLeavesOutSoundTracks() {
+        Video sample = file(0, "Show/Sample/sample.mkv", 20);
+        Video one = file(1, "Show/Show.S01E01.mkv", 900);
+        Video dub = file(2, "Show/Dub/Show.S01E01.mka", 90);
+        Video two = file(3, "Show/Show.S01E02.mkv", 900);
+        List<Video> all = List.of(sample, one, dub, two);
+        eq(List.of(sample, one, two), StartFile.choices(all, one));
+        eq(all, StartFile.choices(all, dub));
+        eq(List.of(dub), StartFile.choices(List.of(dub), dub));
+    }
+
     /** Play all's list keeps the episodes before the one that starts, for the player's own Back. */
     static void testAQueueHoldsTheEpisodesAroundTheStart() {
         Video interview = file(0, "Extras/Interview.mkv", 50);

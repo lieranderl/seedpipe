@@ -493,26 +493,19 @@ fn prebuffer_options(input: &SettingsInput) -> String {
 /// None until it is published; the About section then names them as text.
 const REPOSITORY_URL: Option<&str> = Some("https://github.com/lieranderl/seedpipe");
 
-/// An About row of the host's own text (its lines as it wrote them), or
-/// nothing when there is none.
-fn report_row(label: &str, text: &str) -> String {
-    if text.is_empty() {
-        return String::new();
-    }
-    format!(
-        r#"
-  <dt class="text-base-content/75">{label}</dt><dd><pre class="max-h-80 overflow-auto whitespace-pre-wrap font-mono text-xs" translate="no">{}</pre></dd>"#,
-        views::escape(text)
-    )
-}
-
 /// A log under About (its lines as they were written), or nothing when it is
-/// empty. It starts collapsed, with its number of entries in the header. The
-/// tab remembers an opened one, as **Save and restart** reloads the page.
+/// empty. It starts collapsed, with its number of entries in the header (none
+/// when it has only other lines). The tab remembers an opened one, as **Save
+/// and restart** reloads the page.
 fn log_section(id: &str, label: &str, text: &str, entries: usize) -> String {
     if text.is_empty() {
         return String::new();
     }
+    let count = match entries {
+        0 => String::new(),
+        1 => "1 entry".to_owned(),
+        _ => format!("{entries} entries"),
+    };
     format!(
         r#"
 <details id="{id}" class="group rounded-box border border-base-300 px-4"
@@ -520,20 +513,32 @@ fn log_section(id: &str, label: &str, text: &str, entries: usize) -> String {
   <summary class="flex cursor-pointer list-none items-center gap-2 py-3 text-sm [&::-webkit-details-marker]:hidden">
     <span class="shrink-0 transition-transform group-open:rotate-90">{chevron}</span>
     <span class="font-medium">{label}</span>
-    <span class="shrink-0 text-base-content/75">{entries} {unit}</span>
+    <span class="shrink-0 text-base-content/75">{count}</span>
   </summary>
   <div class="pb-4"><pre class="max-h-80 overflow-auto whitespace-pre-wrap wrap-anywhere font-mono text-xs" tabindex="0" translate="no">{text}</pre></div>
 </details>"#,
         chevron = icons::icon(icons::CHEVRON_RIGHT, 16, false),
-        unit = if entries == 1 { "entry" } else { "entries" },
         text = views::escape(text),
     )
 }
 
+/// How many stops the host's text lists. The TV app writes one a line, after
+/// its date and time (`2026-12-16 21:14 · `); its other lines say since when
+/// the app runs, what Android added to a stop, and what to do about one.
+fn stops_listed(text: &str) -> usize {
+    text.lines()
+        .filter(|line| {
+            line.split_once(" · ").is_some_and(|(at, _)| {
+                at.len() == 16 && at.starts_with(|first: char| first.is_ascii_digit())
+            })
+        })
+        .count()
+}
+
 /// The About section: this build, whether a newer one is out (with `update`,
 /// the daemon's check; `changeable` when Network & cache can turn it on), the
-/// terms it ships under, where to donate, and the logs of this run and the
-/// previous one.
+/// terms it ships under, where to donate, the host's own stops, and the logs of
+/// this run and the previous one.
 fn about(update: Option<&crate::update::UpdateCheck>, changeable: bool) -> String {
     use seedpipe_types::build;
     let value = |text: Option<&str>| match text {
@@ -552,16 +557,17 @@ fn about(update: Option<&crate::update::UpdateCheck>, changeable: bool) -> Strin
         None => format!(r#"<span translate="no">{}</span>"#, views::escape(label)),
     };
     let now = crate::auth::unix_seconds().unwrap_or_default();
+    let stops = crate::recent::host_stops();
     let warnings = crate::recent::this_run(now);
     let previous = crate::recent::previous_run(now);
     format!(
         r#"<dl class="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[max-content_1fr]">
   <dt class="text-base-content/75">Version</dt><dd>{version}</dd>{updates}
   <dt class="text-base-content/75">Commit</dt><dd>{commit}</dd>
-  <dt class="text-base-content/75">Commit date</dt><dd>{date}</dd>{stops}
+  <dt class="text-base-content/75">Commit date</dt><dd>{date}</dd>
   <dt class="text-base-content/75">License</dt><dd>{license}</dd>
   <dt class="text-base-content/75">Privacy</dt><dd><span>The developers collect no personal data.</span> {privacy}</dd>{donate}
-</dl>{warnings}{previous}"#,
+</dl>{stops}{warnings}{previous}"#,
         version = value(Some(build::VERSION)),
         updates = update.map_or_else(String::new, |check| {
             format!(
@@ -576,7 +582,6 @@ fn about(update: Option<&crate::update::UpdateCheck>, changeable: bool) -> Strin
         }),
         commit = value(build::COMMIT),
         date = value(build::DATE),
-        stops = report_row("Recent stops", &crate::recent::host_stops()),
         license = document("Apache-2.0", "LICENSE"),
         privacy = document("PRIVACY.md", "PRIVACY.md"),
         donate = REPOSITORY_URL.map_or_else(String::new, |url| {
@@ -586,6 +591,7 @@ fn about(update: Option<&crate::update::UpdateCheck>, changeable: bool) -> Strin
                 views::escape(url)
             )
         }),
+        stops = log_section("recent-stops", "Recent stops", &stops, stops_listed(&stops)),
         warnings = log_section(
             "recent-warnings",
             "Recent warnings",
@@ -849,15 +855,23 @@ mod tests {
         );
     }
 
-    /// A report row shows the host's text escaped under a label that reads in
-    /// Russian too, and there is no row without text.
+    /// The host's stops are counted by their dated lines, in any language, and
+    /// a text without stops has no count in its header.
     #[test]
-    fn a_report_row_shows_the_hosts_text() {
-        assert_eq!(super::report_row("Recent stops", ""), "");
-        let row = super::report_row("Recent stops", "21:14 · <low memory>\n  lmk");
-        assert!(row.contains("Recent stops"), "{row}");
-        assert!(row.contains("21:14 · &lt;low memory&gt;\n  lmk"), "{row}");
-        assert_eq!(crate::i18n::untranslated(&row, &[]), Vec::<String>::new());
+    fn the_hosts_stops_are_counted_by_their_dates() {
+        let listed = "Android 14, BRAVIA\nРаботает с 2026-12-28 09:12\n\n\
+                      2026-12-27 21:14 · Закрыто очисткой ТВ (TCL) · 212 МБ · в кэше\n  tguard-kill · lowSwapFree\n\
+                      2026-12-26 08:03 · Приложение обновлено · на экране\n\n\
+                      Это устройство закрывает Seedpipe в фоне.";
+        assert_eq!(super::stops_listed(listed), 2);
+        let none = "Android 14, BRAVIA\nRunning since 2026-12-28 09:12\n\nNo stops on record.";
+        assert_eq!(super::stops_listed(none), 0);
+        let html = super::log_section("recent-stops", "Recent stops", none, 0);
+        assert!(
+            html.contains(">Recent stops<") && html.contains("No stops on record.</pre>"),
+            "{html}"
+        );
+        assert!(!html.contains("entries"), "{html}");
     }
 
     /// A log starts collapsed under a header with its number of entries, which
@@ -869,7 +883,7 @@ mod tests {
             super::log_section("previous-run", "Previous run", "", 0),
             ""
         );
-        for label in ["Recent warnings", "Previous run"] {
+        for label in ["Recent stops", "Recent warnings", "Previous run"] {
             let html = super::log_section("log", label, "-1m WARN <b>\n-2m NOTE started", 2);
             let (header, log) = html.split_once("</summary>").unwrap();
             let (details, _) = header.split_once("<summary").unwrap();

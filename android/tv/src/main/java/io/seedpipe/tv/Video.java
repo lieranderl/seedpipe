@@ -75,6 +75,9 @@ final class Video {
         return positionMs >= durationMs - durationMs / 20 || durationMs - positionMs < Math.min(durationMs / 10, 60_000);
     }
 
+    /** Its folder in the torrent, folders joined with '/'; empty at the top. */
+    String folder() { return path.substring(0, Math.max(0, path.lastIndexOf('/'))); }
+
     boolean isVideo() { return mime != null && mime.startsWith("video/"); }
 
     /** Where Resume starts: an estimate a little earlier, as the byte offset runs ahead of the picture. */

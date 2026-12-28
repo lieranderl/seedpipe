@@ -3,6 +3,7 @@ package io.seedpipe.tv;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -23,6 +24,8 @@ final class StartFile {
             + "|доп материалы|дополнительные материалы|вырезанные сцены) ");
     private static final Pattern NOT_LETTERS = Pattern.compile("[^\\p{L}]+");
     private static final Pattern NUMBER = Pattern.compile("[0-9]+");
+    /** The parts of one title of a DVD: VTS_01_1.VOB, VTS_01_2.VOB. */
+    private static final Pattern DVD_PART = Pattern.compile("(vts_[0-9]+)_[1-9]\\.vob$");
 
     private final List<Video> files;
     /** Each path in lower case. */
@@ -118,6 +121,37 @@ final class StartFile {
         var list = new ArrayList<Video>();
         for (int i : new StartFile(ordered).main) list.add(ordered.get(i));
         return list.size() > 1 && list.contains(start) ? list : null;
+    }
+
+    /**
+     * Whether there is a choice of what to play: more than one file besides samples, extras and
+     * separate sound tracks. The film of a disc is one, though a DVD splits it into parts and a
+     * Blu-ray keeps menus and short clips beside it (here, files under half the largest).
+     */
+    static boolean several(List<Video> ordered) {
+        StartFile all = new StartFile(ordered);
+        long largest = 0;
+        for (int i : all.main) largest = Math.max(largest, ordered.get(i).bytes);
+        var titles = new HashSet<String>();
+        for (int i : all.main) {
+            boolean clip = all.paths[i].contains("bdmv/stream/") && ordered.get(i).bytes < largest / 2;
+            if (!clip) titles.add(DVD_PART.matcher(all.paths[i]).replaceFirst("$1"));
+        }
+        return titles.size() > 1;
+    }
+
+    /**
+     * The files of {@code ordered} to choose from: without the separate sound tracks, which would
+     * stand between the episodes, unless playback would start with one ({@code start}) or there is
+     * no video.
+     */
+    static List<Video> choices(List<Video> ordered, Video start) {
+        StartFile all = new StartFile(ordered);
+        var choices = new ArrayList<Video>();
+        for (int i = 0; i < ordered.size(); i++) {
+            if (!all.isTrack(i) || ordered.get(i) == start) choices.add(ordered.get(i));
+        }
+        return ordered.stream().anyMatch(Video::isVideo) ? choices : ordered;
     }
 
     /**

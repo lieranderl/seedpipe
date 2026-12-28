@@ -50,6 +50,7 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.MimeTypeMap;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -277,8 +278,10 @@ public final class LibraryActivity extends Activity {
      * nothing, only a mark the engine noted since then counts, not one left from an earlier viewing.
      */
     private long playedSince;
-    /** The torrent a dialog is open for, "Up next" or "Play with", else null. */
+    /** The torrent a dialog is open for, "Up next", "Play with" or {@link #videoChoice}, else null. */
     private String asked;
+    /** The open list of a link's files to play one of ({@link #chooseVideo}), else null. */
+    private AlertDialog videoChoice;
     /** How often {@link #holdTemporary} says a temporary torrent is in use: the server removes one 5 minutes after. */
     private static final long HOLD_MS = 60_000;
     /**
@@ -332,7 +335,7 @@ public final class LibraryActivity extends Activity {
      * would not do, since other apps can send LibraryActivity an ADD of their own).
      */
     private Intent confirmedAdd;
-    /** Whether {@link #confirmedAdd} came from Play: add, then play where the main button would. */
+    /** Whether {@link #confirmedAdd} came from Play: add, then play ({@link #added}). */
     private boolean watchConfirmed;
     /** What Watch Next shows now ({@link WatchNextPlan#signature}), so an unchanged row is not rewritten. */
     private String watchNextShown;
@@ -518,11 +521,13 @@ public final class LibraryActivity extends Activity {
 
     /**
      * Rebuilds the activity for a new language or window size ({@link #onConfigurationChanged}), but not while
-     * buffering, a waiting player start or a request is in flight: a recreation would drop them
-     * (the saved state holds none), so the screen keeps the old fit until they end.
+     * buffering, a waiting player start, a request, the choice of a link's file or a link about to be opened
+     * is in flight: a recreation would drop them (the saved state holds none), so the screen keeps the old fit
+     * until they end.
      */
     private void refitWhenIdle() {
-        if (!refitPending || busy || buffering != null || pendingLaunch != null || isFinishing() || isDestroyed()) return;
+        if (!refitPending || busy || buffering != null || pendingLaunch != null || videoChoice != null
+                || (loaded && pendingOpen != null) || isFinishing() || isDestroyed()) return;
         refitPending = false;
         recreate();
     }
@@ -580,13 +585,19 @@ public final class LibraryActivity extends Activity {
     private void hold(Intent intent) {
         pendingOpen = intent;
         pendingPlays = intent != null && playsLinks() && OpenActivity.ADD.equals(intent.getAction())
-                && intent.getBooleanExtra(OpenActivity.EXTRA_MAY_PLAY, false);
+                && intent.getBooleanExtra(OpenActivity.EXTRA_MAY_PLAY, false) && accepted(intent.getData());
         focusBy = 0;
+    }
+
+    /** Not a magnet the server would refuse: that one asks, so that it closes nothing by itself. */
+    private static boolean accepted(Uri uri) {
+        return uri != null && (!"magnet".equalsIgnoreCase(uri.getScheme()) || Links.hasInfoHash(uri.toString()));
     }
 
     /**
      * Whether {@link #pendingOpen} plays without the question: the setting is on, no web page
-     * sent it, and it would not interrupt buffering or a panel, or drop unsaved settings.
+     * sent it, the server can add it, and it would not interrupt buffering or a panel, or drop
+     * unsaved settings.
      */
     private boolean playsPending() {
         return pendingPlays && playsLinks() && overlay == null
@@ -596,7 +607,8 @@ public final class LibraryActivity extends Activity {
     /**
      * Acts on {@link #pendingOpen} once the library is loaded and no request runs (else a later
      * {@link #finish} tries again): an add not yet confirmed asks first ({@link #confirmAdd}),
-     * unless it {@link #playsPending plays at once} and no dialog is open;
+     * unless it {@link #playsPending plays at once} and no dialog is open but the list of an
+     * earlier link ({@link #videoChoice}), which it replaces;
      * otherwise it closes what covers Home, then adds the link, searches, or resumes the Watch
      * Next file.
      */
@@ -604,6 +616,7 @@ public final class LibraryActivity extends Activity {
         Intent intent = pendingOpen;
         if (intent == null || !loaded || busy || isDestroyed()) return;
         boolean plays = intent != confirmedAdd && playsPending();
+        if (plays && videoChoice != null) videoChoice.dismiss();
         if (plays && !hasWindowFocus()) {
             // The library is still coming to the front, which plays; or a dialog is open, which asks.
             long now = SystemClock.uptimeMillis();
@@ -627,6 +640,7 @@ public final class LibraryActivity extends Activity {
         watchConfirmed = false;
         if (buffering != null) buffering.cancel();
         if (panel != null) panel.close();
+        if (videoChoice != null) videoChoice.dismiss();
         if (onSubScreen()) showHome();
         if (OpenActivity.ADD.equals(action)) {
             Uri uri = intent.getData();
@@ -652,8 +666,8 @@ public final class LibraryActivity extends Activity {
      * Any app, or a page in the TV's browser, can hand Seedpipe a magnet link or .torrent file:
      * name it and ask before anything downloads (and is shared from this TV's address). Asks over
      * whatever is on screen; only Add or Play interrupts it, through {@link #openPending} again.
-     * Play adds, then plays where the torrent's main button would: what catalog apps such as NUM
-     * hand over is meant to be watched. With {@code plays} it does so without asking.
+     * Play adds, then plays, of several files the one chosen ({@link #added}): what catalog apps
+     * such as NUM hand over is meant to be watched. With {@code plays} it does so without asking.
      */
     private void confirmAdd(Intent intent, boolean plays) {
         Uri uri = intent.getData();
@@ -670,8 +684,7 @@ public final class LibraryActivity extends Activity {
         } else {
             name = displayName(uri);
         }
-        // A magnet the server would refuse asks, so that it closes nothing by itself.
-        if (plays && (!magnet || Links.hasInfoHash(uri.toString()))) {
+        if (plays) {
             confirmed(intent, true);
             return;
         }
@@ -827,7 +840,11 @@ public final class LibraryActivity extends Activity {
         main.removeCallbacks(detailStats);
         if (buffering != null) buffering.pause();
         // Left with nothing to play (Home over "Up next", say): opened again, the app stays.
-        if (playing == null && !busy && buffering == null && pendingLaunch == null) endLink();
+        if (playing == null && !busy && buffering == null && pendingLaunch == null) {
+            endLink();
+            // Put off by the list of a link's files, say: the next start may bring a link, which it would drop.
+            main.post(this::refitWhenIdle);
+        }
         super.onStop();
     }
 
@@ -2432,8 +2449,9 @@ public final class LibraryActivity extends Activity {
     }
 
     /**
-     * After a link's video ({@link #fromLink}, {@link #playId} {@code id}): puts the library behind
-     * the app that sent it, unless something else came up meanwhile (another link, a request, a dialog).
+     * After a link's video, or when none of its files was chosen ({@link #chooseVideo}), while
+     * {@link #fromLink} and {@link #playId} is {@code id}: puts the library behind the app that
+     * sent it, unless something else came up meanwhile (another link, a request, a dialog).
      */
     private void returnToSender(int id) {
         if (!fromLink || id != playId) return;
@@ -2454,9 +2472,9 @@ public final class LibraryActivity extends Activity {
     }
 
     /**
-     * Keeps a temporary torrent while it buffers, its player is open, or the player or its next
-     * episode is being chosen: a player paused for long can drop its connection, and the server
-     * removes the torrent soon after.
+     * Keeps a temporary torrent while it buffers, its player is open, or the file of a link, the
+     * player or the next episode is being chosen: a player paused for long can drop its connection,
+     * and the server removes the torrent soon after.
      */
     private void holdWhilePlaying() {
         heldAsleep = 0;
@@ -2770,27 +2788,10 @@ public final class LibraryActivity extends Activity {
         row.setFocusable(true);
         row.setClickable(true);
         row.setBackground(states(SURFACE, SURFACE_FOCUSED, 12, false));
-        row.addView(bold(label(String.valueOf(number), 22, ACCENT)), new LinearLayout.LayoutParams(dp(40), -2));
-        LinearLayout texts = column();
         TextView name = bold(label(video.name, 18, TEXT));
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        texts.addView(name);
-        int dot = video.name.lastIndexOf('.');
-        String type = dot < 0 ? I18n.t("Video") : video.name.substring(dot + 1).toUpperCase(Locale.ROOT);
-        String meta = type + "  ·  " + size(video.bytes);
-        String progress = video.progress();
-        var line = new SpannableStringBuilder(meta);
-        if (progress != null) {
-            line.append("  ·  ");
-            int start = line.length();
-            line.append(progress);
-            line.setSpan(new ForegroundColorSpan(ACCENT_SOFT), start, line.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            meta += ", " + progress;
-        }
-        texts.addView(label("", 15, MUTED), margins(-2, -2, 0, dp(2), 0, 0));
-        ((TextView) texts.getChildAt(texts.getChildCount() - 1)).setText(line);
-        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+        String meta = describeFile(row, number, name, video, "", MUTED);
         row.setContentDescription(I18n.f("Play %s", video.name) + ", " + meta + ". " + I18n.t(tv ? "Hold OK for file actions" : "Touch and hold for file actions"));
         // Full-width rows sit flush with the scroller's edges: lift without zooming, so the
         // focus ring is never cut.
@@ -2810,6 +2811,33 @@ public final class LibraryActivity extends Activity {
             return true;
         });
         return row;
+    }
+
+    /**
+     * Fills a file's row: its number, {@code name}, and under it {@code folder} (may be empty), type,
+     * size and where it stopped, in {@code color}. Returns that line, for a screen reader.
+     */
+    private String describeFile(LinearLayout row, int number, TextView name, Video video, String folder, int color) {
+        row.addView(bold(label(String.valueOf(number), 22, ACCENT)), new LinearLayout.LayoutParams(dp(40), -2));
+        LinearLayout texts = column();
+        texts.addView(name);
+        int dot = video.name.lastIndexOf('.');
+        String type = dot < 0 ? I18n.t("Video") : video.name.substring(dot + 1).toUpperCase(Locale.ROOT);
+        String meta = (folder.isEmpty() ? "" : folder + "  ·  ") + type + "  ·  " + size(video.bytes);
+        String progress = video.progress();
+        var line = new SpannableStringBuilder(meta);
+        if (progress != null) {
+            line.append("  ·  ");
+            int start = line.length();
+            line.append(progress);
+            line.setSpan(new ForegroundColorSpan(ACCENT_SOFT), start, line.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            meta += ", " + progress;
+        }
+        TextView facts = label("", 15, color);
+        facts.setText(line);
+        texts.addView(facts, margins(-2, -2, 0, dp(2), 0, 0));
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+        return meta;
     }
 
     private void fileActions(String hash, Video video, String title) {
@@ -3346,6 +3374,58 @@ public final class LibraryActivity extends Activity {
         playAt(hash, video, title, resume ? video.startMs() : 0, resume ? video.resumeBytes() : 0,
                 StartFile.list(videos, video), videos);
         fromLink = true;
+    }
+
+    /**
+     * Play on a link with several episodes or films: asks which of {@code videos}, starting on
+     * {@code start}, where the torrent's main button would. One stopped part-way goes on from
+     * there. Back returns to the app that sent the link.
+     */
+    private void chooseVideo(String hash, Video start, String title, List<Video> videos) {
+        List<Video> choices = StartFile.choices(videos, start);
+        // Files of several seasons may have the same names: their folders tell them apart.
+        boolean folders = choices.stream().map(Video::folder).distinct().count() > 1;
+        var rows = new ArrayAdapter<Video>(this, 0, choices) {
+            @Override public View getView(int position, View old, ViewGroup parent) {
+                Video video = choices.get(position);
+                LinearLayout row = new LinearLayout(getContext());
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(24), dp(10), dp(24), dp(10));
+                // Whole, where Detail shortens it: the number of the episode is often in the middle.
+                TextView name = bold(label(video.name, 18, TEXT));
+                name.setMaxLines(3);
+                name.setEllipsize(TextUtils.TruncateAt.END);
+                describeFile(row, position + 1, name, video, folders ? video.folder() : "", SOFT);
+                return row;
+            }
+        };
+        // Left with Home while the link loaded: opened again, the app stays, as in onStop.
+        fromLink = !stopped;
+        int id = playId;
+        asked = hash;
+        holdWhilePlaying();
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(I18n.f("Choose a file from “%s”", title))
+                .setAdapter(rows, (ignored, which) -> {
+                    boolean link = fromLink && id == playId;
+                    Video video = choices.get(which);
+                    playLink(hash, video, title, video.resumable(), videos);
+                    fromLink = link;
+                })
+                .setNegativeButton(I18n.t("Cancel"), (ignored, which) -> returnToSender(id))
+                .setOnCancelListener(ignored -> returnToSender(id))
+                .create();
+        dialog.setOnDismissListener(ignored -> {
+            if (videoChoice != dialog) return;
+            videoChoice = null;
+            asked = null;
+            // Else onStop does it, or the request that starts the file.
+            if (!fromLink) main.post(this::refitWhenIdle);
+        });
+        // Only once shown does the list know whether a remote or a finger moves in it. The file
+        // before it stays in sight: there is more above.
+        dialog.setOnShowListener(ignored -> dialog.getListView().setSelectionFromTop(choices.indexOf(start), dp(56)));
+        videoChoice = dialog;
+        dialog.show();
     }
 
     /**
@@ -4936,13 +5016,15 @@ public final class LibraryActivity extends Activity {
         showLibrary(added.list);
         String hash = added.torrent.optString("info_hash");
         if (added.files != null) {
-            // Play: start where the main button would; a torrent with nothing to play opens its page.
+            // Play: of several episodes or films the one the viewer chooses, else where the main
+            // button would start; a torrent with nothing to play opens its page.
             JSONObject torrent = byHash.get(hash);
             List<Video> videos = playable(added.files);
             if (torrent == null || videos.isEmpty()) openDetail(hash);
             else {
                 Start start = Start.of(videos);
-                playLink(hash, start.video, title(torrent), start.resume, videos);
+                if (StartFile.several(videos)) chooseVideo(hash, start.video, title(torrent), videos);
+                else playLink(hash, start.video, title(torrent), start.resume, videos);
             }
             return;
         }
@@ -5168,9 +5250,12 @@ public final class LibraryActivity extends Activity {
         if (busy) showMessage(text + "  ·  " + I18n.t("Back to cancel"));
     }
 
-    /** Nothing runs or covers the screens and the activity is in front: a dialog may open by itself. */
+    /**
+     * Nothing runs or covers the screens, no link waits for the choice of its file (a request would
+     * keep that from playing) and the activity is in front: a dialog may open by itself.
+     */
     boolean idle() {
-        return !busy && !stopped && overlay == null && !isFinishing() && !isDestroyed();
+        return !busy && !stopped && overlay == null && videoChoice == null && !isFinishing() && !isDestroyed();
     }
 
     /** A message that clears itself after a few seconds. */
