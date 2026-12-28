@@ -43,7 +43,7 @@ pub(crate) enum Hls {}
 
 #[cfg(not(all(feature = "hls", not(target_os = "android"))))]
 impl Hls {
-    fn begin(&self, _: &str, _: u32, _: u64, _: Option<&str>) -> Result<String, Refusal> {
+    async fn begin(&self, _: &str, _: u32, _: u64, _: Option<&str>) -> Result<String, Refusal> {
         match *self {}
     }
     async fn status(&self, _: &str) -> Option<Status> {
@@ -256,6 +256,7 @@ async fn start(
     });
     let id = hls
         .begin(&ih, file, input.start_ms, audio.as_deref())
+        .await
         .map_err(Refusal::problem)?;
     let media = hls.media_path(&id).ok_or(NO_SESSION)?;
     let status = format!("/api/v1/hls/{id}");
@@ -414,28 +415,39 @@ exec sleep 30
     }
 
     async fn fixture(worker: Option<&str>) -> Fixture {
+        fixture_of(worker, false).await
+    }
+
+    /// With a temporary torrent, one that is removed soon after its last use.
+    async fn fixture_of(worker: Option<&str>, temporary: bool) -> Fixture {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("test directory");
         let path = dir.path().join("test-worker");
         std::fs::write(&path, worker.unwrap_or(WORKER)).expect("write worker");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
             .expect("executable worker");
-        let engine = Engine::start(seedpipe_engine::EngineConfig {
+        let mut config = seedpipe_engine::EngineConfig {
             dht: false,
             upnp: false,
             listen: None,
             ..Default::default()
-        })
-        .await;
+        };
+        if temporary {
+            config.sleep_after = Duration::from_millis(100);
+            config.temporary_linger = Duration::from_millis(100);
+        }
+        let engine = Engine::start(config).await;
         let mut metainfo =
             b"d4:infod6:lengthi1048576e4:name9:movie.mkv12:piece lengthi262144e6:pieces80:"
                 .to_vec();
         metainfo.extend_from_slice(&[7; 80]);
         metainfo.extend_from_slice(b"ee");
         let meta = seedpipe_engine::Meta::from_torrent(&metainfo).expect("valid fixture");
-        let torrent = engine
-            .add(meta, seedpipe_engine::AddOptions::default())
-            .expect("register fixture");
+        let options = seedpipe_engine::AddOptions {
+            temporary,
+            ..Default::default()
+        };
+        let torrent = engine.add(meta, options).expect("register fixture");
         let hls = Hls::start(engine.clone(), path)
             .await
             .expect("worker check");
@@ -904,6 +916,42 @@ exec sleep 30
                 .await
                 .is_err()
         );
+        engine.shutdown().await;
+    }
+
+    /// The console and web apps end their session when paused for long, and
+    /// start another to go on: their temporary torrent may be gone by then.
+    #[tokio::test]
+    async fn a_new_session_brings_a_removed_temporary_torrent_back() {
+        let Fixture {
+            engine,
+            app,
+            base,
+            _dir,
+            ..
+        } = fixture_of(None, true).await;
+        let info_hash = engine.list()[0].info_hash();
+        let start = format!("{base}/hls");
+        let film = engine.get(&info_hash).expect("registered");
+        drop(film.open(seedpipe_types::FileIdx(0), 0).expect("played"));
+        drop(film);
+        let gone = async {
+            while engine.get(&info_hash).is_some() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), gone)
+            .await
+            .expect("removed while idle");
+        let missing = start.replace("/files/0/", "/files/1/");
+        for (path, status) in [
+            (&missing, StatusCode::NOT_FOUND),
+            (&start, StatusCode::ACCEPTED),
+        ] {
+            let answer = call(&app, Method::POST, path, AUTHED, "{}").await;
+            assert_eq!(answer.status(), status, "{path}");
+        }
+        assert!(engine.get(&info_hash).is_some_and(|t| t.is_temporary()));
         engine.shutdown().await;
     }
 

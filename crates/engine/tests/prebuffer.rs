@@ -602,3 +602,43 @@ async fn the_byte_of_a_saved_time_stands_for_the_time() {
     assert_eq!((other.start, other.start_ms), (100 * MIB, None));
     eng.shutdown().await;
 }
+
+/// Films left paused keep their readers for hours, but not the memory: once they
+/// sleep, a film to play next gets it. Each still goes on afterwards.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn paused_films_leave_their_memory_to_the_next_one() {
+    let eng = Engine::start(EngineConfig {
+        cache_bytes: 16 * MIB,
+        burst_allowance: 0,
+        keep_warm: Duration::from_millis(300),
+        sleep_after: Duration::from_millis(300),
+        ..config(Duration::from_secs(60))
+    })
+    .await;
+    let mut paused = Vec::new();
+    for seed in 60..63 {
+        let fx = Fixture::new(2 << 20, &[24 * MIB], seed);
+        let t = add(&eng, &fx).await;
+        let mut player = t.open(FileIdx(0), 5 * MIB).unwrap();
+        let mut at = 5 * MIB;
+        while at < 8 * MIB + MIB / 2 {
+            at += player.next().await.unwrap().unwrap().len() as u64;
+        }
+        wait_for("sleep", 20, || t.status().asleep.then_some(())).await;
+        assert!(t.status().pieces_resident > 0, "what comes next stays");
+        paused.push((fx, player, at));
+    }
+    let next = add(&eng, &Fixture::new(2 << 20, &[24 * MIB], 63)).await;
+    next.prebuffer(FileIdx(0), 0, 10.0).unwrap();
+    wait_for("the prebuffer of the next film", 20, || {
+        next.prebuffer_status(FileIdx(0))
+            .unwrap()
+            .ready
+            .then_some(())
+    })
+    .await;
+    for (fx, player, at) in paused {
+        assert!(read_all(player).await == fx.data[at as usize..]);
+    }
+    eng.shutdown().await;
+}

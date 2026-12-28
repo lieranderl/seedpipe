@@ -339,8 +339,14 @@ final class SeedpipeApi {
         OPEN.remove(thread, connection);
     }
 
+    /**
+     * How long a player's links stay valid: the server's longest, for a long pause and for a
+     * whole season in one go.
+     */
+    private static final int LINK_TTL_SECONDS = 43200;
+
     Uri playback(String hash, int index) throws Exception {
-        byte[] payload = new JSONObject().put("file", index).put("ttl_seconds", 14400)
+        byte[] payload = new JSONObject().put("file", index).put("ttl_seconds", LINK_TTL_SECONDS)
                 .toString().getBytes(StandardCharsets.UTF_8);
         String path = new JSONObject(request(torrent(hash) + "/playback", payload, "application/json"))
                 .getString("path");
@@ -352,12 +358,7 @@ final class SeedpipeApi {
      * of its files, subtitles included; "" when the server needs none.
      */
     String torrentCredential(String hash) throws Exception {
-        return torrentCredential(hash, 14400);
-    }
-
-    /** {@link #torrentCredential(String)} valid for {@code ttlSeconds} (the server takes up to 43200). */
-    String torrentCredential(String hash, int ttlSeconds) throws Exception {
-        byte[] payload = new JSONObject().put("ttl_seconds", ttlSeconds).toString().getBytes(StandardCharsets.UTF_8);
+        byte[] payload = new JSONObject().put("ttl_seconds", LINK_TTL_SECONDS).toString().getBytes(StandardCharsets.UTF_8);
         String path = new JSONObject(request(torrent(hash) + "/playback", payload, "application/json"))
                 .getString("path");
         int query = path.indexOf('?');

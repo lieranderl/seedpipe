@@ -206,7 +206,7 @@ impl Scheduler {
             }
             if pc.evictable {
                 ensure!(
-                    pc.st == PState::Verified && !self.protected(p as u32),
+                    pc.st == PState::Verified && (self.asleep || !self.protected(p as u32)),
                     "I3: piece {p} evictable but protected"
                 );
             }

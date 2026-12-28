@@ -282,8 +282,9 @@ public final class LibraryActivity extends Activity {
     /** How often {@link #holdTemporary} says a temporary torrent is in use: the server removes one 5 minutes after. */
     private static final long HOLD_MS = 60_000;
     /**
-     * It gives up after this many turns asleep in a row: 4 hours, the life of a playback link,
-     * for a player that says when it closes, and 10 minutes otherwise (VLC, an open dialog).
+     * It gives up after this many turns asleep in a row: 4 hours for a player that says when it
+     * closes, and 10 minutes otherwise (VLC, an open dialog). A player that goes on after that
+     * brings the torrent back by its link.
      */
     private static final int HOLD_PLAYER_MAX = 4 * 60, HOLD_ASLEEP_MAX = 10;
     private int heldAsleep;
@@ -3242,9 +3243,6 @@ public final class LibraryActivity extends Activity {
         }
     }
 
-    /** How long Play all's links stay valid: the server's longest, for a whole season in one go. */
-    private static final int LIST_TTL_SECONDS = 43200;
-
     /**
      * Play all's list of the files in {@code queue}, starting at file {@code index}: one playback
      * credential for the whole torrent signs every file's stream path from the listing (two
@@ -3259,7 +3257,7 @@ public final class LibraryActivity extends Activity {
             JSONObject file = files.optJSONObject(i);
             if (file != null && file.optString("stream", "").startsWith("/stream/")) streams.put(file.optInt("index", -1), file);
         }
-        String credential = client.torrentCredential(hash, LIST_TTL_SECONDS);
+        String credential = client.torrentCredential(hash);
         PlayList list = new PlayList(hash);
         int first = 0;
         for (int i = 0; i < queue.size(); i++) if (queue.get(i).index == index) first = PlayerLists.from(queue.size(), i);
