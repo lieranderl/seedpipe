@@ -43,7 +43,7 @@ pub(crate) enum Hls {}
 
 #[cfg(not(all(feature = "hls", not(target_os = "android"))))]
 impl Hls {
-    fn begin(&self, _: &str, _: u32, _: u64, _: Option<&str>) -> Result<String, Refusal> {
+    async fn begin(&self, _: &str, _: u32, _: u64, _: Option<&str>) -> Result<String, Refusal> {
         match *self {}
     }
     async fn status(&self, _: &str) -> Option<Status> {
@@ -256,6 +256,7 @@ async fn start(
     });
     let id = hls
         .begin(&ih, file, input.start_ms, audio.as_deref())
+        .await
         .map_err(Refusal::problem)?;
     let media = hls.media_path(&id).ok_or(NO_SESSION)?;
     let status = format!("/api/v1/hls/{id}");
@@ -414,28 +415,39 @@ exec sleep 30
     }
 
     async fn fixture(worker: Option<&str>) -> Fixture {
+        fixture_of(worker, false).await
+    }
+
+    /// With a temporary torrent, one that is removed soon after its last use.
+    async fn fixture_of(worker: Option<&str>, temporary: bool) -> Fixture {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("test directory");
         let path = dir.path().join("test-worker");
         std::fs::write(&path, worker.unwrap_or(WORKER)).expect("write worker");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
             .expect("executable worker");
-        let engine = Engine::start(seedpipe_engine::EngineConfig {
+        let mut config = seedpipe_engine::EngineConfig {
             dht: false,
             upnp: false,
             listen: None,
             ..Default::default()
-        })
-        .await;
+        };
+        if temporary {
+            config.sleep_after = Duration::from_millis(100);
+            config.temporary_linger = Duration::from_millis(100);
+        }
+        let engine = Engine::start(config).await;
         let mut metainfo =
             b"d4:infod6:lengthi1048576e4:name9:movie.mkv12:piece lengthi262144e6:pieces80:"
                 .to_vec();
         metainfo.extend_from_slice(&[7; 80]);
         metainfo.extend_from_slice(b"ee");
         let meta = seedpipe_engine::Meta::from_torrent(&metainfo).expect("valid fixture");
-        let torrent = engine
-            .add(meta, seedpipe_engine::AddOptions::default())
-            .expect("register fixture");
+        let options = seedpipe_engine::AddOptions {
+            temporary,
+            ..Default::default()
+        };
+        let torrent = engine.add(meta, options).expect("register fixture");
         let hls = Hls::start(engine.clone(), path)
             .await
             .expect("worker check");
@@ -752,6 +764,165 @@ exec sleep 30
         engine.shutdown().await;
     }
 
+    /// Publishes a playlist that has its end already, then waits for a rate,
+    /// which says how it goes on.
+    const ENDING_WORKER: &str = r#"#!/bin/sh
+if [ "$1" = "--check" ]; then exit 0; fi
+printf '{"start_ms":0,"duration_ms":300000,"audio":null}' > timing.json
+printf 'segment' > segment00000.ts
+printf '#EXTM3U\n#EXTINF:2,\nsegment00000.ts\n#EXT-X-ENDLIST' > index.m3u8
+until [ -s rate ]; do sleep 0.05; done
+case $(cat rate) in
+50) exit 0 ;;
+60) exit 1 ;;
+65) exit 3 ;;
+70) kill -TERM $$ ;;
+80) i=0; while [ $i -lt 100 ]; do : > file$i; i=$((i + 1)); done ;;
+esac
+exec sleep 30
+"#;
+
+    /// The warnings of this thread, which runs a whole `#[tokio::test]`.
+    #[derive(Clone, Default)]
+    struct Warnings(Arc<std::sync::Mutex<Vec<String>>>);
+
+    impl Warnings {
+        fn lines(&self) -> Vec<String> {
+            self.0.lock().expect("lines").clone()
+        }
+    }
+
+    impl tracing::Subscriber for Warnings {
+        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+            *metadata.level() <= tracing::Level::WARN
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            struct Line(String);
+            impl tracing::field::Visit for Line {
+                fn record_debug(&mut self, field: &tracing::field::Field, v: &dyn std::fmt::Debug) {
+                    self.0 += &format!("{field}={v:?} ");
+                }
+            }
+            let mut line = Line(String::new());
+            event.record(&mut line);
+            self.0.lock().expect("lines").push(line.0.trim().to_owned());
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    /// Play [`ENDING_WORKER`]'s session until its manifest changes, then give
+    /// that answer, the session's status and the warnings.
+    async fn ending(percent: u16) -> (StatusCode, String, serde_json::Value, Vec<String>) {
+        let warnings = Warnings::default();
+        let _log = tracing::subscriber::set_default(warnings.clone());
+        let Fixture {
+            engine,
+            app,
+            base,
+            _dir,
+            ..
+        } = fixture(Some(ENDING_WORKER)).await;
+        let created =
+            json(call(&app, Method::POST, &format!("{base}/hls"), AUTHED, "{}").await).await;
+        let status = created["status"].as_str().expect("status URL");
+        let ready = ready(&app, status).await;
+        let stream = ready["stream"].as_str().expect("stream").to_owned();
+        let manifest = async || {
+            let response = call(&app, Method::GET, &stream, &[], "").await;
+            let code = response.status();
+            let body = to_bytes(response.into_body(), 4096).await.expect("body");
+            (code, String::from_utf8(body.to_vec()).expect("text"))
+        };
+        let live = "#EXTM3U\n#EXTINF:2,\nsegment00000.ts\n".to_owned();
+        assert_eq!(manifest().await, (StatusCode::OK, live.clone()));
+        let rate = format!(r#"{{"percent":{percent}}}"#);
+        let rated = call(&app, Method::POST, &format!("{status}/rate"), AUTHED, &rate).await;
+        assert_eq!(rated.status(), StatusCode::NO_CONTENT);
+        let changed = async {
+            loop {
+                let (code, text) = manifest().await;
+                if (code, &text) != (StatusCode::OK, &live) {
+                    return (code, text);
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let (code, text) = tokio::time::timeout(Duration::from_secs(10), changed)
+            .await
+            .expect("the worker's end shows in the manifest");
+        let after = json(call(&app, Method::GET, status, AUTHED, "").await).await;
+        drop(app);
+        engine.shutdown().await;
+        (code, text, after, warnings.lines())
+    }
+
+    #[tokio::test]
+    async fn only_a_finished_conversion_ends_its_playlist() {
+        let (code, text, status, warnings) = ending(50).await;
+        assert_eq!(code, StatusCode::OK);
+        assert!(text.ends_with("\n#EXT-X-ENDLIST"), "{text}");
+        assert_eq!(status["state"], "ready");
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[tokio::test]
+    async fn a_failed_conversion_withdraws_its_playlist_and_logs_why() {
+        // Told to stop, as by Ctrl-C along with the daemon, is no failure.
+        for (percent, error, reason) in [
+            (60, "conversion", Some("the worker failed (exit status: 1)")),
+            (
+                65,
+                "unsupported",
+                Some("the worker failed (exit status: 3)"),
+            ),
+            (70, "conversion", None),
+            (80, "conversion", Some("its files outgrew the limit")),
+        ] {
+            let (code, _, status, warnings) = ending(percent).await;
+            assert_eq!(code, StatusCode::NOT_FOUND, "{percent}");
+            assert_eq!(status["state"], "failed", "{percent}");
+            assert_eq!(status["error"], error, "{percent}");
+            // The whole line: it names neither the film nor the source.
+            let line = reason.map(|why| format!("message=HLS conversion stopped reason={why}"));
+            assert_eq!(warnings, Vec::from_iter(line), "{percent}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_abandoned_conversion_stops_without_a_warning() {
+        let warnings = Warnings::default();
+        let _log = tracing::subscriber::set_default(warnings.clone());
+        let Fixture {
+            engine,
+            hls,
+            app,
+            base,
+            _dir,
+        } = fixture(None).await;
+        let created =
+            json(call(&app, Method::POST, &format!("{base}/hls"), AUTHED, "{}").await).await;
+        ready(&app, created["status"].as_str().expect("status URL")).await;
+        let id = created["id"].as_str().expect("id");
+        hls.abandon(id);
+        let closed = async {
+            while hls.media_path(id).is_some() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), closed)
+            .await
+            .expect("the session expired");
+        assert!(warnings.lines().is_empty(), "{:?}", warnings.lines());
+        drop(app);
+        engine.shutdown().await;
+    }
+
     #[tokio::test]
     async fn signed_subtitles_wait_for_their_first_cue() {
         let Fixture {
@@ -904,6 +1075,42 @@ exec sleep 30
                 .await
                 .is_err()
         );
+        engine.shutdown().await;
+    }
+
+    /// The console and web apps end their session when paused for long, and
+    /// start another to go on: their temporary torrent may be gone by then.
+    #[tokio::test]
+    async fn a_new_session_brings_a_removed_temporary_torrent_back() {
+        let Fixture {
+            engine,
+            app,
+            base,
+            _dir,
+            ..
+        } = fixture_of(None, true).await;
+        let info_hash = engine.list()[0].info_hash();
+        let start = format!("{base}/hls");
+        let film = engine.get(&info_hash).expect("registered");
+        drop(film.open(seedpipe_types::FileIdx(0), 0).expect("played"));
+        drop(film);
+        let gone = async {
+            while engine.get(&info_hash).is_some() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), gone)
+            .await
+            .expect("removed while idle");
+        let missing = start.replace("/files/0/", "/files/1/");
+        for (path, status) in [
+            (&missing, StatusCode::NOT_FOUND),
+            (&start, StatusCode::ACCEPTED),
+        ] {
+            let answer = call(&app, Method::POST, path, AUTHED, "{}").await;
+            assert_eq!(answer.status(), status, "{path}");
+        }
+        assert!(engine.get(&info_hash).is_some_and(|t| t.is_temporary()));
         engine.shutdown().await;
     }
 

@@ -1,9 +1,10 @@
 //! Temporary torrents ([`crate::AddOptions::temporary`]): added to play and
 //! never stored, they are removed once idle for
-//! [`crate::EngineConfig::temporary_linger`].
+//! [`crate::EngineConfig::temporary_linger`]. One that was played comes back
+//! when its player asks for more ([`Engine::torrent_to_play`]).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{Arc, Weak, atomic::Ordering},
     time::{Duration, Instant},
 };
@@ -11,16 +12,121 @@ use std::{
 use seedpipe_wire::Id20;
 use tokio_util::sync::CancellationToken;
 
-use crate::{Engine, EngineInner, TorrentHandle, persist::Idle};
+use crate::{
+    AddOptions, Engine, EngineError, EngineInner, FileIdx, Meta, StoredFile, TorrentDetails,
+    TorrentHandle, lock, persist::Idle,
+};
 
 /// How often the temporary torrents are looked at: a few atomics and locks each.
 const CHECK_EVERY: Duration = Duration::from_secs(5);
+/// How long a removed torrent can come back: as long as the longest playback
+/// link lives.
+const PLAYABLE_FOR: Duration = Duration::from_secs(12 * 60 * 60);
+/// Most removed torrents that can come back, and most metadata held for them
+/// (the newest may be larger by itself).
+const MAX_REMOVED: usize = 8;
+const MAX_REMOVED_BYTES: usize = 8 << 20;
+
+/// Temporary torrents that were played and then removed while idle, oldest
+/// first. A player paused for long may close its connection (many do when the
+/// screen goes off) and ask for the rest hours later, by the link it has.
+#[derive(Default)]
+pub(crate) struct Removed(VecDeque<RemovedTorrent>);
+
+struct RemovedTorrent {
+    meta: Arc<Meta>,
+    details: TorrentDetails,
+    at: Instant,
+}
+
+impl Removed {
+    fn push(&mut self, meta: Arc<Meta>, details: TorrentDetails, now: Instant) {
+        self.forget(&meta.info_hash);
+        self.0.push_back(RemovedTorrent {
+            meta,
+            details,
+            at: now,
+        });
+        self.trim(now);
+    }
+
+    fn trim(&mut self, now: Instant) {
+        self.0
+            .retain(|t| now.saturating_duration_since(t.at) < PLAYABLE_FOR);
+        let mut bytes: usize = self.0.iter().map(|t| t.meta.info_bytes.len()).sum();
+        while self.0.len() > MAX_REMOVED || (bytes > MAX_REMOVED_BYTES && self.0.len() > 1) {
+            let Some(oldest) = self.0.pop_front() else {
+                return;
+            };
+            bytes -= oldest.meta.info_bytes.len();
+        }
+    }
+
+    fn get(&self, info_hash: &Id20, now: Instant) -> Option<(Arc<Meta>, TorrentDetails)> {
+        self.0
+            .iter()
+            .find(|t| {
+                t.meta.info_hash == *info_hash && now.saturating_duration_since(t.at) < PLAYABLE_FOR
+            })
+            .map(|t| (t.meta.clone(), t.details.clone()))
+    }
+
+    pub(crate) fn forget(&mut self, info_hash: &Id20) {
+        self.0.retain(|t| t.meta.info_hash != *info_hash);
+    }
+}
 
 impl Engine {
+    /// [`Engine::torrent`] for a player. A temporary torrent that was played and
+    /// then removed while idle is added again as it was, for the player whose
+    /// link outlived it. One the user removed stays removed.
+    pub async fn torrent_to_play(&self, info_hash: &Id20) -> Result<TorrentHandle, EngineError> {
+        match self.torrent(info_hash).await {
+            Err(EngineError::NotFound) => self.bring_back(info_hash).await,
+            found => found,
+        }
+    }
+
+    /// A file of a temporary torrent that [`Engine::torrent_to_play`] would bring back.
+    pub fn removed_file(&self, info_hash: &Id20, index: u32) -> Option<StoredFile> {
+        let (meta, _) = lock(&self.inner.removed).get(info_hash, Instant::now())?;
+        meta.file(FileIdx(index)).map(StoredFile::from)
+    }
+
+    async fn bring_back(&self, info_hash: &Id20) -> Result<TorrentHandle, EngineError> {
+        // One at a time, and not while the old one still stops: the player's
+        // next request, or another's, finds the torrent back. Nothing waits once
+        // it is added, so a player that hangs up leaves nothing half done.
+        let _lifecycle = self.inner.wake.lock().await;
+        if let Some(t) = self.get(info_hash) {
+            return Ok(t);
+        }
+        let removed = lock(&self.inner.removed).get(info_hash, Instant::now());
+        let Some((meta, details)) = removed else {
+            return Err(EngineError::NotFound);
+        };
+        let mut opts = AddOptions {
+            temporary: true,
+            ..AddOptions::default()
+        };
+        opts.sources = self.sources(&meta.trackers, &opts, meta.private).await;
+        let t = match self.add_with_details(meta, opts, details) {
+            // Added meanwhile.
+            Err(EngineError::Exists) => return self.get(info_hash).ok_or(EngineError::Busy),
+            added => added?,
+        };
+        // Its player may hang up before it opens the file, and ask again later.
+        t.inner.played.store(true, Ordering::Relaxed);
+        lock(&self.inner.removed).forget(info_hash);
+        tracing::info!(torrent = %t.meta().name, "temporary torrent back for its player");
+        Ok(t)
+    }
+
     /// Remove the temporary torrents unused ([`unused`]) for `temporary_linger`. `idle` is when each was first seen idle.
     async fn drop_idle_temporary(&self, idle: &mut HashMap<Id20, Idle>) {
         let after = self.inner.cfg.temporary_linger;
         let now = Instant::now();
+        lock(&self.inner.removed).trim(now);
         let temporary: Vec<_> = self
             .list()
             .into_iter()
@@ -67,7 +173,14 @@ impl Engine {
                 return;
             }
             let handle = registry.remove(ih);
-            self.payload_cap(&registry, 0);
+            if let Some(t) = &handle
+                && t.inner.played.load(Ordering::Relaxed)
+                && t.failure().is_none()
+            {
+                let details = lock(&t.inner.details).clone();
+                lock(&self.inner.removed).push(t.meta().clone(), details, Instant::now());
+            }
+            self.lower_payload_cap(&registry);
             handle
         };
         let Some(handle) = handle else { return };

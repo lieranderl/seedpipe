@@ -43,6 +43,7 @@ async fn start(
 ) -> Result<(StatusCode, Json<serde_json::Value>), StatusCode> {
     let id = manager(&ui)?
         .begin(&ih, input.file, input.start_ms, input.audio.as_deref())
+        .await
         .map_err(|refusal| refusal.status())?;
     Ok((
         StatusCode::ACCEPTED,

@@ -2901,6 +2901,19 @@ fn suspend_keeps_what_a_paused_reader_protects() {
     assert_eq!(sim.h.s.piece_counts(), (0, kept.len()));
     assert_eq!(sim.h.s.reserved_slabs(), sim.h.b.used as u64);
     assert!(sim.h.b.used > 0);
+    // Another torrent may take it meanwhile.
+    let marked = |out: &[Command], on: bool| -> Vec<u32> {
+        out.iter()
+            .filter_map(|c| match c {
+                Command::MarkEvictable { piece, on: o } if *o == on => Some(piece.0),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        BTreeSet::from_iter(marked(&out, true)),
+        BTreeSet::from_iter(kept.clone())
+    );
     // The paused player goes away while the torrent sleeps: suspending again frees it.
     sim.feed(Event::ReaderClosed(ReaderId(1)));
     out.clear();
@@ -2908,6 +2921,40 @@ fn suspend_keeps_what_a_paused_reader_protects() {
     sim.h.s.check_invariants(&sim.h.b).unwrap();
     assert!(verified(&sim.h).is_empty());
     assert_eq!((sim.h.s.reserved_slabs(), sim.h.b.used), (0, 0));
+}
+
+#[test]
+fn a_reader_that_goes_on_after_a_suspend_protects_its_pieces_again() {
+    let pl = 256 * KIB;
+    let mut sim = Sim::new(H::simple(pl as u32, 64 * MIB, 64 * MIB));
+    sim.add_peer(0, Link::new(ticks::ms(5), 50e6));
+    let c = sim.h.open(1, 3 * pl + 100, None);
+    sim.absorb(&c);
+    let until = sim.h.now + ticks::secs(2);
+    sim.run_until(until);
+    sim.feed(Event::ReaderPaused(ReaderId(1)));
+    let mut out = Vec::new();
+    let now = sim.h.now;
+    sim.h.s.suspend(now, &mut sim.h.b, &mut out);
+    // The pool takes the piece the player is at.
+    let at = PieceIdx(3);
+    assert!(sim.h.s.is_verified(at));
+    sim.feed(Event::Evicted(at));
+    assert!(!sim.h.s.is_verified(at));
+    sim.h.s.check_invariants(&sim.h.b).unwrap();
+    // It plays on: that piece is fetched again, and the others are its own.
+    let commands = sim.h.moved(1, 3 * pl + 200);
+    let freed = commands.iter().filter_map(|c| match c {
+        Command::MarkEvictable { piece, on: false } => Some(piece.0),
+        _ => None,
+    });
+    assert!(freed.count() > 0, "{commands:?}");
+    sim.h.s.check_invariants(&sim.h.b).unwrap();
+    sim.absorb(&commands);
+    sim.add_peer(1, Link::new(ticks::ms(5), 50e6));
+    let until = sim.h.now + ticks::secs(2);
+    sim.run_until(until);
+    assert!(sim.h.s.is_verified(at));
 }
 
 #[test]

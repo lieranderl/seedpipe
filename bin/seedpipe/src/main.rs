@@ -308,9 +308,10 @@ enum Cmd {
         /// Add it to play without keeping it.
         ///
         /// The daemon never saves it or its resume positions, and removes it
-        /// 5 minutes after its last use. A player paused for about 10 minutes
-        /// no longer counts as use. Add it again without this option to keep
-        /// it. A torrent already in the library stays there.
+        /// 5 minutes after its last use. A paused player counts as use while its
+        /// connection is open; after that its link brings the torrent back, for
+        /// up to 12 hours. Add it again without this option to keep it. A
+        /// torrent already in the library stays there.
         #[arg(long)]
         temporary: bool,
         #[command(flatten)]
@@ -486,9 +487,9 @@ enum Cmd {
         /// The daemon never saves it or its resume positions, and removes it
         /// 5 minutes after its last use. While a player started with --exec
         /// runs, even paused, it stays; with a printed URL, or a command that
-        /// exits at once, a pause of about 10 minutes loses it. TORRENT must
-        /// be a source to add, which here includes an info hash. A torrent
-        /// already in the library stays there.
+        /// exits at once, playing on after a longer pause brings it back while
+        /// the URL is valid. TORRENT must be a source to add, which here
+        /// includes an info hash. A torrent already in the library stays there.
         #[arg(long)]
         temporary: bool,
         /// Play from the beginning instead of where the file stopped.

@@ -1662,7 +1662,8 @@ paths:
         The stream URL of a session, and the segments its manifest names
         (relative, so they keep the signed path). The path is the credential:
         no header is needed, and it opens this session only, until it expires
-        or the session ends. Without a token on the server, only loopback
+        or the session ends. The manifest has #EXT-X-ENDLIST only once the
+        whole file is converted. Without a token on the server, only loopback
         clients are answered (as for /stream). Cache-Control is no-store;
         responses carry X-Content-Type-Options nosniff, a sandbox CSP and
         Referrer-Policy no-referrer.
@@ -1682,7 +1683,7 @@ paths:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
         '404':
-          description: The session ended, the manifest is not published yet, or no such segment; hls-unavailable when desktop HLS is off.
+          description: The session ended, its conversion failed (for the manifest; the status says failed), the manifest is not published yet, or no such segment; hls-unavailable when desktop HLS is off.
   /hls/{id}/{expires}/{signature}/subs/{file}:
     parameters:
       - $ref: '#/components/parameters/HlsSession'
@@ -2023,7 +2024,7 @@ components:
           properties:
             link: {type: string, description: 'BitTorrent v1 magnet, hexadecimal info hash, or http(s) URL of a .torrent file, which the server fetches (16 MiB, 20 s, 5 redirects; a redirect to a magnet is followed; only public addresses, on every hop, unless the daemon runs with serve --fetch-private).'}
             wait_seconds: {type: [integer, 'null'], minimum: 0, maximum: 120, default: 20, description: 'How long to wait for a new magnet''s metadata before answering 503; as the query parameter, which it may not repeat. null means the default.'}
-            temporary: {type: boolean, default: false, description: 'Play without keeping: the torrent is never stored (it is gone after a restart, and keeps no resume positions) and is removed once nothing has streamed or prebuffered it for 5 minutes (a failed one too). An add without the flag keeps a temporary torrent from then on; the flag leaves a kept torrent kept.'}
+            temporary: {type: boolean, default: false, description: 'Play without keeping: the torrent is never stored (it is gone after a restart, and keeps no resume positions) and is removed once nothing has streamed or prebuffered it for 5 minutes (a failed one too). If it was played, a request by its playback link adds it again, still temporary, for the next 12 hours, while the link itself is valid (ttl_seconds); one that was deleted stays deleted. An add without the flag keeps a temporary torrent from then on; the flag leaves a kept torrent kept.'}
     AddTorrentForm:
       description: A link or an uploaded .torrent file (exactly one), with optional display information.
       allOf:

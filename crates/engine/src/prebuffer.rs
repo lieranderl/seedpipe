@@ -287,6 +287,15 @@ impl TorrentHandle {
             now.saturating_add(self.inner.prebuffer_lease),
             Ordering::Release,
         );
+        self.inner.enlist(StreamEntry {
+            id,
+            file,
+            start,
+            end: f.len,
+            opened: now,
+            state: Arc::downgrade(&state),
+            track_resume: true,
+        });
         self.inner
             .ctl
             .try_send(ActorMsg::ReaderOpen {
@@ -296,19 +305,6 @@ impl TorrentHandle {
                 state: state.clone(),
             })
             .map_err(|_| EngineError::Busy)?;
-        {
-            let mut streams = lock(&self.inner.streams);
-            streams.retain(|e| e.state.strong_count() > 0);
-            streams.push(StreamEntry {
-                id,
-                file,
-                start,
-                end: f.len,
-                opened: now,
-                state: Arc::downgrade(&state),
-                track_resume: true,
-            });
-        }
         tracing::info!(
             torrent = %self.inner.meta.name,
             stream = id.0,
