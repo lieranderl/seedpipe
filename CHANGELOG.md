@@ -24,8 +24,8 @@ it runs the plugin of the old version.
 - **Choose the episode before it plays.** When another app, such as NUM, hands the
   Android app a torrent with several videos, **Play** (and **Play at once**) now
   shows them in a list instead of starting the first one. The list opens on the
-  file that would have started: the one you stopped in, the next one after those
-  you watched, or the first episode. Vimu, MX Player, DDD Video Player and Just+
+  first episode or, for a torrent in your library, on the one you stopped in or the
+  next one after those you watched. Vimu, MX Player, DDD Video Player and Just+
   still get the other episodes too, and VLC those after the one you choose. A
   film with only samples and extras beside it plays at once, as before.
 
@@ -56,15 +56,22 @@ it runs the plugin of the old version.
   minutes, and a network change that dropped the peers during playback.
 
 - These lines no longer name the film or show the address of a banned peer, so
-  they are safer to post. Only an error inside Seedpipe still names the torrent.
+  they are safer to post. Two rare kinds still tell which torrent it was: an error
+  inside Seedpipe has its name (`torrent=`), and a problem with reading or saving a
+  torrent has its info hash (`info_hash=`). Remove these before you post.
 
-- On LG and Samsung TVs the report counts streams that gave up by cause, and
-  shows a line that comes back for each new attempt of the player only once.
+- On LG TVs, **Report** counts the streams that gave up, by cause, and shows a line
+  that comes back for each new attempt of the player only once.
 
 - In the web console of the Android app, **Recent stops** under
   **Settings > About** is collapsed until you open it, like **Recent warnings**
   and **Previous run**, and says how many stops it lists. It now stands above
   them, after the other About rows.
+
+- In the REST API, the HLS manifest of a conversion that failed answers `404` (its
+  status says `failed`), and `#EXT-X-ENDLIST` appears only once the whole file is
+  converted. `resume_offset` is now about where the reported time is in the file,
+  not how far the player had read ahead.
 
 ### Fixed
 
@@ -108,8 +115,9 @@ it runs the plugin of the old version.
   that memory stayed in use for as long as that film played. Now it goes back
   within seconds, and a torrent that you only add does not raise the limit.
 
-- With hundreds of megabytes a second, or a peer that sends a flood of small
-  messages, a stream could in rare cases wait for good, without an error.
+- In rare cases a film could wait forever without an error: at download speeds of
+  hundreds of megabytes a second, or when a peer sent a flood of small messages.
+  Now it goes on, or stops with an error if nobody has the missing part.
 
 ## [1.7.0] - 2026-12-27
 
