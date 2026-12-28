@@ -228,8 +228,18 @@ const MAX_REFUSING: usize = 16;
 /// between requests.
 pub const HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// A client whose socket accepts no bytes for this long is dropped (it stopped
-/// reading; its reader would otherwise pin memory forever).
+/// reading; its connection would otherwise stay forever). A player has
+/// [`PAUSED_STREAM_TIMEOUT`].
 pub const STALLED_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+/// The same for a client playing a file. A paused player reads nothing once its
+/// buffer is full, and one that does not reconnect cannot go on when its
+/// connection was closed: it has as long as the longest playback link lives.
+/// What it holds is a connection slot, and the pieces it stopped at until another
+/// torrent needs their memory. When over half of the slots are taken, it has
+/// [`STALLED_WRITE_TIMEOUT`] too. The system ends the connection of a client that
+/// is gone (off, or off the network).
+pub const PAUSED_STREAM_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(MAX_PLAYBACK_TTL_SECS);
 /// On shutdown, how long a connection accepted just before may still take to
 /// finish its handshake, and then to send its first request.
 const FIRST_REQUEST_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
@@ -238,8 +248,9 @@ const FIRST_REQUEST_GRACE: std::time::Duration = std::time::Duration::from_milli
 /// at most [`MAX_CONNECTIONS`] ([`MAX_CONNECTIONS_PER_CLIENT`] from one client;
 /// a connection over either is answered `503` at once), [`HEADER_READ_TIMEOUT`]
 /// for request heads (and idle keep-alive), and [`STALLED_WRITE_TIMEOUT`] for
-/// clients that stop reading. On shutdown, open connections get 3 s to finish;
-/// one that has sent nothing yet gets 500 ms to send its request.
+/// clients that stop reading ([`PAUSED_STREAM_TIMEOUT`] for players). On
+/// shutdown, open connections get 3 s to finish; one that has sent nothing yet
+/// gets 500 ms to send its request.
 pub async fn serve(
     engine: Engine,
     listener: tokio::net::TcpListener,
@@ -385,6 +396,9 @@ async fn serve_limited(
             }
         };
         let _ = sock.set_nodelay(true);
+        // Set while the response being sent is a file to play.
+        let playing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mark = playing.clone();
         let connection = app
             .clone()
             .layer(axum::Extension(auth::LoopbackPeer(
@@ -395,12 +409,16 @@ async fn serve_limited(
             .layer(axum::middleware::from_fn(i18n::localize_problems))
             .layer(axum::middleware::from_fn(http_metrics::track))
             // The console throttles sign-in per client address.
-            .layer(axum::Extension(axum::extract::ConnectInfo(peer_addr)));
+            .layer(axum::Extension(axum::extract::ConnectInfo(peer_addr)))
+            .layer(axum::middleware::map_response(move |response: Response| {
+                let playing = response.extensions().get::<PlayedFile>().is_some();
+                mark.store(playing, Ordering::Relaxed);
+                std::future::ready(response)
+            }));
         let svc = hyper_util::service::TowerToHyperService::new(connection);
         let mut stopped = stop.subscribe();
         let upgrade = upgrade(sock);
         conns.spawn(async move {
-            let _slot = slot;
             let stream = tokio::select! {
                 result = upgrade => result,
                 () = async {
@@ -416,11 +434,10 @@ async fn serve_limited(
                 }
             };
             let heard = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let io = hyper_util::rt::TokioIo::new(stall::StallIo::new(
-                stream,
-                STALLED_WRITE_TIMEOUT,
-                heard.clone(),
-            ));
+            // The connection has its slot until it ends.
+            let may_pause = move || playing.load(Ordering::Relaxed) && !slot.crowded();
+            let io =
+                hyper_util::rt::TokioIo::new(stall::StallIo::new(stream, may_pause, heard.clone()));
             let conn = hyper::server::conn::http1::Builder::new()
                 .timer(hyper_util::rt::TokioTimer::new())
                 .header_read_timeout(HEADER_READ_TIMEOUT)
@@ -507,27 +524,31 @@ mod stall {
             atomic::{AtomicBool, Ordering},
         },
         task::{Context, Poll},
-        time::Duration,
     };
 
     use tokio::{
         io::{AsyncRead, AsyncWrite, ReadBuf},
-        time::{Sleep, sleep},
+        time::{Instant, Sleep, sleep},
     };
 
-    pub struct StallIo<T> {
+    use crate::{PAUSED_STREAM_TIMEOUT, STALLED_WRITE_TIMEOUT};
+
+    pub struct StallIo<T, P> {
         io: T,
-        limit: Duration,
-        stalled: Option<Pin<Box<Sleep>>>,
+        /// Whether the client may be a paused player, asked every
+        /// [`STALLED_WRITE_TIMEOUT`] of a stall.
+        may_pause: P,
+        /// Since when the write is blocked, and the next check.
+        stalled: Option<(Instant, Pin<Box<Sleep>>)>,
         /// Set once the client has sent any bytes.
         heard: Arc<AtomicBool>,
     }
 
-    impl<T> StallIo<T> {
-        pub fn new(io: T, limit: Duration, heard: Arc<AtomicBool>) -> Self {
+    impl<T, P: Fn() -> bool> StallIo<T, P> {
+        pub fn new(io: T, may_pause: P, heard: Arc<AtomicBool>) -> Self {
             Self {
                 io,
-                limit,
+                may_pause,
                 stalled: None,
                 heard,
             }
@@ -535,19 +556,23 @@ mod stall {
 
         /// The write is blocked: start (or keep) the stall clock and fail once it runs out.
         fn pending<R>(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<R>> {
-            let limit = self.limit;
-            let timer = self.stalled.get_or_insert_with(|| Box::pin(sleep(limit)));
-            match timer.as_mut().poll(cx) {
-                Poll::Ready(()) => Poll::Ready(Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "client stopped reading",
-                ))),
-                Poll::Pending => Poll::Pending,
+            let (since, check) = self
+                .stalled
+                .get_or_insert_with(|| (Instant::now(), Box::pin(sleep(STALLED_WRITE_TIMEOUT))));
+            while check.as_mut().poll(cx).is_ready() {
+                if since.elapsed() >= PAUSED_STREAM_TIMEOUT || !(self.may_pause)() {
+                    return Poll::Ready(Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "client stopped reading",
+                    )));
+                }
+                check.as_mut().reset(Instant::now() + STALLED_WRITE_TIMEOUT);
             }
+            Poll::Pending
         }
     }
 
-    impl<T: AsyncRead + Unpin> AsyncRead for StallIo<T> {
+    impl<T: AsyncRead + Unpin, P: Unpin> AsyncRead for StallIo<T, P> {
         fn poll_read(
             mut self: Pin<&mut Self>,
             cx: &mut Context<'_>,
@@ -562,7 +587,7 @@ mod stall {
         }
     }
 
-    impl<T: AsyncWrite + Unpin> AsyncWrite for StallIo<T> {
+    impl<T: AsyncWrite + Unpin, P: Fn() -> bool + Unpin> AsyncWrite for StallIo<T, P> {
         fn poll_write(
             mut self: Pin<&mut Self>,
             cx: &mut Context<'_>,
@@ -612,6 +637,11 @@ mod stall {
 
     use std::future::Future;
 }
+
+/// Marks a response whose body is a file being played, for its connection's
+/// [`PAUSED_STREAM_TIMEOUT`].
+#[derive(Clone, Copy)]
+struct PlayedFile;
 
 /// The canonical stream URL path for `file` of `t`.
 pub fn stream_path(t: &TorrentHandle, file: FileIdx) -> String {
@@ -698,6 +728,20 @@ fn busy() -> Response {
 /// from peers when the stored copy is unusable.
 pub(crate) const LOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// Bring back a temporary torrent that was removed while its player was paused
+/// ([`Engine::torrent_to_play`]), for a player that starts again on `file` of a
+/// kind it can `play`.
+#[cfg(any(feature = "web-ui", all(feature = "hls", not(target_os = "android"))))]
+pub(crate) async fn bring_back(engine: &Engine, ih: &str, file: u32, play: fn(&str) -> bool) {
+    let Ok(info_hash) = Id20::from_str(ih) else {
+        return;
+    };
+    let playable = |f: StoredFile| !f.padding && f.path.last().is_some_and(|name| play(name));
+    if engine.removed_file(&info_hash, file).is_some_and(playable) {
+        let _ = tokio::time::timeout(LOAD_TIMEOUT, engine.torrent_to_play(&info_hash)).await;
+    }
+}
+
 async fn serve_stream(
     engine: Engine,
     ih: &str,
@@ -724,15 +768,19 @@ async fn serve_media_range(
     };
     // HEAD is answered from the file list, which a stored torrent keeps: it
     // never loads one, opens a reader or contacts peers. GET loads a stored
-    // torrent on its first stream.
+    // torrent on its first stream, and brings back a temporary one that was
+    // removed while its player was paused.
     let (t, info) = if *method == Method::HEAD {
         match engine.entry(&info_hash) {
-            None => return status(StatusCode::NOT_FOUND, "no such torrent\n"),
+            None => match engine.removed_file(&info_hash, index) {
+                None => return status(StatusCode::NOT_FOUND, "no such torrent\n"),
+                info => (None, info),
+            },
             Some(Entry::Active(t)) if t.failure().is_some() => return failed(),
             Some(entry) => (None, entry.file(index)),
         }
     } else {
-        match tokio::time::timeout(LOAD_TIMEOUT, engine.torrent(&info_hash)).await {
+        match tokio::time::timeout(LOAD_TIMEOUT, engine.torrent_to_play(&info_hash)).await {
             Ok(Ok(t)) => {
                 let info = t.meta().file(FileIdx(index)).map(StoredFile::from);
                 (Some(t), info)
@@ -816,7 +864,7 @@ async fn serve_media_range(
         Err(EngineError::Internal(_)) => return failed(),
         Err(_) => return status(StatusCode::NOT_FOUND, "no such file\n"),
     };
-    b = b.header("x-stream-id", reader.id().0);
+    b = b.header("x-stream-id", reader.id().0).extension(PlayedFile);
     tracing::debug!(stream = reader.id().0, %start, end = end_excl, "stream open");
     b.body(Body::from_stream(reader))
         .unwrap_or_else(|_| status(StatusCode::INTERNAL_SERVER_ERROR, "error\n"))

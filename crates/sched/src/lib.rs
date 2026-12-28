@@ -126,6 +126,9 @@ pub struct Scheduler {
     /// Fewest slabs a piece was refused this turn out of the emergency slabs another
     /// piece left over (`reserve_slab`); `u32::MAX` if none was.
     pub(crate) crit_short: u32,
+    /// Suspended, and no reader has gone on or opened since: another torrent may
+    /// take what the paused readers protect.
+    pub(crate) asleep: bool,
     /// Piece using emergency slabs above the normal cap.
     pub(crate) critical_reservation: Option<usize>,
     pub(crate) eta_refresh_at: Tick,
@@ -246,6 +249,7 @@ impl Scheduler {
             mem_blocked: false,
             crit_full: false,
             crit_short: u32::MAX,
+            asleep: false,
             critical_reservation: None,
             eta_refresh_at: 0,
             drops: 0,
@@ -300,7 +304,8 @@ impl Scheduler {
     /// Release payload and peer state before sleeping. Paused readers keep their
     /// positions and the verified pieces they protect (the critical piece and the
     /// bytes just behind it, DESIGN §9), so a player that resumes finds its next
-    /// bytes in memory while peers reconnect. Everything else is dropped, and piece
+    /// bytes in memory while peers reconnect. It may stay paused for hours, so the
+    /// pool may take them for another torrent. Everything else is dropped, and piece
     /// generations survive to reject late completions. Calling it again while
     /// asleep (a paused reader closed) drops what only that reader protected.
     pub fn suspend(&mut self, now: Tick, budget: &mut dyn SlabBudget, out: &mut Vec<Command>) {
@@ -321,6 +326,8 @@ impl Scheduler {
                 strike: Default::default(),
             });
         }
+        self.asleep = true;
+        self.sync_evictable(out);
         self.wake = NEVER;
         self.eviction_retry_at = NEVER;
         self.rate_dl = RateEst::new(self.cfg.torrent_rate_tau);
@@ -428,6 +435,10 @@ impl Scheduler {
                 self.replan(now, out);
             }
             Event::Tick => {}
+        }
+        if self.asleep && self.readers.iter().any(|r| r.st != RState::Paused) {
+            self.asleep = false;
+            self.sync_evictable(out);
         }
         if now >= self.wake {
             self.run_timers(now, budget, out);

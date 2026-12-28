@@ -765,6 +765,7 @@ mod tests {
             age: Duration::from_secs(5),
             waiting: None,
             paused: false,
+            idle: Duration::ZERO,
             health: StreamHealth::Unknown,
             needed_bps: None,
             download_bps: 0,

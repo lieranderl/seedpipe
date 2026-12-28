@@ -67,6 +67,9 @@ async fn media(
     method: Method,
     headers: HeaderMap,
 ) -> Response {
+    if method == Method::GET {
+        crate::bring_back(&ui.engine, &ih, file, crate::is_media).await;
+    }
     if let Err(status) = entry(&ui, &ih, file) {
         return status.into_response();
     }

@@ -225,6 +225,8 @@ final class RemoteServer {
                                 + " It asks about “%2$s”: check that the number is %3$s and select Allow.", origin + "/ui", device, code))
                         .setNegativeButton(I18n.t("Cancel"), (dialog, which) -> app.cancelRequest())
                         .setOnCancelListener(dialog -> app.cancelRequest()).show();
+                // The browser may be on this phone or tablet.
+                app.copyFromMessage(waiting[0], AlertDialog.BUTTON_NEGATIVE, origin + "/ui", false);
             });
             String secret = asked.getString("secret");
             long until = System.currentTimeMillis() + asked.optLong("expires_in_secs", 300) * 1000;

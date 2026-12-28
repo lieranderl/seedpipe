@@ -3,6 +3,9 @@ package io.seedpipe.tv;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
@@ -27,6 +30,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Parcel;
+import android.os.PersistableBundle;
 import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.speech.RecognizerIntent;
@@ -43,6 +47,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.MimeTypeMap;
 import android.widget.Button;
@@ -54,6 +59,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.net.ConnectException;
@@ -109,6 +115,8 @@ public final class LibraryActivity extends Activity {
     private static final long BUFFER_POLL_MS = 1000;
     private static final long LIBRARY_POLL_MS = 5000;
     private static final long ERROR_MS = 8000;
+    /** How long the icon beside a copied value shows a tick. */
+    private static final long COPIED_MS = 2000;
     private static final int CARD_W = 112, CARD_H = 168, CARD_GAP = 16;
     /** Gap between a card's focus ring and its poster, in dp. */
     private static final int RING = 6;
@@ -274,8 +282,9 @@ public final class LibraryActivity extends Activity {
     /** How often {@link #holdTemporary} says a temporary torrent is in use: the server removes one 5 minutes after. */
     private static final long HOLD_MS = 60_000;
     /**
-     * It gives up after this many turns asleep in a row: 4 hours, the life of a playback link,
-     * for a player that says when it closes, and 10 minutes otherwise (VLC, an open dialog).
+     * It gives up after this many turns asleep in a row: 4 hours for a player that says when it
+     * closes, and 10 minutes otherwise (VLC, an open dialog). A player that goes on after that
+     * brings the torrent back by its link.
      */
     private static final int HOLD_PLAYER_MAX = 4 * 60, HOLD_ASLEEP_MAX = 10;
     private int heldAsleep;
@@ -3234,9 +3243,6 @@ public final class LibraryActivity extends Activity {
         }
     }
 
-    /** How long Play all's links stay valid: the server's longest, for a whole season in one go. */
-    private static final int LIST_TTL_SECONDS = 43200;
-
     /**
      * Play all's list of the files in {@code queue}, starting at file {@code index}: one playback
      * credential for the whole torrent signs every file's stream path from the listing (two
@@ -3251,7 +3257,7 @@ public final class LibraryActivity extends Activity {
             JSONObject file = files.optJSONObject(i);
             if (file != null && file.optString("stream", "").startsWith("/stream/")) streams.put(file.optInt("index", -1), file);
         }
-        String credential = client.torrentCredential(hash, LIST_TTL_SECONDS);
+        String credential = client.torrentCredential(hash);
         PlayList list = new PlayList(hash);
         int first = 0;
         for (int i = 0; i < queue.size(); i++) if (queue.get(i).index == index) first = PlayerLists.from(queue.size(), i);
@@ -4425,20 +4431,31 @@ public final class LibraryActivity extends Activity {
             }
         }
 
-        /** A caption and a monospace value, in one shared surface box. */
+        /** A caption and a monospace value, in one shared surface box; see {@link #copyOnTap}. */
         void value(String caption, String value, int maxLines) {
+            value(caption, value, maxLines, false);
+        }
+
+        /** As above; {@code secret} for a value that signs in. */
+        void value(String caption, String value, int maxLines, boolean secret) {
             if (box == null) {
                 box = column();
                 box.setBackground(round(SURFACE, 12));
-                box.setPadding(dp(16), dp(6), dp(16), dp(10));
+                box.setPadding(0, dp(6), 0, dp(tv ? 10 : 6));
                 text.addView(box, margins(-1, -2, 0, dp(14), 0, 0));
             }
-            box.addView(label(caption, 13, MUTED), margins(-1, -2, 0, dp(4), 0, 0));
+            LinearLayout row = column();
+            // Room around it where a tap highlights it.
+            row.setPadding(dp(16), dp(tv ? 4 : 6), dp(16), dp(tv ? 0 : 6));
+            TextView name = label(caption, 13, MUTED);
+            row.addView(name, new LinearLayout.LayoutParams(-2, -2));
             TextView mono = label(value, 17, TEXT);
             mono.setTypeface(Typeface.MONOSPACE);
             mono.setMaxLines(maxLines);
             mono.setEllipsize(TextUtils.TruncateAt.END);
-            box.addView(mono);
+            row.addView(mono);
+            copyOnTap(row, name, value, secret);
+            box.addView(row);
         }
 
         void note(String line) {
@@ -4643,7 +4660,7 @@ public final class LibraryActivity extends Activity {
         }
         if (lan != null) screen.value(I18n.t("Or type this address on any device on the network"), lan, 2);
         else screen.value(I18n.t("Console address on this device"), client.consoleUrl(), 2);
-        if (code != null) screen.value(I18n.t("Then enter this one-time code"), code, 1);
+        if (code != null) screen.value(I18n.t("Then enter this one-time code"), code, 1, true);
         if (lan == null) {
             screen.note(I18n.t("This device is not connected to a network, so other devices cannot reach it."));
         } else {
@@ -4680,7 +4697,7 @@ public final class LibraryActivity extends Activity {
         } else if (lan != null && client.webConsole()) {
             screen.value(I18n.t("Lampa plugin on another device"), lan + PLUGIN, 1);
         }
-        if (client.lanControl() || client.webApps()) screen.value(I18n.t("Management token"), client.managementToken(), 1);
+        if (client.lanControl() || client.webApps()) screen.value(I18n.t("Management token"), client.managementToken(), 1, true);
     }
 
     private void showMagnet(String name, String magnet) {
@@ -5160,6 +5177,65 @@ public final class LibraryActivity extends Activity {
     void showError(String text) {
         showMessage(text);
         main.postDelayed(hideMessage, ERROR_MS);
+    }
+
+    // ---------------------------------------------------------------- Copying
+
+    /**
+     * On a phone or tablet, a tap on {@code target} copies {@code value}, to paste into another app
+     * on it: Lampa wants its plugin's address. The icon after {@code mark}'s text offers that and
+     * turns into a tick. A TV gets none of it, so a remote passes the text by. {@code secret} keeps
+     * the value out of the preview Android shows of what was copied.
+     */
+    void copyOnTap(View target, TextView mark, String value, boolean secret) {
+        if (tv) return;
+        mark.setCompoundDrawablePadding(dp(6));
+        endIcon(mark, R.drawable.copy);
+        Runnable offer = () -> endIcon(mark, R.drawable.copy);
+        // One line of text is too low for a finger.
+        target.setMinimumHeight(dp(48));
+        mark.setGravity(Gravity.CENTER_VERTICAL);
+        target.setFocusable(true);
+        target.setBackground(states(0, SURFACE_FOCUSED, 12, false));
+        // TalkBack: "double-tap to copy", not "to activate".
+        target.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.addAction(new AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, I18n.t("Copy")));
+            }
+        });
+        target.setOnClickListener(ignored -> {
+            copy(value, secret);
+            endIcon(mark, R.drawable.copied);
+            main.removeCallbacks(offer);
+            main.postDelayed(offer, COPIED_MS);
+        });
+    }
+
+    /** {@link #copyOnTap} for the message of an open dialog, whose {@code button} keeps the first focus. */
+    void copyFromMessage(AlertDialog dialog, int button, String value, boolean secret) {
+        if (tv) return;
+        TextView text = dialog.findViewById(android.R.id.message);
+        copyOnTap(text, text, value, secret);
+        dialog.getButton(button).requestFocus();
+    }
+
+    private void copy(String value, boolean secret) {
+        ClipData clip = ClipData.newPlainText("Seedpipe", value);
+        if (secret) {
+            PersistableBundle extras = new PersistableBundle();
+            extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
+            clip.getDescription().setExtras(extras);
+        }
+        getSystemService(ClipboardManager.class).setPrimaryClip(clip);
+        // Android 13 and newer say so themselves.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(this, I18n.t("Copied"), Toast.LENGTH_SHORT).show();
+    }
+
+    private void endIcon(TextView view, int icon) {
+        Drawable drawable = getDrawable(icon);
+        drawable.setBounds(0, 0, dp(16), dp(16));
+        view.setCompoundDrawablesRelative(null, null, drawable, null);
     }
 
     // ---------------------------------------------------------------- View helpers

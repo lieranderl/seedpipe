@@ -62,7 +62,10 @@ final class NetworkAccessDialog {
         form.setPadding(app.dp(24), app.dp(4), app.dp(24), app.dp(16));
         form.setFocusableInTouchMode(true);
         if (!state.isNull("https_url")) {
-            form.addView(app.label(I18n.f("Server URL: %s", state.optString("https_url")), 17, LibraryActivity.TEXT));
+            String url = state.optString("https_url");
+            TextView address = app.label(I18n.f("Server URL: %s", url), 17, LibraryActivity.TEXT);
+            app.copyOnTap(address, address, url, false);
+            form.addView(address);
             form.addView(app.label(I18n.f("Certificate expires: %s (UTC)", state.optString("certificate_expires")),
                     16, LibraryActivity.SOFT));
             form.addView(app.button(I18n.t("Show management token"), LibraryActivity.SECONDARY, this::showToken));
@@ -184,9 +187,11 @@ final class NetworkAccessDialog {
 
     private void showToken() {
         try {
-            secure(new AlertDialog.Builder(app).setTitle(I18n.t("Management token"))
-                    .setMessage(LibraryActivity.api().managementToken())
-                    .setPositiveButton(I18n.t("Close"), null).create()).show();
+            String token = LibraryActivity.api().managementToken();
+            AlertDialog shown = secure(new AlertDialog.Builder(app).setTitle(I18n.t("Management token"))
+                    .setMessage(token).setPositiveButton(I18n.t("Close"), null).create());
+            shown.show();
+            app.copyFromMessage(shown, AlertDialog.BUTTON_POSITIVE, token, true);
         } catch (IOException error) {
             showError(error.getMessage());
         }

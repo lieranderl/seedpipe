@@ -65,6 +65,10 @@ pub(crate) struct Idle {
 /// players probe the index and the tail with short reads that must not move it.
 const RESUME_MIN_AGE: Duration = Duration::from_secs(10);
 const RESUME_MIN_SERVED: u64 = 4 << 20;
+/// A player that has read nothing for this long is as good as gone for resume,
+/// though its stream may stay open for hours. It must not undo what is played,
+/// told or cleared elsewhere meanwhile, and where it goes on counts anew.
+const LONG_PAUSE: Duration = Duration::from_secs(5 * 60);
 
 pub(crate) struct RecState {
     /// Shared with whoever lists or saves it, file list and all. A change
@@ -613,7 +617,7 @@ impl Engine {
         let details = rec.details.clone();
         let repair = repair.then(|| (rec, meta.info_bytes.to_vec()));
         let t = match self.add_with_details(
-            meta,
+            Arc::new(meta),
             AddOptions {
                 peers: Vec::new(),
                 sources,
@@ -874,12 +878,12 @@ impl Engine {
         }
     }
 
-    /// The open streams of `file`.
+    /// The open streams of `file`, without those paused for long ([`LONG_PAUSE`]).
     fn open_streams(&self, info_hash: &Id20, file: u32) -> Vec<StreamStatus> {
         let mut open = self
             .get(info_hash)
             .map_or_else(Vec::new, |t| t.stream_statuses());
-        open.retain(|st| st.file.0 == file);
+        open.retain(|st| st.file.0 == file && st.idle < LONG_PAUSE);
         open
     }
 
@@ -1028,7 +1032,8 @@ impl Engine {
             let Some(s) = records.get_mut(&t.info_hash()) else {
                 continue;
             };
-            let streams = t.snapshot_streams(true);
+            let mut streams = t.snapshot_streams(true);
+            streams.retain(|st| st.idle < LONG_PAUSE);
             for ids in [&mut s.cleared, &mut s.reporting] {
                 ids.retain(|id| streams.iter().any(|st| st.id == *id));
             }

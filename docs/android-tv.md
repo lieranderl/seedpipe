@@ -52,7 +52,7 @@ A torrent's detail screen has **Edit** for its category, display title and poste
 
 **Remove all**, below the last row on Home, removes every torrent shown there at once, after asking: the whole library, or on a category tab or with a search only the ones shown. The number on the button says how many. To remove a single torrent, use **Remove** on its detail screen.
 
-A torrent played from another app, or added from [Lampa](lampa.md) with **Keep torrents in Seedpipe** off, is temporary: its card and its detail screen have an amber **Temporary** badge with a clock, and Home's line above the rows says **Temporary · removed when idle**. It is not saved in the library, saves no positions, and is removed 5 minutes after nothing plays from it. A long pause in the player keeps it (after VLC, which does not report back, up to about 15 minutes). **Keep** on its detail screen saves it as an ordinary torrent and the marker goes, as **Keep** does in the web console.
+A torrent played from another app, or added from [Lampa](lampa.md) with **Keep torrents in Seedpipe** off, is temporary: its card and its detail screen have an amber **Temporary** badge with a clock, and Home's line above the rows says **Temporary · removed when idle**. It is not saved in the library, saves no positions, and is removed 5 minutes after nothing plays from it. After a long pause the film still goes on: for 12 hours from the start, unless you removed the torrent or Seedpipe stopped, the player's link brings it back. **Keep** on its detail screen saves it as an ordinary torrent and the marker goes, as **Keep** does in the web console.
 
 ### Playing
 
@@ -86,7 +86,7 @@ Open a torrent and hold **OK** on a file, or press the remote's **Menu** key whi
 
 The app's **Phone** button shows the console's network address, a one-time pairing code such as `XXXX-XXXX`, and a QR code with both. Scan the code with a phone on the same network to open the console already signed in, or open the address in any browser there and type the code under **Or a pairing code**. A code signs in one browser, within five minutes; **New code** makes another. The browser then stays signed in until it has not used the console for 90 days, so a bookmark is enough; if the device's IP address changes, sign in again (reserve the address in your router to avoid that). **New sign-in code** in [Settings](#settings) signs every browser out. Changes made in the browser appear on the TV within about 5 seconds. The CPU and memory under **Library** are the whole app's, its screens on the TV included.
 
-The **Phone** screen also shows the [Lampa plugin](lampa.md) addresses: **Lampa plugin on this device**, and, while other devices can reach the TV, **Lampa plugin on another device**.
+The **Phone** screen also shows the [Lampa plugin](lampa.md) addresses: **Lampa plugin on this device**, and, while other devices can reach the TV, **Lampa plugin on another device**. When the app runs on a phone or tablet, tap an address or the pairing code there to copy it.
 
 On Android 17 and later, Android asks at launch to allow Seedpipe **Nearby devices** (local network access). Allow it: without it no phone or other device on the network reaches the console, the API, DLNA or LSD, and peers on the LAN and [another Seedpipe on the network](#another-seedpipe-on-the-network) are unreachable; playback of the TV's own library and peers on the internet still work. If you declined, allow it in Android's **Settings > Apps > Seedpipe > Permissions**.
 
@@ -146,7 +146,7 @@ While another server is in use:
 
 The address is plain HTTP unless it starts with `https://`, so the token and the video cross the network unencrypted: use it only on a network you trust. An `https://` address needs a certificate Android trusts, so a self-signed one does not work. The token is kept in the app's private storage and is not shown.
 
-A temporary torrent paused for a long time may be removed by the other server, because Android can suspend the app while a player is on screen. **Keep** on its page avoids that.
+A temporary torrent paused for a long time may be removed by the other server, because Android can suspend the app while a player is on screen. The player's link brings it back; with a server up to 1.7.0 it does not, and **Keep** on its page avoids that.
 
 ## Network access
 

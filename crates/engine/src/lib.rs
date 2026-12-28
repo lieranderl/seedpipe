@@ -507,6 +507,8 @@ struct EngineInner {
     /// listens on another port, or not at all).
     listen_error: Option<String>,
     torrents: Arc<RwLock<HashMap<Id20, TorrentHandle>>>,
+    /// Temporary torrents a player may still ask for (lock after `torrents`).
+    removed: std::sync::Mutex<temporary::Removed>,
     cancel: CancellationToken,
     sweeper: std::sync::Mutex<Option<JoinHandle<()>>>,
     /// The shared DHT once started; `dht_init` serializes starting it. Shutdown
@@ -784,6 +786,7 @@ impl Engine {
             hash,
             clock,
             torrents,
+            removed: std::sync::Mutex::default(),
             cancel: cancel.clone(),
             sweeper: std::sync::Mutex::new(None),
             dht: std::sync::Mutex::new(None),
@@ -1617,7 +1620,7 @@ impl Engine {
         details: TorrentDetails,
     ) -> Result<(TorrentHandle, bool), EngineError> {
         let info_hash = meta.info_hash;
-        match self.add_with_details(meta, opts, details) {
+        match self.add_with_details(Arc::new(meta), opts, details) {
             Ok(t) => {
                 self.persist_new(&t).await;
                 Ok((t, true))
@@ -1632,19 +1635,18 @@ impl Engine {
 
     /// Add a torrent whose metadata is known and start fetching on demand.
     pub fn add(&self, meta: Meta, opts: AddOptions) -> Result<TorrentHandle, EngineError> {
-        self.add_with_details(meta, opts, TorrentDetails::default())
+        self.add_with_details(Arc::new(meta), opts, TorrentDetails::default())
     }
 
     fn add_with_details(
         &self,
-        meta: Meta,
+        meta: Arc<Meta>,
         opts: AddOptions,
         details: TorrentDetails,
     ) -> Result<TorrentHandle, EngineError> {
         if self.inner.cancel.is_cancelled() {
             return Err(EngineError::ShuttingDown);
         }
-        let meta = Arc::new(meta);
         let ih = meta.info_hash;
         let temporary = Arc::new(AtomicBool::new(opts.temporary));
         let mut registry = self.registry_mut();
@@ -1769,6 +1771,7 @@ impl Engine {
                 min_window: self.inner.cfg.sched.min_window,
                 engine: Arc::downgrade(&self.inner),
                 temporary,
+                played: AtomicBool::new(false),
                 added_at: persist::unix_now(),
                 prebuffer_lease: self
                     .inner
@@ -1819,6 +1822,7 @@ impl Engine {
 
     async fn remove_torrent(&self, info_hash: &Id20) -> Result<(), EngineError> {
         let _lifecycle = self.inner.wake.lock().await;
+        lock(&self.inner.removed).forget(info_hash);
         let stored = self.is_stored(info_hash);
         if !stored && self.get(info_hash).is_none() {
             return Err(EngineError::NotFound);
@@ -1924,6 +1928,8 @@ struct TorrentInner {
     /// store, and removed once idle. Cleared (under `wake`) when an add keeps it.
     /// Shared with the connector, which saves no known peers while it is set.
     temporary: Arc<AtomicBool>,
+    /// Whether a player opened one of its files.
+    played: AtomicBool,
     /// When this process registered the torrent, in Unix seconds.
     added_at: u64,
 }
@@ -2035,6 +2041,8 @@ pub struct StreamStatus {
     pub waiting: Option<Duration>,
     /// The player stopped reading (the actor paused the stream).
     pub paused: bool,
+    /// Time since the player last read; zero while it reads or waits for data.
+    pub idle: Duration,
     /// Whether the download keeps up with playback (judged about once a second).
     pub health: StreamHealth,
     /// Media bitrate estimate in bytes/s: probed from the container, else the
@@ -2161,6 +2169,7 @@ impl TorrentHandle {
             }
             let base = meta.file(e.file).map_or(0, |f| f.offset);
             let waiting = st.waiting_since.load(Ordering::Acquire);
+            let idle = st.idle_since.load(Ordering::Acquire);
             streams.push(StreamStatus {
                 id: e.id,
                 file: e.file,
@@ -2175,6 +2184,11 @@ impl TorrentHandle {
                 age: since(e.opened),
                 waiting: (waiting != 0).then(|| since(waiting)),
                 paused: st.paused.load(Ordering::Acquire),
+                idle: if idle == 0 {
+                    Duration::ZERO
+                } else {
+                    since(idle)
+                },
                 health: st.health(),
                 needed_bps: Some(st.needed_bps.load(Ordering::Relaxed)).filter(|&n| n > 0),
                 download_bps: st.download_bps.load(Ordering::Relaxed),
@@ -2359,6 +2373,7 @@ impl TorrentHandle {
                 state: state.clone(),
             })
             .map_err(|_| EngineError::Busy)?;
+        self.inner.played.store(true, Ordering::Relaxed);
         self.inner
             .counters
             .engine

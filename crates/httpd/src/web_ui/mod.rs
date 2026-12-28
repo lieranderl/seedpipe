@@ -2959,6 +2959,61 @@ mod tests {
         engine.shutdown().await;
     }
 
+    /// The console's player goes on after a pause longer than its temporary
+    /// torrent stays. Looking at its numbers does not bring the torrent back.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_player_brings_a_removed_temporary_torrent_back() {
+        let engine = Engine::start(seedpipe_engine::EngineConfig {
+            dht: false,
+            upnp: false,
+            listen: None,
+            sleep_after: Duration::from_millis(100),
+            temporary_linger: Duration::from_millis(100),
+            ..Default::default()
+        })
+        .await;
+        let mut torrent =
+            b"d4:infod6:lengthi1048576e4:name8:film.mp412:piece lengthi262144e6:pieces80:".to_vec();
+        torrent.extend_from_slice(&[9; 80]);
+        torrent.extend_from_slice(b"ee");
+        let meta = seedpipe_engine::Meta::from_torrent(&torrent).expect("valid torrent");
+        let temporary = seedpipe_engine::AddOptions {
+            temporary: true,
+            ..Default::default()
+        };
+        let film = engine.add(meta, temporary).expect("added");
+        let player = format!("/ui/player/{}/0", film.info_hash().as_string());
+        drop(film);
+        let auth: Arc<dyn Authenticator> = Arc::new(crate::TokenAuth::new("k"));
+        let app = with_web_ui(Router::new(), engine.clone(), auth, WebUiOptions::default())
+            .await
+            .unwrap_or_default()
+            .layer(Extension(LoopbackPeer(true)));
+        let get = async |path: &str| {
+            let request = axum::http::Request::builder()
+                .uri(format!("{player}/{path}"))
+                .header(header::HOST, "127.0.0.1:7373")
+                .body(axum::body::Body::empty())
+                .unwrap_or_default();
+            match tower::ServiceExt::oneshot(app.clone(), request).await {
+                Ok(response) => response.status(),
+                Err(never) => match never {},
+            }
+        };
+        assert_eq!(get("media").await, StatusCode::OK);
+        let gone = async {
+            while get("stats").await != StatusCode::NOT_FOUND {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), gone)
+            .await
+            .expect("removed while idle");
+        assert_eq!(get("media").await, StatusCode::OK);
+        assert_eq!(get("stats").await, StatusCode::OK);
+        engine.shutdown().await;
+    }
+
     /// A temporary torrent (added from Lampa without keeping) is marked on its
     /// card and its page, and Keep, from the card's menu or the page's form,
     /// keeps it: the marker goes.

@@ -12,7 +12,7 @@ You enter one address in Lampa, once. You do not type the token: the first time 
 
 **Lampa on the same Android TV as the Seedpipe TV app.**
 
-1. Open Seedpipe once. In Lampa, open **Settings > Extensions > Add Plugin** and enter `http://127.0.0.1:7373/seedpipe.js` (the **Phone** screen in Seedpipe shows the exact address).
+1. Open Seedpipe once. In Lampa, open **Settings > Extensions > Add Plugin** and enter `http://127.0.0.1:7373/seedpipe.js` (the **Phone** screen in Seedpipe shows the exact address; if both apps run on a phone or tablet, tap the address to copy it).
 2. Select a torrent in Lampa. Seedpipe's question opens over Lampa: press **OK** on **Allow**, and Lampa goes on.
 
 Nothing has to be turned on first: allowing turns on **Web apps**.
@@ -77,7 +77,7 @@ Lampa plays no advert before a torrent, but it counts a video as one only when i
 
 **Open search results in Seedpipe** off keeps Lampa's own playback, with **Play with Seedpipe** in a torrent's long-press menu. Lampa's **Torrents** page lists seedpipe's torrents as posters, what you are watching first (it opens on that file); a long press opens the movie's card or removes the torrent. In Lampa's Android app a film or series started there goes to the player with its full card once Lampa has loaded it, so Just+ shows its logo as it does from the film's own page; a file started sooner shows the plain title. This needs a torrent that was added from Lampa's card. The episodes of a series go to the player with the pictures the file list shows. With **Show in My torrents** off, Lampa's own page comes back and seedpipe's gets its own **Seedpipe** menu entry just before it.
 
-With **Keep torrents in Seedpipe** off, a torrent you pick in Lampa plays without being saved: you still choose the file, but the torrent does not appear on the **Torrents** page or under **Continue watching**, it is gone after Seedpipe restarts, and Seedpipe removes it 5 minutes after nothing streams or prepares it. Lampa keeps its own watch marks either way, and Seedpipe buffers from where Lampa resumes. Adding a torrent to **My torrents** from its long-press menu (with **Show in My torrents** on) still keeps it, as does picking it again with the setting on. The web console and the TV app show such a torrent with an amber **Temporary** badge, and **Keep** to save it.
+With **Keep torrents in Seedpipe** off, a torrent you pick in Lampa plays without being saved: you still choose the file, but the torrent does not appear on the **Torrents** page or under **Continue watching**, it is gone after Seedpipe restarts, and Seedpipe removes it 5 minutes after nothing streams or prepares it. A film left paused for longer goes on all the same: its link works for 12 hours from the start and brings the torrent back. Lampa keeps its own watch marks either way, and Seedpipe buffers from where Lampa resumes. Adding a torrent to **My torrents** from its long-press menu (with **Show in My torrents** on) still keeps it, as does picking it again with the setting on. The web console and the TV app show such a torrent with an amber **Temporary** badge, and **Keep** to save it.
 
 Posters from TMDB still show where TMDB is blocked: the web console and the TV app then load them from the mirror `imagetmdb.com`, and seedpipe's page in Lampa follows Lampa's own **TMDB** proxy setting.
 

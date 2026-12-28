@@ -14,7 +14,7 @@ seedpipe is a BitTorrent client, so it does talk to other computers: peers, trac
 
 seedpipe keeps the following locally and never uploads it:
 
-- **The torrent list:** each torrent's metadata, tracker addresses and file list, and the title, original title, category, poster address and description link you or a client such as Lampa set.
+- **The torrent list:** each torrent's metadata, tracker addresses and file list, and the title, original title, category, poster address and description link you or a client such as Lampa set. A torrent played without being kept is never saved: it stays in memory only, while it is used and for up to 12 hours after it was dropped as idle.
 - **Viewing history:** where each file stopped, the times players reported, and which files were watched and when. These drive **Continue watching**.
 - **Settings**, the management token (the sign-in code), the secret used to sign playback links and, if you add one, your TMDB key.
 - **Network state:** DHT nodes learned last time, and up to 50 recent peer addresses per torrent, removed with the torrent.

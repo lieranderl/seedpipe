@@ -20,19 +20,40 @@ date when cutting the release.
   the player will start. The server finds the place of that time in the film's
   own index. A prebuffer session reports it back as `start_ms`.
 
+- In the Android app on a phone or tablet, tap an address on the **Phone** screen
+  to copy it, such as the Lampa plugin's: its text could not be selected. The
+  one-time code, the management token, a torrent's magnet link, the server URL
+  under **Network access** and the address of another Seedpipe that is asked for
+  access copy the same way. On a TV nothing changes.
+
 ### Fixed
 
-- **A film that goes on where you stopped has that place in its buffer.** Before,
-  the buffer was filled tens of megabytes too far on, and dropped again while the
-  player opened the film at its beginning. So playback loaded from nothing after
-  the jump. This applies to every player and to Lampa, for MKV, WebM, MP4 and MOV
-  files, and also to positions saved by earlier versions.
 - **Memory goes back to the cache size after a torrent with very large pieces.**
   Such a torrent needs more memory than the cache, up to 256 MiB. Before, the
   higher limit stayed for up to 30 minutes after you stopped watching it, and the
   next film filled it. On Samsung and LG TVs, and wherever the cache burst is off,
   that memory stayed in use for as long as that film played. Now it goes back
   within seconds, and a torrent that you only add does not raise the limit.
+- **A film that goes on where you stopped has that place in its buffer.** Before,
+  the buffer was filled tens of megabytes too far on, and dropped again while the
+  player opened the film at its beginning. So playback loaded from nothing after
+  the jump. This applies to every player and to Lampa, for MKV, WebM, MP4 and MOV
+  files, and also to positions saved by earlier versions.
+- **Playback goes on after a long pause.** The server closed the connection of a
+  player that had read nothing for 5 minutes, and some players cannot continue
+  after that. A paused player now keeps its connection for up to 12 hours. A
+  torrent played without being kept (**Keep torrents in Seedpipe** off in Lampa,
+  or **Play** on a link from another app) was also removed during the pause, and
+  then no player could continue. Now playing on brings it back for up to 12
+  hours, unless you removed it or Seedpipe was restarted. The Android TV app's
+  links to players last 12 hours too, not 4.
+
+- **An MKV that breaks off in the browser keeps your place.** With `--web-hls`,
+  a film whose peers were gone for a few minutes was marked watched and lost its
+  position, and Play all went on to the next episode. Other failures of the
+  conversion froze the picture without a word. Now the player says that playback
+  stopped, **Retry** goes on from the same place, and the log has a warning with
+  the reason.
 
 ## [1.7.0] - 2026-12-27
 
