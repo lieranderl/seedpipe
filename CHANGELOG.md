@@ -26,8 +26,9 @@ it runs the plugin of the old version.
   shows them in a list instead of starting the first one. The list opens on the
   first episode or, for a torrent in your library, on the one you stopped in or the
   next one after those you watched. Vimu, MX Player, DDD Video Player and Just+
-  still get the other episodes too, and VLC those after the one you choose. A
-  film with only samples and extras beside it plays at once, as before.
+  still get the other episodes too, and VLC those after the one you choose, unless
+  you go on with one you stopped in. A film with only samples and extras beside it
+  plays at once, as before.
 
 - In the Android app on a phone or tablet, tap an address on the **Phone** screen
   to copy it, such as the Lampa plugin's: its text could not be selected. The
@@ -79,9 +80,9 @@ it runs the plugin of the old version.
 - On LG TVs, **Report** counts the streams that gave up, by cause, and shows a line
   that comes back for each new attempt of the player only once.
 
-- When Lampa asks for access on a Samsung or LG TV, keys pressed in the first 0.7
-  seconds no longer reach the buttons of that question, so a press meant for the
-  screen before cannot answer it.
+- When Lampa asks for access on a Samsung or LG TV, keys in the first 0.7 seconds
+  no longer reach the buttons of that question, so a quick press meant for the
+  screen before does not answer it.
 
 - In the web console of the Android app, **Recent stops** under
   **Settings > About** is collapsed until you open it, like **Recent warnings**
