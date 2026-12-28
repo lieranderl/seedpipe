@@ -182,8 +182,8 @@ public final class LibraryActivity extends Activity {
     /** The window changed size while playback or a request was in flight: refit once it ends. */
     private boolean refitPending;
     /**
-     * Until when (uptime) a refit waits for what follows a player's close: saving its place and
-     * offering the next file. {@link #settled} ends it early.
+     * Until when (uptime) a refit waits for a player to come up, or for what follows its close: saving
+     * its place and offering the next file. {@link #settled} ends it early.
      */
     private long settling;
     private static final long SETTLE_MS = 5000;
@@ -402,7 +402,6 @@ public final class LibraryActivity extends Activity {
             if (!tv) {
                 rebuilt = state;
                 pendingOpen = state.getParcelable("pending_open");
-                // Absent from a state that an older version saved.
                 var asked = state.getStringArrayList("access_asked");
                 if (asked != null) accessAsked.addAll(asked);
             }
@@ -419,7 +418,13 @@ public final class LibraryActivity extends Activity {
         }
         updates = new UpdateFlow(this);
         if (state == null) askLocalNetwork();
-        refresh();
+        if (rebuilt != null && rebuilt.getBoolean("engine_stopped")) {
+            // Turning the phone does not start what was stopped: Retry does.
+            rebuilt = null;
+            showFailure(I18n.t("Seedpipe is stopped."));
+        } else {
+            refresh();
+        }
         holdWhilePlaying();
         // After the library's first request, which it waits for.
         if (state == null && updateAsked(getIntent())) updates.notified();
@@ -495,8 +500,9 @@ public final class LibraryActivity extends Activity {
         // A link that waited for this ({@link #openPending}), before an offer takes the focus again.
         if (focused && focusBy != 0) openPending();
         if (focused && updates != null) updates.maybeOffer();
-        // A dialog that put a refit off has closed.
-        if (focused && !tv) refitWhenIdle();
+        // A dialog that put a refit off has closed. Not at once: coming back from a player, this window
+        // may get the focus for a moment before Up next, which already shows.
+        if (focused && !tv) refitSoon();
     }
 
     // ---------------------------------------------------------------- Phones and tablets
@@ -557,7 +563,8 @@ public final class LibraryActivity extends Activity {
             // Turned back before it was refitted.
             if (!tv) refitPending = false;
             // A TV that another app had left upright turns only after onCreate.
-            else if (barWidth != getResources().getDisplayMetrics().widthPixels) fitTopBar();
+            else if (barWidth != getResources().getDisplayMetrics().widthPixels
+                    && density == getResources().getDisplayMetrics().density) fitTopBar();
             return;
         }
         refitPending = true;
@@ -569,7 +576,8 @@ public final class LibraryActivity extends Activity {
      * buffering, a waiting player start, a request, the choice of a link's file or a link about to be opened
      * is in flight: a recreation would drop them (the saved state holds none), so the screen keeps the old fit
      * until they end. A phone or tablet, which turns in the middle of anything, also waits for an open panel or
-     * dialog (that takes the window's focus, and may hold typed text), for a player and for what follows its close.
+     * dialog (that takes the window's focus, and may hold typed text), while a player starts and for what follows
+     * its close.
      * In a split screen the other app may have the focus for long, so there only the rest counts.
      */
     private void refitWhenIdle() {
@@ -580,8 +588,7 @@ public final class LibraryActivity extends Activity {
                 return;
             }
             // Stopped, as behind the player: the player's answer comes after this.
-            if (stopped || playing != null || playedWithoutResult != null || panel != null
-                    || (!hasWindowFocus() && !isInMultiWindowMode())) return;
+            if (stopped || panel != null || (!hasWindowFocus() && !isInMultiWindowMode())) return;
         }
         if (!refitPending || busy || buffering != null || pendingLaunch != null || videoChoice != null
                 || (loaded && pendingOpen != null) || isFinishing() || isDestroyed()) return;
@@ -833,12 +840,14 @@ public final class LibraryActivity extends Activity {
         if (!tv) {
             // It may turn at any time: also before the library has loaded, or with a message to read.
             state.putParcelable("pending_open", pendingOpen);
-            state.putStringArrayList("access_asked", new ArrayList<>(accessAsked));
+            // A question still open goes with the screen in a split screen: then ask again.
+            if (accessPrompt == null) state.putStringArrayList("access_asked", new ArrayList<>(accessAsked));
             state.putString("detail", restoreDetail);
             state.putString("settings_draft", restoreSettings);
             state.putString("settings_focus", restoreSettingsFocus);
-            if (isChangingConfigurations() && !busy && message.getVisibility() == View.VISIBLE) {
-                state.putString("message", message.getText().toString());
+            if (isChangingConfigurations() && !busy) {
+                if (message.getVisibility() == View.VISIBLE) state.putString("message", message.getText().toString());
+                state.putBoolean("engine_stopped", !loaded && !RemoteServer.inUse() && SeedpipeService.api == null);
             }
             ScrollView page = openPage();
             if (page.getChildCount() > 0) {
@@ -1544,6 +1553,8 @@ public final class LibraryActivity extends Activity {
             showStatus(I18n.t("Not connected"));
             notice(I18n.f("No library from %s", RemoteServer.name()), text, I18n.t("Retry"), this::refresh, I18n.t("Change server"), () -> RemoteServer.choose(this));
             keepFocus(focused);
+            // Settings open without the library too, to change the server.
+            if (!tv && restoreSettings != null) reopenAfterRebuild();
             return;
         }
         showStatus(I18n.t("Not running"));
@@ -3995,6 +4006,7 @@ public final class LibraryActivity extends Activity {
             SeedpipeApi client = RemoteServer.client();
             // A few seconds back, for a step of the server's clock before the engine's mark.
             playedSince = client == null ? 0 : client.now() - 5;
+            settling = SystemClock.uptimeMillis() + SETTLE_MS;
             if (vlc) startActivity(launch);
             else startActivityForResult(launch, PLAYER);
             holdWhilePlaying();
@@ -4442,6 +4454,8 @@ public final class LibraryActivity extends Activity {
         protected void onMeasure(int widthSpec, int heightSpec) {
             int width = MeasureSpec.getSize(widthSpec);
             int unbounded = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+            // With a set width a new text does not ask for layout: the old text's size would be kept.
+            name.forceLayout();
             name.measure(unbounded, unbounded);
             value.measure(unbounded, unbounded);
             boolean fits = MeasureSpec.getMode(widthSpec) == MeasureSpec.UNSPECIFIED
@@ -5399,6 +5413,7 @@ public final class LibraryActivity extends Activity {
         busy = false;
         // A link still waiting asks when its turn comes: Back must not lead to playback later.
         pendingPlays = false;
+        rebuilt = null;
         syncBack();
         main.post(this::refitWhenIdle);
         Future<?> job = running;
