@@ -55,9 +55,12 @@ package has started.
   finds a name, without a network the one that did before, and the report says
   how each did.
 - The settings are in `config.json` there: the `tv` profile without the cache
-  burst, web console, control from the network and web apps on, UPnP, NAT-PMP
-  and DLNA off. DLNA would only serve other TVs: the server
-  refuses it to its own device. The token is made on the TV at the first start.
+  burst, web console, control from the network and web apps on, DLNA off. DLNA
+  would only serve other TVs: the server refuses it to its own device. The token
+  is made on the TV at the first start.
+- What `config.json` sets is greyed out in the web console, so it has only what
+  the app needs. Up to 1.7.0 it also turned UPnP and NAT-PMP off; the next start
+  takes that out and leaves the rest as it is.
 - The package brings Mozilla's root certificates, since older TVs have outdated
   ones.
 

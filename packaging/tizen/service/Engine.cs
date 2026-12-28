@@ -310,14 +310,39 @@ namespace Seedpipe
             catch (JsonException) { return null; }
         }
 
+        // Up to 1.7.0 these settings turned UPnP and NAT-PMP off. What they say is
+        // fixed in the web console, so an update takes it out: both are then on, as
+        // on Android TV, and can be switched off there.
+        private void Unlock()
+        {
+            if (Setting("no_upnp") == null && Setting("no_natpmp") == null) return;
+            try
+            {
+                var settings = JsonSerializer.Deserialize<Answer>(Files.Read(ConfigFile));
+                settings.Remove("no_upnp");
+                settings.Remove("no_natpmp");
+                WriteSettings(settings);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                Files.Remove(ConfigFile + ".new"); // the old settings do as well, until the next start
+            }
+        }
+
+        private void WriteSettings(Answer settings)
+        {
+            Files.WritePrivate(ConfigFile, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }) + "\n");
+        }
+
         // The server's settings, made at the first start and kept after that.
         private string Token(bool create)
         {
             var known = Setting("token");
+            if (known != null && create) Unlock();
             if (known != null || !create) return known;
             var random = Random(8);
             var token = random.Substring(0, 4) + "-" + random.Substring(4);
-            Files.WritePrivate(ConfigFile, JsonSerializer.Serialize(new Answer
+            WriteSettings(new Answer
             {
                 ["listen"] = "0.0.0.0:" + ServerPort,
                 ["lan_control"] = true,
@@ -328,12 +353,10 @@ namespace Seedpipe
                 ["state_dir"] = Path.Combine(DataDir, "state"),
                 ["profile"] = "tv",
                 ["cache_burst"] = "off",
-                ["no_upnp"] = true,
-                ["no_natpmp"] = true,
                 // The server refuses DLNA to its own device, so it is no use to this
                 // TV, and it shows the library to the whole network without a token.
                 ["dlna"] = false
-            }, new JsonSerializerOptions { WriteIndented = true }) + "\n");
+            });
             return token;
         }
 

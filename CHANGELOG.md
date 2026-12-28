@@ -38,6 +38,12 @@ date when cutting the release.
   they are safer to post. Only an error inside Seedpipe still names the torrent.
 - On LG and Samsung TVs the report counts streams that gave up by cause, and
   shows a line that comes back for each new attempt of the player only once.
+- **On Samsung and LG TVs, UPnP and NAT-PMP are on**, as on Android TV: Seedpipe
+  asks the router to open its BitTorrent port, so that more peers can connect,
+  which helps with films that few people share. Only that port is opened, not the
+  web console. Both switches under **Settings > Network & cache** were greyed out
+  and can now be changed. A TV that already has Seedpipe gets this with the
+  update, and keeps its token and library.
 
 ### Fixed
 

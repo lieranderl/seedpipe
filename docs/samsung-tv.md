@@ -180,6 +180,7 @@ If the picture stays black or there is no sound, open **Settings > Player > Play
 - **Another phone:** choose **New code** on the TV and scan the QR code. A code works once and for up to 5 minutes.
 - **A computer:** open the **Web console** address from the TV and type the one-time code into the second field, **Or a pairing code**.
 - **Large films:** a TV has little memory. Start with films of up to 10–15 GB.
+- **Your router:** Seedpipe asks it to let other people's torrent programs connect to the TV (UPnP and NAT-PMP), which helps with films that few people share. It opens the BitTorrent port only, never the web console. To turn that off, switch off **UPnP port mapping** and **NAT-PMP and PCP port mapping** under **Settings > Network & cache** in the web console and choose **Save and restart**. Do this while no film is playing: the server restarts.
 - **Uploading:** Seedpipe uploads while you watch, as BitTorrent does. To turn that off, switch on **Settings > Network & cache > Disable uploading** in the web console and choose **Save for next start**. It works at once.
 
 ## Update
