@@ -21,13 +21,6 @@ it runs the plugin of the old version.
 
 ### Added
 
-- **Support Seedpipe** in the Samsung and LG apps and in the web console, as in
-  the Android app: a QR code for each way to donate, ЮMoney, Ko-fi and, for
-  crypto, the page with the addresses. On the TVs it is a button on Seedpipe's
-  screen; Up and Down change the code, and Back or **Done** closes it. The web
-  console has it as a section of **Settings**, with a link beside each code, in
-  place of the line under **About**. A phone shows only the links.
-
 - **Choose the episode before it plays.** When another app, such as NUM, hands the
   Android app a torrent with several videos, **Play** (and **Play at once**) now
   shows them in a list instead of starting the first one. The list opens on the
@@ -41,6 +34,13 @@ it runs the plugin of the old version.
   one-time code, the management token, a torrent's magnet link, the server URL
   under **Network access** and the address of another Seedpipe that is asked for
   access copy the same way. On a TV nothing changes.
+
+- **Support Seedpipe** in the Samsung and LG apps and in the web console, as in
+  the Android app: a QR code for each way to donate, ЮMoney, Ko-fi and, for
+  crypto, the page with the addresses. On the TVs it is a button on Seedpipe's
+  screen; Up and Down change the code, and Back or **Done** closes it. The web
+  console has it as a section of **Settings**, with a link beside each code, in
+  place of the line under **About**. A phone shows only the links.
 
 - `POST .../prebuffer` and `POST /api/v1/play` take `start_ms`, the time at which
   the player will start. The server finds the place of that time in the film's
@@ -73,11 +73,15 @@ it runs the plugin of the old version.
   which later says how often the film was too slow (`times`), within how many
   seconds of the first time, and the lowest speed. The log gets the first line at
   once and the count at most every 5 to 10 minutes, so less is written to the
-  device's storage. After 5 minutes without trouble the next time gets a line of
-  its own, and other warnings come as before.
+  device's storage. When Seedpipe has run for 5 minutes without trouble, the next
+  time gets a line of its own, and other warnings come as before.
 
 - On LG TVs, **Report** counts the streams that gave up, by cause, and shows a line
   that comes back for each new attempt of the player only once.
+
+- When Lampa asks for access on a Samsung or LG TV, keys pressed in the first 0.7
+  seconds no longer reach the buttons of that question, so a press meant for the
+  screen before cannot answer it.
 
 - In the web console of the Android app, **Recent stops** under
   **Settings > About** is collapsed until you open it, like **Recent warnings**
