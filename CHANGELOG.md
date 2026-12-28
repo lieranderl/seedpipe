@@ -14,6 +14,13 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Added
+
+- **Portrait orientation on phones and tablets.** The Android app opened in landscape
+  whatever the phone's rotation lock said. It now turns with the device or stays as the
+  lock keeps it, and on a phone held upright its screens are laid out for the narrow
+  width. On a TV nothing changes.
+
 ## [1.8.0] - 2026-12-28
 
 If you use the Lampa plugin, restart Lampa after updating Seedpipe: until then

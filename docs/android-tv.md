@@ -30,7 +30,7 @@ A file named `seedpipe-tv-X.Y.Z-debug-signed.apk` comes from a pre-release built
 
 ### Phones and tablets
 
-The same APK installs on an Android phone or tablet (Android 8.0 or later) in the same way, and Seedpipe appears among the device's apps. It shows the TV screens, scaled to fit, full screen and in landscape; a phone turns either way up but not upright, and a tablet on Android 16 or later also turns upright, as Android lets every app do on large screens. Tap where the TV uses OK, and touch and hold where it holds OK.
+The same APK installs on an Android phone or tablet (Android 8.0 or later) in the same way, and Seedpipe appears among the device's apps. It shows the TV screens, scaled to fit and full screen, in landscape or upright as you hold it, or as the rotation lock keeps it; on a phone or small tablet held upright, what stands side by side on a TV is stacked. Tap where the TV uses OK, and touch and hold where it holds OK.
 
 ### Yandex stations
 

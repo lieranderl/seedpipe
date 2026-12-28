@@ -37,4 +37,15 @@ final class CanvasTest {
         eq(420, Canvas.fitDensityDpi(0, 0, 420));
         eq(0, Canvas.fitDensityDpi(1080, 2400, 0));
     }
+
+    static void testOnlyAPhoneOrSmallTabletHeldUprightIsNarrow() {
+        eq(true, Canvas.narrow(1080, 320)); // Pixel 8 upright: 540 dp
+        eq(false, Canvas.narrow(2400, 320));
+        eq(true, Canvas.narrow(480, Canvas.LEAST_DPI));
+        eq(true, Canvas.narrow(1200, 320)); // an 8-inch tablet upright: 600 dp
+        eq(false, Canvas.narrow(1600, 320)); // Pixel Tablet upright: 800 dp
+        eq(false, Canvas.narrow(1080, 240)); // 4:3, fitted by its long side: 720 dp
+        eq(false, Canvas.narrow(1920, 320)); // a TV
+        eq(false, Canvas.narrow(0, 320)); // not known
+    }
 }

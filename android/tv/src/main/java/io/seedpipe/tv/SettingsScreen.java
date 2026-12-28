@@ -10,6 +10,7 @@ import android.text.TextUtils;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -127,7 +128,7 @@ final class SettingsScreen {
         scroll.setFadingEdgeLength(app.dp(40));
         LinearLayout page = app.column();
         page.setClipChildren(false);
-        page.setPadding(app.dp(56), app.dp(27), app.dp(56), app.dp(36));
+        page.setPadding(app.edge(56), app.dp(27), app.edge(56), app.dp(36));
         page.addView(LibraryActivity.caps(app.label(I18n.t("Settings"), 15, LibraryActivity.ACCENT_SOFT)));
         // Above the first section, one press up from the row in focus.
         LinearLayout support = actionRow("support", I18n.t("Support Seedpipe"),
@@ -168,6 +169,7 @@ final class SettingsScreen {
         // Lampa on this device may still have started it.
         else if (SeedpipeService.running()) addStop(page);
         addAbout(page);
+        if (app.isNarrow()) growRows(page);
 
         scroll.addView(page, new FrameLayout.LayoutParams(-1, -2));
         app.settings.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
@@ -199,9 +201,10 @@ final class SettingsScreen {
             }
         }
 
-        LinearLayout actions = new LinearLayout(app);
+        // Side by side, or on as many lines as they need.
+        ViewGroup actions = app.isNarrow() ? new ButtonRows(app, app.dp(12), app.dp(48)) : new LinearLayout(app);
         actions.setClipChildren(false);
-        actions.setPadding(0, app.dp(4), 0, app.dp(4));
+        if (!app.isNarrow()) actions.setPadding(0, app.dp(4), 0, app.dp(4));
         Button save = app.button(I18n.t("Save and restart"), LibraryActivity.PRIMARY, this::save);
         save.setTag("actions");
         actions.addView(save, LibraryActivity.margins(-2, app.dp(48), 0, 0, app.dp(12), 0));
@@ -301,6 +304,31 @@ final class SettingsScreen {
                 LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
     }
 
+    /** A row's hint: one line on a TV, all of it on a narrow screen ({@link #growRows}). */
+    private void fitHint(TextView hint) {
+        if (app.isNarrow()) return;
+        hint.setSingleLine(true);
+        hint.setEllipsize(TextUtils.TruncateAt.END);
+    }
+
+    /** A row's value, at its end. On a narrow screen a long one wraps, else it left the name and hint no room. */
+    private void fitValue(TextView value) {
+        value.setGravity(Gravity.END);
+        if (app.isNarrow()) value.setMaxWidth(app.dp(220));
+    }
+
+    /** On a narrow screen names and hints wrap: the rows, built 76 dp high, grow with them. */
+    private void growRows(LinearLayout page) {
+        int height = app.dp(76);
+        for (int i = 0; i < page.getChildCount(); i++) {
+            View row = page.getChildAt(i);
+            if (row.getLayoutParams().height != height) continue;
+            row.getLayoutParams().height = LinearLayout.LayoutParams.WRAP_CONTENT;
+            row.setMinimumHeight(height);
+            row.setPadding(row.getPaddingLeft(), app.dp(12), row.getPaddingRight(), app.dp(12));
+        }
+    }
+
     private View row(String key) {
         LinearLayout row = new LinearLayout(app);
         row.setTag(key);
@@ -313,14 +341,13 @@ final class SettingsScreen {
         TextView title = LibraryActivity.bold(app.label(title(key), 18, LibraryActivity.TEXT));
         texts.addView(title);
         TextView hint = app.label(hint(key), 15, LibraryActivity.MUTED);
-        hint.setSingleLine(true);
-        hint.setEllipsize(TextUtils.TruncateAt.END);
+        fitHint(hint);
         texts.addView(hint, LibraryActivity.margins(-1, -2, 0, app.dp(2), 0, 0));
         row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout values = app.column();
         values.setGravity(Gravity.END);
         TextView value = LibraryActivity.bold(app.label(valueText(key), 18, LibraryActivity.TEXT));
-        value.setGravity(Gravity.END);
+        fitValue(value);
         values.addView(value);
         boolean unused = unused(key);
         if (unused) {
@@ -331,8 +358,13 @@ final class SettingsScreen {
         String pending = pendingText(key);
         if (pending != null) {
             TextView note = app.label(pending, 14, LibraryActivity.WARNING_SOFT);
-            note.setGravity(Gravity.END);
-            values.addView(note, LibraryActivity.margins(-2, -2, 0, app.dp(2), 0, 0));
+            if (app.isNarrow()) {
+                // Beside the name it would leave that no room.
+                texts.addView(note, LibraryActivity.margins(-1, -2, 0, app.dp(2), 0, 0));
+            } else {
+                note.setGravity(Gravity.END);
+                values.addView(note, LibraryActivity.margins(-2, -2, 0, app.dp(2), 0, 0));
+            }
         }
         row.addView(values, LibraryActivity.margins(-2, -2, app.dp(16), 0, 0, 0));
         row.setContentDescription(title(key) + ", " + valueText(key) + (pending == null ? "" : ", " + pending)
@@ -354,11 +386,14 @@ final class SettingsScreen {
         LinearLayout texts = app.column();
         texts.addView(LibraryActivity.bold(app.label(name, 18, LibraryActivity.TEXT)));
         TextView hint = app.label(hintText, 15, LibraryActivity.MUTED);
-        hint.setSingleLine(true);
-        hint.setEllipsize(TextUtils.TruncateAt.END);
+        fitHint(hint);
         texts.addView(hint, LibraryActivity.margins(-1, -2, 0, app.dp(2), 0, 0));
         row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
-        if (!current.isEmpty()) row.addView(LibraryActivity.bold(app.label(current, 18, LibraryActivity.TEXT)), LibraryActivity.margins(-2, -2, app.dp(16), 0, 0, 0));
+        if (!current.isEmpty()) {
+            TextView value = LibraryActivity.bold(app.label(current, 18, LibraryActivity.TEXT));
+            if (app.isNarrow()) fitValue(value);
+            row.addView(value, LibraryActivity.margins(-2, -2, app.dp(16), 0, 0, 0));
+        }
         row.setContentDescription(current.isEmpty() ? name + ". " + hintText : name + ", " + current);
         row.setOnFocusChangeListener((view, focused) -> app.lift(view, focused));
         row.setOnClickListener(view -> { if (!app.busy) action.run(); });
