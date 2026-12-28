@@ -44,7 +44,15 @@
       hint: 'You can leave this app: the server goes on. After the TV was switched off, open the app again.',
       collecting: 'Collecting, up to a minute…',
       reportHint: 'Up and Down scroll, Back closes. Take a photo of every screen',
-      reportFile: ', or copy the file '
+      reportFile: ', or copy the file ',
+      support: 'Support Seedpipe',
+      supportWhy: 'Seedpipe is free. Donations pay for development time and test devices.',
+      supportScan: 'Open your phone camera and point it at the code.',
+      yoomoney: 'Russian bank cards and ЮMoney wallets, in roubles.',
+      kofi: 'Does not take Russian bank cards.',
+      crypto: 'Crypto',
+      cryptoHint: 'USDT, USDC or BTC. Opens the page with the addresses.',
+      done: 'Done'
     },
     ru: {
       checking: 'Проверяем…',
@@ -86,7 +94,15 @@
       hint: 'Приложение можно закрыть: сервер продолжит работать. После выключения телевизора откройте приложение снова.',
       collecting: 'Собираем, до минуты…',
       reportHint: 'Вверх и вниз — прокрутка, «Назад» — закрыть. Сфотографируйте все экраны',
-      reportFile: ' или скопируйте файл '
+      reportFile: ' или скопируйте файл ',
+      support: 'Поддержать Seedpipe',
+      supportWhy: 'Seedpipe бесплатен. Пожертвования идут на время разработки и тестовые устройства.',
+      supportScan: 'Откройте камеру телефона и наведите её на код.',
+      yoomoney: 'Карты российских банков и кошельки ЮMoney, в рублях.',
+      kofi: 'Не принимает карты российских банков.',
+      crypto: 'Криптовалюта',
+      cryptoHint: 'USDT, USDC или BTC. Откроется страница с адресами.',
+      done: 'Готово'
     }
   };
   var SERVICE = 'luna://io.seedpipe.webos.service/';
@@ -96,6 +112,15 @@
 
   var language = /^ru/i.test(navigator.language || '') ? 'ru' : 'en';
   var text = TEXT[language];
+  // The ways to donate, as in the Android TV app: the likeliest to work for the
+  // reader first. Crypto goes by the README: an installed app keeps what it was
+  // built with, and a transfer to an address no longer in use is lost.
+  var METHODS = [
+    { name: 'Ko-fi', hint: text.kofi, url: 'https://ko-fi.com/Y7A52CL4UC' },
+    { name: 'ЮMoney', hint: text.yoomoney, url: 'https://yoomoney.ru/fundraise/1M7MNPHO2G2.261217' },
+    { name: text.crypto, hint: text.cryptoHint, url: 'https://github.com/lieranderl/seedpipe#support-the-project' }
+  ];
+  if (language === 'ru') METHODS.unshift(METHODS.splice(1, 1)[0]);
   var tv = '';
   var last = ''; // the state on the screen
   var busy = false; // a start or stop is under way
@@ -105,6 +130,7 @@
   var tries = 3; // the service may not be up yet when the page is
   var note = '';
   var request = null;
+  var asked = 0; // when it came
   var running = false;
   var pair = null; // the code on the screen: when it came, and for which address
   var pairing = false; // one is being asked for
@@ -206,10 +232,15 @@
           from: [here ? text.here : request.address, request.origin].filter(Boolean).join(', '),
           code: request.code
         };
+        asked = Date.now();
         say('ask', text.ask.replace(/\{(\w+)\}/g, function (_, key) { return values[key]; }));
       }
       show('request', !!request);
-      if (request) id('deny').focus();
+      show('support', !request);
+      if (request) {
+        closeSupport(); // Lampa does not wait long for an answer
+        id('deny').focus();
+      }
     }
     show('facts', running && !request);
     keepCode(running && answer.lan && answer.lan[0]);
@@ -237,7 +268,13 @@
   // Off the screen with a code that no longer works, or leads elsewhere.
   function dropCode(address) {
     if (pair && !(pair.address === address && recent(pair.at, CODE_LIFE))) pair = null;
-    show('pair', !!pair && !request);
+    show('pair', !!address && !request && !refused);
+    showCode();
+  }
+
+  // Its place stays while one is asked for: the buttons are below it.
+  function showCode() {
+    id('pair').style.visibility = pair ? 'visible' : 'hidden';
   }
 
   // Less than `age` ago. The TV may set its clock back meanwhile.
@@ -256,17 +293,18 @@
       refused = pair ? 0 : Date.now();
       if (pair) {
         say('code', answer.code);
-        paint(answer.qr);
+        paint('qr', answer.qr);
       }
-      show('pair', !!pair && !request);
+      dropCode(address);
     });
   }
 
-  function paint(rows) {
-    var context = id('qr').getContext('2d');
-    var size = 8; // of a square; four of them are the white margin
+  function paint(canvas, rows) {
+    var context = id(canvas).getContext('2d');
+    var side = id(canvas).width;
+    var size = side / (rows.length + 8); // of a square; four of them are the white margin
     context.fillStyle = '#fff';
-    context.fillRect(0, 0, 328, 328);
+    context.fillRect(0, 0, side, side);
     context.fillStyle = '#000';
     rows.forEach(function (row, y) {
       for (var x = 0; x < row.length; x++) {
@@ -364,6 +402,37 @@
     if (last !== 'failed') poll(); // the reason stays on the screen
   }
 
+  // --- The ways to donate --------------------------------------------------
+
+  var methods = METHODS.map(function (method) {
+    var row = document.createElement('button');
+    [method.name, method.hint].forEach(function (line) {
+      row.appendChild(document.createElement('span')).textContent = line;
+    });
+    row.addEventListener('focus', function () { select(method); });
+    return id('methods').appendChild(row);
+  });
+
+  // The code and the address together; Done leaves them as they are.
+  function select(method) {
+    methods.forEach(function (row, i) { row.className = METHODS[i] === method ? 'selected' : ''; });
+    paint('supportQr', qr(method.url));
+    say('supportAddress', method.url);
+  }
+
+  function support() {
+    show('main', false);
+    show('supportView', true);
+    methods[0].focus();
+  }
+
+  function closeSupport() {
+    if (id('supportView').hidden) return;
+    show('supportView', false);
+    show('main', true);
+    id('support').focus();
+  }
+
   // --- The remote ----------------------------------------------------------
 
   function leave() {
@@ -375,11 +444,13 @@
   document.addEventListener('keydown', function (event) {
     var inReport = !id('reportView').hidden;
     var step = { 37: -1, 38: -1, 39: 1, 40: 1 }[event.keyCode];
-    if (event.keyCode === 13 && event.repeat) {
-      event.preventDefault(); // OK held too long is one press
+    if ((event.keyCode === 13 || event.keyCode === BACK) && event.repeat) {
+      event.preventDefault(); // OK or Back held too long is one press
+    } else if (request && !inReport && recent(asked, 700)) {
+      event.preventDefault(); // meant for what the request has just taken the place of
     } else if (event.keyCode === BACK) {
       event.preventDefault();
-      if (inReport) closeReport(); else leave();
+      if (inReport) closeReport(); else if (!id('supportView').hidden) closeSupport(); else leave();
     } else if (step && inReport) {
       event.preventDefault();
       id('reportText').scrollTop += step * 600;
@@ -400,13 +471,21 @@
     poll();
   });
   id('report').addEventListener('click', report);
+  id('support').addEventListener('click', support);
+  id('done').addEventListener('click', closeSupport);
+  // A click beside the buttons keeps the focus, and with it the code.
+  id('supportView').addEventListener('mousedown', function (event) {
+    if (!visibleButtons().some(function (button) { return button.contains(event.target); })) event.preventDefault();
+  });
   id('allow').addEventListener('click', function () { decide(true); });
   id('deny').addEventListener('click', function () { decide(false); });
   // The page can outlive the server: the TV may keep it over a night off. It can
   // also load before it is shown, and must then still start the server.
   document.addEventListener('visibilitychange', function () {
     fresh = wanted;
-    dropCode(null); // it may have run out meanwhile
+    pair = null; // it may have run out meanwhile
+    showCode();
+    closeSupport(); // the app opens on how the server is
     poll();
   });
   setInterval(function () {
@@ -414,7 +493,10 @@
   }, 2000);
 
   document.documentElement.lang = language;
-  ['allow', 'deny', 'report', 'newCode', 'scan', 'codeNote', 'hint'].forEach(function (name) { say(name, text[name]); });
+  ['allow', 'deny', 'report', 'newCode', 'scan', 'codeNote', 'hint', 'support', 'supportWhy', 'supportScan', 'done'].forEach(function (name) {
+    say(name, text[name]);
+  });
+  say('supportTitle', text.support);
   say('lampaLabel', text.lampa);
   say('consoleLabel', text.console);
   say('tokenLabel', text.token);

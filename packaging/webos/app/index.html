@@ -7,14 +7,14 @@
 </head>
 <body>
   <div id="main">
-    <h1><img src="largeIcon.png" alt="">Seedpipe</h1>
-    <p id="state"></p>
     <div id="pair" hidden>
       <canvas id="qr" width="328" height="328"></canvas>
       <p id="scan"></p>
       <p id="code"></p>
       <p id="codeNote"></p>
     </div>
+    <h1><img src="largeIcon.png" alt="">Seedpipe</h1>
+    <p id="state"></p>
     <p id="note"></p>
     <div id="request" hidden>
       <p id="ask"></p>
@@ -31,6 +31,7 @@
       <button id="toggle"></button>
       <button id="newCode" hidden></button>
       <button id="report"></button>
+      <button id="support"></button>
     </div>
     <p id="hint"></p>
   </div>
@@ -38,6 +39,18 @@
     <p id="reportHint"></p>
     <pre id="reportText"></pre>
   </div>
+  <div id="supportView" hidden>
+    <canvas id="supportQr" width="574" height="574"></canvas>
+    <div>
+      <h1 id="supportTitle"></h1>
+      <p id="supportWhy"></p>
+      <p id="supportScan"></p>
+      <div id="methods"></div>
+      <p id="supportAddress"></p>
+      <button id="done"></button>
+    </div>
+  </div>
+  <script src="qr.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

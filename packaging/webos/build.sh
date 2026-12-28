@@ -23,6 +23,7 @@ rm -rf "$work"
 mkdir -p "$work"
 cd "$work"
 cp -R "$here/app" "$here/service" .
+cp service/qr.js app/
 mkdir service/bin
 install -m 755 "$out/servers/seedpipe" "$out/servers/seedpipe-static" service/bin/
 cp "$root/LICENSE" "$root/NOTICE" "$root/THIRD-PARTY-LICENSES.txt" service/

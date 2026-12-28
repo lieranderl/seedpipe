@@ -9,12 +9,14 @@ it. Every release carries it, next to the [package for Samsung TVs](../tizen).
 | OLED G5, webOS 11.2 (sold as webOS 26) | The first build: the server starts, stays up after the app is left and answers Lampa. It looked up no host name, so no torrent started. Names are looked up in two other ways since |
 | Not named | A build before 1.7.0: a tester reports that everything works, with Lampa installed as an app of its own |
 
-The app has one screen: it starts the server when opened, shows how it is, the
+The app has one main screen: it starts the server when opened, shows how it is, the
 addresses for Lampa and for the web console, answers Lampa's request for access
 and makes a report to send back. A QR code opens the web console on a phone and
 signs it in, with the one-time code of `seedpipe pair`. The token is on the
 screen only when the server gives no code: people post photos of it. The library
-and the player are the web console's and Lampa's.
+and the player are the web console's and Lampa's. **Support Seedpipe** opens a
+second screen with the ways to donate, the same as in the Android TV app. The
+page makes those QR codes itself, so they need neither the server nor the service.
 
 ## Build
 
@@ -80,7 +82,8 @@ one an ARM C library (`libc6-armel-cross` and
 `QEMU_LD_PREFIX=/usr/arm-linux-gnueabi` on Ubuntu); or put a build for your
 computer in the service's `bin/`. `TV_NODE` names the Node.js that runs
 the service: try 0.12.2, which LG's webOS 3 and 4 have. `test/choose.js` checks
-which of the two servers is started, with shell scripts in their place.
+which of the two servers is started, with shell scripts in their place, and
+`test/support.js` that the ways to donate lead where the READMEs do.
 
 LG's [webOS TV Simulator](https://webostv.developer.lge.com/develop/tools/simulator-installation)
 runs the package's app and service too, with the web engine of the chosen webOS

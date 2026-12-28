@@ -108,7 +108,7 @@ There is no message when it works: the guide closes and the page **Apps** appear
 
 On the TV press **Home** and open **Seedpipe**, usually at the end of the row of apps. The first start can take up to a minute. Then you see this:
 
-![Seedpipe on an LG TV: Running, two addresses for Lampa, the web console's address, a QR code with a one-time code, and the buttons Stop, New code and Report](images/lg-app.png)
+![Seedpipe on an LG TV: Running, two addresses for Lampa, the web console's address, a QR code with a one-time code, and the buttons Stop, New code, Report and Support Seedpipe](images/lg-app.png)
 
 The installation is done. Dev Manager has saved the TV, so you do not need **Key Server** and the passphrase again. The TV turns Key Server off at every restart, and that is normal.
 
@@ -173,6 +173,7 @@ When it has ended, the TV deletes Seedpipe and every other app that you installe
 - **Large films:** a TV has little memory. Start with films of up to 10–15 GB.
 - **Your router:** Seedpipe asks it to let other people's torrent programs connect to the TV (UPnP and NAT-PMP), which helps with films that few people share. It opens the BitTorrent port only, never the web console. To turn that off, switch off **UPnP port mapping** and **NAT-PMP and PCP port mapping** under **Settings > Network & cache** in the web console and choose **Save and restart**. Do this while no film is playing: the server restarts.
 - **Uploading:** Seedpipe uploads while you watch, as BitTorrent does. To turn that off, switch on **Settings > Network & cache > Disable uploading** in the web console and choose **Save for next start**. It works at once.
+- **To support the project:** choose **Support Seedpipe** on the TV. It shows a QR code for each way to donate: Ko-fi, ЮMoney and, for crypto, the page with the [addresses](../README.md#support-the-project). Up and Down change the code, **Back** closes it. The web console has links to the same pages under **Settings > Support Seedpipe**.
 
 ## Update
 

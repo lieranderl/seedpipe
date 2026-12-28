@@ -9,10 +9,11 @@ install and use it. Every release carries it, next to the
 |---|---|
 | QE65S95B (2022), Tizen 6.5 | The app installs with the test certificates, and over an older version it keeps token and torrents. The server runs from the app's folder with 9 to 50 MB of memory, finds names and peers, and starts and stops in a row. Lampa connects at the network address; films play and seek in both of its players. The release's package installs with Apps2Samsung on a Mac and runs. Not yet tried: a full-length film, standby, a night off |
 
-The app has one screen: it starts the server when opened, shows how it is, the
+The app has one main screen: it starts the server when opened, shows how it is, the
 address for Lampa and for the web console, and answers Lampa's request for
 access. A QR code opens the web console on a phone and signs it in. The library
-and the player are the web console's and Lampa's.
+and the player are the web console's and Lampa's. **Support Seedpipe** opens a
+second screen with the ways to donate, the same as in the Android TV app.
 
 ## Which TVs
 
@@ -74,7 +75,7 @@ would be checked at today's date, when the CA has ended, and fail.
 | `service/Program.cs` | The background app that the first one starts, a process of its own |
 | `service/Engine.cs` | Finds a place the binary may run from, starts it, asks it over HTTP, stops it, and writes the report |
 | `service/Spawn.cs` | Starts the server apart from the service |
-| `service/Qr.cs` | The QR code for a phone |
+| `service/Qr.cs` | QR codes: the service makes the one for a phone, the app those of the ways to donate |
 | `service/Control.cs` | HTTP on port 7374, for the screen's app and a developer's computer |
 | `tv.py` | Installs and starts the package, in place of Tizen Studio |
 
@@ -101,7 +102,9 @@ would be checked at today's date, when the CA has ended, and fail.
 - The service also notes when the TV has paused it.
 - `lib/libseedpipe-probe.so` does nothing: the report says whether the TV loads
   it, which would be the other way to run the server.
-- The settings and the two servers are those of the LG package.
+- The settings and the two servers are those of the LG package. So are the
+  addresses of the ways to donate, which `packaging/webos/test/support.js`
+  compares with the READMEs.
 
 ## Test without a TV
 

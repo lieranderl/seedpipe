@@ -1,6 +1,7 @@
 //! Loopback browser console. The browser session only authorizes routes under /ui.
 
 mod actions;
+mod donate;
 mod engine_settings;
 #[cfg(not(target_os = "android"))]
 mod hls;
@@ -138,6 +139,7 @@ struct BrowserSession {
     /// (scheme and Host), or over TLS
     /// the plain-HTTP listener when other devices can reach it.
     link_origin: String,
+    lang: crate::i18n::Lang,
 }
 
 /// Defaults and persistence for the optional browser console.
@@ -475,14 +477,15 @@ async fn browser_access(State(ui): State<Ui>, mut req: Request, next: Next) -> R
         _ => None,
     };
     let hls_player = ui.has_hls() && path.starts_with("/ui/torrents/") && path.ends_with("/watch");
+    let lang = crate::i18n::Lang::of(req.headers());
     req.extensions_mut().insert(BrowserSession {
         loopback,
         expiry,
         host: host.as_str().to_owned(),
         secure,
         link_origin,
+        lang,
     });
-    let lang = crate::i18n::Lang::of(req.headers());
     let mut response = crate::i18n::localize_page(lang, next.run(req).await).await;
     let headers = response.headers_mut();
     if let Some(cookie) = renewal.and_then(|cookie| HeaderValue::from_str(&cookie).ok()) {
