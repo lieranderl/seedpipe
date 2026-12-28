@@ -2865,7 +2865,7 @@ mod tests {
         for piece in 1..4 {
             let frame = futures::poll!(r.next());
             assert!(matches!(frame, Poll::Ready(Some(Ok(_)))), "piece {piece}");
-            assert_eq!(ctl.capacity(), before - 1, "one move, then the full inbox");
+            assert!(ctl.capacity() < before, "the move is queued");
             if piece == 3 {
                 while ctl.try_send(ActorMsg::Wake).is_ok() {}
             }

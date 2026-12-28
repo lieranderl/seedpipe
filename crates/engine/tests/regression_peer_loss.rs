@@ -74,7 +74,7 @@ async fn a_shrinking_swarm_leaves_the_other_torrent_alone() {
     let eng = Engine::start(config()).await;
     let (a, b) = (add(&eng, &shrinks, peers), add(&eng, &loads, vec![good]));
     let mut stuck = a.open(FileIdx(0), 0).unwrap();
-    let stuck = tokio::spawn(async move { while stuck.next().await.is_some() {} });
+    let stuck = tokio::spawn(async move { while stuck.next().await.is_some_and(|f| f.is_ok()) {} });
     let mut plays = b.open(FileIdx(0), 0).unwrap();
     let plays = tokio::spawn(async move { while plays.next().await.is_some_and(|f| f.is_ok()) {} });
     tokio::time::timeout(Duration::from_secs(10), async {
