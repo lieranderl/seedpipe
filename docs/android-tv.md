@@ -42,7 +42,7 @@ Opening the app starts the engine as an Android foreground service. If another a
 
 ### Adding torrents
 
-**Add** takes a magnet link or info hash, or opens a `.torrent` file through the system document picker where the TV has one. Other apps can hand Seedpipe a `magnet:` link or a `.torrent` file (Open with Seedpipe); it names the torrent and asks before adding it, since any app or web page can send one. If the app sends a title, a poster's address and a category with it, in the extras `title`, `poster` and `category` as for TorrServe, the torrent gets them, unless the library has it already. NUM does. **Add** saves it in the library; **Play** starts playing it at once without keeping it (as a temporary torrent, see below, unless the library has it already), as catalog apps such as NUM expect. If the torrent has several files to play, such as the episodes of a season, a list asks which one; a film with only samples and extras beside it plays at once. The list opens on the file the torrent's main button would play, a file that stopped part-way goes on from there, and Back returns to the app that sent the link. When the player closes, Seedpipe goes back to the app that sent the link, after offering the next episode if there is one; after VLC, which does not report back, the library shows instead. To play without the **Add torrent?** question, set **Settings > Library > Links from other apps** to **Play at once**. Torrents can also be added from a phone through the web console (see [Phone and web console](#phone-and-web-console)).
+**Add** takes a magnet link or info hash, or opens a `.torrent` file through the system document picker where the TV has one. Other apps can hand Seedpipe a `magnet:` link or a `.torrent` file (Open with Seedpipe); it names the torrent and asks before adding it, since any app or web page can send one. If the app sends a title, a poster's address and a category with it, in the extras `title`, `poster` and `category` as for TorrServe, the torrent gets them, unless the library has it already. NUM does. An app can also say what to do with the link, see [What another app can ask for](#what-another-app-can-ask-for). **Add** saves it in the library; **Play** starts playing it at once without keeping it (as a temporary torrent, see below, unless the library has it already), as catalog apps such as NUM expect. If the torrent has several files to play, such as the episodes of a season, a list asks which one; a film with only samples and extras beside it plays at once. The list opens on the file the torrent's main button would play, a file that stopped part-way goes on from there, and Back returns to the app that sent the link. When the player closes, Seedpipe goes back to the app that sent the link, after offering the next episode if there is one; after VLC, which does not report back, the library shows instead. To play without the **Add torrent?** question, set **Settings > Library > Links from other apps** to **Play at once**. Torrents can also be added from a phone through the web console (see [Phone and web console](#phone-and-web-console)).
 
 A torrent added on the TV goes in without a category, under **Uncategorized**, unless the app that sent it named one; set one later with **Edit** on its detail screen. To be asked for it when a torrent comes without one, turn on **Settings > Library > Ask for a category**.
 
@@ -53,6 +53,26 @@ A torrent's detail screen has **Edit** for its category, display title and poste
 **Remove all**, below the last row on Home, removes every torrent shown there at once, after asking: the whole library, or on a category tab or with a search only the ones shown. The number on the button says how many. To remove a single torrent, use **Remove** on its detail screen.
 
 A torrent played from another app, or added from [Lampa](lampa.md) with **Keep torrents in Seedpipe** off, is temporary: its card and its detail screen have an amber **Temporary** badge with a clock, and Home's line above the rows says **Temporary · removed when idle**. It is not saved in the library, saves no positions, and is removed 5 minutes after nothing plays from it. After a long pause the film still goes on: for 12 hours from the start, unless you removed the torrent or Seedpipe stopped, the player's link brings it back. **Keep** on its detail screen saves it as an ordinary torrent and the marker goes, as **Keep** does in the web console.
+
+### What another app can ask for
+
+An app that opens a magnet link or a `.torrent` file here with `ACTION_VIEW` can say what to do with it in the text extra `action`:
+
+| `action` | With **Play at once** |
+|---|---|
+| `play`, anything else or nothing | Plays the torrent without saving it |
+| `add_play` | Saves it in the library and plays it |
+| `add` | Saves it in the library, names it in a short message and returns to the app that sent it |
+
+It takes effect only where Seedpipe would play a link without asking: with **Settings > Library > Links from other apps** on **Play at once**, and never for a link marked as opened from a web page (the category `BROWSABLE`). Otherwise Seedpipe asks, and the button you select decides. The torrent goes to the server the app uses, also when that is another Seedpipe. Version 1.9.0 and older ignore the extra.
+
+```java
+startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(magnet))
+        .setPackage("io.seedpipe.tv")
+        .putExtra("action", "add_play")
+        .putExtra("title", "Big Buck Bunny (2008)")
+        .putExtra("category", "movie"));
+```
 
 ### Playing
 
@@ -100,7 +120,7 @@ The management token (also of the form `XXXX-XXXX`) is the API credential. The *
 
 **Playback.** **Video player** and **Buffer before play**, as described in [Playing](#playing). They apply at once.
 
-**Library.** **Ask for a category** (off by default) asks what a torrent is after you add it on the TV. **Links from other apps** says what happens when another app opens a magnet link or a `.torrent` file here: **Ask first** (the default) shows the **Add torrent?** question, and **Play at once** plays it as **Play** there does, without keeping it; with several files to play, it still asks which one. Any app on the device can then start a torrent, which downloads and is shared from it, so turning it on asks you to confirm. The question still shows for links a browser marks as opened from a web page, when playing would interrupt another request, buffering, an open dialog (but not the list of an earlier link's files, which the new link replaces) or panel, or unsaved settings, and when Seedpipe was slow or failed to start. Both apply at once.
+**Library.** **Ask for a category** (off by default) asks what a torrent is after you add it on the TV. **Links from other apps** says what happens when another app opens a magnet link or a `.torrent` file here: **Ask first** (the default) shows the **Add torrent?** question, and **Play at once** plays it as **Play** there does, without keeping it; with several files to play, it still asks which one. An app can ask to add the torrent, or to add and play it, [instead](#what-another-app-can-ask-for). Any app on the device can then start a torrent or save one in the library, which downloads and is shared from it, so turning it on asks you to confirm. The question still shows for links a browser marks as opened from a web page, when playing would interrupt another request, buffering, an open dialog (but not the list of an earlier link's files, which the new link replaces) or panel, or unsaved settings, and when Seedpipe was slow or failed to start. Both apply at once.
 
 **Server.** The Seedpipe whose library the app shows and plays: **This device** (the default) or another one; see [Another Seedpipe on the network](#another-seedpipe-on-the-network). With another one in use, **Streaming engine** below holds that server's settings and **Phone and service** is not shown.
 
