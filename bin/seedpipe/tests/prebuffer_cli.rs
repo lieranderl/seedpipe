@@ -518,3 +518,36 @@ async fn print_url_exec_explains_the_wait() {
     );
     assert!(stderr.contains(NOTICE), "stderr: {stderr}");
 }
+
+/// What `stream` says about a torrent is one line, and none of it reaches the
+/// terminal as a command, whatever the torrent's name holds.
+#[test]
+fn a_torrents_name_prints_as_plain_text() {
+    let name = "film\n2026-01-01T00:00:00Z ERROR seedpipe: forged\x1b[2J.mkv";
+    let mut torrent = torrent_bytes(&Fixture::new(256 * 1024, &[1024 * 1024 + 7], 43), None);
+    let at = torrent.windows(9).position(|w| w == b"7:fixture").unwrap();
+    let named = format!("{}:{name}", name.len()).into_bytes();
+    torrent.splice(at..at + 9, named);
+    let file = temp_path("name.torrent");
+    std::fs::write(&file, torrent).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_seedpipe"))
+        .envs(isolated::env())
+        .arg("stream")
+        .arg(&file)
+        .args(["--listen", "127.0.0.1:0", "--no-dht", "--no-upnp"])
+        .args(["--no-public-trackers", "--prebuffer", "0", "-v"])
+        .args(["--exec", &failing_player()])
+        .env_remove("SEEDPIPE_TOKEN")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let plain = r"film\n2026-01-01T00:00:00Z ERROR seedpipe: forged\u{1b}[2J.mkv";
+    let expected = format!("{plain}: file 0 ({plain}, 1.0 MB)");
+    assert!(stderr.lines().any(|line| line == expected), "{stderr}");
+    let status = format!("{plain}  peers 0/");
+    assert!(stderr.contains(&status), "{stderr}");
+    assert!(!stderr.contains("\n2026-01-01"), "{stderr}");
+    assert!(!stderr.contains('\x1b'), "{stderr}");
+}

@@ -3,6 +3,7 @@
 use std::{io::IsTerminal, net::SocketAddr, process::ExitCode, time::Duration};
 
 use clap::{Parser, Subcommand};
+use logs::escaped;
 use seedpipe_engine::{
     AddOptions, BufferAsk, Engine, EngineConfig, Link, Meta, StreamHealth, TorrentHandle,
 };
@@ -1152,9 +1153,10 @@ async fn run(cmd: Cmd) -> Result<(), daemon::Failure> {
                     return Err("the torrent has no media files for a playlist".into());
                 }
                 if !print_url {
-                    eprintln!("{}: playlist of {} files", t.meta().name, media.len());
+                    let name = escaped(&t.meta().name);
+                    eprintln!("{name}: playlist of {} files", media.len());
                     for (i, (f, path)) in media.iter().enumerate() {
-                        eprintln!("  {:>3}) {path} [file {}]", i + 1, f.0);
+                        eprintln!("  {:>3}) {} [file {}]", i + 1, escaped(path), f.0);
                     }
                 }
                 warm = media.first().map(|m| m.0);
@@ -1172,9 +1174,9 @@ async fn run(cmd: Cmd) -> Result<(), daemon::Failure> {
                 if !print_url {
                     eprintln!(
                         "{}: file {} ({}, {})",
-                        t.meta().name,
+                        escaped(&t.meta().name),
                         fidx.0,
-                        info.path.join("/"),
+                        escaped(&info.path.join("/")),
                         units::size(info.len)
                     );
                     if media.len() > 1 {
@@ -1508,10 +1510,10 @@ async fn choose_file(
     if quiet || !std::io::stdin().is_terminal() {
         return Ok(media[default].0);
     }
-    eprintln!("{}: {} media files", meta.name, media.len());
+    eprintln!("{}: {} media files", escaped(&meta.name), media.len());
     for (i, (f, path)) in media.iter().enumerate() {
         let len = meta.file(*f).map_or(0, |x| x.len);
-        eprintln!("  {:>3}) {path}  ({})", i + 1, units::size(len));
+        eprintln!("  {:>3}) {}  ({})", i + 1, escaped(path), units::size(len));
     }
     let n = media.len();
     let answer = tokio::task::spawn_blocking(move || {

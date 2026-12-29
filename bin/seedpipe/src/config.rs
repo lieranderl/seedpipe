@@ -22,6 +22,7 @@ pub(crate) const DEFAULT_SERVER: &str = "http://127.0.0.1:7373";
 pub(crate) struct ClientConfig {
     /// The daemon's URL, as `--server` takes it.
     pub(crate) server: Option<String>,
+    #[serde(deserialize_with = "secret")]
     pub(crate) token: Option<String>,
     pub(crate) allow_http: Option<bool>,
     /// `seedpipe play --exec`'s default.
@@ -35,7 +36,22 @@ pub(crate) struct ClientConfig {
 pub(crate) struct ClientView {
     client: ClientConfig,
     listen: Option<SocketAddr>,
+    #[serde(deserialize_with = "secret")]
     token: Option<String>,
+}
+
+/// A token from the file. The error for a number, serde's own, would repeat it,
+/// and serve's reason not to start ends up in the service's log.
+pub(crate) fn secret<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<Option<String>, D::Error> {
+    match serde::Deserialize::deserialize(from)? {
+        Value::Null => Ok(None),
+        Value::String(secret) => Ok(Some(secret)),
+        _ => Err(serde::de::Error::custom(
+            "the token must be a string, in quotes",
+        )),
+    }
 }
 
 /// How the config file was found.
@@ -941,6 +957,25 @@ mod tests {
     #[test]
     fn unknown_client_keys_are_refused() {
         assert!(serde_json::from_str::<ClientView>(r#"{"client":{"sever":"x"}}"#).is_err());
+    }
+
+    #[test]
+    fn a_token_without_quotes_is_not_repeated() {
+        for config in [
+            r#"{"token": 48151623}"#,
+            r#"{"client": {"token": 48151623}}"#,
+        ] {
+            for error in [
+                crate::daemon::check_config(Path::new("a.json"), config.as_bytes()).err(),
+                client_view(Path::new("a.json"), config.as_bytes()).err(),
+            ] {
+                let error = error.unwrap_or_default();
+                assert!(error.contains("must be a string, in quotes"), "{error}");
+                assert!(!error.contains("4815"), "{error}");
+            }
+        }
+        let none = view(r#"{"token": null, "client": {"token": "a"}}"#);
+        assert_eq!((none.token, none.client.token), (None, Some("a".into())));
     }
 
     #[test]

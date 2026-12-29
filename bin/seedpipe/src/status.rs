@@ -13,7 +13,7 @@ use std::{
 use seedpipe_engine::{Engine, Id20, StreamHealth, StreamStatus, TorrentStatus};
 use seedpipe_types::ReaderId;
 
-use crate::units;
+use crate::{logs::escaped, units};
 
 /// A stream waiting this long for data is shown as stalled.
 const STALLED: Duration = Duration::from_secs(3);
@@ -208,7 +208,7 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for EventsLayer {
         c.events.push_back((
             Instant::now(),
             *meta.level(),
-            crate::logs::escaped(&format!("{}{}", line.0, line.1)).into_owned(),
+            escaped(&format!("{}{}", line.0, line.1)).into_owned(),
         ));
         while c.events.len() > EVENTS_SHOWN {
             c.events.pop_front();
@@ -558,7 +558,7 @@ fn lines(engine: &Engine, all: &[TorrentStatus], rates: &mut Rates, color: bool)
         };
         out.push(format!(
             "{bold}{}{reset}  peers {}/{}  down {}  up {}  got {}  cache {}/{} pieces{fails}{no_peers}",
-            t.name,
+            escaped(&t.name),
             t.peers,
             t.peer_target,
             rate(down),
@@ -582,7 +582,7 @@ fn lines(engine: &Engine, all: &[TorrentStatus], rates: &mut Rates, color: bool)
             out.push(format!(
                 "  {dim}#{}{reset} {}  at {} / {} ({:.1}%)  sent {}  {}  {state}  {dim}{}{reset}",
                 s.id.0,
-                file_name(engine, &t.info_hash, s),
+                escaped(&file_name(engine, &t.info_hash, s)),
                 units::size(s.pos),
                 units::size(s.end),
                 s.pos as f64 * 100.0 / len as f64,

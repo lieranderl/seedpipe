@@ -96,12 +96,15 @@ async fn an_unreachable_daemon_names_the_cause_and_how_to_start_it() {
     let out = seedpipe(args(&[
         "ls",
         "--server",
-        &format!("http://127.0.0.1:{port}"),
+        // The user name and password for a reverse proxy stay out of it.
+        &format!("http://me:hunter2@127.0.0.1:{port}"),
     ]))
     .await;
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(69), "{stderr}");
-    assert!(stderr.contains("cannot reach the daemon"), "{stderr}");
+    let server = format!("cannot reach the daemon at http://127.0.0.1:{port}/: ");
+    assert!(stderr.contains(&server), "{stderr}");
+    assert!(!stderr.contains("hunter2"), "{stderr}");
     assert!(
         stderr.to_ascii_lowercase().contains("refused"),
         "the root cause: {stderr}"
