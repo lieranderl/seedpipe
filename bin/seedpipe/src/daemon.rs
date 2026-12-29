@@ -2794,11 +2794,12 @@ impl Remote {
         // Signed first too, so a wrong hash or file fails before any buffering.
         let mut url = sign().await?;
         if let Some(file) = file.filter(|_| crate::buffers(warm.ask)) {
-            let path = format!("{TORRENTS}/{}/files/{file}/prebuffer", hash.as_string());
             let client = Self::client()?;
-            let created = std::cell::Cell::new(false);
+            // Our session, once the daemon has opened one. Before that, and when
+            // it is the shared one, the lease ends it.
+            let own = std::cell::RefCell::new(None);
             let outcome = tokio::select! {
-                result = self.warm_up(&client, &path, &warm, &created) => Some(result),
+                result = self.warm_up(&client, hash, file, &warm, &own) => Some(result),
                 _ = tokio::signal::ctrl_c() => None,
             };
             match outcome {
@@ -2806,13 +2807,10 @@ impl Remote {
                 // Buffering is an optimisation: the link still plays without it.
                 Some(Err(detail)) => {
                     eprintln!("buffering unavailable: {detail}; {}", warm.fallback);
-                    if created.get() {
-                        self.cancel_prebuffer(&client, &path).await;
-                    }
+                    self.cancel_prebuffer(&client, own.take()).await;
                 }
                 None => {
-                    // Best effort: the lease ends the session anyway.
-                    self.cancel_prebuffer(&client, &path).await;
+                    self.cancel_prebuffer(&client, own.take()).await;
                     eprintln!();
                     return Err("interrupted".into());
                 }
@@ -2843,24 +2841,32 @@ impl Remote {
     }
 
     /// Best-effort `DELETE` of a prebuffer session (its lease ends it anyway).
-    async fn cancel_prebuffer(&self, client: &reqwest::Client, path: &str) {
-        if let Ok(request) = self.request_with_client(client, reqwest::Method::DELETE, path) {
+    async fn cancel_prebuffer(&self, client: &reqwest::Client, own: Option<String>) {
+        if let Some(path) = own
+            && let Ok(request) = self.request_with_client(client, reqwest::Method::DELETE, &path)
+        {
             let _ = request.timeout(Duration::from_secs(2)).send().await;
         }
     }
 
     /// `playback --prebuffer`: start a session, then poll it every second, with
-    /// progress on stderr, until it holds its target. `created` is set once the
-    /// daemon has accepted the session (so a failure later can cancel it).
+    /// progress on stderr, until it holds its target. The session is this
+    /// command's own (`own` is its path while it lives), so another viewer of the
+    /// file neither moves nor cancels it; the file's shared one when the torrent
+    /// has no room for one more, or the daemon is from before such sessions.
     async fn warm_up(
         &self,
         client: &reqwest::Client,
-        path: &str,
+        hash: Id20,
+        file: u32,
         warm: &Warm,
-        created: &std::cell::Cell<bool>,
+        own: &std::cell::RefCell<Option<String>>,
     ) -> Result<(), String> {
         #[derive(serde::Deserialize)]
         struct Prebuffer {
+            // Absent from daemons before sessions of one's own.
+            session_id: Option<u64>,
+            shared: Option<bool>,
             ready_bytes: u64,
             target_bytes: u64,
             percent: u8,
@@ -2883,47 +2889,66 @@ impl Remote {
             seedpipe_engine::BufferAsk::Auto => serde_json::json!("auto"),
             seedpipe_engine::BufferAsk::Secs(s) => serde_json::json!(s),
         };
-        let body_for = |seconds: serde_json::Value| {
+        let torrent = format!("{TORRENTS}/{}", hash.as_string());
+        let path = format!("{torrent}/files/{file}/prebuffer");
+        let body_for = |seconds: &serde_json::Value, new_session: bool| {
             let mut body = serde_json::json!({ "seconds": seconds });
+            if new_session {
+                body["new_session"] = true.into();
+            }
             if warm.start_bytes > 0 {
                 body["start_bytes"] = warm.start_bytes.into();
             }
             body.to_string()
         };
-        let start_body = std::cell::RefCell::new(body_for(seconds));
-        let post = || -> Result<reqwest::RequestBuilder, String> {
-            Ok(self
-                .request_with_client(client, reqwest::Method::POST, path)?
-                .header(reqwest::header::CONTENT_TYPE, "application/json")
-                .body(start_body.borrow().clone()))
+        let get = || {
+            let own = own.borrow();
+            self.request_with_client(client, reqwest::Method::GET, own.as_ref().unwrap_or(&path))
         };
-        let get = || self.request_with_client(client, reqwest::Method::GET, path);
         let parse = |body: &str| serde_json::from_str::<Prebuffer>(body).map_err(|e| e.to_string());
         let start = || async {
-            let (mut status, mut body) = self
-                .send_retrying(post, Retry::PREBUFFER)
-                .await
-                .map_err(|failure| failure.message)?;
-            if status == reqwest::StatusCode::BAD_REQUEST
-                && warm.ask == seedpipe_engine::BufferAsk::Auto
-                && body.contains("invalid-prebuffer-request")
-            {
+            let mut asks = vec![body_for(&seconds, true), body_for(&seconds, false)];
+            if warm.ask == seedpipe_engine::BufferAsk::Auto {
                 // A daemon from before Auto takes only numbers: its old default.
-                start_body.replace(body_for(serde_json::json!(
-                    seedpipe_engine::DEFAULT_PREBUFFER_SECS
-                )));
-                (status, body) = self
+                let default = seedpipe_engine::DEFAULT_PREBUFFER_SECS.into();
+                asks.push(body_for(&default, false));
+            }
+            let mut refused = String::new();
+            for ask in asks {
+                let post = || -> Result<reqwest::RequestBuilder, String> {
+                    Ok(self
+                        .request_with_client(client, reqwest::Method::POST, &path)?
+                        .header(reqwest::header::CONTENT_TYPE, "application/json")
+                        .body(ask.clone()))
+                };
+                let (status, body) = self
                     .send_retrying(post, Retry::PREBUFFER)
                     .await
                     .map_err(|failure| failure.message)?;
-            }
-            if !status.is_success() {
+                if status.is_success() {
+                    let p = parse(&body)?;
+                    let id = p.session_id.filter(|_| p.shared == Some(false));
+                    own.replace(id.map(|id| format!("{path}/{id}")));
+                    return Ok(p);
+                }
                 // 404 here is a daemon without the endpoint (or the file is gone).
-                return Err(response_error(status, &body));
+                refused = response_error(status, &body);
+                if !body.contains(SESSIONS_FULL) && !body.contains("invalid-prebuffer-request") {
+                    break;
+                }
             }
-            created.set(true);
-            parse(&body)
+            Err(refused)
         };
+        let peers = || async {
+            #[derive(serde::Deserialize)]
+            struct Torrent {
+                peers: u64,
+            }
+            let request = self.request_with_client(client, reqwest::Method::GET, &torrent);
+            let body = self.send(request.ok()?).await.ok()?;
+            Some(serde_json::from_str::<Torrent>(&body).ok()?.peers)
+        };
+        let mut stuck = crate::status::Stuck::new();
         let mut progress = crate::status::Progress::new(warm.progress);
         let result = async {
             let mut p = start().await?;
@@ -2946,6 +2971,14 @@ impl Remote {
                 if p.ready {
                     return Ok::<(), String>(());
                 }
+                if !self.quiet && stuck.told(p.ready_bytes) {
+                    progress.note(&crate::status::stuck_line(
+                        p.percent,
+                        p.ready_bytes,
+                        p.download_bytes_per_sec,
+                        peers().await,
+                    ));
+                }
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 let (status, body) = self
                     .send_retrying(get, Retry::PREBUFFER)
@@ -2953,7 +2986,7 @@ impl Remote {
                     .map_err(|failure| failure.message)?;
                 p = if status == reqwest::StatusCode::NOT_FOUND {
                     // The session ended (its lease, or the daemon slept): start again.
-                    created.set(false);
+                    own.take();
                     start().await?
                 } else if status.is_success() {
                     parse(&body)?
@@ -3044,6 +3077,8 @@ impl Remote {
                 .map_err(|e| self.transport_failure(&e))?;
             if status == reqwest::StatusCode::SERVICE_UNAVAILABLE
                 && retries < retry.times
+                // The file's shared session is there at once.
+                && !body.contains(SESSIONS_FULL)
                 && let Some(wait) = wait
                 && retry
                     .until
@@ -3188,6 +3223,9 @@ const ADD_PATIENCE: Duration = Duration::from_secs(90);
 const STOP_PATIENCE: Duration = Duration::from_secs(15);
 /// The longest `Retry-After` wait honoured between retries.
 const RETRY_AFTER_CAP: Duration = Duration::from_secs(5);
+
+/// The torrent has no room for one more prebuffer session of a caller's own.
+const SESSIONS_FULL: &str = "prebuffer-sessions-full";
 
 /// How [`Remote::playback_url`] buffers before it signs the link.
 pub(crate) struct Warm {

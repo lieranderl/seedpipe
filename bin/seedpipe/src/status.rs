@@ -433,6 +433,13 @@ impl Progress {
         let _ = writeln!(err, "{line}");
     }
 
+    /// A line of its own; on a terminal the progress goes on below it.
+    pub fn note(&mut self, line: &str) {
+        let clear = if self.open { "\r\x1b[K" } else { "" };
+        self.open = false;
+        let _ = writeln!(std::io::stderr().lock(), "{clear}{line}");
+    }
+
     /// What Auto chose, shown from the next [`Self::update`] on (None for a
     /// fixed number of seconds).
     pub fn auto(&mut self, label: Option<String>) {
@@ -493,6 +500,53 @@ impl Progress {
             self.open = false;
         }
     }
+}
+
+/// Notices a wait whose buffer stands still.
+pub struct Stuck {
+    ready_bytes: u64,
+    /// Since when; None once told.
+    since: Option<Instant>,
+}
+
+impl Stuck {
+    pub fn new() -> Self {
+        Self {
+            ready_bytes: 0,
+            since: Some(Instant::now()),
+        }
+    }
+
+    /// Whether to say so now: once each time `ready_bytes` stays the same for 15 s.
+    pub fn told(&mut self, ready_bytes: u64) -> bool {
+        if ready_bytes != self.ready_bytes {
+            (self.ready_bytes, self.since) = (ready_bytes, Some(Instant::now()));
+        }
+        self.since
+            .take_if(|since| since.elapsed() >= Duration::from_secs(15))
+            .is_some()
+    }
+}
+
+/// `still buffering: no data yet, peers connected: 0; Ctrl-C to stop`. The buffer
+/// grows by whole pieces, and `download_bps` is the whole torrent's: what arrives may
+/// be the next one, slowly, or others.
+pub fn stuck_line(percent: u8, ready_bytes: u64, download_bps: u64, peers: Option<u64>) -> String {
+    let what = match (ready_bytes, download_bps) {
+        (0, 0) => "no data yet".to_owned(),
+        // Pieces from further on: the one the player starts with is missing.
+        (0, _) => "nothing to play yet".to_owned(),
+        (_, 0) => format!("no progress ({percent}%)"),
+        _ => format!("waiting for the next piece ({percent}%)"),
+    };
+    let peers = peers.map_or(String::new(), |n| format!(", peers connected: {n}"));
+    // Without data a player would only wait and fail.
+    let skip = if ready_bytes > 0 && download_bps == 0 {
+        ", --prebuffer 0 plays without waiting"
+    } else {
+        ""
+    };
+    format!("still buffering: {what}{peers}; Ctrl-C to stop{skip}")
 }
 
 fn secs(d: Duration) -> String {
@@ -725,6 +779,41 @@ mod tests {
         );
         assert_eq!(memory_line(false, 8 * mib, 20 * mib, Some(2 * mib)), None);
         assert_eq!(memory_line(true, 8 * mib, 20 * mib, None), None);
+    }
+
+    #[test]
+    fn stuck_is_told_once_for_each_standstill() {
+        let mut stuck = Stuck::new();
+        let past = Instant::now().checked_sub(Duration::from_secs(20));
+        assert!(!stuck.told(0), "not at once");
+        stuck.since = past;
+        assert!(!stuck.told(40), "it grew");
+        stuck.since = past;
+        assert!(stuck.told(40));
+        assert!(!stuck.told(40), "once");
+        assert!(!stuck.told(50), "it goes on");
+        stuck.since = past;
+        assert!(stuck.told(50), "and stands still again");
+    }
+
+    #[test]
+    fn stuck_line_says_what_is_missing() {
+        assert_eq!(
+            stuck_line(0, 0, 0, Some(0)),
+            "still buffering: no data yet, peers connected: 0; Ctrl-C to stop"
+        );
+        assert_eq!(
+            stuck_line(0, 0, 9, Some(1)),
+            "still buffering: nothing to play yet, peers connected: 1; Ctrl-C to stop"
+        );
+        assert_eq!(
+            stuck_line(40, 40, 0, None),
+            "still buffering: no progress (40%); Ctrl-C to stop, --prebuffer 0 plays without waiting"
+        );
+        assert_eq!(
+            stuck_line(40, 40, 9, Some(1)),
+            "still buffering: waiting for the next piece (40%), peers connected: 1; Ctrl-C to stop"
+        );
     }
 
     #[test]

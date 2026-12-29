@@ -61,6 +61,12 @@ date when cutting the release.
   stderr, which a router's or a TV's start script may throw away. It is now in the file as
   well. A crash (a panic), and a start that failed on a port in use, show under
   **Previous run** in the web console.
+- `seedpipe play`, `playback --prebuffer` and `stream --exec` say so when the buffer
+  has not grown for 15 seconds, with the reason and the number of peers. Before, `play`
+  and `playback` said nothing in a script, and on a terminal the percentage stood still.
+- `seedpipe play` and `playback --prebuffer` buffer for themselves. Another viewer
+  of the same file no longer moves or cancels their buffer, nor Ctrl-C another
+  viewer's.
 - **A log entry is always one line.** A torrent's name with a line break in it could add
   a line that looked like one of Seedpipe's own, or send commands to the terminal showing
   the log. Such characters are now written out, as in `\n`, also where `stream`, `play`,

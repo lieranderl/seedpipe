@@ -25,7 +25,7 @@ seedpipe stream /path/to/season.torrent --playlist --exec 'mpv {url}'
 
 `--file` accepts an index from `info` or part of a file name. For a multi-episode torrent, `stream` prompts in natural order (E2 before E10). Without a terminal, it picks the first episode or a clearly dominant large file, not a sample or an extra. `--largest` selects the largest file explicitly. `--playlist` opens the whole series in the player.
 
-Before `--exec` starts the player, `stream` buffers the start of the media (the first file of a playlist) and shows `buffering 42% (Auto: 12 s, 3.1 MB of 7.5 MB, 1.2 MB/s, needs 2.5 MB/s)`. The rate it needs comes from the container's duration (MKV, WebM, MP4), or from the playback rate once a player reads. If the download cannot keep up, it warns `connection too slow for smooth playback` in red and still waits for the buffer; Ctrl-C stops. By default (`--prebuffer auto`) it waits just long enough for the connection: 3 seconds when the download is clearly faster than the video, longer when it is slower (up to 30, and never more than the memory cache holds), decided again every second as the speed changes; while the container is being probed it shows `Auto: measuring`, and if the container cannot be read it holds 10 seconds. `--prebuffer SECS` buffers a fixed length and `--prebuffer 0` turns it off. With `--print-url`, the URL is printed at once and buffering runs in the background.
+Before `--exec` starts the player, `stream` buffers the start of the media (the first file of a playlist) and shows `buffering 42% (Auto: 12 s, 3.1 MB of 7.5 MB, 1.2 MB/s, needs 2.5 MB/s)`. The rate it needs comes from the container's duration (MKV, WebM, MP4), or from the playback rate once a player reads. If the download cannot keep up, it warns `connection too slow for smooth playback` in red and still waits for the buffer; Ctrl-C stops. When the buffer has not grown for 15 seconds it says `still buffering` with the reason and the number of connected peers, and waits on. By default (`--prebuffer auto`) it waits just long enough for the connection: 3 seconds when the download is clearly faster than the video, longer when it is slower (up to 30, and never more than the memory cache holds), decided again every second as the speed changes; while the container is being probed it shows `Auto: measuring`, and if the container cannot be read it holds 10 seconds. `--prebuffer SECS` buffers a fixed length and `--prebuffer 0` turns it off. With `--print-url`, the URL is printed at once and buffering runs in the background.
 
 While serving, `stream` redraws a live status block on stderr.
 
@@ -427,7 +427,7 @@ seedpipe playback "$INFO_HASH" --file 0
 seedpipe playback "$INFO_HASH" --base-url https://seedpipe.example:8443
 ```
 
-`--prebuffer auto|SECS` (with `--file`; off by default) asks the daemon to buffer first, Auto or that many seconds of media, shows progress on stderr, and prints the URL once the buffer is full. Ctrl-C cancels the session and prints nothing.
+`--prebuffer auto|SECS` (with `--file`; off by default) asks the daemon to buffer first, Auto or that many seconds of media, shows progress on stderr, and prints the URL once the buffer is full, however long that takes; it says so when the buffer has not grown for 15 seconds. Ctrl-C cancels the session and prints nothing.
 
 ```bash
 mpv "$(seedpipe playback "$INFO_HASH" --file 0 --prebuffer 10)"
