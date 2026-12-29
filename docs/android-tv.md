@@ -142,6 +142,7 @@ While another server is in use:
 - **Phone and service** is not shown: those settings belong to this device. **Phone** on Home opens the other server's console.
 - **Check automatically** still concerns the app on this device, never the other server. The app itself then asks GitHub once a day while it is open, and offers a newer release on the screen, without a notification.
 - VLC gets a list of episodes only from Seedpipe 1.6.0 or newer, and not when that server's `--public-origin` is another address than the one saved here. Otherwise it plays one file at a time, and **Play all** of a temporary torrent may end after one file.
+- A server up to 1.8.0 keeps a title from NUM as it was sent, such as `[NUM] Film (2026) WEBRip 1080p`.
 - If the server cannot be reached, Home says so, with **Retry** and **Change server**, and shows the library by itself once the server answers.
 
 The address is plain HTTP unless it starts with `https://`, so the token and the video cross the network unencrypted: use it only on a network you trust. An `https://` address needs a certificate Android trusts, so a self-signed one does not work. The token is kept in the app's private storage and is not shown.

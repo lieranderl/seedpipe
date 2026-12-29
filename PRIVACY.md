@@ -1,6 +1,6 @@
 # Privacy policy
 
-Effective date: 2026-12-28
+Effective date: 2026-12-29
 
 This policy covers seedpipe: the `seedpipe` command line and daemon, its web console, the Seedpipe Android TV app ("the TV app" below), the apps for [Samsung and LG TVs](#samsung-and-lg-tvs), the Lampa plugin it serves and the Seedpipe browser extension.
 

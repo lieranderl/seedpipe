@@ -128,8 +128,8 @@ uci commit seedpipe
 
 Each start still adds a line with seedpipe's address (`daemon.info`). `info` and
 `debug` log more, `info` with the names of torrents. The console keeps showing
-the last warnings in **Settings > About**. Until a version newer than 1.8.0 is
-installed, the setting does nothing.
+the last warnings in **Settings > About**. Versions up to 1.8.0 ignore the
+setting.
 
 ### Memory
 

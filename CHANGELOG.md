@@ -14,112 +14,148 @@ date when cutting the release.
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-29
+
 ### Added
 
-- **Portrait orientation on phones and tablets.** The Android app opened in landscape
-  whatever the phone's rotation lock said. It now turns with the device or stays as the
-  lock keeps it, and on a phone held upright its screens are laid out for the narrow
-  width. On a TV nothing changes.
 - **Titles and posters from other apps.** When another app hands the Android app a torrent
   with a title, a poster and a category, in the form TorrServe takes them, the torrent now
   has them, in the library and under **Continue watching**, and the player shows the title.
   A film from NUM shows as `Film (2026)` under **Movies**, a series as `Show S01E01-E03`
   under **Series**. Before, it had no poster, no category and only the title that its name
-  gives. A torrent the library already has keeps its own.
+  gives. A torrent the library already has keeps its own. The server makes these names: if
+  the app uses another Seedpipe under **Settings > Server**, update that one too. Up to
+  1.8.0 it keeps the title as NUM sent it, such as `[NUM] Film (2026) WEBRip 1080p`.
+
+- **Portrait orientation on phones and tablets.** The Android app opened in landscape
+  whatever the phone's rotation lock said. It now turns with the device or stays as the
+  lock keeps it, and on a phone held upright its screens are laid out for the narrow
+  width. On a TV nothing changes.
+
 - **A setting for the log level.** `--log-level`, `SEEDPIPE_LOG_LEVEL` or `"log_level"` in
   the config file, and `option log_level` in the OpenWrt package, take `off`, `error`,
   `warn`, `info`, `debug` or `trace`. With `error`, a router's system log has only what
-  needs you, and the address at each start. The default stays `warn`, and the web console
-  shows the last warnings whatever the level.
+  needs you, and the address at each start. The default stays `warn` (`info` in a log
+  file), and the web console shows the last warnings whatever the level. Versions up to
+  1.8.0 do not start with `log_level` in the config file, so remove it before going back
+  to one.
 
 ### Changed
+
+- **An error in the log now means that something needs you.** A library that cannot be
+  opened, read or saved, an HTTP port that takes no connections, a blocklist that was not
+  loaded, a conversion for `--web-hls` that cannot start: these were warnings, beside peers
+  that were banned and films that stalled.
+
+- **The system's log knows how bad a line is.** On OpenWrt every line of Seedpipe's log was
+  `daemon.err`; with the package, warnings are now `daemon.warn`. The word `WARN` is no
+  longer in the text, so a filter such as `logread -e 'seedpipe.* WARN'` finds nothing: use
+  `logread | grep 'warn seedpipe'`. A service file of your own needs `SEEDPIPE_SYSLOG=1`
+  for this, as in the install guide. Under systemd every line was plain information;
+  `journalctl -p warning -u seedpipe` and `-p err` now find warnings and errors (add
+  `--user` after `seedpipe service install`). On another Linux system whose service manager
+  takes all of stderr for errors, `--syslog` (`SEEDPIPE_SYSLOG=1`) writes to `/dev/log`.
 
 - **`serve` logs its own problems.** A state directory that cannot be used, stored torrents
   that cannot be read, a short token, DLNA or mDNS that cannot start: these were plain
   lines on stderr. They are now log lines with a time and a level, so they are in the file
   of `--log-file` and under **Recent warnings** too.
-- **An error in the log now means that something needs you.** A library that cannot be
-  opened, read or saved, an HTTP port that takes no connections, a blocklist that was not
-  loaded, an HLS or DLNA server that cannot start: these were warnings, beside peers that
-  were banned and films that stalled.
-
-- **The system's log knows how bad a line is.** On OpenWrt every line of Seedpipe's log was
-  `daemon.err`; warnings are now `daemon.warn` there. The word `WARN` is no longer in the
-  text, so a filter such as `logread -e 'seedpipe.* WARN'` has to look for `daemon.warn`.
-  Under systemd every line was plain information; `journalctl -p warning -u seedpipe` and
-  `-p err` now find them. For another system whose service manager takes all of stderr for
-  errors, `--syslog` (`SEEDPIPE_SYSLOG=1`) writes to `/dev/log`.
 
 ### Fixed
 
-- On Linux and Android another program, or another part of Seedpipe, could in rare cases be
-  given the network port on which Seedpipe listens to UDP trackers. It then took the
-  trackers' answers, and they named no peers until a restart.
-- `seedpipe service install` takes `-v` and the other log options, as the guide said.
-- A full disk or a lack of file descriptors no longer fills the log, with up to ten lines
-  a second. There is one line when it begins, one every 6 hours, and one when it is over.
-- **A film played in the browser with `--web-hls` keeps its place after pauses.** The
-  conversion goes on during a pause, and only its last part is kept. Once short pauses or
-  waits added up to about a minute, the film jumped ahead to what was left. Now the
-  conversion starts again where the viewer is.
-- A browser conversion that hangs ends after 3 minutes, with a warning in the log. It
-  blocked one of the two places for as long as its page was open. A failed one also gives
-  its place back when the page goes on asking for its status.
-- HTTPS settings saved in the console or the Android app that do not work after a restart
-  now leave an error in the log.
-- **The `stream paused` warning says where the film stood still.** It gave the place and
-  the peers of up to a second later, when the player was often far ahead, at a part that was
-  never missing. It also says of how many streams its sums are (`streams`). The pauses
-  since the last such line are now logged when Seedpipe stops.
-- `seedpipe play`, `playback --prebuffer` and `stream --exec` say so when the buffer
-  has not grown for 15 seconds, with the reason and the number of peers. Before, `play`
-  and `playback` said nothing in a script, and on a terminal the percentage stood still.
-- `seedpipe play` and `playback --prebuffer` buffer for themselves. Another viewer
-  of the same file no longer moves or cancels their buffer, nor Ctrl-C another
-  viewer's.
-- After a full disk, `events.log` gets its lines again, with those it missed. It got none
-  until the next start, which then took a clean stop for a crash.
-- **The log says why `serve` did not start.** With `--log-file` the reason went only to
-  stderr, which a router's or a TV's start script may throw away. It is now in the file as
-  well. A crash (a panic), and a start that failed on a port in use, show under
-  **Previous run** in the web console.
+- **MP4 films with their index at the end start sooner.** With the **Auto** buffer such
+  a film took about 10 seconds to start when the torrent's pieces are large: from 2 or
+  4 MiB on a TV, from 8 MiB on a computer. Seedpipe now gets the index first, and the
+  film starts after 2 to 4 seconds where the connection is fast enough.
+
 - **A second film no longer buffers for ever beside one that plays.** On a small cache,
   such as the 32 MiB of a TV, the first film can keep so much of it that the second one's
-  buffer never filled. After 5 seconds without room for more it now counts as full, and
-  the film starts.
+  buffer never filled. After 5 seconds without room for more (up to 10 for an MP4 with its
+  index at the end) it now counts as full, and the film starts. While the first film frees
+  memory now and then, that can take longer.
+
 - **No more "connection too slow" for a film that plays well.** Once the buffer is full,
   the download is only as fast as the player reads, and that was compared with the speed
   the film needs. The warning was left in **Recent warnings**, in the TV app's **Recent
   stops** and in problem reports. Now the speed is measured only while less than half of
   the buffer is left and the connection is busy.
+
+- **A film played in the browser with `--web-hls` keeps its place after pauses.** The
+  conversion goes on during a pause, and only its last part is kept. Once short pauses or
+  waits added up to about a minute, the film jumped ahead to what was left. Now the
+  conversion starts again where the viewer is.
+
+- A browser conversion that hangs ends after 3 minutes, with a warning in the log. It
+  blocked one of the two places for as long as its page was open. A failed one also gives
+  its place back when the page goes on asking for its status.
+
+- On Linux and Android another program, or another part of Seedpipe, could in rare cases be
+  given the network port on which Seedpipe listens to UDP trackers. It then took the
+  trackers' answers, and they named no peers until a restart.
+
+- Asking the API for a film's tracks no longer cancels the buffering of that film.
+
+- `seedpipe play` and `playback --prebuffer` buffer for themselves. Another viewer
+  of the same file no longer moves or cancels their buffer, nor Ctrl-C another
+  viewer's.
+
+- `seedpipe play`, `playback --prebuffer` and `stream --exec` say so when the buffer
+  has not grown for 15 seconds, with the reason and the number of peers. Before, `play`
+  and `playback` said nothing in a script, and on a terminal the percentage stood still.
+
 - A stream that has waited 10 seconds for data is no longer reported as `ok` because
   other parts of the torrent arrive fast. Its health is now `unknown`, as it is when a
   film stops because the cache is too small for two of them.
-- **MP4 films with their index at the end start sooner.** With the **Auto** buffer such
-  a film took about 10 seconds to start when the torrent's pieces are large: from 2 or
-  4 MiB on a TV, from 8 MiB on a computer. Seedpipe now gets the index first, and the
-  film starts after 2 to 4 seconds where the connection is fast enough.
+
 - While buffering waits for a film's index, the time left is no longer given as 0
   seconds.
+
+- On 32-bit devices the tracks of a film over 4 GiB could be read from the wrong place in
+  the file.
+
+- **The log says why `serve` did not start.** With `--log-file` the reason went only to
+  stderr, which a router's or a TV's start script may throw away. It is now in the file as
+  well. A crash (a panic), and a start that failed on a port in use, show under
+  **Previous run** in the web console.
+
+- A full disk or a lack of file descriptors no longer adds up to ten warnings a second to
+  the log. The failure itself is told when it begins, every 6 hours, and when it is over.
+  What can still repeat: with `info` lines, as in a log file, that the library was opened
+  again; and without descriptors, a line every few seconds that the DHT stopped answering.
+
+- After a full disk, `events.log` gets its lines again, with those it missed. It got none
+  until the next start, which then took a clean stop for a crash.
+
+- HTTPS settings saved in the Android app, or in its web console, that do not work after a
+  restart now leave an error in the log.
+
+- **The `stream paused` warning says where the film stood still.** It gave the place and
+  the peers of up to a second later, when the player was often far ahead, at a part that was
+  never missing. It also says of how many streams its sums are (`streams`). The pauses
+  since the last such line are now logged when Seedpipe stops.
+
 - **A log entry is always one line.** A torrent's name with a line break in it could add
   a line that looked like one of Seedpipe's own, or send commands to the terminal showing
   the log. Such characters are now written out, as in `\n`, also where `stream`, `play`,
   `info`, `files`, `resume` and `access` print the name of a torrent, a file or an app; in
   **Recent warnings** and the Android system log they become spaces.
-- Asking the API for a film's tracks no longer cancels the buffering of that film.
-- On 32-bit devices the tracks of a film over 4 GiB could be read from the wrong place in
-  the file.
+
 - The error about a fault inside Seedpipe no longer gives the torrent's name, so that a
   photo of **Recent warnings** does not show it. With `-v` the next line does.
+
+- `seedpipe service install` takes `-v` and the other log options, as the guide said.
 
 ### Security
 
 - The log no longer contains a private tracker's passkey when a torrent stops while its
-  tracker is down. It did with `-vv`, and with `-v` in a log file. With `-vvv` or
-  `--log-level trace` it had the address of every tracker; now it never has one.
+  tracker is down. It did with `-vv`, and with `-v` in a log file. With `-vvv` it had the
+  whole address of every tracker; now it has the host and port at most, at every level.
+
 - A mistyped `--proxy` address is no longer repeated in the error, as it can contain a
-  password (builds with the `proxy` feature). Nor are a `token` that stands without quotes
-  in the config file, and the user name and password in a client command's `--server`.
+  password (builds with the `proxy` feature). Nor is a `token` that stands without quotes
+  in the config file. When a client command cannot reach the daemon, the error no longer
+  has the user name and password of `--server`; the error about an address that is not
+  valid, and `config show`, still have them.
 
 ## [1.8.0] - 2026-12-28
 
