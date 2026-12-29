@@ -595,9 +595,10 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Скільки використовує сам Seedpipe. ЦП 100% — зайняті всі доступні йому ядра; «вільно» — скільки пам’яті йому ще доступно.",
     ),
     ("Continue watching", "Продовжити перегляд"),
+    ("An app asks for access.", "Застосунок запитує доступ."),
     ("Notices", "Сповіщення"),
     ("No notices right now.", "Зараз немає сповіщень."),
-    ("No unfinished files.", "Немає недоглянутих файлів."),
+    ("No unfinished files.", "Немає недодивлених файлів."),
     (", play from the start", ", відтворити з початку"),
     (
         "Removed from Continue watching.",

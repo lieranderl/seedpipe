@@ -460,7 +460,7 @@ pub(super) const UI: &[(&str, &str)] = &[
     ),
     // The library page.
     ("Now streaming", "正在串流"),
-    ("No peers", "无对等节点"),
+    ("No peers", "无节点"),
     ("Active sessions: {n}", "活动会话：{0}"),
     ("Playback needs attention", "播放需要注意"),
     (
@@ -557,6 +557,7 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Seedpipe 自身的占用。CPU 100% 表示它可用的所有核心都已占满；“可用”是它还能使用的内存。",
     ),
     ("Continue watching", "继续观看"),
+    ("An app asks for access.", "有应用请求访问权限。"),
     ("Notices", "通知"),
     ("No notices right now.", "目前没有通知。"),
     ("No unfinished files.", "没有未看完的文件。"),

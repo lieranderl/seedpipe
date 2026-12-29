@@ -179,7 +179,7 @@ If your TV's store does not have Lampa, install **Media Station X** from it inst
 3. Finish with the **Ready** key. The remote's **Back** button throws away what you typed.
 4. Lampa says **Plugin connected successfully**. Its entry may be called **Untitled** at first.
 5. Open **Settings > Seedpipe > Connect**. If there is no **Seedpipe** section, close Lampa and open it again. Lampa shows a two-digit number. You can ignore its words about `seedpipe access`: they are for computers.
-6. The web console on the phone asks whether to allow Lampa. If it shows the same number, choose **Allow**.
+6. The web console on the phone says that an app asks for access: open **Notices**. If it shows the same number, choose **Allow**.
 
 **Watch:** open **Torrents** in Lampa's left menu, choose the film, then its file.
 

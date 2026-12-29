@@ -24,7 +24,7 @@ If Seedpipe stops, selecting a torrent in the Android Lampa app starts the engin
 **Lampa on another device (a Tizen or webOS TV, a phone, a browser) and the Seedpipe TV app on an Android TV box on the LAN.**
 
 1. In Lampa, add the plugin at the address the TV app's **Phone** screen shows for another device: `http://<tv-ip>:7373/seedpipe.js`.
-2. Select a torrent in Lampa. Then open Seedpipe on the TV box, or its web console on a phone, and select **Allow**.
+2. Select a torrent in Lampa. Then open Seedpipe on the TV box, or **Notices** in its web console on a phone, and select **Allow**.
 
 This also turns on **Web apps** and **Control from network**: any device on the network that has the token can then manage Seedpipe. The token travels unencrypted, so allow it only on a network you trust.
 
@@ -38,7 +38,7 @@ This also turns on **Web apps** and **Control from network**: any device on the 
 
    When Lampa runs in a browser on the same machine, the default `--listen 127.0.0.1:7373` is enough and `--lan-control` is not needed.
 2. In Lampa, add the plugin `http://<seedpipe-address>/seedpipe.js`, for example `http://192.168.1.50:7373/seedpipe.js`.
-3. Select a torrent in Lampa, then select **Allow** in the web console, or run `seedpipe access` to list the requests and `seedpipe access NUMBER` to allow one.
+3. Select a torrent in Lampa, then select **Allow** under **Notices** in the web console, or run `seedpipe access` to list the requests and `seedpipe access NUMBER` to allow one.
 
 **Lampa with Seedpipe on a router** (the [OpenWrt](install.md#openwrt) or [Entware](install.md#entware-keenetic-netcraze) package).
 
@@ -53,7 +53,7 @@ This also turns on **Web apps** and **Control from network**: any device on the 
    With Entware, add the line `"cors_origins": ["*"],` below the first `{` in `/opt/etc/seedpipe/config.json`, then run `/opt/etc/init.d/S99seedpipe restart`.
 2. In Lampa, add the plugin at the router's address, for example `http://192.168.1.1:7373/seedpipe.js`.
 3. Open the router's console, `http://192.168.1.1:7373/ui`, and sign in with the token the installer printed. `uci get seedpipe.main.token` shows it on OpenWrt; with Entware it is in the same `config.json`.
-4. Select a torrent in Lampa, then select **Allow** in the console.
+4. Select a torrent in Lampa, then select **Allow** under **Notices** in the console.
 
 We tried these settings on OpenWrt 24.10 and 25.12 and on Keenetic's Entware set in virtual machines. On a real router, one user (ImmortalWrt 24.10) has reported Lampa connecting so far.
 

@@ -364,7 +364,8 @@ pub(super) async fn render_page(
         .replace(
             "{{network-saved}}",
             if network.saved() {
-                r#"<div hidden data-init="$_toast = 'Network settings saved.'"></div>"#
+                r#"<div hidden data-init="$_toast = 'Network settings saved.'"></div>
+  <noscript><p class="alert alert-success alert-soft">Network settings saved.</p></noscript>"#
             } else {
                 ""
             },

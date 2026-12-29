@@ -3,13 +3,13 @@
       data-computed:_section="$_chosen &amp;&amp; $_top[$_chosen] ? $_chosen : $_top.playback ? 'playback' : $_top.network ? 'network' : $_top.posters ? 'posters' : $_top.access ? 'access' : $_top.support ? 'support' : $_top.about ? 'about' : $_seen.playback ? 'playback' : $_seen.network ? 'network' : $_seen.posters ? 'posters' : $_seen.access ? 'access' : $_seen.support ? 'support' : $_seen.about ? 'about' : ''">
   <h1 class="basis-full text-3xl font-bold tracking-tight">Settings</h1>
 
-  <nav aria-label="Settings sections" class="sticky top-0 z-10 w-full bg-base-200 py-2 lg:hidden"
+  <nav aria-label="Settings sections" class="sticky top-0 z-10 w-full bg-base-200 py-2 noscript:hidden lg:hidden"
        data-signals:_settings-fragment="location.hash"
        data-on:hashchange__window="$_settingsFragment = location.hash"
        data-effect="const fragment = $_settingsFragment; $_chosen = fragment === '#network-access' ? 'access' : Array.from(el.querySelector('select').options).find(option => '#' + option.dataset.heading === fragment)?.value || ''">
     <select class="select w-full sm:max-w-xs" aria-label="Settings sections" autocomplete="off"
             data-effect="el.value = $_section || 'playback'"
-            data-on:change="const option = el.selectedOptions[0]; $_chosen = option.value; location.hash = option.dataset.heading">
+            data-on:change="const option = el.selectedOptions[0]; const hash = '#' + option.dataset.heading; history.replaceState(history.state, '', hash); $_settingsFragment = hash; $_chosen = option.value; document.querySelector(hash).scrollIntoView()">
       <option value="playback" data-heading="playback-settings-heading">Playback</option>
       <option value="network" data-heading="daemon-settings-heading">Network &amp; cache</option>
       <option value="posters" data-heading="posters-heading">Posters</option>
@@ -22,7 +22,7 @@
   <!-- The current section is the one chosen here while its heading is on screen,
        else the first one whose heading is, else the first one with any part on
        screen. A tall window can't scroll the last ones to its top. -->
-  <nav aria-label="Settings sections" class="sticky top-6 hidden max-w-56 flex-[1_1_12rem] lg:block">
+  <nav aria-label="Settings sections" class="sticky top-6 hidden max-w-56 flex-[1_1_12rem] noscript:block lg:block">
     <ul class="menu w-full rounded-box border border-base-300 bg-base-100">
       <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#playback-settings-heading" data-on:click="$_chosen = 'playback'" data-class:menu-active="$_section === 'playback'" data-attr:aria-current="$_section === 'playback' &amp;&amp; 'location'">Playback</a></li>
       <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#daemon-settings-heading" data-on:click="$_chosen = 'network'" data-class:menu-active="$_section === 'network'" data-attr:aria-current="$_section === 'network' &amp;&amp; 'location'">Network &amp; cache</a></li>
@@ -100,7 +100,7 @@
       </div>
     </section>
   </div>
-  <div class="toast toast-end pointer-events-none z-50 max-w-full items-end whitespace-normal">{{success-toast}}</div>
+  <div class="toast toast-end pointer-events-none z-50 items-end whitespace-normal">{{success-toast}}</div>
   <div hidden data-on-signal-patch__debounce.6s="$_engineRestarting &amp;&amp; location.reload()" data-on-signal-patch-filter="{include: /^_engineRestarting$/}"></div>
   {{network-saved}}
 </main>

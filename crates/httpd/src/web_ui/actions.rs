@@ -212,7 +212,7 @@ pub(super) async fn clear_resume(
         return match error {
             None => patches(
                 views::continue_watching_now(&ui.engine),
-                Some(r#"{"_toast":"Removed from Continue watching."}"#),
+                Some(r#"{"_toast":"Removed from Continue watching.","_toastError":""}"#),
             ),
             Some(error) => toast_error(error),
         };
@@ -222,7 +222,7 @@ pub(super) async fn clear_resume(
 
 /// The page's warning toast saying `text`.
 fn toast_error(text: &str) -> Response {
-    let signal = serde_json::json!({ "_toastError": text }).to_string();
+    let signal = serde_json::json!({ "_toast": "", "_toastError": text }).to_string();
     response([PatchSignals::new(signal).write_as_axum_sse_event()])
 }
 
@@ -578,9 +578,9 @@ pub(super) async fn deny_access(State(ui): State<Ui>, Path(id): Path<String>) ->
 fn answered(ui: &Ui, answer: impl FnOnce(&crate::AccessRequests) -> bool, done: &str) -> Response {
     let access = ui.access.as_deref();
     let signals = if access.is_some_and(answer) {
-        serde_json::json!({ "_toast": done })
+        serde_json::json!({ "_toast": done, "_toastError": "" })
     } else {
-        serde_json::json!({ "_toastError": "This request has expired or was already answered." })
+        serde_json::json!({ "_toast": "", "_toastError": "This request has expired or was already answered." })
     };
     patches(views::access_requests(access), Some(&signals.to_string()))
 }

@@ -1,4 +1,4 @@
-<div data-signals="{_addOpen: false, _dialogOpen: false, _copyMessage: '', _category: '', _search: '', _libraryRevision: 0, _toast: '', _toastError: '', _dialogFailed: false, _removeHashes: [], _addLink: '', _addInvalid: false, _liveLost: false, _resumeCount: 0, _accessCount: 0, _updatePending: false, _dialogLoading: false, sort: '{{sort}}'}"
+<div data-signals="{_addOpen: false, _dialogOpen: false, _copyMessage: '', _category: '', _search: '', _libraryRevision: 0, _toast: '', _toastError: '', _dialogFailed: false, _removeHashes: [], _addLink: '', _addInvalid: false, _liveLost: false, _resumeCount: 0, _accessCount: 0, _playbackWarning: false, _updatePending: false, _dialogLoading: false, sort: '{{sort}}'}"
      data-computed:_notice-count="$_accessCount + ($_updatePending ? 1 : 0)"
      data-on:click="{{click}}"
      data-on:datastar-fetch="const kind = evt.detail.type; const live = evt.detail.el?.matches?.('#main, #library-sort, [data-events-reconnect]'); ['error', 'retries-failed'].includes(kind) &amp;&amp; live &amp;&amp; ($_liveLost = true); ['error', 'retrying', 'retries-failed'].includes(kind) &amp;&amp; !live &amp;&amp; ($_dialogFailed = true, $_toastError = kind === 'error' ? 'The server refused that request (' + (evt.detail.argsRaw?.status ?? 'error') + '). Reload the page and try again.' : 'Could not reach Seedpipe. Check the connection and try again.')"
@@ -13,20 +13,20 @@
       <div class="flex flex-wrap items-end justify-between gap-3">
         <div class="flex flex-wrap items-center gap-3">
           <h1 id="library-heading" tabindex="-1" class="text-3xl font-bold tracking-tight outline-none">Library</h1>
-          <button id="playback-button" class="btn btn-outline" type="button" aria-haspopup="dialog" aria-controls="playback-dialog" aria-label="Playback" aria-describedby="playback-count"
-                  data-on:click="$_copyMessage = ''; $_playbackDialog.showModal()">
+          <button id="playback-button" class="btn btn-outline noscript:hidden" type="button" aria-haspopup="dialog" aria-controls="playback-dialog" aria-label="Playback" aria-describedby="playback-count"
+                  data-on:click="$_copyMessage = ''; $_toast = ''; $_toastError = ''; $_playbackDialog.showModal()">
             Playback {{playback-count}}
           </button>
           <div class="flex flex-wrap gap-2">
-            <button class="btn btn-outline" type="button" aria-haspopup="dialog" aria-controls="continue-dialog" aria-label="Continue watching" aria-describedby="continue-count"
+            <button class="btn btn-outline noscript:hidden" type="button" aria-haspopup="dialog" aria-controls="continue-dialog" aria-label="Continue watching" aria-describedby="continue-count"
                     data-on:click="$_toast = ''; $_toastError = ''; $_continueDialog.showModal()">
               Continue watching
               <span id="continue-count" class="badge badge-sm w-8 shrink-0" data-class:badge-ghost="$_resumeCount === 0" data-class:badge-primary="$_resumeCount > 0" data-text="$_resumeCount">0</span>
             </button>
-            <button class="btn btn-outline" type="button" aria-haspopup="dialog" aria-controls="notices-dialog" aria-label="Notices" aria-describedby="notices-count"
+            <button class="btn btn-outline noscript:hidden" type="button" aria-haspopup="dialog" aria-controls="notices-dialog" aria-label="Notices" aria-describedby="notices-count"
                     data-on:click="$_toast = ''; $_toastError = ''; $_noticesDialog.showModal()">
               Notices
-              <span id="notices-count" class="badge badge-sm w-8 shrink-0" role="status" data-class:badge-ghost="$_noticeCount === 0" data-class:badge-warning="$_accessCount > 0" data-class:badge-info="$_accessCount === 0 &amp;&amp; $_updatePending" data-text="$_noticeCount">0</span>
+              <span id="notices-count" class="badge badge-sm w-8 shrink-0" data-class:badge-ghost="$_noticeCount === 0" data-class:badge-warning="$_accessCount > 0" data-class:badge-info="$_accessCount === 0 &amp;&amp; $_updatePending" data-text="$_noticeCount">0</span>
             </button>
           </div>
         </div>
@@ -80,19 +80,20 @@
     <li><button type="button" class="text-error" data-act="remove">Remove…</button></li>
   </template>
   <dialog id="playback-dialog" class="modal dark:open:bg-black/70" aria-labelledby="activity-heading" data-ref:_playback-dialog>
-    <div class="modal-box mt-4 max-w-2xl self-start sm:mt-12">
+    <div class="modal-box mt-4 max-h-[calc(100dvh-2rem)] max-w-2xl self-start sm:mt-12 sm:max-h-[calc(100dvh-4.5rem)]">
       <div class="flex items-center justify-between gap-3">
         <h2 id="activity-heading" class="text-lg font-semibold">Now streaming</h2>
         <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost touch:size-11" aria-label="Close dialog" autofocus data-ref:_playback-close>✕</button></form>
       </div>
       {{playback}}
-      <p role="status" class="mt-2 text-sm text-success empty:hidden" data-text="$_copyMessage"></p>
+      <p role="status" class="mt-2 text-sm text-success empty:hidden" data-text="$_toast || $_copyMessage"></p>
       <p role="alert" class="mt-2 text-sm text-error empty:hidden" data-text="$_toastError"></p>
+      <p role="alert" class="mt-2 hidden text-sm text-warning" data-class:hidden="!$_liveLost">Live updates stopped, so this page may be out of date.</p>
     </div>
     <form method="dialog" class="modal-backdrop"><button tabindex="-1">Close</button></form>
   </dialog>
   <dialog id="continue-dialog" class="modal dark:open:bg-black/70" aria-labelledby="continue-heading" data-ref:_continue-dialog>
-    <div class="modal-box mt-4 max-w-2xl self-start sm:mt-12">
+    <div class="modal-box mt-4 max-h-[calc(100dvh-2rem)] max-w-2xl self-start sm:mt-12 sm:max-h-[calc(100dvh-4.5rem)]">
       <div class="flex items-center justify-between gap-3">
         <h2 id="continue-heading" class="text-lg font-semibold">Continue watching</h2>
         <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost touch:size-11" aria-label="Close dialog" autofocus data-ref:_continue-close>✕</button></form>
@@ -103,7 +104,7 @@
     <form method="dialog" class="modal-backdrop"><button tabindex="-1">Close</button></form>
   </dialog>
   <dialog id="notices-dialog" class="modal dark:open:bg-black/70" aria-labelledby="notices-heading" data-ref:_notices-dialog>
-    <div class="modal-box mt-4 max-w-2xl self-start sm:mt-12">
+    <div class="modal-box mt-4 max-h-[calc(100dvh-2rem)] max-w-2xl self-start sm:mt-12 sm:max-h-[calc(100dvh-4.5rem)]">
       <div class="flex items-center justify-between gap-3">
         <h2 id="notices-heading" class="text-lg font-semibold">Notices</h2>
         <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost touch:size-11" aria-label="Close dialog" autofocus data-ref:_notices-close>✕</button></form>
@@ -152,11 +153,17 @@
     </div>
     <form method="dialog" class="modal-backdrop"><button tabindex="-1">Close</button></form>
   </dialog>
-  <div class="toast toast-end pointer-events-none z-50 max-w-full items-end whitespace-normal">
+  <div class="toast toast-end pointer-events-none z-50 items-end whitespace-normal">
     {{success-toast}}
-    <div role="alert" data-on-signal-patch__debounce.6s="$_toastError = ''" data-on-signal-patch-filter="{include: /^_toastError$/}">
+    <div role="alert" data-on-signal-patch__debounce.6s="setTimeout(() => $_toastError = '')" data-on-signal-patch-filter="{include: /^_toastError$/}">
       <div class="alert alert-warning alert-soft hidden" data-class:hidden="$_toastError === ''"><span data-text="$_toastError"></span></div>
     </div>
+    <!-- What the closed dialogs hold, for as long as it needs an answer. -->
+    <div class="alert alert-warning alert-soft hidden" data-class:hidden="$_accessCount === 0">
+      <span role="alert">An app asks for access.</span>
+      <button class="btn btn-sm pointer-events-auto touch:h-11" type="button" aria-haspopup="dialog" aria-controls="notices-dialog" data-on:click="$_toast = ''; $_toastError = ''; $_noticesDialog.showModal()">Notices</button>
+    </div>
+    <p class="sr-only" role="status" data-text="$_playbackWarning ? 'Playback needs attention' : ''"></p>
     <div class="alert alert-warning alert-soft hidden" data-class:hidden="!$_liveLost">
       <span role="alert">Live updates stopped, so this page may be out of date.</span>
       <button class="btn btn-sm pointer-events-auto" type="button" data-on:click="location.reload()">Reload</button>

@@ -595,12 +595,16 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Ce que Seedpipe utilise lui-même. CPU à 100 % : tous les cœurs à sa disposition sont occupés ; « libres » : la mémoire encore à sa disposition.",
     ),
     ("Continue watching", "Reprendre la lecture"),
+    (
+        "An app asks for access.",
+        "Une application demande l’accès.",
+    ),
     ("Notices", "Notifications"),
     (
         "No notices right now.",
         "Aucune notification pour le moment.",
     ),
-    ("No unfinished files.", "Aucun fichier en cours de lecture."),
+    ("No unfinished files.", "Aucun fichier à reprendre."),
     (", play from the start", ", lire depuis le début"),
     (
         "Removed from Continue watching.",

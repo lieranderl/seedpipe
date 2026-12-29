@@ -69,15 +69,17 @@ impl Playback {
         } else {
             count.to_string()
         };
-        let (color, warning) = if self.has_warning {
-            ("badge-warning", " · Playback needs attention")
+        // The mark says it without the colour.
+        let (color, mark, warning) = if self.has_warning {
+            ("badge-warning", "!", " · Playback needs attention")
         } else if count > 0 {
-            ("badge-primary", "")
+            ("badge-primary", "", "")
         } else {
-            ("badge-ghost", "")
+            ("badge-ghost", "", "")
         };
         format!(
-            r#"<span id="playback-count" class="badge badge-sm {color} w-8 shrink-0"><span aria-hidden="true">{visible}</span><span class="sr-only">Active sessions: {count}{warning}</span></span>"#,
+            r#"<span id="playback-count" class="badge badge-sm {color} w-8 shrink-0" data-signals:_playback-warning="{}"><span aria-hidden="true">{visible}{mark}</span><span class="sr-only">Active sessions: {count}{warning}</span></span>"#,
+            self.has_warning
         )
     }
 }
@@ -495,7 +497,8 @@ pub(super) fn page(
         .replace(
             "{{dialog-status}}",
             r#"<p role="status" class="mt-2 text-sm text-success empty:hidden" data-text="$_toast"></p>
-<p role="alert" class="mt-2 text-sm text-error empty:hidden" data-text="$_toastError"></p>"#,
+<p role="alert" class="mt-2 text-sm text-error empty:hidden" data-text="$_toastError"></p>
+<p role="alert" class="mt-2 hidden text-sm text-warning" data-class:hidden="!$_liveLost">Live updates stopped, so this page may be out of date.</p>"#,
         )
         .replace("{{playback-count}}", &playback.badge())
         // Fill dynamic fragments from the end of the template. User-facing
@@ -577,7 +580,10 @@ pub(super) fn access_requests(access: Option<&crate::AccessRequests>) -> String 
     out
 }
 
-pub(super) const SUCCESS_TOAST: &str = r#"<div role="status" data-on-signal-patch__debounce.2500ms="$_toast = ''" data-on-signal-patch-filter="{include: /^_toast$/}">
+/// The confirmation in the corner, 6 s after the latest one. It clears itself
+/// in a timeout: a change inside the debounced handler would start the wait
+/// again, and cut the next message short.
+pub(super) const SUCCESS_TOAST: &str = r#"<div role="status" data-on-signal-patch__debounce.6s="setTimeout(() => $_toast = '')" data-on-signal-patch-filter="{include: /^_toast$/}">
   <div class="alert alert-success alert-soft hidden" data-class:hidden="$_toast === ''"><span data-text="$_toast"></span></div>
 </div>"#;
 
@@ -631,7 +637,7 @@ fn dialog_titled(title: &str, heading: &str, content: &str) -> String {
 pub(super) const CLICK: &str = "const a = seedpipe.act(evt); \
     const go = (r) => (r.dialog &amp;&amp; ($_dialogLoading = true, $_dialogFailed = false, $_dialogOpen = true), \
     r.method === 'get' ? @get(r.url, {retryMaxCount: 0}) : r.method === 'delete' ? @delete(r.url, {retryMaxCount: 0}) : @post(r.url, {retryMaxCount: 0})); \
-    a &amp;&amp; (a.copy ? a.copy.then((ok) => ok ? (a.inDialog ? ($_copyMessage = a.said) : ($_toast = a.said)) : go(a.fallback)) : go(a))";
+    a &amp;&amp; (a.copy ? ($_copyMessage = '', a.copy.then((ok) => ok ? (a.inDialog ? ($_copyMessage = a.said) : ($_toast = a.said)) : go(a.fallback))) : go(a))";
 
 /// Solid placeholder colours for torrents without a poster, picked by info hash.
 const TINTS: [&str; 8] = [
@@ -2411,7 +2417,7 @@ fn card_parts(
         // The status has its own line, so no separator dot is needed after it.
         format!(r#"<span>{category_label}{size}</span>"#),
         format!(
-            r#"{stopped}</div><button type="button" class="btn btn-sm btn-soft btn-primary min-w-0 flex-1 px-2 max-sm:hidden touch:h-11 touch:basis-full" aria-label="{card_aria}" data-act="{card_action}"{card_args}>{card_label}</button><button type="button" class="btn btn-ghost btn-sm btn-square touch:size-11" title="{link_label}" aria-label="{link_label} for {name}" data-act="link"{link_file}>{link}</button><details class="dropdown dropdown-end noscript:hidden" data-preserve-attr="open"><summary class="btn btn-ghost btn-sm btn-square list-none touch:size-11" aria-label="More actions for {name}">{more}</summary><ul class="menu dropdown-content sp-menu" data-ignore-morph></ul></details></div></li>"#,
+            r#"{stopped}</div><button type="button" class="btn btn-sm btn-soft min-w-0 flex-1 px-2 max-sm:hidden touch:h-11 touch:basis-full" aria-label="{card_aria}" data-act="{card_action}"{card_args}>{card_label}</button><button type="button" class="btn btn-ghost btn-sm btn-square touch:size-11" title="{link_label}" aria-label="{link_label} for {name}" data-act="link"{link_file}>{link}</button><details class="dropdown dropdown-end noscript:hidden" data-preserve-attr="open"><summary class="btn btn-ghost btn-sm btn-square list-none touch:size-11" aria-label="More actions for {name}">{more}</summary><ul class="menu dropdown-content sp-menu" data-ignore-morph></ul></details></div></li>"#,
             // The controls' aria-labels name them; their icons add nothing.
             link = icons::glyph_in_hidden("link", 16),
             more = icons::glyph_in_hidden("more", 18),
@@ -2556,7 +2562,7 @@ pub(super) async fn playback(engine: &Engine) -> Playback {
                 has_warning |= no_peers || reader.health == StreamHealth::TooSlow;
                 let health = if no_peers {
                     format!(
-                        r#"<a class="badge badge-sm badge-soft badge-warning link" href="/ui/settings" title="{NO_PEERS_SHORT}">No peers</a>"#,
+                        r#"<span class="badge badge-sm badge-soft badge-warning" title="{NO_PEERS_SHORT}">No peers</span> <a class="link text-xs" href="/ui/settings">Check settings</a>"#,
                     )
                 } else {
                     match reader.health {
@@ -2567,7 +2573,6 @@ pub(super) async fn playback(engine: &Engine) -> Playback {
                     }
                 };
                 let index = reader.file.0;
-                let session = reader.id.0;
                 let actions = stream_actions(index, reader.prebuffer.then_some(reader.id), &file);
                 // The file name reopens its playback dialog, where it already is.
                 let title = if single {
@@ -2580,18 +2585,19 @@ pub(super) async fn playback(engine: &Engine) -> Playback {
                         r#"<button type="button" class="link inline-flex min-w-0 items-center text-left font-medium wrap-anywhere touch:min-h-11" title="Show the playback link" data-act="reopen" data-file="{index}"><span translate="no">{file}</span></button>"#
                     )
                 };
-                // Status updates occupy the same row, away from the action buttons.
+                // Status updates occupy the same row, away from the action buttons, and
+                // on a phone the buffer has room for two lines.
                 let _ = write!(
                     html,
-                    r#"<li id="playback-{hash}-{session}" class="card gap-2 bg-base-200 p-3 text-sm">
+                    r#"<li class="card gap-2 bg-base-200 p-3 text-sm">
   <div class="flex flex-wrap items-center justify-between gap-2">{title}{actions}</div>
   <div class="flex h-6 min-w-0 items-center justify-between gap-2">
     <span class="badge badge-sm badge-ghost min-w-0" title="{state}"><span class="truncate">{state}</span></span>
     <span class="shrink-0" role="status">{health}</span>
   </div>
   <div class="flex h-2 items-center">{meter}</div>
-  <div class="grid gap-1 text-xs text-base-content/75 sm:grid-cols-2">
-    <p class="truncate" title="{rates}">{rates}</p><p class="truncate" title="{buffer}">{buffer}</p>{sent}
+  <div class="grid gap-1 text-xs text-base-content/75">
+    <p>{rates}</p><p class="max-sm:min-h-8">{buffer}</p>{sent}
   </div>
 </li>"#,
                 );
@@ -3276,7 +3282,7 @@ mod tests {
         ));
         assert!(
             include_str!("assets/app.css")
-                .contains("@media (scripting:none){.noscript\\:hidden{display:none}}")
+                .contains("@media (scripting:none){.noscript\\:block{display:block}.noscript\\:hidden{display:none}}")
         );
         assert!(!html.contains("data-on:") && !html.contains("@post") && !html.contains("@get"));
         // A stored torrent has not started: no seeder count to show.
