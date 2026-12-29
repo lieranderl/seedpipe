@@ -62,7 +62,10 @@
              would drop a running buffering dialog and its prebuffer). -->
         <!-- No screenOrientation: a phone or tablet turns as its owner set it, and LibraryActivity
              fits the layout. On a TV LibraryActivity asks for landscape itself. -->
-        <activity android:name=".LibraryActivity" android:exported="true"
+        <!-- singleTop: once a link has opened the library, the launcher's intent no longer matches the
+             task's, and Android would put a second library on top. LibraryActivity.repeated() handles
+             the same with a player on top. Not singleTask, which would close that player. -->
+        <activity android:name=".LibraryActivity" android:exported="true" android:launchMode="singleTop"
             android:configChanges="keyboard|keyboardHidden|navigation|uiMode|screenSize|smallestScreenSize|screenLayout|orientation|locale|layoutDirection|density|fontScale">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
