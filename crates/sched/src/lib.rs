@@ -729,6 +729,13 @@ impl Scheduler {
             .collect()
     }
 
+    /// Whether `pieces` are pinned for reader `id`: they come beside its window.
+    pub fn pins(&self, id: ReaderId, pieces: std::ops::Range<u32>) -> bool {
+        let reader = self.readers.iter().find(|r| r.id == id);
+        let pinned = |p| reader.is_some_and(|r| r.index.iter().any(|x| x.contains(&p)));
+        pieces.into_iter().all(pinned)
+    }
+
     pub fn reader_info(&self, id: ReaderId) -> Option<ReaderInfo> {
         let r = self.readers.iter().find(|r| r.id == id)?;
         Some(ReaderInfo {

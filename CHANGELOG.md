@@ -72,6 +72,12 @@ date when cutting the release.
 - A stream that has waited 10 seconds for data is no longer reported as `ok` because
   other parts of the torrent arrive fast. Its health is now `unknown`, as it is when a
   film stops because the cache is too small for two of them.
+- **MP4 films with their index at the end start sooner.** With the **Auto** buffer such
+  a film took about 10 seconds to start when the torrent's pieces are large: from 2 or
+  4 MiB on a TV, from 8 MiB on a computer. Seedpipe now gets the index first, and the
+  film starts after 2 to 4 seconds where the connection is fast enough.
+- While buffering waits for a film's index, the time left is no longer given as 0
+  seconds.
 - **A log entry is always one line.** A torrent's name with a line break in it could add
   a line that looked like one of Seedpipe's own, or send commands to the terminal showing
   the log. Such characters are now written out, as in `\n`, also where `stream`, `play`,

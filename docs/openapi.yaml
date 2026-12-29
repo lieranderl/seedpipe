@@ -2138,7 +2138,7 @@ components:
         health: {$ref: '#/components/schemas/StreamHealth'}
         needed_bytes_per_sec: {type: [integer, 'null'], minimum: 0, description: Media bitrate estimate. Null until known.}
         download_bytes_per_sec: {$ref: '#/components/schemas/Count'}
-        eta_ms: {type: [integer, 'null'], minimum: 0, description: Time to the target at the current download rate. Null when ready or nothing is arriving.}
+        eta_ms: {type: [integer, 'null'], minimum: 0, description: 'Time to the target at the current download rate. Null when it is reached, when nothing is arriving, and while the film''s index is still to say where start_ms is or what its bitrate is.'}
         auto: {type: boolean, description: The session was asked for auto.}
         seconds: {type: [number, 'null'], minimum: 0, description: 'Seconds of media the session holds before it is ready: what was asked, or Auto''s current choice. Null while Auto waits for the media rate (the session is not ready then).'}
     Torrent:
