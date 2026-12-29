@@ -51,8 +51,10 @@ date when cutting the release.
   appear on the page: open streams with their peers, speeds and buffer, unfinished files, and
   requests for access and new releases. "Torrent removed." and other confirmations show in the
   corner for a moment, and so do saved settings; when an app asks for access, the corner says
-  so until you answer. The prompt to drop a `.torrent` file shows
-  only while the library is empty; dropping one on the page works as before.
+  so until you answer. The prompt to drop a `.torrent` file shows only while the library is
+  empty; dropping one on the page works as before. On a phone the buttons, the search, the
+  sort order and the categories take less room, so the first torrent shows without
+  scrolling.
 
 - **Files or Resume on every film in the web console.** On a computer or a tablet, each card
   has a button that is always visible: **Resume** opens a playback link that starts where a
