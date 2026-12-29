@@ -115,6 +115,8 @@ pub(crate) enum ActorMsg {
         id: ReaderId,
         file: FileIdx,
         pos: u64,
+        /// A player's, which takes the file's prebuffers over.
+        plays: bool,
         state: Arc<ReaderState>,
     },
     /// Where to is in its [`ReaderState`], which may be newer than the message.
@@ -849,10 +851,11 @@ impl Actor {
                 id,
                 file,
                 pos,
+                plays,
                 state,
             } => {
                 self.awaken();
-                if !state.prebuffer {
+                if plays {
                     self.hand_off_prebuffers(file, pos);
                 }
                 self.readers.insert(id, state.clone());

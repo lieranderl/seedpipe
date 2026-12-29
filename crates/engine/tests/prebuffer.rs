@@ -445,6 +445,41 @@ async fn a_polled_session_of_ones_own_outlives_another_viewers_player() {
     eng.shutdown().await;
 }
 
+/// Someone who asks for a film's tracks does not play it: its prebuffers go on,
+/// and the first player still takes them over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_track_lookup_leaves_the_prebuffers_alone() {
+    let len = 40 * MIB;
+    let data = support::matroska(len as usize, 20_000.0, 5);
+    let fx = Fixture::with_data(256 * 1024, &[("film.mkv".to_string(), len)], data);
+    let eng = engine(Duration::from_secs(60)).await;
+    let (peer, gate) = paused_seeder(&fx).await;
+    let t = eng
+        .add(
+            fx.meta(),
+            AddOptions {
+                peers: vec![peer],
+                ..AddOptions::default()
+            },
+        )
+        .unwrap();
+    let file = FileIdx(0);
+    let shared = t.prebuffer(file, 0, 5.0).unwrap().id;
+    let own = t.prebuffer_session(file, 0, 5.0).unwrap().id;
+
+    // The header is not in yet, so the lookup waits for it.
+    let lookup = tokio::time::timeout(Duration::from_secs(1), t.probe_tracks(file));
+    assert!(lookup.await.is_err(), "answered without the header");
+    assert_eq!(t.prebuffer_status(file).map(|s| s.id), Some(shared));
+    assert!(t.prebuffer_session_status(own, file).is_some());
+
+    gate.send(true).unwrap();
+    let player = t.open(file, 0).unwrap();
+    wait_for("the handoff", 3, || (prebuffers(&t) == 0).then_some(())).await;
+    drop(player);
+    eng.shutdown().await;
+}
+
 /// On a connection half as fast as the film, a prebuffer says so until it is full: more
 /// in the buffer makes it no faster.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
