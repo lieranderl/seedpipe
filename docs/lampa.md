@@ -63,7 +63,7 @@ If you already connected with a typed token, nothing changes: it keeps working. 
 
 The TV app's HTTPS address (**Network access**) takes no access requests: there, enter the management token by hand. The **Phone** screen shows it with **Web apps** or **Control from network** on.
 
-If Jackett or Prowlarr runs on the seedpipe host or the LAN, start `serve` with `--fetch-private`: otherwise the server fetches `.torrent` links only from public addresses. On a router, add it as in step 1 above: `uci add_list seedpipe.main.args='--fetch-private'` on OpenWrt, or the line `"fetch_private": true,` with Entware. The TV app has no such setting, so its fetches reach public indexers only; magnet links work either way.
+If Jackett or Prowlarr runs on the seedpipe host or the LAN, start `serve` with `--fetch-allow` and its address as Lampa has it, for example `--fetch-allow 192.168.1.10:9117`: otherwise the server fetches `.torrent` links only from public addresses. On a router, add it as in step 1 above: `uci add_list seedpipe.main.args='--fetch-allow=192.168.1.10:9117'` on OpenWrt, or the line `"fetch_allow": ["192.168.1.10:9117"],` with Entware. (`--fetch-private`, the only way up to 1.9.0, opens the whole LAN instead.) The TV app has no such setting, so its fetches reach public indexers only; magnet links work either way.
 
 Open Lampa over `http`: a page on `https` cannot call a plain-HTTP server on the LAN (browsers allow it only for `127.0.0.1`), and on such a page Lampa checks plugins over `https`, so the plugin keeps loopback addresses on `http` for it (an `https` page may call `127.0.0.1` over plain HTTP).
 

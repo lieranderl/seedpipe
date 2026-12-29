@@ -176,7 +176,7 @@ mod tests {
             egress,
             ..EngineConfig::default()
         };
-        let Ok(client) = crate::user_http_client(&cfg) else {
+        let Ok(client) = crate::user_http_client(&cfg, false) else {
             return false;
         };
         let get = client
@@ -222,6 +222,9 @@ mod tests {
             egress: Some(Egress::Interface("tun\0".into())),
             ..EngineConfig::default()
         };
-        assert!(crate::user_http_client(&nul).is_err(), "a NUL in the name");
+        assert!(
+            crate::user_http_client(&nul, false).is_err(),
+            "a NUL in the name"
+        );
     }
 }

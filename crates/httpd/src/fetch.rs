@@ -10,15 +10,16 @@
 //! Indexers often redirect a download link to a magnet; that redirect ends the
 //! fetch and the magnet is used.
 //!
-//! Every hop may reach only public addresses unless the server was started
-//! with `--fetch-private` (NEW-API-2): the engine's client checks the
-//! addresses a name resolves to as it connects, and each URL's own host is
-//! checked here, since an address written in a URL is never resolved.
+//! Every hop may reach only public addresses (NEW-API-2), unless its URL names
+//! a host listed with `--fetch-allow` or the server was started with
+//! `--fetch-private`: the engine picks the client for each URL
+//! ([`Engine::link_client`]), and that client checks the addresses a name
+//! resolves to as it connects.
 
 use std::time::Duration;
 
 use axum::http::{StatusCode, header};
-use seedpipe_engine::fetch_guard::{PrivateAddress, allowed_host};
+use seedpipe_engine::fetch_guard::PrivateAddress;
 use seedpipe_engine::{Engine, Link};
 use tokio::sync::Semaphore;
 
@@ -49,7 +50,7 @@ const fn failed(detail: &'static str) -> Problem {
 }
 
 const PRIVATE: Problem = failed(
-    "the .torrent link leads to a loopback or LAN address, which this server fetches only when started with --fetch-private",
+    "the .torrent link leads to a loopback or LAN address, which this server fetches only from hosts listed with --fetch-allow, or from any host with --fetch-private",
 );
 
 /// Whether `error` came from refusing a non-public address.
@@ -64,31 +65,23 @@ fn refused(error: &reqwest::Error) -> bool {
     false
 }
 
-/// Whether `url`'s host may be fetched (any, with `private`).
-fn allowed(url: &url::Url, private: bool) -> bool {
-    private || url.host().is_some_and(|host| allowed_host(&host))
+/// The client for a request to `url`, whose host may be fetched.
+fn client_for<'a>(engine: &'a Engine, url: &url::Url) -> Result<&'a reqwest::Client, Problem> {
+    engine.link_client(url).ok_or(PRIVATE)?.map_err(|error| {
+        tracing::warn!(%error, "no HTTP client for .torrent links");
+        failed("this server cannot fetch .torrent links over its configured network path")
+    })
 }
 
 /// Where the `redirects`th redirect, to `location`, leads from `url`: an
-/// HTTP(S) URL whose host may be fetched, within [`MAX_REDIRECTS`].
-fn next_hop(
-    url: &url::Url,
-    location: &str,
-    redirects: usize,
-    private: bool,
-) -> Result<url::Url, Problem> {
-    let next = url
-        .join(location)
+/// HTTP(S) URL, within [`MAX_REDIRECTS`].
+fn next_hop(url: &url::Url, location: &str, redirects: usize) -> Result<url::Url, Problem> {
+    url.join(location)
         .ok()
         .filter(|next| matches!(next.scheme(), "http" | "https") && redirects <= MAX_REDIRECTS)
         .ok_or(failed(
             "the .torrent link made too many redirects, or one off HTTP",
-        ))?;
-    if allowed(&next, private) {
-        Ok(next)
-    } else {
-        Err(PRIVATE)
-    }
+        ))
 }
 
 /// GET `url` and read it as a `.torrent`, or as the magnet it redirects to.
@@ -104,19 +97,12 @@ pub(crate) async fn fetch(engine: &Engine, url: &str) -> Result<Link, Problem> {
     if !url.username().is_empty() || url.password().is_some() {
         return Err(crate::api::BAD_LINK);
     }
-    let private = engine.config().fetch_private;
-    if !allowed(&url, private) {
-        return Err(PRIVATE);
-    }
+    let mut client = client_for(engine, &url)?;
     let deadline = tokio::time::Instant::now() + FETCH_TIMEOUT;
     let _permit = tokio::time::timeout_at(deadline, FETCHES.acquire())
         .await
         .map_err(|_| failed("too many .torrent fetches at once; try again"))?
         .map_err(|_| failed("fetching .torrent files is shut down"))?;
-    let client = engine.http_client().map_err(|error| {
-        tracing::warn!(%error, "no HTTP client for .torrent links");
-        failed("this server cannot fetch .torrent links over its configured network path")
-    })?;
     // The client follows no redirects: each is checked here, so the chain
     // stays on HTTP(S) and a magnet ends it.
     let mut redirects = 0;
@@ -149,7 +135,8 @@ pub(crate) async fn fetch(engine: &Engine, url: &str) -> Result<Link, Problem> {
             return crate::api::remote_link(location);
         }
         redirects += 1;
-        url = next_hop(&url, location, redirects, private)?;
+        url = next_hop(&url, location, redirects)?;
+        client = client_for(engine, &url)?;
     };
     if !response.status().is_success() {
         return Err(failed("the .torrent link answered with an error status"));
@@ -183,6 +170,8 @@ pub(crate) async fn fetch(engine: &Engine, url: &str) -> Result<Link, Problem> {
 
 #[cfg(test)]
 mod tests {
+    use seedpipe_engine::EngineConfig;
+
     use super::*;
 
     #[test]
@@ -195,10 +184,29 @@ mod tests {
     }
 
     /// Each redirect is checked as the first URL is: an indexer cannot send
-    /// the fetch to loopback, the LAN or cloud metadata unless allowed.
-    #[test]
-    fn redirects_to_private_hosts_are_refused() {
+    /// the fetch to loopback, the LAN or cloud metadata unless allowed, all of
+    /// it or that host.
+    #[tokio::test]
+    async fn redirects_to_private_hosts_are_refused() {
+        let engine = |fetch_private, fetch_allow: &[&str]| {
+            Engine::start(EngineConfig {
+                fetch_private,
+                fetch_allow: fetch_allow
+                    .iter()
+                    .map(|host| host.parse().unwrap())
+                    .collect(),
+                dht: false,
+                listen: None,
+                ..EngineConfig::default()
+            })
+        };
+        let public = engine(false, &[]).await;
+        let private = engine(true, &[]).await;
+        let listed = engine(false, &["127.0.0.1:9117", "10.0.0.1"]).await;
         let from = url::Url::parse("https://indexer.example/dl/1").unwrap();
+        let hop = |engine: &Engine, to: &str| {
+            client_for(engine, &next_hop(&from, to, 1).unwrap()).map(drop)
+        };
         for to in [
             "http://127.0.0.1:9117/api",
             "http://localhost/x",
@@ -206,15 +214,19 @@ mod tests {
             "http://[::ffff:192.168.1.1]/",
             "//10.0.0.1/a.torrent",
         ] {
-            assert_eq!(next_hop(&from, to, 1, false), Err(PRIVATE), "{to}");
-            assert!(
-                next_hop(&from, to, 1, true).is_ok(),
-                "allowed with --fetch-private: {to}"
-            );
+            assert_eq!(hop(&public, to), Err(PRIVATE), "{to}");
+            assert_eq!(hop(&private, to), Ok(()), "with --fetch-private: {to}");
+            let expected = if to.contains("127.0.0.1:9117") || to.contains("10.0.0.1") {
+                Ok(())
+            } else {
+                Err(PRIVATE)
+            };
+            assert_eq!(hop(&listed, to), expected, "with --fetch-allow: {to}");
         }
-        assert!(next_hop(&from, "/dl/2", 1, false).is_ok());
-        assert!(next_hop(&from, "https://mirror.example/1", MAX_REDIRECTS, false).is_ok());
-        assert!(next_hop(&from, "/dl/2", MAX_REDIRECTS + 1, true).is_err());
-        assert!(next_hop(&from, "ftp://mirror.example/1", 1, true).is_err());
+        assert_eq!(hop(&listed, "http://127.0.0.1:9118/api"), Err(PRIVATE));
+        assert_eq!(hop(&public, "/dl/2"), Ok(()));
+        assert!(next_hop(&from, "https://mirror.example/1", MAX_REDIRECTS).is_ok());
+        assert!(next_hop(&from, "/dl/2", MAX_REDIRECTS + 1).is_err());
+        assert!(next_hop(&from, "ftp://mirror.example/1", 1).is_err());
     }
 }
