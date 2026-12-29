@@ -85,15 +85,15 @@ On 29 December 2026, we ran both standalone ARMv7 servers on the RT-G2 over 5 GH
 
 | RT-G2, medians | seedpipe 1.9.0 | TorrServer MatriX.153 |
 |---|---:|---:|
-| Magnet to the first 16 MiB | **4.04 s** | 7.26 s |
-| Open-range seek (4 MiB) | **0.43 s** | 0.82 s |
-| Closed-range seek (4 MiB) | **0.30 s** | 0.90 s |
-| Sustained download (256 MiB) | **27.39 MiB/s** | 13.55 MiB/s |
-| CPU time per sustained run | **16.8 s** | 54.8 s |
-| Idle server memory (PSS) | **12.1 MiB** | 287.6 MiB |
-| Peak server memory per sustained run (PSS) | **84.5 MiB** | 362.4 MiB |
+| Magnet to the first 16 MiB | **4.41 s** | 5.79 s |
+| Open-range seek (4 MiB) | **0.62 s** | 0.86 s |
+| Closed-range seek (4 MiB) | **0.30 s** | 1.14 s |
+| Sustained download (256 MiB) | **26.28 MiB/s** | 12.94 MiB/s |
+| CPU time per 16-seek run | **18.0 s** | 39.9 s |
+| Server memory between runs (PSS) | **14.9 MiB** | 221.5 MiB |
+| Peak server memory per 16-seek run (PSS) | **87.5 MiB** | 255.5 MiB |
 
-These are server process measurements from 12 runs per engine on one swarm. Both used the same magnet and DHT. Seedpipe's built-in public trackers were on and TorrServer's retrackers were off. [Full benchmark and raw data](docs/vs-torrserver.md)
+These are server process measurements, without the apps, from 12 runs per engine on one swarm; the sustained download comes from three of them. Both used the same magnet and DHT, each with its own built-in trackers on, as by default. Other swarms and networks will give other figures. [Full benchmark and raw data](docs/vs-torrserver.md)
 
 ## Features
 
