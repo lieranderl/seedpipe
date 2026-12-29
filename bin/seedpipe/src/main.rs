@@ -47,25 +47,8 @@ Daemon workflow (run serve in a separate terminal)
 Run seedpipe <command> --help for command-specific options."
 )]
 struct Cli {
-    /// Increase log verbosity. Repeat for more detail.
-    ///
-    /// Stderr starts at warnings. Use -v for info, -vv for debug, and -vvv
-    /// for trace output including dependencies. Log files start one level higher.
-    #[arg(short, long, action = clap::ArgAction::Count, global = true, help_heading = "Logging")]
-    verbose: u8,
-    /// Append logs to a file. Use "-" for stderr.
-    ///
-    /// Logs default to stderr. During the interactive stream status display,
-    /// logs go to seedpipe.log in $XDG_STATE_HOME/seedpipe or ~/.local/state/seedpipe
-    /// (Linux), ~/Library/Logs/seedpipe (macOS) or %LOCALAPPDATA%\seedpipe (Windows).
-    #[arg(long, global = true, value_name = "PATH", help_heading = "Logging")]
-    log_file: Option<std::path::PathBuf>,
-    /// Start the log file over at this size, keeping the previous one as PATH.old.
-    ///
-    /// Such as 512KiB, for a log in RAM. Each running seedpipe then needs a log
-    /// file of its own. Without it, or with 0, the file has no limit.
-    #[arg(long, global = true, value_name = "SIZE", env = "SEEDPIPE_LOG_MAX", value_parser = parse_size, help_heading = "Logging")]
-    log_max: Option<u64>,
+    #[command(flatten)]
+    logs: logs::LogArgs,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -822,7 +805,7 @@ fn live_status(cmd: &Cmd) -> bool {
 fn log_target(cli: &Cli) -> logs::LogTo {
     use logs::LogTo;
     let live = live_status(&cli.cmd);
-    match &cli.log_file {
+    match &cli.logs.log_file {
         Some(p) if p.as_os_str() == "-" => LogTo::Stderr,
         Some(p) => LogTo::File(p.clone()),
         None if live => daemon::default_log_path().map_or(LogTo::Stderr, LogTo::File),
@@ -836,7 +819,13 @@ fn main() -> ExitCode {
     seedpipe::host::raise_fd_limit();
     let cli = Cli::parse();
     let live = live_status(&cli.cmd);
-    let log_file = logs::init(cli.verbose, log_target(&cli), cli.log_max, live);
+    // Read before the log starts: it may set the level.
+    let file = match &cli.cmd {
+        Cmd::Serve(options) => options.read_config(),
+        _ => daemon::Config::default(),
+    };
+    let level = cli.logs.level(file.log_level());
+    let log_file = logs::init(level, log_target(&cli), cli.logs.log_max, live);
     if live && let Some(p) = &log_file {
         eprintln!("logs: {}", p.display());
     }
@@ -853,7 +842,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match rt.block_on(run(cli.cmd)) {
+    match rt.block_on(run(cli.cmd, file)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
             fatal(&failure.message);
@@ -888,9 +877,9 @@ fn config(common: &Common) -> Result<EngineConfig, String> {
 }
 
 /// Run a command; the error carries its exit status (see docs/guide.md).
-async fn run(cmd: Cmd) -> Result<(), daemon::Failure> {
+async fn run(cmd: Cmd, file: daemon::Config) -> Result<(), daemon::Failure> {
     match cmd {
-        Cmd::Serve(options) => daemon::serve(*options).await.map_err(Into::into),
+        Cmd::Serve(options) => daemon::serve(*options, file).await.map_err(Into::into),
         Cmd::Add {
             link,
             temporary,

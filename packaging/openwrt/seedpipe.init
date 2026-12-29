@@ -122,6 +122,7 @@ start_instance() {
 	env_option "$cfg" cache_burst SEEDPIPE_CACHE_BURST
 	env_option "$cfg" bt_port SEEDPIPE_BT_PORT
 	env_option "$cfg" save_every SEEDPIPE_SAVE_EVERY
+	env_option "$cfg" log_level SEEDPIPE_LOG_LEVEL
 	procd_set_param user seedpipe
 	procd_set_param group seedpipe
 	procd_set_param respawn

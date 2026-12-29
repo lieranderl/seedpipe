@@ -1,13 +1,20 @@
 //! The log of the command line and the daemon: where it goes, from which level
 //! on, and the warnings the web console keeps.
+//!
+//! One level holds on every platform and wherever the log goes: `--log-level`,
+//! `SEEDPIPE_LOG_LEVEL` or `log_level` in the config file. The console's Recent
+//! warnings and `events.log` keep every warning and error whatever it is, so
+//! that a report still has the cause.
 
 use std::{
     borrow::Cow,
     fs::{File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
+use clap::{Args, ValueEnum};
 use seedpipe_httpd::recent;
 use tracing_subscriber::{
     filter::LevelFilter,
@@ -21,6 +28,122 @@ use tracing_subscriber::{
 };
 
 use crate::status;
+
+#[derive(Args)]
+pub(crate) struct LogArgs {
+    /// Increase log verbosity. Repeat for more detail.
+    ///
+    /// Stderr starts at warnings. Use -v for info, -vv for debug, and -vvv
+    /// for trace output including dependencies. Log files start one level higher.
+    #[arg(short, long, action = clap::ArgAction::Count, global = true, help_heading = "Logging")]
+    verbose: u8,
+    /// Log only this and worse (default warn, or info in a log file).
+    ///
+    /// Holds on stderr and in a log file alike. -v takes its place. With error or
+    /// off, serve prints only its addresses at startup. The web console keeps the
+    /// last warnings and errors whatever the level.
+    #[arg(
+        long,
+        global = true,
+        value_name = "LEVEL",
+        env = "SEEDPIPE_LOG_LEVEL",
+        value_enum,
+        ignore_case = true,
+        help_heading = "Logging"
+    )]
+    log_level: Option<LogLevel>,
+    /// Append logs to a file. Use "-" for stderr.
+    ///
+    /// Logs default to stderr. During the interactive stream status display,
+    /// logs go to seedpipe.log in $XDG_STATE_HOME/seedpipe or ~/.local/state/seedpipe
+    /// (Linux), ~/Library/Logs/seedpipe (macOS) or %LOCALAPPDATA%\seedpipe (Windows).
+    #[arg(long, global = true, value_name = "PATH", help_heading = "Logging")]
+    pub(crate) log_file: Option<PathBuf>,
+    /// Start the log file over at this size, keeping the previous one as PATH.old.
+    ///
+    /// Such as 512KiB, for a log in RAM. Each running seedpipe then needs a log
+    /// file of its own. Without it, or with 0, the file has no limit.
+    #[arg(long, global = true, value_name = "SIZE", env = "SEEDPIPE_LOG_MAX", value_parser = crate::parse_size, help_heading = "Logging")]
+    pub(crate) log_max: Option<u64>,
+}
+
+impl LogArgs {
+    /// How much to log; `in_file` is the config file's `log_level`.
+    pub(crate) fn level(&self, in_file: Option<LogLevel>) -> Verbosity {
+        match self.log_level.or(in_file) {
+            Some(level) if self.verbose == 0 => Verbosity::Named(level),
+            _ => Verbosity::Counted(self.verbose),
+        }
+    }
+}
+
+/// What `--log-level` takes. A closed list: `Targets` would read a misspelt
+/// level as a crate's name and log nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum LogLevel {
+    Off,
+    Error,
+    #[value(alias = "warning")]
+    #[serde(alias = "warning")]
+    Warn,
+    Info,
+    Debug,
+    Trace,
+}
+
+/// How much to log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Verbosity {
+    /// So many `-v` up from the default.
+    Counted(u8),
+    Named(LogLevel),
+}
+
+impl Verbosity {
+    /// The level of our crates, and that of the dependencies (DHT, trackers),
+    /// which get below warnings only at trace. By count a file starts one level
+    /// higher: that does not clutter anything.
+    fn levels(self, to_file: bool) -> (LevelFilter, LevelFilter) {
+        let (ours, everything) = match self {
+            Self::Counted(count) => (
+                match count.saturating_add(u8::from(to_file)) {
+                    0 => LevelFilter::WARN,
+                    1 => LevelFilter::INFO,
+                    2 => LevelFilter::DEBUG,
+                    _ => LevelFilter::TRACE,
+                },
+                count >= 3,
+            ),
+            Self::Named(level) => (
+                match level {
+                    LogLevel::Off => LevelFilter::OFF,
+                    LogLevel::Error => LevelFilter::ERROR,
+                    LogLevel::Warn => LevelFilter::WARN,
+                    LogLevel::Info => LevelFilter::INFO,
+                    LogLevel::Debug => LevelFilter::DEBUG,
+                    LogLevel::Trace => LevelFilter::TRACE,
+                },
+                level == LogLevel::Trace,
+            ),
+        };
+        let deps = if everything {
+            ours
+        } else {
+            ours.min(LevelFilter::WARN)
+        };
+        (ours, deps)
+    }
+}
+
+/// Set while only errors, or nothing, are to be logged.
+static QUIET: AtomicBool = AtomicBool::new(false);
+
+/// Whether `serve` prints its routine lines on stdout: a service manager puts
+/// them into the same log.
+pub(crate) fn routine() -> bool {
+    !QUIET.load(Ordering::Relaxed)
+}
 
 /// Where logs go.
 pub(crate) enum LogTo {
@@ -101,28 +224,18 @@ impl Write for LogFile {
 
 /// Set up logging; returns the log file in use, if any. `max`: `--log-max`.
 /// Panics go to the log too.
-pub(crate) fn init(verbose: u8, to: LogTo, max: Option<u64>, live: bool) -> Option<PathBuf> {
-    let to_file = matches!(to, LogTo::File(_));
-    // A file does not clutter anything: it gets info by default.
-    let level = match verbose + u8::from(to_file) {
-        0 => LevelFilter::WARN,
-        1 => LevelFilter::INFO,
-        2 => LevelFilter::DEBUG,
-        _ => LevelFilter::TRACE,
-    };
-    // Our crates at the chosen level; dependencies (DHT, trackers) only from -vvv.
-    let deps = if verbose >= 3 {
-        level
-    } else {
-        LevelFilter::WARN
-    };
+pub(crate) fn init(
+    verbosity: Verbosity,
+    to: LogTo,
+    max: Option<u64>,
+    live: bool,
+) -> Option<PathBuf> {
+    let (ours, deps) = verbosity.levels(matches!(to, LogTo::File(_)));
+    QUIET.store(ours < LevelFilter::WARN, Ordering::Relaxed);
     let filter = Targets::new()
         .with_default(deps)
-        .with_target("seedpipe", level)
-        .with_target("seedpipe_engine", level)
-        .with_target("seedpipe_httpd", level)
-        .with_target("seedpipe_discovery", level)
-        .with_target("seedpipe_wire", level);
+        // Every seedpipe_* crate too: a target is a prefix.
+        .with_target("seedpipe", ours);
     // Told once the log is up.
     let mut failed = None;
     let (file_layer, path) = match to {
@@ -166,7 +279,7 @@ pub(crate) fn init(verbose: u8, to: LogTo, max: Option<u64>, live: bool) -> Opti
         // everyone (`tracing::enabled!` would then say yes to DEBUG).
         .with(RecentLog.with_filter(LevelFilter::WARN))
         .try_init();
-    hook_panics(path.is_none());
+    hook_panics(path.is_none() && ours >= LevelFilter::ERROR);
     if let Some(failed) = failed {
         tracing::error!(target: "seedpipe", "{failed}; logging to stderr");
     }
@@ -174,15 +287,15 @@ pub(crate) fn init(verbose: u8, to: LogTo, max: Option<u64>, live: bool) -> Opti
 }
 
 /// Log each panic, on one line with its thread and place. Rust's own text stays
-/// on stderr where the log is elsewhere, and for a backtrace.
-fn hook_panics(log_on_stderr: bool) {
+/// on stderr where the log's line is not, and for a backtrace.
+fn hook_panics(logged_there: bool) {
     let backtrace = std::env::var_os("RUST_BACKTRACE").is_some_and(|v| v != "0");
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let thread = std::thread::current();
         let text = info.to_string().replace('\n', " ");
         tracing::error!(target: "seedpipe", "thread {:?} {text}", thread.name().unwrap_or("?"));
-        if !log_on_stderr || backtrace {
+        if !logged_there || backtrace {
             previous(info);
         }
     }));
@@ -326,6 +439,42 @@ mod tests {
             " WARN seedpipe: slow torrent=\"Фильм\\\\n\\t№1\" rate=1.5\n"
         );
         assert_eq!(escaped("Фильм\\n\t№1"), "Фильм\\n\t№1");
+    }
+
+    #[test]
+    fn a_named_level_is_the_level_and_v_counts_from_the_default() {
+        use LevelFilter as F;
+        use Verbosity::{Counted, Named};
+        assert_eq!(Counted(0).levels(false), (F::WARN, F::WARN));
+        assert_eq!(Counted(0).levels(true), (F::INFO, F::WARN));
+        assert_eq!(Counted(1).levels(false), (F::INFO, F::WARN));
+        assert_eq!(Counted(2).levels(true), (F::TRACE, F::WARN));
+        assert_eq!(Counted(3).levels(false), (F::TRACE, F::TRACE));
+        assert_eq!(Counted(255).levels(true), (F::TRACE, F::TRACE));
+        for to_file in [false, true] {
+            for (level, ours, deps) in [
+                (LogLevel::Off, F::OFF, F::OFF),
+                (LogLevel::Error, F::ERROR, F::ERROR),
+                (LogLevel::Warn, F::WARN, F::WARN),
+                (LogLevel::Debug, F::DEBUG, F::WARN),
+                (LogLevel::Trace, F::TRACE, F::TRACE),
+            ] {
+                assert_eq!(Named(level).levels(to_file), (ours, deps));
+            }
+        }
+
+        // The option goes before the config file, and -v before both.
+        let args = |verbose, log_level| LogArgs {
+            verbose,
+            log_level,
+            log_file: None,
+            log_max: None,
+        };
+        let (error, info) = (Some(LogLevel::Error), Some(LogLevel::Info));
+        assert_eq!(args(0, None).level(None), Counted(0));
+        assert_eq!(args(0, None).level(error), Named(LogLevel::Error));
+        assert_eq!(args(0, info).level(error), Named(LogLevel::Info));
+        assert_eq!(args(1, info).level(error), Counted(1));
     }
 
     #[test]

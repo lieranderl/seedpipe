@@ -56,6 +56,8 @@ pub(crate) struct InstallOptions {
 #[command(name = "seedpipe serve", no_binary_name = true)]
 struct ServeCheck {
     #[command(flatten)]
+    _logs: crate::logs::LogArgs,
+    #[command(flatten)]
     _options: crate::daemon::ServeOptions,
 }
 
@@ -235,7 +237,8 @@ fn check_serve_args(args: &[String]) -> Result<(), Failure> {
 }
 
 /// The `serve` options that take a file or directory.
-const PATH_OPTIONS: [&str; 5] = [
+const PATH_OPTIONS: [&str; 6] = [
+    "--log-file",
     "--config",
     "--state-dir",
     "--events-dir",
@@ -248,7 +251,8 @@ const PATH_OPTIONS: [&str; 5] = [
 /// directory under systemd).
 fn absolute_paths(args: &[String], cwd: &Path) -> Vec<String> {
     let absolute = |value: &str| {
-        if Path::new(value).is_relative() {
+        // --log-file's "-" is stderr.
+        if value != "-" && Path::new(value).is_relative() {
             cwd.join(value).to_string_lossy().into_owned()
         } else {
             value.to_owned()
@@ -656,6 +660,9 @@ mod tests {
             "--allow-host",
             "nas",
             "--tls-key=../key.pem",
+            "--log-file=serve.log",
+            "--log-file",
+            "-",
         ]);
         assert_eq!(
             absolute_paths(&given, Path::new("/home/u/sp")),
@@ -670,6 +677,9 @@ mod tests {
                 "--allow-host",
                 "nas",
                 "--tls-key=/home/u/sp/../key.pem",
+                "--log-file=/home/u/sp/serve.log",
+                "--log-file",
+                "-",
             ])
         );
     }
@@ -798,6 +808,9 @@ mod tests {
     fn serve_options_are_checked_and_tokens_kept_out() {
         assert!(check_serve_args(&args(&["--no-dht", "--listen", "0.0.0.0:7373"])).is_ok());
         assert!(check_serve_args(&[]).is_ok());
+        assert!(check_serve_args(&args(&["-v", "--log-max", "1MiB"])).is_ok());
+        assert!(check_serve_args(&args(&["--log-level", "error"])).is_ok());
+        assert!(check_serve_args(&args(&["--log-level", "loud"])).is_err());
         assert!(check_serve_args(&args(&["--listen", "nowhere"])).is_err());
         assert!(check_serve_args(&args(&["--bogus"])).is_err());
         for token in [&["--token", "secret"][..], &["--token=secret"]] {
