@@ -29,6 +29,8 @@ public final class OpenActivity extends Activity {
      * without asking. Absent, the library asks.
      */
     static final String EXTRA_MAY_PLAY = "may_play";
+    /** With {@link #ADD}: the title, the poster's address and the category the other app gave ({@link LinkDetails}), if any. */
+    static final String EXTRA_TITLE = "title", EXTRA_POSTER = "poster", EXTRA_CATEGORY = "category";
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -58,6 +60,9 @@ public final class OpenActivity extends Activity {
                     referrer == null ? null : referrer.toString());
             // A content URI is readable through the grant this intent carried: pass the grant on.
             return library.setAction(ADD).setData(data).putExtra(EXTRA_MAY_PLAY, !web)
+                    .putExtra(EXTRA_TITLE, LinkDetails.title(sent(intent, EXTRA_TITLE)))
+                    .putExtra(EXTRA_POSTER, LinkDetails.poster(sent(intent, EXTRA_POSTER)))
+                    .putExtra(EXTRA_CATEGORY, LinkDetails.category(sent(intent, EXTRA_CATEGORY)))
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         }
         if (Intent.ACTION_SEARCH.equals(action)) {
@@ -69,6 +74,22 @@ public final class OpenActivity extends Activity {
             int file = intent.getIntExtra(EXTRA_FILE, -1);
             if (hash == null || file < 0) return null;
             return library.setAction(RESUME).putExtra(EXTRA_HASH, hash).putExtra(EXTRA_FILE, file);
+        }
+        return null;
+    }
+
+    /** The text another app put in the extra {@code name}, in any case as TorrServe takes it, or null. */
+    private static String sent(Intent intent, String name) {
+        try {
+            Bundle extras = intent.getExtras();
+            if (extras == null) return null;
+            for (String key : extras.keySet()) {
+                CharSequence text = name.equalsIgnoreCase(key) ? extras.getCharSequence(key) : null;
+                if (text != null) return text.toString();
+            }
+        } catch (RuntimeException error) {
+            // An extra of a class only the sender has: the link is good all the same.
+            Log.w("Seedpipe", "Could not read what came with the link", error);
         }
         return null;
     }

@@ -214,6 +214,14 @@ impl PartialPiece {
             .count() as u32
     }
 
+    /// Bytes of the piece that have not arrived, in whatever order the others came.
+    pub fn missing_bytes(&self) -> u32 {
+        (0..self.num_blocks())
+            .filter(|&b| self.block_state(b) != Some(BlockState::Filled))
+            .map(|b| self.block_len(b))
+            .sum()
+    }
+
     /// Bytes from the start of the piece covered by Filled blocks.
     pub fn filled_prefix(&self) -> u32 {
         let n = self

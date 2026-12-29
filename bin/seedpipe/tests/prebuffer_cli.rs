@@ -10,7 +10,7 @@ mod support;
 use std::{
     io::{BufRead, BufReader},
     net::SocketAddr,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     time::Duration,
 };
 
@@ -521,6 +521,33 @@ async fn playback_retries_503_with_retry_after() {
     assert_eq!(posts, 3);
 }
 
+/// What `child` prints on stderr until `want` all appear (or time out); then it
+/// is killed.
+fn stderr_until(mut child: Child, want: &[&str]) -> String {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let err = child.stderr.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(err).lines().map_while(Result::ok) {
+            let _ = tx.send(line);
+        }
+    });
+    let mut stderr = String::new();
+    let deadline = std::time::Instant::now() + Duration::from_secs(40);
+    while !want.iter().all(|w| stderr.contains(w)) {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match rx.recv_timeout(left) {
+            Ok(line) => {
+                stderr.push_str(&line);
+                stderr.push('\n');
+            }
+            Err(_) => break,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    stderr
+}
+
 /// Spawn `stream` on a torrent nobody seeds, so buffering never finishes, and
 /// collect stderr lines until `want` all appear (or time out).
 async fn stream_without_peers(
@@ -557,27 +584,7 @@ async fn stream_without_peers(
         BufReader::new(child.stdout.take().unwrap())
             .read_line(&mut stdout)
             .unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let err = child.stderr.take().unwrap();
-        std::thread::spawn(move || {
-            for line in BufReader::new(err).lines().map_while(Result::ok) {
-                let _ = tx.send(line);
-            }
-        });
-        let mut stderr = String::new();
-        let deadline = std::time::Instant::now() + Duration::from_secs(40);
-        while !want.iter().all(|w| stderr.contains(w)) {
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
-            match rx.recv_timeout(left) {
-                Ok(line) => {
-                    stderr.push_str(&line);
-                    stderr.push('\n');
-                }
-                Err(_) => break,
-            }
-        }
-        let _ = child.kill();
-        let _ = child.wait();
+        let stderr = stderr_until(child, want);
         let _ = std::fs::remove_file(&file);
         (stdout, stderr)
     })
@@ -643,23 +650,25 @@ fn a_torrents_name_prints_as_plain_text() {
     torrent.splice(at..at + 9, named);
     let file = temp_path("name.torrent");
     std::fs::write(&file, torrent).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_seedpipe"))
+    let child = Command::new(env!("CARGO_BIN_EXE_seedpipe"))
         .envs(isolated::env())
         .arg("stream")
         .arg(&file)
         .args(["--listen", "127.0.0.1:0", "--no-dht", "--no-upnp"])
         .args(["--no-public-trackers", "--prebuffer", "0", "-v"])
-        .args(["--exec", &failing_player()])
         .env_remove("SEEDPIPE_TOKEN")
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
-    std::fs::remove_file(&file).unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr);
     let plain = r"film\n2026-01-01T00:00:00Z ERROR seedpipe: forged\u{1b}[2J.mkv";
+    let status = format!("{plain}  peers 0/");
+    // No player here: one that exits at once can end the run before the status line.
+    let stderr = stderr_until(child, &[&status]);
+    std::fs::remove_file(&file).unwrap();
     let expected = format!("{plain}: file 0 ({plain}, 1.0 MB)");
     assert!(stderr.lines().any(|line| line == expected), "{stderr}");
-    let status = format!("{plain}  peers 0/");
     assert!(stderr.contains(&status), "{stderr}");
     assert!(!stderr.contains("\n2026-01-01"), "{stderr}");
     assert!(!stderr.contains('\x1b'), "{stderr}");
