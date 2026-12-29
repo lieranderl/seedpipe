@@ -10,8 +10,8 @@ use std::{
 
 use futures::StreamExt;
 use seedpipe_engine::{
-    AddOptions, Engine, EngineConfig, FileReader, Link, MemStore, PrebufferStatus, StreamHealth,
-    TorrentHandle, WarmFrom, WarmSession,
+    AddOptions, BufferAsk, Engine, EngineConfig, FileReader, Link, MemStore, PrebufferStatus,
+    StreamHealth, TorrentHandle, WarmFrom, WarmSession,
 };
 use seedpipe_types::{FileIdx, PieceIdx};
 use support::{Faults, Fixture, film, late_seeder, pattern, seeder};
@@ -282,6 +282,91 @@ async fn a_stream_starting_mid_file_still_probes_the_head() {
     eng.shutdown().await;
 }
 
+/// An MP4 of `len` bytes and `secs` with its index (`moov`) after the film.
+fn late_moov(len: usize, secs: u32) -> Vec<u8> {
+    let boxed = |kind: &[u8], body: &[u8]| {
+        let len = (body.len() as u32 + 8).to_be_bytes();
+        [&len[..], kind, body].concat()
+    };
+    let times = [1000u32.to_be_bytes(), (secs * 1000).to_be_bytes()].concat();
+    let header = [vec![0; 12], times, vec![0; 80]].concat();
+    let moov = boxed(b"moov", &boxed(b"mvhd", &header));
+    let mut data = boxed(b"ftyp", b"isom\0\0\0\0");
+    let film = len - data.len() - moov.len();
+    data.extend((film as u32).to_be_bytes());
+    data.extend(b"mdat");
+    data.extend(pattern(film - 8, 23));
+    data.extend(moov);
+    data
+}
+
+/// 4 MiB pieces and the 32 MiB cache of a TV, of which no more than the head's piece is
+/// pinned: Auto learns the media rate all the same, rather than wait for it in vain, and
+/// the player finds the index in memory.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn auto_gets_the_index_behind_an_mp4() {
+    let len = 200 * MIB;
+    let data = late_moov(len as usize, 200);
+    let fx = Fixture::with_data(4 << 20, &[("movie.mp4".to_string(), len)], data);
+    let mut cfg = config(Duration::from_secs(60));
+    cfg.cache_bytes = 32 << 20;
+    let eng = Engine::start(cfg).await;
+    let t = add(&eng, &fx).await;
+    let file = FileIdx(0);
+    t.prebuffer(file, 0, BufferAsk::Auto).unwrap();
+    let ready = wait_for("a buffer", 9, || {
+        t.prebuffer_status(file).filter(|status| status.ready)
+    })
+    .await;
+    assert_eq!((ready.start, ready.needed_bps), (0, Some(MIB)));
+    // Sized for the download as it is, not for one that has yet to start.
+    assert!(ready.download_bps > 0 && !ready.memory_limited, "{ready:?}");
+    assert!(t.has_piece(PieceIdx(0)) && t.has_piece(PieceIdx(49)));
+    let mut player = t.open(file, 0).unwrap();
+    assert!(player.next().await.unwrap().is_ok());
+    wait_for("the player to take over", 3, || {
+        (prebuffers(&t) == 0).then_some(())
+    })
+    .await;
+    eng.shutdown().await;
+}
+
+/// Beside a film that plays, a session that left its start for the index would not get
+/// the memory back. Where the index is pinned it stays, and is ready with what it holds
+/// at the latest when it no longer waits for the rate.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_second_mp4_keeps_its_start() {
+    let mut cfg = config(Duration::from_secs(60));
+    cfg.cache_bytes = 64 << 20;
+    let eng = Engine::start(cfg).await;
+    let first = add(&eng, &Fixture::new(4 << 20, &[200 * MIB], 24)).await;
+    let mut player = first.open(FileIdx(0), 0).unwrap();
+    let playing = tokio::spawn(async move {
+        let mut second = tokio::time::interval(Duration::from_secs(1));
+        loop {
+            second.tick().await;
+            let mut got = 0;
+            while got < 5 * MIB / 2 {
+                got += player.next().await.unwrap().unwrap().len() as u64;
+            }
+        }
+    });
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let len = 200 * MIB;
+    let data = late_moov(len as usize, 50);
+    let fx = Fixture::with_data(4 << 20, &[("movie.mp4".to_string(), len)], data);
+    let second = add(&eng, &fx).await;
+    second.prebuffer(FileIdx(0), 0, BufferAsk::Auto).unwrap();
+    let ready = wait_for("the second film", 14, || {
+        let status = second.prebuffer_status(FileIdx(0)).unwrap();
+        status.ready.then_some(status)
+    })
+    .await;
+    assert!(ready.ready_bytes >= 9 * MIB, "{ready:?}");
+    playing.abort();
+    eng.shutdown().await;
+}
+
 /// A WebM head lasting `secs` whose SeekHead puts the Cues at file offset `cues`,
 /// followed by Tags `cues_len` bytes later.
 fn webm_with_cues(len: usize, secs: f64, cues: u64, cues_len: u64) -> Vec<u8> {
@@ -531,6 +616,44 @@ async fn a_late_index_still_names_the_place() {
     })
     .await;
     drop((opens, plays));
+    eng.shutdown().await;
+}
+
+/// A session that has its bytes but waits for the film's index, or for its media
+/// rate, does not say that no time is left.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_time_is_named_while_the_index_is_missing() {
+    let fx = uneven_film();
+    let eng = engine(Duration::from_secs(60)).await;
+    let lacks_index = Faults {
+        has: Some(|piece| piece != 600),
+        ..Faults::default()
+    };
+    let (late, gate) = late_seeder(&fx).await;
+    let options = AddOptions {
+        peers: vec![seeder(&fx, lacks_index).await, late],
+        ..AddOptions::default()
+    };
+    let t = eng.add(fx.meta(), options).unwrap();
+    let file = FileIdx(0);
+    // Without a guess it stays at the start, whose first pieces the prober reads.
+    let from = WarmFrom::time(41_000, None);
+    t.warm(file, from, 0.1, WarmSession::Shared).unwrap();
+    let full = wait_for("the first bytes", 10, || {
+        let status = t.prebuffer_status(file)?;
+        (status.ready_bytes == status.target_bytes && status.download_bps > 0).then_some(status)
+    })
+    .await;
+    assert!(!full.ready, "{full:?}");
+    assert_eq!((full.start, full.eta), (0, None), "{full:?}");
+    gate.notify_one();
+    let ready = wait_for("the place of the time", 10, || {
+        let status = t.prebuffer_status(file)?;
+        assert_ne!(status.eta, Some(Duration::ZERO), "{status:?}");
+        status.ready.then_some(status)
+    })
+    .await;
+    assert_eq!((ready.start, ready.eta), (60 * MIB, None));
     eng.shutdown().await;
 }
 

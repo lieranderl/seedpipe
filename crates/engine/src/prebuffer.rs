@@ -133,8 +133,9 @@ pub struct PrebufferStatus {
     pub needed_bps: Option<u64>,
     /// Torrent download rate (bytes/s).
     pub download_bps: u64,
-    /// Time to reach the target at the current download rate (None when ready or
-    /// nothing is arriving).
+    /// Time to reach the target at the current download rate (None when it is
+    /// reached, when nothing is arriving, and while the film's index is still to
+    /// say where to start or what the media rate is).
     pub eta: Option<Duration>,
     /// The caller asked for Auto ([`BufferAsk::Auto`]).
     pub auto: bool,
@@ -469,10 +470,10 @@ impl TorrentHandle {
         // While Auto waits for the media rate, show the default's size.
         let secs = seconds.unwrap_or(DEFAULT_PREBUFFER_SECS);
         let asked = target_bytes(secs, needed, aim.lead, u64::MAX, remaining);
-        let target = match aim.since {
+        let target = match (aim.since, aim.detour) {
+            (None, None) => target_bytes(secs, needed, aim.lead, window, remaining),
             // The window is not planned at its start yet.
-            Some(_) => asked,
-            None => target_bytes(secs, needed, aim.lead, window, remaining),
+            _ => asked,
         };
         // Within a piece of what was asked counts as all of it: the window is
         // planned in whole pieces.
@@ -492,8 +493,12 @@ impl TorrentHandle {
             && seconds.is_some()
             && ready_bytes >= target
             && (!short || memory_limited);
-        let eta = (!ready && download > 0)
-            .then(|| Duration::from_secs_f64((target - ready_bytes) as f64 / download as f64));
+        // None too while it waits for something else than these bytes: for the film's
+        // index to say where to start, or for its media rate.
+        let left = target.saturating_sub(ready_bytes);
+        let waits = aim.since.is_some() || aim.detour.is_some();
+        let eta = (left > 0 && download > 0 && !waits)
+            .then(|| Duration::from_secs_f64(left as f64 / download as f64));
         PrebufferStatus {
             id: s.id,
             shared: s.shared,
