@@ -12,7 +12,7 @@ pub(crate) enum PeerBlocklist {}
 
 impl PeerBlocklist {
     pub fn open(path: PathBuf, _: Arc<EngineMetrics>) -> Option<Self> {
-        tracing::warn!(path = %path.display(), "this build has no IP blocklist (the blocklist feature); ignoring it");
+        tracing::error!(path = %path.display(), "this build has no IP blocklist (the blocklist feature); ignoring it");
         None
     }
 

@@ -953,6 +953,75 @@ async fn reports_fail_while_the_store_does() {
     assert_eq!(stored_position(store.as_ref()), Some(46_000), "shut down");
 }
 
+/// The warnings and errors of this thread, which runs a whole `#[tokio::test]`.
+#[derive(Clone, Default)]
+struct Warnings(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl tracing::Subscriber for Warnings {
+    fn enabled(&self, meta: &tracing::Metadata<'_>) -> bool {
+        *meta.level() <= tracing::Level::WARN && meta.target() == "seedpipe_engine::persist"
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::Id {
+        tracing::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::Id, _: &tracing::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        struct Line(String);
+        impl tracing::field::Visit for Line {
+            fn record_debug(&mut self, field: &tracing::field::Field, v: &dyn std::fmt::Debug) {
+                self.0 += &format!(" {field}={v:?}");
+            }
+        }
+        let mut line = Line(event.metadata().level().to_string());
+        event.record(&mut line);
+        self.0.lock().unwrap().push(line.0);
+    }
+    fn enter(&self, _: &tracing::Id) {}
+    fn exit(&self, _: &tracing::Id) {}
+}
+
+/// A full disk fails every write for hours: the log has an error as it begins
+/// and a line when it is over, not one for each. The next time is told again.
+#[tokio::test]
+async fn a_failing_store_is_logged_once_and_when_it_is_over() {
+    let fx = Fixture::new(64 * 1024, &[1024 * 1024], 31);
+    let store = Arc::new(MemStore::default());
+    let eng = stored_engine(&fx, store.clone()).await;
+    let warnings = Warnings::default();
+    let _log = tracing::subscriber::set_default(warnings.clone());
+    let lines = || std::mem::take(&mut *warnings.0.lock().unwrap());
+    tokio::time::pause();
+    let report = async |ms| eng.set_resume_time(fx.info_hash, 0, ms, None).await;
+    store.fail_writes(true);
+    for minute in 1..=60 {
+        let _ = report(minute * 10_000).await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    }
+    let first = lines();
+    assert_eq!(first.len(), 1, "{first:#?}");
+    assert!(
+        first[0].starts_with("ERROR message=cannot save torrents; will retry"),
+        "{first:?}"
+    );
+    // What is pending is written once there is room, and then nothing is.
+    store.fail_writes(false);
+    tokio::time::sleep(Duration::from_secs(11 * 60)).await;
+    let over = lines();
+    assert_eq!(over.len(), 1, "{over:#?}");
+    assert!(
+        over[0].starts_with("WARN message=torrents are saved again failed_s=35"),
+        "{over:?}"
+    );
+    store.fail_writes(true);
+    let _ = report(620_000).await;
+    let next = lines();
+    assert_eq!(next.len(), 1, "{next:#?}");
+    assert!(next[0].starts_with("ERROR"), "{next:?}");
+    store.fail_writes(false);
+    eng.shutdown().await;
+}
+
 /// A stream's position is not written while it moves, but soon after its player
 /// closes it, or after a longer pause.
 #[tokio::test]

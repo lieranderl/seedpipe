@@ -70,10 +70,16 @@
 # search adds 116496 and 92608 bytes, about 17 KB of it its five translations:
 # +15.35% and +15.69%. It added 171632 and 128936 before it was slimmed down.
 # The .so lines stay.
+#
+# The armv7 .so line was raised on 2026-12-29 (from 7662384) to the size CI
+# measured in #222: +14.98%, 1.4 KB under the limit, after many small changes.
+# The next one, which logs a lasting failure once and what needs the owner as an
+# error, adds a few KB for every platform. The aarch64 .so was at +13.88%, and
+# its line stays.
 seedpipe/aarch64-linux-android 13340952
 libseedpipe.so/aarch64-linux-android 10960480
 seedpipe/armv7-linux-androideabi 9622576
-libseedpipe.so/armv7-linux-androideabi 7662384
+libseedpipe.so/armv7-linux-androideabi 8810372
 seedpipe/x86_64-unknown-linux-musl 13903424
 seedpipe/aarch64-unknown-linux-musl 12244656
 seedpipe/armv7-unknown-linux-musleabihf 12415520

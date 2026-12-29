@@ -363,7 +363,7 @@ impl Engine {
         let _lifecycle = self.inner.wake.lock().await;
         let restored = self.blocking(|s| s.load_all()).await?;
         if restored.skipped > 0 {
-            tracing::warn!(
+            tracing::error!(
                 skipped = restored.skipped,
                 "stored torrents could not be read"
             );
@@ -524,22 +524,35 @@ impl Engine {
             .count()
     }
 
-    /// Count a store write of torrent state for `/metrics`.
-    fn note_write<T, E>(&self, result: &Result<T, E>) {
+    /// Count a store write of torrent state for `/metrics`. That such writes
+    /// fail is logged here for all of them, as [`Outage`](seedpipe_types::Outage)
+    /// says: a full disk fails each one, for days.
+    fn note_write<T>(&self, result: &Result<T, StoreError>) {
         match result {
             Ok(_) => self.note_saved(),
-            Err(_) => self.note_failed(1),
+            Err(error) => self.note_failed(1, error),
         }
     }
 
     fn note_saved(&self) {
+        let over = lock(&self.inner.saving).worked(running_now());
+        tell_saving(over);
         self.inner
             .metrics
             .store_last_save
             .fetch_max(unix_now(), std::sync::atomic::Ordering::Relaxed);
     }
 
-    fn note_failed(&self, writes: u64) {
+    /// Say that such writes work again also when there is nothing to write.
+    fn note_quiet(&self) {
+        let over = lock(&self.inner.saving).over(running_now());
+        tell_saving(over);
+    }
+
+    fn note_failed(&self, writes: u64, error: &StoreError) {
+        if let Some(failing) = lock(&self.inner.saving).failed(running_now()) {
+            tracing::error!(%error, failing_s = failing.map(|d| d.as_secs()), "cannot save torrents; will retry");
+        }
         self.inner
             .metrics
             .store_write_failures
@@ -641,7 +654,8 @@ impl Engine {
                 written
             }
         {
-            tracing::warn!(info_hash = %ih.as_string(), %error, "could not repair stored metadata");
+            // `note_write` has told it.
+            tracing::debug!(info_hash = %ih.as_string(), %error, "could not repair stored metadata");
         }
         Ok(t)
     }
@@ -664,7 +678,8 @@ impl Engine {
         let ok = match saved {
             Ok(()) => true,
             Err(e) => {
-                tracing::warn!(info_hash = %ih.as_string(), error = %e, "could not save torrent; will retry");
+                // `note_write` has told it.
+                tracing::debug!(info_hash = %ih.as_string(), error = %e, "could not save torrent; will retry");
                 false
             }
         };
@@ -976,7 +991,9 @@ impl Engine {
     }
 
     pub(crate) async fn unstore(&self, ih: Id20) -> Result<(), StoreError> {
-        self.blocking(move |s| s.remove(&ih)).await
+        let removed = self.blocking(move |s| s.remove(&ih)).await;
+        self.note_write(&removed);
+        removed
     }
 
     /// Forget a removed torrent's known peers; after it stopped, which saves them.
@@ -1227,17 +1244,15 @@ impl Engine {
         let (out, _lifecycle) = match result {
             Ok(out) => out,
             Err(e) => {
-                self.note_failed(1);
-                tracing::warn!(error = %e, "persistence pass failed");
+                self.note_failed(1, &e);
                 return;
             }
         };
-        self.note_failed(out.failures);
+        if let Some(e) = &out.error {
+            self.note_failed(out.failures, e);
+        }
         if !out.saved.is_empty() || !out.updated.is_empty() {
             self.note_saved();
-        }
-        if let Some(e) = &out.error {
-            tracing::warn!(error = %e, "some torrent state was not saved; will retry");
         }
         let mut records = lock(&self.inner.records);
         for rec in out.saved.into_iter().chain(out.updated) {
@@ -1345,6 +1360,18 @@ impl Engine {
     }
 }
 
+/// The end of an outage of the store, which had lasted for `failed`.
+fn tell_saving(failed: Option<Duration>) {
+    if let Some(failed) = failed {
+        tracing::warn!(failed_s = failed.as_secs(), "torrents are saved again");
+    }
+}
+
+/// The runtime's clock, which tests move.
+fn running_now() -> Instant {
+    tokio::time::Instant::now().into_std()
+}
+
 /// Whether a player that stopped at `position_ms` of `duration_ms` was at the
 /// end: in the last 2%, or with under a minute left, but no more than the last
 /// tenth, so a short clip or a song is not over when it has barely begun.
@@ -1399,6 +1426,7 @@ pub(crate) async fn run(inner: Weak<EngineInner>, cancel: CancellationToken) {
         n = n.wrapping_add(1);
         if engine.playback_ended(&mut awake) || n.is_multiple_of(WRITE_EVERY) {
             engine.persist_pending(false).await;
+            engine.note_quiet();
         }
         if n.is_multiple_of(DHT_CHECK_EVERY) {
             // One that has just started knows few nodes yet.

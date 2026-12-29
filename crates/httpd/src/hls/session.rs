@@ -165,7 +165,7 @@ impl Hls {
                 .with_state(this.clone());
             let listener = tokio::spawn(async move {
                 if let Err(error) = axum::serve(listener, router).await {
-                    tracing::warn!(%error, "HLS source listener failed");
+                    tracing::error!(%error, "HLS source listener failed");
                 }
             });
             Manager {
@@ -464,7 +464,7 @@ impl Manager {
             .prefix("seedpipe-hls-")
             .tempdir()
             .map_err(|error| {
-                tracing::warn!(%error, "cannot create HLS directory");
+                tracing::error!(%error, "cannot create HLS directory");
                 Refusal::Unavailable
             })?;
         let (stop, rx) = watch::channel(false);
@@ -784,7 +784,7 @@ async fn convert(session: &Session, mut command: Command, mut stop: watch::Recei
             session.ended.store(ended, Ordering::Release);
         }
         Err(error) => {
-            tracing::warn!(%error, "could not launch HLS worker");
+            tracing::error!(%error, "could not launch HLS worker");
             session.ended.store(FAILED, Ordering::Release);
         }
     }

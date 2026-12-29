@@ -171,7 +171,7 @@ async fn store(ui: &Ui, key: Option<String>, done: &str) -> Response {
             // A new form, so the key typed does not stay in the page.
             Ok(()) => return actions::replace(&form(&ui.posters, done, false)),
             Err(error) => {
-                tracing::warn!(%error, "could not save the TMDB key");
+                tracing::error!(%error, "could not save the TMDB key");
                 "Could not save the settings. Try again."
             }
         }

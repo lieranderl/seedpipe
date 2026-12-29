@@ -192,7 +192,7 @@ impl Server {
             if saved {
                 match EngineSettings::load(store.as_ref()) {
                     Ok(settings) => settings.apply(&mut config, Locked::default()),
-                    Err(error) => tracing::warn!(%error, "ignoring saved engine settings"),
+                    Err(error) => tracing::error!(%error, "ignoring saved engine settings"),
                 }
                 config.peer_target = peer_limit(config.peer_target);
                 // A cache the device cannot hold would get the app killed at
@@ -363,7 +363,7 @@ impl Server {
                         result
                     }
                 }
-                .unwrap_or_else(|error| tracing::warn!(%error, "embedded HTTP listener stopped"));
+                .unwrap_or_else(|error| tracing::error!(%error, "embedded HTTP listener stopped"));
             });
             Ok((port, stop, task, store, handle, saved_settings, ssdp))
         })?;
@@ -513,7 +513,7 @@ fn start_dlna(
         name.trim()
     };
     let Some(server) = seedpipe_httpd::DlnaServer::new(name, Some(secret)) else {
-        tracing::warn!("cannot start DLNA: no system randomness for its key");
+        tracing::error!("cannot start DLNA: no system randomness for its key");
         return None;
     };
     let server = Arc::new(server);

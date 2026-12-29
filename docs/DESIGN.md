@@ -569,6 +569,14 @@ Removing (terminal, from any state)
 
 Progress is a block accepted for the waited piece or for a piece in the reader's critical range: it restarts the `stall_timeout` clock (`Reader::progress`), so a large piece that still arrives below the stall rate (a 16 MiB piece under about 550 KiB/s with a 30 s timeout) is not failed; TorrServer never ends a stream itself. A connected holder alone is not progress. `stall_hard_limit` (`--stall-hard-limit`) still ends a wait on one piece that crawls. The 1, 3 and 10 s steps still count from the start of the wait. The cause is `no_holder` (no connected peer holds the piece), `no_progress` (one does, but sent nothing) or `hard_limit`, counted in `seedpipe_stream_stall_failures_total{cause}`. Cost: one tick per reader and a loop over the readers per accepted block.
 
+**Levels.** The level says who has to act, so that a log at `error` alone is worth reading:
+
+- `ERROR`: seedpipe or its data needs the owner, or a bug was contained. The store cannot be opened, read or written, a port cannot be served, something asked for is not running (a blocklist, HTTPS, DLNA, mDNS, HLS), a panic.
+- `WARN`: seedpipe goes on by itself, or a swarm or a network is at fault: stalls, a banned peer, a changed network, a peer port in use.
+- `INFO` names what is played; `DEBUG` has addresses. The Android build has neither, so nothing a report from a TV needs goes below `WARN`.
+
+A failure that comes back with each write or connection (a full disk, no file descriptors left) is told when it begins, every 6 hours, and when it is over (`seedpipe_types::Outage`). It is over when it worked again and has not failed for 10 minutes.
+
 **Stall warnings.** A report from a TV is often a photo of the last warnings, and has nothing below that level. So the lines carry the answer alone, without names or addresses, the numbers first and the stream last, within the 300 bytes that are kept of a line (`httpd/src/recent.rs`):
 
 - `stream stuck` (10 s) and `stream failed` have the same fields: `holders` (peers with the piece), `unchoked`, `peers`, `known` (addresses), `down` and `need` (rates), `file`, `at`, `piece`, `piece_size`, `served` and `cache`, which is that of all torrents. The failure's `cause` comes first. No peers and none known means that nobody was found; known ones only, that none could be reached; no holders, that nobody connected has this part (those who had it may have gone silent and been dropped, §8); nobody unchoked, that all refuse; `down` below `need`, a slow swarm.

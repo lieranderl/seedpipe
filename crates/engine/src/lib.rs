@@ -542,6 +542,8 @@ struct EngineInner {
     /// Persistence (DESIGN §11.1); `NoStore` unless started with a store.
     store: Arc<dyn MetaStore>,
     persistent: bool,
+    /// Whether writes to it fail, for the log.
+    saving: std::sync::Mutex<seedpipe_types::Outage>,
     /// Records of every persisted torrent, loaded or not (lock after `torrents`).
     records: std::sync::Mutex<HashMap<Id20, persist::RecState>>,
     /// Serializes persistent registration, deletion, loading and write retries.
@@ -804,6 +806,7 @@ impl Engine {
             metrics,
             store,
             persistent,
+            saving: std::sync::Mutex::default(),
             records: std::sync::Mutex::default(),
             wake: Arc::new(tokio::sync::Mutex::new(())),
             adding: std::sync::Mutex::default(),
@@ -3328,7 +3331,7 @@ fn settle_tracker_clients(
             if slot.is_some() {
                 tracing::warn!(%error, "tracker client rebuild failed; keeping the old clients");
             } else {
-                tracing::warn!(%error, "tracker client failed");
+                tracing::error!(%error, "tracker client failed");
             }
             slot.clone()
         }

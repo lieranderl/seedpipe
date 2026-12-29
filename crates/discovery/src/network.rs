@@ -345,6 +345,7 @@ async fn supervise_dht(
         updates.send_replace(None);
         drop(shutdown);
         let mut delay = Duration::from_millis(100);
+        let mut told = false;
         loop {
             sleep(delay).await;
             match bind_dht(
@@ -362,7 +363,12 @@ async fn supervise_dht(
                     updates.send_replace(Some(dht.clone()));
                     break;
                 }
-                Err(error) => tracing::warn!(%addr, %error, "DHT socket rebind failed"),
+                // It may fail for days, every few seconds.
+                Err(error) if told => tracing::debug!(%addr, %error, "DHT socket rebind failed"),
+                Err(error) => {
+                    tracing::warn!(%addr, %error, "DHT socket rebind failed; will retry");
+                    told = true;
+                }
             }
             delay = (delay * 2).min(Duration::from_secs(5));
         }

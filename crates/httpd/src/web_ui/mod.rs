@@ -400,7 +400,7 @@ async fn session_secret(
     .map_err(|e| e.to_string())
     .flatten();
     saved.or_else(|error| {
-        tracing::warn!(%error, "web console sessions will not survive a restart");
+        tracing::error!(%error, "web console sessions will not survive a restart");
         fresh()
     })
 }
