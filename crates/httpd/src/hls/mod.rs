@@ -923,6 +923,84 @@ exec sleep 30
         engine.shutdown().await;
     }
 
+    /// A worker that publishes, then does nothing more but stay alive.
+    const STUCK_WORKER: &str = r#"#!/bin/sh
+if [ "$1" = "--check" ]; then exit 0; fi
+printf '{"start_ms":0,"duration_ms":300000,"audio":null}' > timing.json
+printf 'segment' > segment00000.ts
+printf '#EXTM3U\n#EXTINF:2,\nsegment00000.ts\n' > index.m3u8
+exec sleep 60
+"#;
+
+    /// A stuck conversion fails with a warning however much its player asks, and
+    /// then gives its slot back even if its status is polled on.
+    #[tokio::test]
+    async fn a_stuck_conversion_fails_and_frees_its_slot() {
+        let warnings = Warnings::default();
+        let _log = tracing::subscriber::set_default(warnings.clone());
+        let Fixture {
+            engine,
+            hls,
+            app,
+            base,
+            _dir,
+        } = fixture(Some(STUCK_WORKER)).await;
+        let start = format!("{base}/hls");
+        let mut open = Vec::new();
+        for _ in 0..2 {
+            let created = json(call(&app, Method::POST, &start, AUTHED, "{}").await).await;
+            let status = created["status"].as_str().expect("status URL").to_owned();
+            let stream = ready(&app, &status).await["stream"].clone();
+            open.push((
+                created["id"].as_str().expect("id").to_owned(),
+                status,
+                stream,
+            ));
+        }
+        let (id, status, stream) = &open[0];
+        // Quiet for a while is not stuck yet.
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert_eq!(ready(&app, status).await["state"], "ready");
+        hls.stall(id);
+        let failed = async {
+            loop {
+                let state = json(call(&app, Method::GET, status, AUTHED, "").await).await;
+                if state["state"] == "failed" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), failed)
+            .await
+            .expect("the stuck conversion failed");
+        let stream = stream.as_str().expect("stream");
+        let manifest = call(&app, Method::GET, stream, &[], "").await;
+        assert_eq!(manifest.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            warnings.lines(),
+            ["message=HLS conversion stopped reason=it got stuck"]
+        );
+        assert_eq!(ready(&app, &open[1].1).await["state"], "ready");
+
+        hls.abandon(id);
+        let freed = async {
+            while call(&app, Method::POST, &start, AUTHED, "{}")
+                .await
+                .status()
+                != StatusCode::ACCEPTED
+            {
+                let _ = call(&app, Method::GET, status, AUTHED, "").await;
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), freed)
+            .await
+            .expect("its slot is free");
+        drop(app);
+        engine.shutdown().await;
+    }
+
     #[tokio::test]
     async fn signed_subtitles_wait_for_their_first_cue() {
         let Fixture {

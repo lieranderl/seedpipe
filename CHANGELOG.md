@@ -61,6 +61,13 @@ date when cutting the release.
   stderr, which a router's or a TV's start script may throw away. It is now in the file as
   well. A crash (a panic), and a start that failed on a port in use, show under
   **Previous run** in the web console.
+- **A film played in the browser with `--web-hls` keeps its place after pauses.** The
+  conversion goes on during a pause, and only its last part is kept. Once short pauses or
+  waits added up to about a minute, the film jumped ahead to what was left. Now the
+  conversion starts again where the viewer is.
+- A browser conversion that hangs ends after 3 minutes, with a warning in the log. It
+  blocked one of the two places for as long as its page was open. A failed one also gives
+  its place back when the page goes on asking for its status.
 - **A log entry is always one line.** A torrent's name with a line break in it could add
   a line that looked like one of Seedpipe's own, or send commands to the terminal showing
   the log. Such characters are now written out, as in `\n`, also where `stream`, `play`,

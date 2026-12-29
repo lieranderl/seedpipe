@@ -434,7 +434,8 @@ paths:
         Starts a session that converts the file from start_ms, at the pace of
         playback, with the audio track given (the worker picks one without).
         At most 2 sessions run at once; a session nobody reads or polls for
-        45 s ends and its files are removed. Poll status until it is ready,
+        45 s ends and its files are removed, a failed one also while it is
+        polled. Poll status until it is ready,
         then load stream with hls.js (it plays from the session's start, so
         seek by starting a new session at the new position and closing the
         old one). Web apps on another origin need serve --cors-origin.

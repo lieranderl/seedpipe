@@ -469,6 +469,22 @@
     if (url) return fetch(url, { method: "DELETE", keepalive: true }).catch(() => {});
   }
 
+  // Give the conversion up while paused. Play starts one where the viewer is.
+  function park() {
+    desired = position();
+    ++epoch;
+    void detach();
+  }
+
+  // The conversion goes on while the player waits or is paused. If what comes next
+  // is gone by now, convert again from here instead of skipping it.
+  function keepPlace(details) {
+    // hls.js forgives as much, and skips from there on.
+    if (!ready || !details || media.currentTime + 0.25 >= details.fragmentStart) return;
+    if (media.paused) park();
+    else void open(position(), true);
+  }
+
   function detach() {
     clearTimeout(pauseTimer);
     subtitleRequest?.abort();
@@ -520,6 +536,10 @@
           data.details === Hls.ErrorDetails.MANIFEST_INCOMPATIBLE_CODECS_ERROR;
         showError(codec ? "This browser cannot decode the video codec on this device." :
           "Browser playback stopped. Try again or open the original stream.", request);
+      });
+      // Right after this hls.js itself goes on with what is left, unless all is well.
+      stream.on(Hls.Events.LEVEL_UPDATED, (_event, { details }) => {
+        if (request === epoch && media.readyState < 4) keepPlace(details);
       });
       stream.loadSource(url);
       stream.attachMedia(media);
@@ -980,6 +1000,12 @@
   media.addEventListener("error", () => {
     if (media.error && !usesHls) showError("Browser playback stopped. Try again or open the original stream.");
   });
+  // Play was pressed, also where the film waits for data and is not `playing` yet.
+  media.addEventListener("play", () => {
+    if (!ready) return;
+    keepPlaying = true;
+    clearTimeout(pauseTimer);
+  });
   media.addEventListener("playing", () => {
     cancelNext();
     if (!ready) return;
@@ -989,6 +1015,8 @@
     iconButton("play", "pause", "Pause");
     showControls();
   });
+  // The playlist of a finished conversion is not updated any more.
+  media.addEventListener("waiting", () => keepPlace(stream?.latestLevelDetails));
   media.addEventListener("pause", () => {
     if (!ready || media.ended) return;
     keepPlaying = false;
@@ -997,11 +1025,7 @@
     showControls();
     if (hls) {
       clearTimeout(pauseTimer);
-      pauseTimer = setTimeout(() => {
-        desired = position();
-        ++epoch;
-        void detach();
-      }, 10000);
+      pauseTimer = setTimeout(park, 10000);
     }
   });
   media.addEventListener("ended", () => {
