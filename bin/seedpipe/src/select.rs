@@ -4,7 +4,10 @@
 use seedpipe_engine::Id20;
 use seedpipe_httpd::{TorrentFile, fold, search_matches, start_file};
 
-use crate::daemon::{Failure, FileRow, Remote, TORRENTS};
+use crate::{
+    daemon::{Failure, FileRow, Remote, TORRENTS},
+    logs::escaped,
+};
 
 /// Shortest hexadecimal string taken as an info-hash prefix.
 const MIN_PREFIX: usize = 4;
@@ -153,7 +156,7 @@ fn no_exact_match(query: &str, near: &[&Candidate]) -> String {
     }
     out.push_str("; give the whole name or the info hash of one of these:");
     for c in near.iter().take(LISTED) {
-        out.push_str(&format!("\n  {}  {}", c.info_hash, c.label()));
+        out.push_str(&format!("\n  {}  {}", c.info_hash, escaped(c.label())));
     }
     if near.len() > LISTED {
         out.push_str(&format!("\n  ... and {} more", near.len() - LISTED));
@@ -167,7 +170,7 @@ fn ambiguous_torrent(query: &str, hits: &[&Candidate]) -> String {
         hits.len()
     );
     for c in hits.iter().take(LISTED) {
-        out.push_str(&format!("\n  {}  {}", c.info_hash, c.label()));
+        out.push_str(&format!("\n  {}  {}", c.info_hash, escaped(c.label())));
     }
     if hits.len() > LISTED {
         out.push_str(&format!("\n  ... and {} more", hits.len() - LISTED));
@@ -266,7 +269,10 @@ fn match_file(files: &[FileRow], sel: &str) -> Result<usize, String> {
             let list: Vec<String> = many
                 .iter()
                 .take(LISTED)
-                .map(|&i| format!("  [file {}] {}", files[i].index, files[i].path.join("/")))
+                .map(|&i| {
+                    let path = files[i].path.join("/");
+                    format!("  [file {}] {}", files[i].index, escaped(&path))
+                })
                 .collect();
             Err(format!(
                 "\"{sel}\" matches several files; be more specific or use the index:\n{}",

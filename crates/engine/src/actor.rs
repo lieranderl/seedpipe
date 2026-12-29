@@ -378,6 +378,8 @@ fn warn_slow(spell: &health::SlowSpell) {
 #[derive(Debug, Default)]
 struct PauseLog {
     pauses: Pauses,
+    /// The streams these are of.
+    streams: Vec<ReaderId>,
     /// How it was when the last wait got that long. Once it is over, the stream may
     /// be far ahead, at a piece that was never missing.
     last: Option<Stall>,
@@ -386,7 +388,10 @@ struct PauseLog {
 }
 
 impl PauseLog {
-    fn add(&mut self, new: Pauses) {
+    fn add(&mut self, id: ReaderId, new: Pauses) {
+        if new.count > 0 && !self.streams.contains(&id) {
+            self.streams.push(id);
+        }
         self.pauses.count += new.count;
         self.pauses.waited += new.waited;
     }
@@ -396,11 +401,13 @@ impl PauseLog {
         (self.pauses.count > 0).then_some(self.next)
     }
 
-    /// The pauses to log at `now`, if there are any and it is time.
-    fn due(&mut self, now: Tick) -> Option<Pauses> {
+    /// The pauses to log at `now` and of how many streams they are, if there are
+    /// any and it is time.
+    fn due(&mut self, now: Tick) -> Option<(Pauses, usize)> {
         self.due_at().filter(|&at| at <= now)?;
         self.next = now.saturating_add(PAUSES_EVERY);
-        Some(std::mem::take(&mut self.pauses))
+        let streams = std::mem::take(&mut self.streams).len();
+        Some((std::mem::take(&mut self.pauses), streams))
     }
 }
 
@@ -2620,17 +2627,17 @@ impl Actor {
 
     /// Collect the readers' pauses for the log.
     fn take_pauses(&mut self) {
-        for st in self.readers.values() {
-            self.pause_log.add(st.take_pauses());
+        for (&id, st) in &self.readers {
+            self.pause_log.add(id, st.take_pauses());
         }
     }
 
     /// Say that the film pauses, now and then: a stream that goes on before the
     /// 10 s warning leaves no other trace. A player with a buffer of its own may
-    /// have hidden some of it. The sums are those of all the torrent's streams, the
-    /// rest is how it was 3 s into the last wait.
+    /// have hidden some of it. The sums are those of `streams` streams, the rest is
+    /// how it was 3 s into the last wait.
     fn log_pauses(&mut self, now: Tick) {
-        let Some(pauses) = self.pause_log.due(now) else {
+        let Some((pauses, streams)) = self.pause_log.due(now) else {
             return;
         };
         if let Some(last) = &self.pause_log.last {
@@ -2638,7 +2645,8 @@ impl Actor {
                 last,
                 "stream paused: waits over 3 s, all streams",
                 waits = pauses.count,
-                waited_s = pauses.waited / ticks::secs(1)
+                waited_s = pauses.waited / ticks::secs(1),
+                streams = streams
             );
         }
     }
@@ -2783,19 +2791,21 @@ mod tests {
             waited: secs * S,
         };
         let mut log = PauseLog::default();
-        log.add(Pauses::default());
+        log.add(ReaderId(1), Pauses::default());
         assert_eq!(log.due_at(), None, "no pause, no line");
         assert!(log.due(1000 * S).is_none());
-        log.add(pause(1, 4));
-        assert_eq!(log.due(1000 * S), Some(pause(1, 4)));
-        log.add(pause(1, 3));
-        log.add(pause(2, 9));
+        log.add(ReaderId(1), pause(1, 4));
+        assert_eq!(log.due(1000 * S), Some((pause(1, 4), 1)));
+        log.add(ReaderId(1), pause(1, 3));
+        log.add(ReaderId(2), pause(1, 4));
+        log.add(ReaderId(2), pause(1, 5));
+        log.add(ReaderId(3), Pauses::default());
         assert_eq!(log.due_at(), Some(1300 * S));
         assert!(log.due(1299 * S).is_none());
-        assert_eq!(log.due(1300 * S), Some(pause(3, 12)));
+        assert_eq!(log.due(1300 * S), Some((pause(3, 12), 2)));
         assert!(log.due(1700 * S).is_none(), "nothing new");
-        log.add(pause(1, 5));
-        assert_eq!(log.due(1701 * S), Some(pause(1, 5)));
+        log.add(ReaderId(2), pause(1, 5));
+        assert_eq!(log.due(1701 * S), Some((pause(1, 5), 1)));
     }
 
     const PIECE: usize = 64 << 10;

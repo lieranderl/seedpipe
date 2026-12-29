@@ -243,7 +243,10 @@ async fn a_film_that_keeps_pausing_makes_one_line() {
         said.contains("waits over 3 s, all streams waits="),
         "{said}"
     );
-    assert!(said.contains(" waited_s="), "{said}");
+    assert!(
+        said.contains(" waited_s=") && said.contains(" streams=1 "),
+        "{said}"
+    );
     assert!(fields(&said).contains(" file=0 "), "{said}");
     // The hosts keep 300 bytes of a line. This is the longest one, and larger
     // numbers need some room.

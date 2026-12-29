@@ -159,6 +159,21 @@ impl Verbosity {
     }
 }
 
+/// What gets into the log: our crates' events at `ours`, others' at `deps`.
+fn targets(ours: LevelFilter, deps: LevelFilter) -> Targets {
+    Targets::new()
+        .with_default(deps)
+        // Below warnings its spans and events have trackers' whole addresses, and
+        // a private tracker's holds the user's passkey. The spans would put it
+        // before the lines of the HTTP client too.
+        .with_target(TRACKERS, deps.min(LevelFilter::WARN))
+        // Every seedpipe_* crate too: a target is a prefix.
+        .with_target("seedpipe", ours)
+}
+
+/// The dependency that asks trackers for peers.
+const TRACKERS: &str = "librqbit_tracker_comms";
+
 /// Set while only errors, or nothing, are to be logged.
 static QUIET: AtomicBool = AtomicBool::new(false);
 
@@ -257,10 +272,7 @@ pub(crate) fn init(
 ) -> Option<PathBuf> {
     let (ours, deps) = verbosity.levels(matches!(to, LogTo::File(_)));
     QUIET.store(ours < LevelFilter::WARN, Ordering::Relaxed);
-    let filter = Targets::new()
-        .with_default(deps)
-        // Every seedpipe_* crate too: a target is a prefix.
-        .with_target("seedpipe", ours);
+    let filter = targets(ours, deps);
     // Told once the log is up.
     let mut failed = None;
     let mut path = None;
@@ -639,6 +651,23 @@ mod tests {
         assert_eq!(args(0, None).level(error), Named(LogLevel::Error));
         assert_eq!(args(0, info).level(error), Named(LogLevel::Info));
         assert_eq!(args(1, info).level(error), Counted(1));
+    }
+
+    /// Its spans and events have a private tracker's passkey.
+    #[test]
+    fn the_tracker_library_stays_at_warnings_at_trace() {
+        let (ours, deps) = Verbosity::Counted(3).levels(false);
+        let filter = targets(ours, deps);
+        let enabled = |target, level| filter.would_enable(target, &level);
+        let trackers = "librqbit_tracker_comms::tracker_comms";
+        assert!(enabled(trackers, tracing::Level::WARN));
+        assert!(!enabled(trackers, tracing::Level::INFO));
+        assert!(enabled("librqbit_dht", tracing::Level::TRACE));
+        assert!(enabled("seedpipe_discovery", tracing::Level::TRACE));
+        assert!(
+            !targets(LevelFilter::OFF, LevelFilter::OFF)
+                .would_enable(trackers, &tracing::Level::ERROR)
+        );
     }
 
     #[test]

@@ -16,7 +16,7 @@
 use std::{
     collections::VecDeque,
     fs::File,
-    io::{Seek as _, Write as _},
+    io::{self, Seek as _, SeekFrom, Write as _},
     path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
 };
@@ -114,7 +114,10 @@ struct Recent {
     lines: VecDeque<Line>,
     previous: VecDeque<Line>,
     file: Option<File>,
+    /// The bytes of whole lines in the file, and the lines it does not have yet: a
+    /// write failed. They go with the next line.
     written: usize,
+    unwritten: String,
     stops: String,
 }
 
@@ -123,6 +126,7 @@ static RECENT: Mutex<Recent> = Mutex::new(Recent {
     previous: VecDeque::new(),
     file: None,
     written: 0,
+    unwritten: String::new(),
     stops: String::new(),
 });
 
@@ -166,24 +170,33 @@ impl Recent {
         };
         let stored = line.stored();
         keep(&mut self.lines, line);
+        if self.file.is_some() {
+            self.unwritten.push_str(&stored);
+            // A full disk may have room again by the next line. Never log from here.
+            let _ = self.write();
+        }
+    }
+
+    /// Bring the file up to date. What fails to be written stays for the next time.
+    fn write(&mut self) -> io::Result<()> {
         let Some(file) = &mut self.file else {
-            return;
+            return Ok(());
         };
         // Past the size limit, start the file over with the lines kept.
-        let result = if self.written + stored.len() > FILE_MAX {
-            let all: String = self.lines.iter().map(Line::stored).collect();
-            self.written = all.len();
-            file.set_len(0)
-                .and_then(|()| file.rewind())
-                .and_then(|()| file.write_all(all.as_bytes()))
-        } else {
-            self.written += stored.len();
-            file.write_all(stored.as_bytes())
-        };
-        if result.is_err() {
-            // A full or vanished disk: keep to memory, and never log from here.
-            self.file = None;
+        if self.written + self.unwritten.len() > FILE_MAX {
+            self.unwritten = self.lines.iter().map(Line::stored).collect();
+            self.written = 0;
         }
+        // Behind the last whole line: a write that failed may have left a part.
+        let at = self.written as u64;
+        if file.stream_position()? != at || file.metadata()?.len() != at {
+            file.set_len(at)?;
+            file.seek(SeekFrom::Start(at))?;
+        }
+        file.write_all(self.unwritten.as_bytes())?;
+        self.written += self.unwritten.len();
+        self.unwritten.clear();
+        Ok(())
     }
 }
 
@@ -191,7 +204,7 @@ impl Recent {
 /// noted included, and read the file a previous run left there as the
 /// previous run. The first call in a process counts; later ones (the TV app
 /// restarts its engine in place) change nothing. Returns whether the lines are
-/// kept in a file now.
+/// in the file now; where only the write failed, the next line tries again.
 pub fn keep_in(dir: &Path) -> bool {
     let mut recent = recent();
     if recent.file.is_some() {
@@ -205,15 +218,12 @@ pub fn keep_in(dir: &Path) -> bool {
         }
         recent.previous = previous;
     }
-    let Ok(mut file) = File::create(&path) else {
+    let Ok(file) = File::create(&path) else {
         return false;
     };
-    let all: String = recent.lines.iter().map(Line::stored).collect();
-    if file.write_all(all.as_bytes()).is_ok() {
-        recent.written = all.len();
-        recent.file = Some(file);
-    }
-    recent.file.is_some()
+    recent.file = Some(file);
+    recent.unwritten = recent.lines.iter().map(Line::stored).collect();
+    recent.write().is_ok()
 }
 
 /// Keep a warning (or an error) the host logged. Hosts call it from their
@@ -321,6 +331,53 @@ mod tests {
             ..warn(9, forty)
         };
         assert!(!lines.iter().any(|line| error.sums_up(line)));
+    }
+
+    /// A full disk: the lines that could not be written, or only in part, follow with
+    /// the next one that can.
+    #[test]
+    fn a_failed_write_is_made_up_for() {
+        let path = std::env::temp_dir().join(format!("seedpipe-unwritten-{}", std::process::id()));
+        let writable = || File::options().write(true).open(&path).unwrap();
+        let texts = || {
+            let stored = std::fs::read_to_string(&path).unwrap();
+            let lines: Option<Vec<_>> = stored.lines().map(Line::parse).collect();
+            let lines = lines.unwrap_or_else(|| panic!("{stored}"));
+            lines.into_iter().map(|l| l.text).collect::<Vec<_>>()
+        };
+        let mut recent = Recent {
+            lines: VecDeque::new(),
+            previous: VecDeque::new(),
+            file: Some(File::create(&path).unwrap()),
+            written: 0,
+            unwritten: String::new(),
+            stops: String::new(),
+        };
+        recent.push(Level::Warn, "one");
+        // Only for reading: each write fails.
+        recent.file = Some(File::open(&path).unwrap());
+        recent.push(Level::Warn, "two");
+        recent.push(Level::Warn, "three");
+        assert_eq!(texts(), ["one"]);
+        let mut part = File::options().append(true).open(&path).unwrap();
+        part.write_all(b"17").unwrap();
+        recent.file = Some(writable());
+        recent.push(Level::Note, STOPPED);
+        assert_eq!(texts(), ["one", "two", "three", STOPPED]);
+
+        // For long: no more is held back than the lines kept, or a full file.
+        recent.file = Some(File::open(&path).unwrap());
+        for n in 0..1000 {
+            recent.push(Level::Warn, &format!("{n} {}", "x".repeat(LINE_MAX)));
+            assert!(recent.unwritten.len() <= FILE_MAX);
+        }
+        recent.file = Some(writable());
+        recent.push(Level::Note, STOPPED);
+        assert_eq!(recent.written as u64, path.metadata().unwrap().len());
+        assert!(recent.written <= FILE_MAX);
+        assert_eq!(texts().last().unwrap(), STOPPED);
+        assert!(texts().len() >= LINES);
+        std::fs::remove_file(&path).unwrap();
     }
 
     /// One test, as the lines are process-wide: they are kept newest first
