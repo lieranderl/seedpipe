@@ -377,6 +377,10 @@ pub(super) async fn render_page(
             "{{network_access}}",
             &super::network_access::section(ui, session, network).await,
         )
+        .replace(
+            "{{heart}}",
+            &super::icons::icon(super::icons::HEART, 18, true),
+        )
         .replace("{{donate}}", &super::donate::section(session.lang))
         .replace(
             "{{about}}",

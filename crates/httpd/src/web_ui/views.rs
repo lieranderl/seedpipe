@@ -460,6 +460,7 @@ fn layout_with(page: Page, show_logout: bool, body: &str, script: &str) -> Strin
         .replace("{{script}}", &script)
         .replace("{{sprite}}", icons::sprite())
         .replace("{{navigation}}", &navigation)
+        .replace("{{heart}}", &icons::icon(icons::HEART, 16, true))
         .replace("{{language}}", language_menu())
         .replace("{{logout}}", logout)
         .replace("{{version}}", build_line())
@@ -3757,6 +3758,11 @@ mod tests {
             ),
             "{html}"
         );
+        // Every page leads to the ways to donate, with a heart.
+        assert!(html.contains(&format!(
+            r#"href="/ui/settings#support-heading" title="Support Seedpipe">{}<span"#,
+            icons::icon(icons::HEART, 16, true)
+        )));
         // Dialog contents and confirmations live outside the library's flow.
         let (main, overlays) = html.split_once("</main>").unwrap();
         assert!(main.contains(r#"id="playback-count""#) && main.contains("Active sessions: 0"));

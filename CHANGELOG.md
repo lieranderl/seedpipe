@@ -62,6 +62,10 @@ date when cutting the release.
   **About** and marks the section you are in. On a phone it is one menu that stays at the top,
   instead of a list above the settings.
 
+- **Support Seedpipe is on every page of the web console,** as a button with a heart at the
+  top that opens the ways to donate. Before, it was only a section near the end of the
+  settings.
+
 ### Fixed
 
 - **The Android app no longer opens twice.** After another app had sent it a link, its tile or

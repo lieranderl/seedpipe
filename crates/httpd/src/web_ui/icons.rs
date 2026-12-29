@@ -26,6 +26,9 @@ pub(super) const MUSIC: &str = r#"<path d="M21 16V3a1 1 0 0 0-1.28-.96l-10 2.917
 pub(super) const ALERT: &str = r#"<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>"#;
 pub(super) const FILE: &str = r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/>"#;
 
+/// Heart, for supporting the project.
+pub(super) const HEART: &str = r#"<path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"/>"#;
+
 /// A Lucide icon at `size` px. `filled` fills the shape too (the play triangle on
 /// a coloured button reads better solid).
 pub(super) fn icon(body: &str, size: u8, filled: bool) -> String {

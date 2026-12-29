@@ -24,12 +24,12 @@
        screen. A tall window can't scroll the last ones to its top. -->
   <nav aria-label="Settings sections" class="sticky top-6 hidden max-w-56 flex-[1_1_12rem] lg:block">
     <ul class="menu w-full rounded-box border border-base-300 bg-base-100">
-      <li><a href="#playback-settings-heading" data-on:click="$_chosen = 'playback'" data-class:menu-active="$_section === 'playback'" data-attr:aria-current="$_section === 'playback' &amp;&amp; 'location'">Playback</a></li>
-      <li><a href="#daemon-settings-heading" data-on:click="$_chosen = 'network'" data-class:menu-active="$_section === 'network'" data-attr:aria-current="$_section === 'network' &amp;&amp; 'location'">Network &amp; cache</a></li>
-      <li><a href="#posters-heading" data-on:click="$_chosen = 'posters'" data-class:menu-active="$_section === 'posters'" data-attr:aria-current="$_section === 'posters' &amp;&amp; 'location'">Posters</a></li>
-      <li><a href="#access-heading" data-on:click="$_chosen = 'access'" data-class:menu-active="$_section === 'access'" data-attr:aria-current="$_section === 'access' &amp;&amp; 'location'">Security &amp; access</a></li>
-      <li><a href="#support-heading" data-on:click="$_chosen = 'support'" data-class:menu-active="$_section === 'support'" data-attr:aria-current="$_section === 'support' &amp;&amp; 'location'">Support Seedpipe</a></li>
-      <li><a href="#about-heading" data-on:click="$_chosen = 'about'" data-class:menu-active="$_section === 'about'" data-attr:aria-current="$_section === 'about' &amp;&amp; 'location'">About</a></li>
+      <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#playback-settings-heading" data-on:click="$_chosen = 'playback'" data-class:menu-active="$_section === 'playback'" data-attr:aria-current="$_section === 'playback' &amp;&amp; 'location'">Playback</a></li>
+      <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#daemon-settings-heading" data-on:click="$_chosen = 'network'" data-class:menu-active="$_section === 'network'" data-attr:aria-current="$_section === 'network' &amp;&amp; 'location'">Network &amp; cache</a></li>
+      <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#posters-heading" data-on:click="$_chosen = 'posters'" data-class:menu-active="$_section === 'posters'" data-attr:aria-current="$_section === 'posters' &amp;&amp; 'location'">Posters</a></li>
+      <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#access-heading" data-on:click="$_chosen = 'access'" data-class:menu-active="$_section === 'access'" data-attr:aria-current="$_section === 'access' &amp;&amp; 'location'">Security &amp; access</a></li>
+      <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#support-heading" data-on:click="$_chosen = 'support'" data-class:menu-active="$_section === 'support'" data-attr:aria-current="$_section === 'support' &amp;&amp; 'location'"><span class="whitespace-nowrap">Support Seedpipe</span> <span class="text-primary">{{heart}}</span></a></li>
+      <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#about-heading" data-on:click="$_chosen = 'about'" data-class:menu-active="$_section === 'about'" data-attr:aria-current="$_section === 'about' &amp;&amp; 'location'">About</a></li>
     </ul>
     <ul class="mt-4 flex flex-col gap-2 px-2 text-xs text-base-content/75">
       <li class="flex items-center gap-2"><span class="badge badge-xs badge-success badge-soft">Live</span>applies right away</li>
@@ -79,12 +79,12 @@
       </div>
     </section>
 
-    <section class="card border border-base-300 bg-base-100" aria-labelledby="support-heading"
+    <section class="card border border-primary bg-base-100" aria-labelledby="support-heading"
              data-on-intersect="$_seen.support = true" data-on-intersect__exit="$_seen.support = false">
       <div class="card-body gap-4">
         <div>
           <h2 id="support-heading" class="card-title scroll-mt-20 lg:scroll-mt-6"
-              data-on-intersect="$_top.support = true" data-on-intersect__exit="$_top.support = false">Support Seedpipe</h2>
+              data-on-intersect="$_top.support = true" data-on-intersect__exit="$_top.support = false"><span class="text-primary">{{heart}}</span> <span>Support Seedpipe</span></h2>
           <p class="text-sm text-base-content/75">Seedpipe is free. Donations pay for development time and test devices.</p>
         </div>
         {{donate}}
