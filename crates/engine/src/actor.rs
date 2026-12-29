@@ -17,9 +17,7 @@ use seedpipe_sched::{
     Command, DropReason, Event, MediaHints, Poke, SchedStats, Scheduler, StreamError,
 };
 use seedpipe_store::TorrentStore;
-use seedpipe_types::{
-    ByteRange, Clock, FileIdx, PeerSlot, PieceIdx, ReaderId, SLAB_LEN, Tick, ticks,
-};
+use seedpipe_types::{ByteRange, Clock, FileIdx, PeerSlot, PieceIdx, ReaderId, Tick, ticks};
 use seedpipe_wire::{BoxConn, PeerConnection};
 use tokio::{
     sync::{Notify, mpsc, oneshot, watch},
@@ -1869,9 +1867,8 @@ impl Actor {
             let (mut lacks, mut lacks_bytes) = (0, 0);
             for p in missing.map(PieceIdx) {
                 lacks += 1;
-                let here = shared.partial(p).map_or(0, |p| p.allocated_slabs());
-                lacks_bytes +=
-                    u64::from(geometry.piece_size(p)).saturating_sub(u64::from(here * SLAB_LEN));
+                let rest = shared.partial(p).map(|p| p.missing_bytes());
+                lacks_bytes += u64::from(rest.unwrap_or_else(|| geometry.piece_size(p)));
             }
             let buffer_full = if st.prebuffer {
                 ready >= window.saturating_sub(pl).max(1)
