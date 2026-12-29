@@ -24,6 +24,13 @@ date when cutting the release.
   If you chose **Play at once** earlier, this applies to you too: apps on the device can
   then save torrents. With **Ask first** nothing changes.
 
+### Changed
+
+- **One press starts the player.** In the Android app's **Play with** list, a press on a
+  player now opens the video in it. Before, it only marked the player, and **Just once** or
+  **Always** had to be pressed after it. A default player is now chosen only under
+  **Settings > Playback > Video player**; one chosen earlier with **Always** stays.
+
 ## [1.9.0] - 2026-12-29
 
 ### Added
