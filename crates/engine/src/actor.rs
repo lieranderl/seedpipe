@@ -1501,7 +1501,10 @@ impl Actor {
                 continue;
             }
             let aim = *st.aim();
-            let at = st.pos.load(Ordering::Acquire);
+            let at = match (aim.detour, self.meta.file(file)) {
+                (Some(_), Some(f)) => f.offset + aim.start,
+                _ => st.pos.load(Ordering::Acquire),
+            };
             let reach = st.window.load(Ordering::Relaxed).max(pl);
             // One that still looks for its place is not at it.
             let covers = aim.since.is_none()
@@ -1560,6 +1563,17 @@ impl Actor {
             .get(&st.file)
             .and_then(|h| h.bytes_per_sec)
             .filter(|&n| n > 0);
+        let download = if matches!(self.activity, Activity::Asleep) {
+            0
+        } else {
+            self.dl_smooth.get()
+        };
+        if let Some(rate) = known {
+            // Along with `media_probed`, not at the next sweep: Auto goes by all three,
+            // and would ask for its maximum while the download rate is an old one.
+            st.download_bps.store(download, Ordering::Relaxed);
+            st.needed_bps.store(rate, Ordering::Relaxed);
+        }
         let rate = known.unwrap_or(crate::prebuffer::DEFAULT_NEEDED);
         // A probe that cannot finish (its head never scheduled: a piece larger
         // than the pinned share of a small cache) must not hold Auto for good:
@@ -1569,11 +1583,6 @@ impl Actor {
         st.media_probed.store(probed, Ordering::Relaxed);
         let asked = f64::from_bits(st.prebuffer_secs.load(Ordering::Relaxed));
         let secs = if asked.is_nan() {
-            let download = if matches!(self.activity, Activity::Asleep) {
-                0
-            } else {
-                self.dl_smooth.get()
-            };
             crate::prebuffer::buffer_secs(seedpipe_sched::BufferAsk::Auto, known, download, probed)
                 .unwrap_or(crate::prebuffer::DEFAULT_PREBUFFER_SECS)
         } else {
@@ -1597,7 +1606,10 @@ impl Actor {
         let waiting: smallvec::SmallVec<[FileIdx; 2]> = self
             .readers
             .values()
-            .filter(|st| st.prebuffer && st.aim().since.is_some())
+            .filter(|st| {
+                let aim = *st.aim();
+                st.prebuffer && (aim.since.is_some() || aim.detour.is_some())
+            })
             .map(|st| st.file)
             .collect();
         for &file in &waiting {
@@ -1662,12 +1674,14 @@ impl Actor {
         }
     }
 
-    /// [`Self::aim_prebuffer`] for each that still looks for its place, or settled
-    /// for an estimate before the film's index came.
+    /// [`Self::aim_prebuffer`] for each that still looks for its place or waits for
+    /// the film's index, or settled for an estimate before that came.
     fn aim_prebuffers(&mut self) {
         let waits = |st: &ReaderState| {
             let aim = *st.aim();
-            aim.since.is_some() || aim.estimated && crate::lock(&self.places).contains_key(&st.file)
+            aim.since.is_some()
+                || aim.estimated && crate::lock(&self.places).contains_key(&st.file)
+                || aim.ms.is_none() && (aim.detour.is_some() || self.wants_tail(st))
         };
         let waiting: smallvec::SmallVec<[_; 2]> = self
             .readers
@@ -1680,15 +1694,44 @@ impl Actor {
         }
     }
 
-    /// Bring prebuffer `id`, which was asked for a playback time, a step nearer to
-    /// it: to the file's head and then to the film's index, for what they say, and
-    /// to the place the index names once it was read. Without an index, or when it
-    /// does not come, to the estimate. `opening`: only decide, as the scheduler
-    /// hears of the reader next; the end of the turn does the rest.
+    /// Bring prebuffer `id`, which was asked for a playback time or waits for the
+    /// index of an MP4 ([`Self::wants_tail`]), a step nearer to its place: to the
+    /// file's head and then to the film's index, for what they say, and to the place
+    /// the index names once it was read. Without an index, or when it does not come,
+    /// to the estimate. `opening`: only decide, as the scheduler hears of the reader
+    /// next; the end of the turn does the rest.
     fn aim_prebuffer(&mut self, id: ReaderId, st: &ReaderState, opening: bool) {
         let mut aim = st.aim();
-        let (Some(ms), Some(f)) = (aim.ms, self.meta.file(st.file)) else {
+        let Some(f) = self.meta.file(st.file) else {
+            return;
+        };
+        let Some(ms) = aim.ms else {
             aim.since = None;
+            // A new one is planned first: what is pinned for it comes without this, and
+            // beside another film it would lose its start for it.
+            let goes = aim.detour.is_some() || self.sched.reader_info(id).is_some();
+            let tail = (goes && self.wants_tail(st)).then(|| self.next_detour(st.file));
+            let pinned = |r: &ByteRange| self.sched.pins(id, self.meta.geometry.pieces_for(*r));
+            let detour = tail
+                .flatten()
+                .filter(|r| aim.detour.is_some() || !pinned(r))
+                .map(|r| (r.start, r.end));
+            if aim.detour == detour {
+                return;
+            }
+            let pos = detour.map_or(f.offset + aim.start, |(at, _)| at);
+            st.pos.store(pos, Ordering::Release);
+            if opening || detour.is_some() {
+                aim.detour = detour;
+            }
+            drop(aim);
+            if !opening {
+                self.move_prebuffer(id, st, detour);
+            }
+            if detour.is_none() {
+                // Only now: its progress goes by the window planned at its start.
+                st.aim().detour = None;
+            }
             return;
         };
         let known = crate::lock(&self.places).get(&st.file).cloned();
@@ -1748,6 +1791,16 @@ impl Actor {
                 aim.since = None;
             }
         }
+    }
+
+    /// Whether Auto session `st` waits for the media rate of an MP4 whose index comes
+    /// after the film. Unless that is pinned, it gets it itself: a piece may be larger
+    /// than what is pinned of a small cache, so that it would never come. The player
+    /// reads it next, too.
+    fn wants_tail(&self, st: &ReaderState) -> bool {
+        matches!(self.probes.get(&st.file), Some(Probe::Tail(_)))
+            && f64::from_bits(st.prebuffer_secs.load(Ordering::Relaxed)).is_nan()
+            && self.clock.now().saturating_sub(st.opened) < AUTO_PROBE_WAIT
     }
 
     /// What is still to be read to learn where a time is in `file`: its head (and
