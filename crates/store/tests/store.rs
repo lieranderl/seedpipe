@@ -150,6 +150,21 @@ fn stale_commit_after_reset_fails() {
     assert_eq!(fresh.block_state(2), Some(BlockState::Empty));
 }
 
+/// One block of a slab does not stand for its neighbours, which are still to come.
+#[test]
+fn missing_bytes_counts_blocks() {
+    let len = 5 * BLOCK_LEN + 1234;
+    let data = pattern(len as usize, 10);
+    let piece = PartialPiece::new(P0, Gen(0), len, pool());
+    assert_eq!(piece.missing_bytes(), len);
+    fill(&piece, &data, &[2]);
+    assert_eq!(piece.missing_bytes(), len - BLOCK_LEN);
+    fill(&piece, &data, &[5]);
+    assert_eq!(piece.missing_bytes(), 4 * BLOCK_LEN);
+    fill(&piece, &data, &[0, 1, 3, 4]);
+    assert_eq!(piece.missing_bytes(), 0);
+}
+
 #[test]
 fn incremental_hash_equals_oneshot() {
     let len = 37 * BLOCK_LEN + 1234;

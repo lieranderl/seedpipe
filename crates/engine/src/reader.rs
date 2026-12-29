@@ -84,7 +84,7 @@ pub(crate) struct ReaderState {
     /// Clock tick when the reader last stopped waiting for a piece (0 = never).
     pub wait_ended: AtomicU64,
     /// Playback health verdict ([`StreamHealth`] as u8), its media rate (bytes/s,
-    /// 0 = unknown) and the download rate it was judged at. Written by the actor.
+    /// 0 = unknown) and the torrent's smoothed download rate. Written by the actor.
     pub health: AtomicU8,
     pub needed_bps: AtomicU64,
     pub download_bps: AtomicU64,

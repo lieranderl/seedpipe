@@ -354,6 +354,153 @@ async fn a_slow_film_is_named_by_its_stream() {
     eng.shutdown().await;
 }
 
+/// A player reads at the speed of the film, some seconds at a time, and once the
+/// buffer is full the download is no faster than that: in a quiet part slower than the
+/// film's average. This is no slow connection, as the peer can send twice as fast. When
+/// it no longer can, it is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_film_with_a_full_buffer_is_not_slow() {
+    const SECOND: usize = 1 << 20;
+    const LEN: usize = 60 * SECOND;
+    let film = support::matroska(LEN, 48_000.0, 313);
+    let fx = Fixture::with_data(64 * 1024, &[("film.mkv".to_owned(), LEN as u64)], film);
+    let eng = Engine::start(EngineConfig {
+        cache_bytes: 16 << 20,
+        ..config(60_000)
+    })
+    .await;
+    let fast = Faults {
+        rate_bps: Some(2 * SECOND as u64),
+        ..Faults::default()
+    };
+    let t = add(&eng, &fx, vec![seeder(&fx, fast).await]);
+    let mut r = t.open(FileIdx(0), 0).unwrap();
+    let id = r.id().0;
+    let mut burst = tokio::time::interval(Duration::from_secs(5));
+    for _ in 0..5 {
+        burst.tick().await;
+        read(&mut r, 5 * SECOND).await;
+    }
+    burst.tick().await;
+    let needed = t.stream_statuses()[0].needed_bps;
+    assert_eq!(needed, Some(SECOND as u64 * 5 / 4), "it is judged");
+    let said = of(id);
+    let slow = said.iter().any(|l| l.contains("connection too slow"));
+    assert!(!slow, "{said:#?}");
+
+    eng.set_rate_limits(SECOND as u64 / 2, 0);
+    let reading = tokio::spawn(async move { read(&mut r, usize::MAX).await });
+    line(&["connection too slow", &format!(" stream={id}")], 20).await;
+    reading.abort();
+    eng.shutdown().await;
+}
+
+/// Read a film of `rate` bytes/s as a player with a small buffer does, 200 ms at a time.
+fn play(mut r: FileReader, rate: usize) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut part = tokio::time::interval(Duration::from_millis(200));
+        part.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            part.tick().await;
+            read(&mut r, rate / 5).await;
+        }
+    })
+}
+
+/// With large pieces in a small cache the buffer is low half of the time, and the peer
+/// waits for the player nearly as long. Only what it sends when it is busy counts, also
+/// while the web console asks for the telemetry every second.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_film_with_large_pieces_is_not_slow() {
+    const LEN: usize = 200 << 20;
+    // The film needs 5 MiB/s.
+    let film = support::matroska(LEN, 40_000.0, 315);
+    let fx = Fixture::with_data(8 << 20, &[("film.mkv".to_owned(), LEN as u64)], film);
+    let eng = Engine::start(EngineConfig {
+        cache_bytes: 32 << 20,
+        ..config(60_000)
+    })
+    .await;
+    let fast = Faults {
+        rate_bps: Some(8 << 20),
+        ..Faults::default()
+    };
+    let t = add(&eng, &fx, vec![seeder(&fx, fast).await]);
+    let r = t.open(FileIdx(0), 0).unwrap();
+    let id = r.id().0;
+    let reading = play(r, 5 << 20);
+    for _ in 0..25 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        t.telemetry().await.unwrap();
+    }
+    let stream = &t.stream_statuses()[0];
+    assert_eq!(stream.needed_bps, Some(5 << 20), "it is judged");
+    assert_ne!(stream.health, StreamHealth::TooSlow);
+    let said = of(id);
+    let slow = said.iter().any(|l| l.contains("connection too slow"));
+    assert!(!slow, "{said:#?}");
+    reading.abort();
+    eng.shutdown().await;
+}
+
+/// Beside another open film the read-ahead is a single piece, less than what comes in a
+/// second. Slow is slow there too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_film_with_a_short_read_ahead_is_named() {
+    const LEN: usize = 100 << 20;
+    // The film needs 5 MiB/s.
+    let mut data = support::matroska(LEN, 20_000.0, 316);
+    data.extend(support::matroska(LEN / 5, 20_000.0, 317));
+    let files = [
+        ("one.mkv".to_owned(), LEN as u64),
+        ("two.mkv".to_owned(), LEN as u64 / 5),
+    ];
+    let fx = Fixture::with_data(4 << 20, &files, data);
+    let eng = Engine::start(EngineConfig {
+        cache_bytes: 32 << 20,
+        ..config(60_000)
+    })
+    .await;
+    let slow = Faults {
+        rate_bps: Some(9 << 19),
+        ..Faults::default()
+    };
+    let t = add(&eng, &fx, vec![seeder(&fx, slow).await]);
+    let mut other = t.open(FileIdx(1), 0).unwrap();
+    read(&mut other, 1).await;
+    let r = t.open(FileIdx(0), 0).unwrap();
+    let id = r.id().0;
+    let reading = play(r, 5 << 20);
+    line(&["connection too slow", &format!(" stream={id}")], 20).await;
+    reading.abort();
+    eng.shutdown().await;
+}
+
+/// The player has little of its own, and stops for every piece.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_film_with_large_pieces_is_named() {
+    const LEN: usize = 48 << 20;
+    let film = support::matroska(LEN, 19_200.0, 314);
+    let fx = Fixture::with_data(8 << 20, &[("film.mkv".to_owned(), LEN as u64)], film);
+    let eng = Engine::start(EngineConfig {
+        cache_bytes: 32 << 20,
+        ..config(60_000)
+    })
+    .await;
+    // The film needs 2.5 MiB/s.
+    let slow = Faults {
+        rate_bps: Some(2 << 20),
+        ..Faults::default()
+    };
+    let t = add(&eng, &fx, vec![seeder(&fx, slow).await]);
+    let r = t.open(FileIdx(0), 0).unwrap();
+    let id = r.id().0;
+    let reading = play(r, 5 << 19);
+    line(&["connection too slow", &format!(" stream={id}")], 35).await;
+    reading.abort();
+    eng.shutdown().await;
+}
+
 /// Play the torrent's film from `at` until that is too slow, then close it. Returns
 /// the stream's number.
 async fn slow_from(t: &TorrentHandle, at: u64) -> u64 {

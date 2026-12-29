@@ -215,7 +215,8 @@ pub struct Faults {
     pub corrupt_once: Option<u32>,
     /// Accept only MSE/PE-encrypted connections (with the `mse` feature).
     pub encrypted: bool,
-    /// Serve at most this many payload bytes per second on each connection.
+    /// Serve at most this many payload bytes per second on each connection. What it
+    /// could have sent while nothing was asked for is lost, as on a real one.
     pub rate_bps: Option<u64>,
     /// Which pieces it has. Without: every one.
     pub has: Option<fn(u32) -> bool>,
@@ -317,8 +318,8 @@ async fn seeder_gated(
                 }
                 let mut block = Vec::new();
                 let mut served = 0u32;
-                // Rate limit: payload sent so far, since the first request.
-                let mut paced: Option<(tokio::time::Instant, u64)> = None;
+                // Rate limit: when the last block was through.
+                let mut paced: Option<tokio::time::Instant> = None;
                 loop {
                     if faults.drop_after.is_some_and(|n| served >= n) {
                         return;
@@ -388,11 +389,13 @@ async fn seeder_gated(
                         block[0] ^= 0xFF;
                     }
                     if let Some(rate) = faults.rate_bps {
-                        let (since, bytes) =
-                            paced.get_or_insert_with(|| (tokio::time::Instant::now(), 0));
-                        *bytes += block.len() as u64;
-                        let due = *since
-                            + std::time::Duration::from_secs_f64(*bytes as f64 / rate as f64);
+                        // Sleeps end late: that much it catches up on.
+                        let slack = std::time::Duration::from_millis(20);
+                        let now = tokio::time::Instant::now();
+                        let took = block.len() as f64 / rate as f64;
+                        let due = paced.map_or(now, |at| at.max(now - slack))
+                            + std::time::Duration::from_secs_f64(took);
+                        paced = Some(due);
                         tokio::time::sleep_until(due).await;
                     }
                     if peer.send_piece(req.index, req.begin, &block).await.is_err() {
