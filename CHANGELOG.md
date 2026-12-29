@@ -20,6 +20,11 @@ date when cutting the release.
   whatever the phone's rotation lock said. It now turns with the device or stays as the
   lock keeps it, and on a phone held upright its screens are laid out for the narrow
   width. On a TV nothing changes.
+- **Titles and posters from other apps.** When another app hands the Android app a torrent
+  with a title and a poster, in the form TorrServe takes them, the torrent now has both, in
+  the library and under **Continue watching**, and the player shows the title. Before, it had
+  no poster and only the title that its name gives. A torrent the library already has keeps
+  its own.
 - **A setting for the log level.** `--log-level`, `SEEDPIPE_LOG_LEVEL` or `"log_level"` in
   the config file, and `option log_level` in the OpenWrt package, take `off`, `error`,
   `warn`, `info`, `debug` or `trace`. With `error`, a router's system log has only what

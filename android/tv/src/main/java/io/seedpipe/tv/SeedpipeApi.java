@@ -286,29 +286,58 @@ final class SeedpipeApi {
 
     /**
      * Adds a magnet link or info hash; returns the torrent summary. A {@code temporary} one is not
-     * kept in the library; one the library has already stays kept.
+     * kept in the library; one the library has already stays kept. {@code details} are a new
+     * torrent's own ({@link LinkDetails}, or empty); one the server has keeps those it has. A
+     * poster the server does not take is left out.
      */
-    JSONObject addLink(String link, boolean temporary) throws Exception {
-        JSONObject payload = new JSONObject().put("link", link);
+    JSONObject addLink(String link, boolean temporary, Map<String, String> details) throws Exception {
+        JSONObject payload = new JSONObject(details).put("link", link);
         if (temporary) payload.put("temporary", true);
-        return new JSONObject(request("POST", TORRENTS, payload.toString().getBytes(StandardCharsets.UTF_8),
-                "application/json", ADD_TIMEOUT));
+        try {
+            return new JSONObject(request("POST", TORRENTS, payload.toString().getBytes(StandardCharsets.UTF_8),
+                    "application/json", ADD_TIMEOUT));
+        } catch (Refused refused) {
+            return addLink(link, temporary, withoutPoster(details, refused));
+        }
     }
 
-    /** Uploads a .torrent file; returns the torrent summary. {@code temporary} as for {@link #addLink}. */
-    JSONObject addFile(InputStream input, boolean temporary) throws Exception {
-        byte[] file = read(input, 16 * 1024 * 1024);
-        if (!temporary) return new JSONObject(request(TORRENTS, file, "application/x-bittorrent"));
+    /**
+     * The {@code details} for another try at an add the server {@code refused}: without the
+     * poster, whose address may be what it refused. It checks that before it adds anything.
+     */
+    private static Map<String, String> withoutPoster(Map<String, String> details, Refused refused) throws Refused {
+        if (refused.status != 400 || !details.containsKey("poster_url")) throw refused;
+        var rest = new java.util.LinkedHashMap<>(details);
+        rest.remove("poster_url");
+        return rest;
+    }
+
+    /** Uploads a .torrent file; returns the torrent summary. The rest as for {@link #addLink}. */
+    JSONObject addFile(InputStream input, boolean temporary, Map<String, String> details) throws Exception {
+        return addFile(read(input, 16 * 1024 * 1024), temporary, details);
+    }
+
+    private JSONObject addFile(byte[] file, boolean temporary, Map<String, String> details) throws Exception {
+        if (!temporary && details.isEmpty()) return new JSONObject(request(TORRENTS, file, "application/x-bittorrent"));
+        var fields = new java.util.LinkedHashMap<>(details);
+        if (temporary) fields.put("temporary", "true");
         String boundary = "seedpipe-" + java.util.UUID.randomUUID();
-        return new JSONObject(request(TORRENTS, temporaryForm(file, boundary), "multipart/form-data; boundary=" + boundary));
+        try {
+            return new JSONObject(request(TORRENTS, addForm(file, fields, boundary), "multipart/form-data; boundary=" + boundary));
+        } catch (Refused refused) {
+            return addFile(file, temporary, withoutPoster(details, refused));
+        }
     }
 
-    /** The add form for a .torrent file that is not kept: a raw upload has no place for the flag. */
-    static byte[] temporaryForm(byte[] file, String boundary) {
-        String head = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"temporary\"\r\n\r\ntrue\r\n"
-                + "--" + boundary + "\r\nContent-Disposition: form-data; name=\"torrent\"; filename=\"a.torrent\"\r\n"
-                + "Content-Type: application/x-bittorrent\r\n\r\n";
-        byte[] start = head.getBytes(StandardCharsets.UTF_8);
+    /** The add form for a .torrent file with {@code fields}, which a raw upload has no place for. */
+    static byte[] addForm(byte[] file, Map<String, String> fields, String boundary) {
+        var head = new StringBuilder();
+        fields.forEach((name, value) -> head.append("--").append(boundary)
+                .append("\r\nContent-Disposition: form-data; name=\"").append(name).append("\"\r\n\r\n").append(value).append("\r\n"));
+        head.append("--").append(boundary)
+                .append("\r\nContent-Disposition: form-data; name=\"torrent\"; filename=\"a.torrent\"\r\n")
+                .append("Content-Type: application/x-bittorrent\r\n\r\n");
+        byte[] start = head.toString().getBytes(StandardCharsets.UTF_8);
         byte[] end = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
         byte[] form = java.util.Arrays.copyOf(start, start.length + file.length + end.length);
         System.arraycopy(file, 0, form, start.length, file.length);
