@@ -2259,11 +2259,7 @@ impl TorrentHandle {
             let mut missing = None;
             let result = container::matroska_playback_tracks(len, &mut |off, out| {
                 for (start, bytes) in &fetched {
-                    if let Some(data) = off
-                        .checked_sub(*start)
-                        .and_then(|offset| bytes.get(offset as usize..))
-                        .and_then(|tail| tail.get(..out.len()))
-                    {
+                    if let Some(data) = fetched_at(*start, bytes, off, out.len()) {
                         out.copy_from_slice(data);
                         return out.len();
                     }
@@ -2281,7 +2277,7 @@ impl TorrentHandle {
                 return result;
             };
             let end = offset.saturating_add(size.max(64 << 10) as u64).min(len);
-            let Ok(mut reader) = self.open_conversion_range(file, offset, end) else {
+            let Ok(mut reader) = self.open_file_range(file, offset, end, Opener::Header) else {
                 return result;
             };
             let mut bytes = Vec::with_capacity((end - offset) as usize);
@@ -2325,7 +2321,7 @@ impl TorrentHandle {
         start: u64,
         end: u64,
     ) -> Result<FileReader, EngineError> {
-        self.open_file_range(file, start, end, true)
+        self.open_file_range(file, start, end, Opener::Player)
     }
 
     /// The converter can read ahead of the browser. Its reads are visible to
@@ -2336,7 +2332,7 @@ impl TorrentHandle {
         start: u64,
         end: u64,
     ) -> Result<FileReader, EngineError> {
-        self.open_file_range(file, start, end, false)
+        self.open_file_range(file, start, end, Opener::Converter)
     }
 
     fn open_file_range(
@@ -2344,7 +2340,7 @@ impl TorrentHandle {
         file: FileIdx,
         start: u64,
         end: u64,
-        track_resume: bool,
+        opener: Opener,
     ) -> Result<FileReader, EngineError> {
         let f = self.inner.meta.file(file).ok_or(EngineError::NoSuchFile)?;
         if start > end || end > f.len {
@@ -2365,7 +2361,7 @@ impl TorrentHandle {
             end,
             opened: self.inner.clock.now(),
             state: Arc::downgrade(&state),
-            track_resume,
+            track_resume: opener == Opener::Player,
         });
         self.inner
             .ctl
@@ -2373,6 +2369,7 @@ impl TorrentHandle {
                 id,
                 file,
                 pos,
+                plays: opener != Opener::Header,
                 state: state.clone(),
             })
             .map_err(|_| EngineError::Busy)?;
@@ -2430,6 +2427,25 @@ impl TorrentHandle {
             let _ = tokio::time::timeout(Duration::from_secs(3), t).await;
         }
     }
+}
+
+/// Who reads a range of a file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Opener {
+    /// A player: where it reads is where the viewer is.
+    Player,
+    /// A converter that plays it for a browser, which reports the time itself.
+    Converter,
+    /// The engine, for a few bytes of the header. Nobody plays: a prebuffer of the
+    /// file goes on.
+    Header,
+}
+
+/// The `len` bytes at file offset `off` of `bytes`, which start at `start`.
+fn fetched_at(start: u64, bytes: &[u8], off: u64, len: usize) -> Option<&[u8]> {
+    // Checked: the file may be larger than `usize` on a 32-bit device.
+    let from = usize::try_from(off.checked_sub(start)?).ok()?;
+    bytes.get(from..)?.get(..len)
 }
 
 /// What a torrent transferred, for its tracker announces.
@@ -3749,6 +3765,21 @@ mod private_tests {
         assert_eq!(sources.len(), 1, "the tracker; no LSD on loopback");
         assert!(!loopback.inner.mapping.load(Ordering::Acquire));
         loopback.shutdown().await;
+    }
+
+    /// On a 32-bit device an offset cut to `usize` would find the file's first
+    /// bytes again 4 GiB later. Only a 32-bit build of this fails for that, and CI
+    /// runs none.
+    #[test]
+    fn fetched_header_bytes_are_found_by_their_whole_offset() {
+        let head: Vec<u8> = (0..=255).collect();
+        assert_eq!(fetched_at(0, &head, 128, 2), Some(&[128, 129][..]));
+        assert_eq!(fetched_at(100, &head, 128, 2), Some(&[28, 29][..]));
+        assert_eq!(fetched_at(100, &head, 99, 1), None);
+        assert_eq!(fetched_at(0, &head, 255, 2), None);
+        for gib in [4, 8, 60] {
+            assert_eq!(fetched_at(0, &head, (gib << 30) + 128, 2), None);
+        }
     }
 
     /// CORE-13: every torrent announces through one HTTP client and UDP socket.

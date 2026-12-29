@@ -61,6 +61,9 @@ date when cutting the release.
   stderr, which a router's or a TV's start script may throw away. It is now in the file as
   well. A crash (a panic), and a start that failed on a port in use, show under
   **Previous run** in the web console.
+- Asking the API for a film's tracks no longer cancels the buffering of that film.
+- On 32-bit devices the tracks of a film over 4 GiB could be read from the wrong place in
+  the file.
 - **A log entry is always one line.** A torrent's name with a line break in it could add
   a line that looked like one of Seedpipe's own, or send commands to the terminal showing
   the log. Such characters are now written out, as in `\n`, also where `stream`, `play`,

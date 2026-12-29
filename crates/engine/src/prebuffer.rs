@@ -302,6 +302,7 @@ impl TorrentHandle {
                 id,
                 file,
                 pos,
+                plays: false,
                 state: state.clone(),
             })
             .map_err(|_| EngineError::Busy)?;
