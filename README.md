@@ -81,20 +81,19 @@ Torrent streaming is usually a sequential mode added to a general-purpose client
 - **It stays light.** The standard binary has no runtime dependencies and is about 13–16 MiB on Linux, 9–13 MiB on Android, 18–21 MiB on Windows and 30 MiB on macOS (one file for both processors); the engine inside the TV app is 8–12 MiB. RAM use is capped by design, so it suits TV boxes with 1–2 GiB of memory, single-board computers and small home servers.
 - **It works with your player.** Plain HTTP byte ranges and M3U playlists, with no player or browser plugin to install.
 
-Measured on 17 December 2026 on an Android TV box, both installed as their Android apps, against TorrServer, the server that torrent catalog apps such as Lampa usually play through: same torrent, same 64 MiB cache, cold runs taking turns ([full benchmark, the Mac runs and caveats](docs/vs-torrserver.md)):
+On 29 December 2026, we ran both standalone ARMv7 servers on the RT-G2 over 5 GHz Wi-Fi. Each used a 64 MiB base RAM cache and took turns reading from the same public Ubuntu swarm.
 
-| On the TV box, medians | seedpipe 1.2.1 | TorrServer | |
-|---|---|---|---|
-| CPU time for a session of 16 seeks | **16 s** | 60 s | 3.7× less |
-| Memory at rest, the whole app (PSS) | **46 MiB** | 153 MiB | 3.3× less |
-| Memory while streaming, peak, the whole app (PSS) | **115 MiB** | 248 MiB | 2.2× less |
-| Engine binary (armv7) | **7.7 MiB** | 61.4 MiB | 8× smaller |
-| Magnet to file list | **0.65 s** | 2.04 s | 3× sooner |
-| Seek, open range as players send | 1.32 s | 1.45 s | even |
-| Sustained download (2.4 GHz Wi-Fi) | 8.1 MiB/s | 7.8 MiB/s | even |
-| Magnet to the first 16 MiB | 6.1 s | 5.4 s | even |
+| RT-G2, medians | seedpipe 1.9.0 | TorrServer MatriX.153 |
+|---|---:|---:|
+| Magnet to the first 16 MiB | **4.41 s** | 5.79 s |
+| Open-range seek (4 MiB) | **0.62 s** | 0.86 s |
+| Closed-range seek (4 MiB) | **0.30 s** | 1.14 s |
+| Sustained download (256 MiB) | **26.28 MiB/s** | 12.94 MiB/s |
+| CPU time per 16-seek run | **18.0 s** | 39.9 s |
+| Server memory between runs (PSS) | **14.9 MiB** | 221.5 MiB |
+| Peak server memory per 16-seek run (PSS) | **87.5 MiB** | 255.5 MiB |
 
-The same speed for a fraction of the CPU and memory: seeks, sustained speed and the start of playback are within noise of TorrServer's on the box, where TorrServer is a client app (92 MiB) plus its server. On a Mac seedpipe starts sooner (first 16 MiB in 0.66 against 1.14 s) and uses a third of the CPU, while TorrServer still seeks faster with open ranges (0.16 against 0.26 s) and keeps a shorter worst-case seek on the box. The swarm moves speeds from day to day more than the servers do. While a stream reads on flat out, the cache burst lets the cache grow above `--cache` (up to 256 MiB on desktop and 128 MiB on the TV, only into free memory); it does not grow for seeking players. TorrServer also has far more features.
+These are server process measurements, without the apps, from 12 runs per engine on one swarm; the sustained download comes from three of them. Both used the same magnet and DHT, each with its own built-in trackers on, as by default. Other swarms and networks will give other figures. [Full benchmark and raw data](docs/vs-torrserver.md)
 
 ## Features
 
