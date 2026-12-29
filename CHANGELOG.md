@@ -46,6 +46,9 @@ date when cutting the release.
 
 ### Fixed
 
+- On Linux and Android another program, or another part of Seedpipe, could in rare cases be
+  given the network port on which Seedpipe listens to UDP trackers. It then took the
+  trackers' answers, and they named no peers until a restart.
 - `seedpipe service install` takes `-v` and the other log options, as the guide said.
 - A full disk or a lack of file descriptors no longer fills the log, with up to ten lines
   a second. There is one line when it begins, one every 6 hours, and one when it is over.
