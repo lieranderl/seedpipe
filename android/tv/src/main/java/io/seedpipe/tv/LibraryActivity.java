@@ -379,6 +379,10 @@ public final class LibraryActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (state == null && repeated()) {
+            finish();
+            return;
+        }
         // Not in the manifest, which cannot tell a TV from a phone. Nor can some boxes that do not
         // say they are TVs, but those cannot sense how they are held.
         if (tv || getSystemService(android.hardware.SensorManager.class)
@@ -432,6 +436,22 @@ public final class LibraryActivity extends Activity {
         holdWhilePlaying();
         // After the library's first request, which it waits for.
         if (state == null && updateAsked(getIntent())) updates.notified();
+    }
+
+    /**
+     * Whether Android opened this library over one already in the task, with a player on top of that:
+     * it does when the launcher's (or the notification's) intent is not the one the task last began
+     * with, such as a link's. Closing this one at once shows the player again. False in a task of
+     * another app, where this is the only library, and for an intent with something to do.
+     */
+    private boolean repeated() {
+        if (isTaskRoot() || opened(getIntent()) != null || updateAsked(getIntent())) return false;
+        for (var task : getSystemService(android.app.ActivityManager.class).getAppTasks()) {
+            var info = task.getTaskInfo();
+            int id = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? info.taskId : info.id;
+            if (id == getTaskId()) return getComponentName().equals(info.baseActivity);
+        }
+        return false;
     }
 
     /**
@@ -1000,7 +1020,8 @@ public final class LibraryActivity extends Activity {
         worker.shutdownNow();
         poller.shutdownNow();
         sampler.shutdownNow();
-        posters.shutdown();
+        // Null in one that closed itself in onCreate.
+        if (posters != null) posters.shutdown();
         super.onDestroy();
     }
 

@@ -45,6 +45,12 @@ date when cutting the release.
   Until now you ended up in Seedpipe's library. After VLC, Seedpipe offers the next episode
   once you open it again.
 
+### Fixed
+
+- **The Android app no longer opens twice.** After another app had sent it a link, its tile or
+  icon, and the notification on a phone, could open a second copy on top of the first, and Back
+  then led to the old one. They now bring back what was open, also a film in its player.
+
 ## [1.9.0] - 2026-12-29
 
 ### Added
