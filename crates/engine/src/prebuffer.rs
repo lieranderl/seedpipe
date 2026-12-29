@@ -125,8 +125,9 @@ pub struct PrebufferStatus {
     /// while unknown), at least 1 MiB, at most the rest of the file.
     pub asked_bytes: u64,
     /// The target is below what was asked and the cache cannot grow any
-    /// further (it is at the cache burst's limit, or there is no burst): the
-    /// memory cache holds only `target_bytes` of it.
+    /// further (it is at the cache burst's limit, or there is no burst), or other
+    /// films' readers keep the rest of it: the memory cache holds only
+    /// `target_bytes` of it.
     pub memory_limited: bool,
     pub health: StreamHealth,
     /// Media bitrate estimate (bytes/s), if known.
@@ -246,6 +247,10 @@ impl TorrentHandle {
             // Asked for again: a player that opened the file elsewhere earlier no
             // longer ends this session (a player that starts inside it still does).
             s.state.handoff_by.store(0, Ordering::Release);
+            if s.ask != ask {
+                // More may fit by now. If not, the next look says so again.
+                s.state.crowded.store(false, Ordering::Relaxed);
+            }
             s.ask = ask;
             store_ask(&s.state, ask);
             if !s.is_from(from) {
@@ -255,6 +260,7 @@ impl TorrentHandle {
                     *aim = self.aim(file, from);
                     let pos = offset + aim.start;
                     s.state.pos.store(pos, Ordering::Release);
+                    s.state.crowded.store(false, Ordering::Relaxed);
                 }
                 if self
                     .inner
@@ -485,6 +491,14 @@ impl TorrentHandle {
             });
         let from = offset + aim.start;
         let ready_bytes = ready_from(&meta.geometry, &self.inner.shared(), from, from + target);
+        let crowded = ready_bytes > 0
+            && (ready_bytes < target || short)
+            && st.crowded.load(Ordering::Relaxed);
+        let (target, memory_limited) = if crowded {
+            (ready_bytes, true)
+        } else {
+            (target, memory_limited)
+        };
         // Ready once it holds what was asked, or all the cache can hold of it:
         // while the cache may still grow toward it, the target is not final. Nor
         // is the start while it waits for the film's index.

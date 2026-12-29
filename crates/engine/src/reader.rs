@@ -107,6 +107,12 @@ pub(crate) struct ReaderState {
     /// The file's container probe is over, with or without a media rate.
     /// Written by the actor.
     pub media_probed: AtomicBool,
+    /// Prebuffer: it holds all it is going to get, as other films' readers keep the
+    /// rest of the cache. Kept by the actor until it moves or is asked for another
+    /// length, with what it held and was getting next (bytes), and when that last grew.
+    pub crowded: AtomicBool,
+    pub gained: AtomicU64,
+    pub gained_at: AtomicU64,
     /// Prebuffer: where it warms from. Set by the caller, and by the actor once
     /// the film's index says where the caller's time is.
     aim: Mutex<Aim>,
@@ -175,6 +181,9 @@ impl ReaderState {
             prebuffer_secs: AtomicU64::default(),
             prebuffer_sent: AtomicU64::default(),
             media_probed: AtomicBool::default(),
+            crowded: AtomicBool::default(),
+            gained: AtomicU64::default(),
+            gained_at: AtomicU64::new(opened),
             aim: Mutex::default(),
         }
     }
