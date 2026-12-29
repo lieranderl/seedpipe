@@ -357,8 +357,8 @@ public final class LibraryActivity extends Activity {
      * would not do, since other apps can send LibraryActivity an ADD of their own).
      */
     private Intent confirmedAdd;
-    /** Whether {@link #confirmedAdd} came from Play: add, then play ({@link #added}). */
-    private boolean watchConfirmed;
+    /** What to do with {@link #confirmedAdd} ({@link #added}). */
+    private LinkAction confirmedAction = LinkAction.ADD;
     /** What Watch Next shows now ({@link WatchNextPlan#signature}), so an unchanged row is not rewritten. */
     private String watchNextShown;
     /** The signature whose Watch Next sync last failed, and how many times in a row. */
@@ -712,8 +712,8 @@ public final class LibraryActivity extends Activity {
         // It may have waited for a link's player to start: that no longer goes back to its sender.
         endLink();
         confirmedAdd = null;
-        boolean watch = watchConfirmed;
-        watchConfirmed = false;
+        LinkAction todo = confirmedAction;
+        confirmedAction = LinkAction.ADD;
         if (buffering != null) buffering.cancel();
         if (panel != null) panel.close();
         if (videoChoice != null) videoChoice.dismiss();
@@ -724,9 +724,9 @@ public final class LibraryActivity extends Activity {
             if ("magnet".equalsIgnoreCase(uri.getScheme())) {
                 String link = Links.torrentLink(uri.toString());
                 if (link == null) showError(I18n.t("This magnet link has no torrent in it."));
-                else addLink(link, watch, details(intent, Links.magnetName(link)));
+                else addLink(link, todo, details(intent, Links.magnetName(link)));
             } else {
-                addFile(uri, watch, details(intent, displayName(uri)));
+                addFile(uri, todo, details(intent, displayName(uri)));
             }
         } else if (OpenActivity.SEARCH.equals(action)) {
             String query = intent.getStringExtra(OpenActivity.EXTRA_QUERY);
@@ -743,7 +743,8 @@ public final class LibraryActivity extends Activity {
      * name it and ask before anything downloads (and is shared from this TV's address). Asks over
      * whatever is on screen; only Add or Play interrupts it, through {@link #openPending} again.
      * Play adds, then plays, of several files the one chosen ({@link #added}): what catalog apps
-     * such as NUM hand over is meant to be watched. With {@code plays} it does so without asking.
+     * such as NUM hand over is meant to be watched. With {@code plays} it does so without asking,
+     * or adds, or adds and plays, if the app that sent the link asked for that.
      */
     private void confirmAdd(Intent intent, boolean plays) {
         Uri uri = intent.getData();
@@ -762,7 +763,7 @@ public final class LibraryActivity extends Activity {
         }
         name = LinkDetails.shown(intent.getStringExtra(OpenActivity.EXTRA_TITLE), name);
         if (plays) {
-            confirmed(intent, true);
+            confirmed(intent, LinkAction.sent(intent.getStringExtra(OpenActivity.EXTRA_ACTION)));
             return;
         }
         String what = name != null ? I18n.f("“%s”", name) : I18n.t(magnet ? "a magnet link" : "a .torrent file");
@@ -773,8 +774,8 @@ public final class LibraryActivity extends Activity {
                         : I18n.f("Another app asked Seedpipe to add %s."
                                 + " Add and Play both start downloading it and sharing it from this device. Add saves it in the library; Play only plays it.", what))
                 .setNegativeButton(I18n.t("Cancel"), null)
-                .setNeutralButton(I18n.t("Add"), (ignored, which) -> confirmed(intent, false))
-                .setPositiveButton(I18n.t("Play"), (ignored, which) -> confirmed(intent, true))
+                .setNeutralButton(I18n.t("Add"), (ignored, which) -> confirmed(intent, LinkAction.ADD))
+                .setPositiveButton(I18n.t("Play"), (ignored, which) -> confirmed(intent, LinkAction.PLAY))
                 .show();
         // Another app opened this dialog, so a stray OK press must not add: start on Cancel.
         Button cancel = ask.getButton(DialogInterface.BUTTON_NEGATIVE);
@@ -787,10 +788,10 @@ public final class LibraryActivity extends Activity {
                 intent.getStringExtra(OpenActivity.EXTRA_POSTER), intent.getStringExtra(OpenActivity.EXTRA_CATEGORY), name);
     }
 
-    private void confirmed(Intent intent, boolean watch) {
+    private void confirmed(Intent intent, LinkAction todo) {
         Intent waiting = pendingOpen;
         confirmedAdd = intent;
-        watchConfirmed = watch;
+        confirmedAction = todo;
         pendingOpen = intent;
         openPending();
         // Another link came while this one's question was open: it asks after this one.
@@ -5083,35 +5084,35 @@ public final class LibraryActivity extends Activity {
 
     /** Adds a magnet link or info hash, then shows it (and asks for a category, if set to). */
     private void addLink(String link) {
-        addLink(link, false, Map.of());
+        addLink(link, LinkAction.ADD, Map.of());
     }
 
     /**
-     * Adds {@code link} with the {@link #details} sent beside it; with {@code watch}, plays it
-     * instead of keeping it ({@link #added}).
+     * Adds {@code link} with the {@link #details} sent beside it, then does
+     * the rest of {@code todo} ({@link #added}).
      */
-    private void addLink(String link, boolean watch, Map<String, String> details) {
+    private void addLink(String link, LinkAction todo, Map<String, String> details) {
         request(I18n.t("Adding torrent…"), () -> {
             SeedpipeApi client = api();
-            JSONObject torrent = client.addLink(link, watch, details);
-            return new Added(torrent, client.torrents(), watch ? client.files(torrent.optString("info_hash")) : null);
+            JSONObject torrent = client.addLink(link, !todo.keeps, details);
+            return new Added(torrent, client.torrents(), todo.plays ? client.files(torrent.optString("info_hash")) : null, todo);
         }, this::added);
     }
 
     /** Uploads the .torrent file at {@code uri} (the document picker's, or another app's), then shows it. */
     private void addFile(Uri uri) {
-        addFile(uri, false, Map.of());
+        addFile(uri, LinkAction.ADD, Map.of());
     }
 
-    private void addFile(Uri uri, boolean watch, Map<String, String> details) {
+    private void addFile(Uri uri, LinkAction todo, Map<String, String> details) {
         request(I18n.t("Adding torrent…"), () -> {
             SeedpipeApi client = api();
             JSONObject torrent;
             try (var input = getContentResolver().openInputStream(uri)) {
                 if (input == null) throw new IOException(I18n.t("Could not read the selected file"));
-                torrent = client.addFile(input, watch, details);
+                torrent = client.addFile(input, !todo.keeps, details);
             }
-            return new Added(torrent, client.torrents(), watch ? client.files(torrent.optString("info_hash")) : null);
+            return new Added(torrent, client.torrents(), todo.plays ? client.files(torrent.optString("info_hash")) : null, todo);
         }, this::added);
     }
 
@@ -5165,10 +5166,13 @@ public final class LibraryActivity extends Activity {
         final JSONArray list;
         final JSONArray files;
 
-        Added(JSONObject torrent, JSONArray list, JSONArray files) {
+        final LinkAction todo;
+
+        Added(JSONObject torrent, JSONArray list, JSONArray files, LinkAction todo) {
             this.torrent = torrent;
             this.list = list;
             this.files = files;
+            this.todo = todo;
         }
     }
 
@@ -5211,6 +5215,14 @@ public final class LibraryActivity extends Activity {
                 if (StartFile.several(videos)) chooseVideo(hash, start.video, title(torrent), videos);
                 else playLink(hash, start.video, title(torrent), start.resume, videos);
             }
+            return;
+        }
+        if (added.todo == LinkAction.ADD_AND_RETURN) {
+            // Any app can ask for this: say what was added, over whichever app shows then.
+            Toast.makeText(getApplicationContext(), I18n.f("“%s” is in the library", title(added.torrent)), Toast.LENGTH_LONG).show();
+            // Another link that came meanwhile asks here.
+            fromLink = !stopped && pendingOpen == null;
+            returnToSender(playId);
             return;
         }
         if (!asksCategory()) return;

@@ -157,7 +157,7 @@ final class SettingsScreen {
         page.addView(category, LibraryActivity.margins(-1, app.dp(76), 0, 0, 0, 0));
         boolean playsLinks = app.playsLinks();
         View links = actionRow(LibraryActivity.PLAY_LINKS, I18n.t("Links from other apps"),
-                I18n.t("Whether a torrent another app opens here plays without the “Add torrent?” question."),
+                I18n.t("Whether a torrent another app opens here plays, or is added, without the “Add torrent?” question."),
                 I18n.t(playsLinks ? "Play at once" : "Ask first"), () -> setPlaysLinks(!playsLinks));
         page.addView(links, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
         page.addView(LibraryActivity.bold(app.label(I18n.t("Server"), 32, LibraryActivity.TEXT)), LibraryActivity.margins(-1, -2, 0, app.dp(28), 0, app.dp(14)));
@@ -412,9 +412,9 @@ final class SettingsScreen {
         }
         LibraryActivity.showOnCancel(new AlertDialog.Builder(app).setTitle(I18n.t("Play links without asking?"))
                 .setMessage(remote
-                        ? I18n.f("Any app on this device can then start a torrent, which Seedpipe at %s downloads and shares. Links a browser marks as opened from a web page still ask.",
+                        ? I18n.f("Any app on this device can then start a torrent or save one in the library. Seedpipe at %s downloads and shares it. Links a browser marks as opened from a web page still ask.",
                                 RemoteServer.name())
-                        : I18n.t("Any app on this device can then start a torrent, which downloads and is shared from this device. Links a browser marks as opened from a web page still ask."))
+                        : I18n.t("Any app on this device can then start a torrent or save one in the library. It downloads and is shared from this device. Links a browser marks as opened from a web page still ask."))
                 .setNegativeButton(I18n.t("Cancel"), null)
                 .setPositiveButton(I18n.t("Play at once"), (dialog, which) -> set.run())
                 .create());
