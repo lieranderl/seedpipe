@@ -144,10 +144,10 @@ pub(crate) async fn supervise(
         tracing::error!(
             panic = %why,
             restart = !give_up,
-            // Last: a long name must not cut off the rest in the kept lines.
-            torrent = %seed.meta.name,
             "torrent actor panicked"
         );
+        // Not in the line above: people post photos of the kept warnings.
+        tracing::info!(torrent = %seed.meta.name, "the torrent whose actor panicked");
         let Some(torrent) = torrent.upgrade() else {
             counted();
             return;

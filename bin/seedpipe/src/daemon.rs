@@ -687,30 +687,16 @@ fn keep_warm(flag: Option<u32>, file: Option<u32>, default: Duration) -> Duratio
 /// long one is still needed (docs/guide.md).
 const SHORT_TOKEN: usize = 8;
 
-/// A startup warning for a `token` with fewer than [`SHORT_TOKEN`] characters
-/// besides dashes and spaces that other devices or web pages send (`remote`:
-/// HTTPS, LAN control or CORS for every origin): it is the only key to
-/// management. `suggest` makes a random
-/// `XXXX-XXXX` to offer instead, asked only when the warning is due; the
-/// caller gives none when stderr is a service's log, which would keep it.
-fn short_token_warning(
-    token: &str,
-    remote: bool,
-    suggest: impl FnOnce() -> Option<String>,
-) -> Option<String> {
+/// Whether to warn at startup about a `token` with fewer than [`SHORT_TOKEN`]
+/// characters besides dashes and spaces that other devices or web pages send
+/// (`remote`: HTTPS, LAN control or CORS for every origin): it is the only key to
+/// management.
+fn short_token(token: &str, remote: bool) -> bool {
     let symbols = token
         .chars()
         .filter(|c| *c != '-' && !c.is_whitespace())
         .count();
-    (remote && symbols < SHORT_TOKEN).then(|| {
-        let instead = suggest().map_or_else(
-            || "a random XXXX-XXXX one".to_owned(),
-            |token| format!("a random one such as {token}"),
-        );
-        format!(
-            "warning: the token has fewer than {SHORT_TOKEN} characters (not counting dashes and spaces), and other devices or web pages can try it to manage this server; use {instead}"
-        )
-    })
+    remote && symbols < SHORT_TOKEN
 }
 
 /// Print a routine line of `serve` on stdout: service managers such as
@@ -912,16 +898,20 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
     // With CORS for every origin, any web page open on this host may try it.
     let remote_token =
         lan_control || options.https_listen.or(file.https_listen).is_some() || cors.admits_any();
-    if let Some(warning) = token.as_deref().and_then(|token| {
-        // A suggested token on a terminal only, like the pairing code: a
-        // service's log would keep it.
-        short_token_warning(token, remote_token, || {
-            std::io::IsTerminal::is_terminal(&std::io::stderr())
-                .then(seedpipe_httpd::random_short_token)
-                .flatten()
-        })
-    }) {
-        eprintln!("seedpipe: {warning}");
+    if token
+        .as_deref()
+        .is_some_and(|token| short_token(token, remote_token))
+    {
+        tracing::warn!(
+            "the token has fewer than {SHORT_TOKEN} characters (not counting dashes and spaces), and other devices or web pages can try it to manage this server; use a random XXXX-XXXX one"
+        );
+        // A suggested one on a terminal only, like the pairing code: the log
+        // would keep it. The warning may be in a file, so this says what it is for.
+        if std::io::IsTerminal::is_terminal(&std::io::stderr())
+            && let Some(token) = seedpipe_httpd::random_short_token()
+        {
+            eprintln!("seedpipe: the token is short; a random one to use instead: {token}");
+        }
     }
     let public = seedpipe_httpd::PublicOrigin {
         origin: match options.public_origin.or(file.public_origin) {
@@ -964,8 +954,8 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
                 Some((dir, store))
             }
             None => {
-                eprintln!(
-                    "seedpipe: no state directory (set --state-dir); torrents will not survive a restart"
+                tracing::error!(
+                    "no state directory (set --state-dir); torrents will not survive a restart"
                 );
                 None
             }
@@ -984,9 +974,9 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
         use seedpipe_httpd::recent::FILE_NAME;
         let _ = private_dir(&dir);
         if !seedpipe_httpd::recent::keep_in(&dir) {
-            eprintln!(
-                "seedpipe: cannot write {FILE_NAME} in {}; keeping the last warnings in memory only",
-                dir.display()
+            tracing::warn!(
+                dir = %dir.display(),
+                "cannot write {FILE_NAME}; keeping the last warnings in memory only"
             );
         } else if let Some(state) = &state_dir
             && state.canonicalize().ok() != dir.canonicalize().ok()
@@ -1046,10 +1036,11 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
             let kept = state_dir.as_deref().and_then(|dir| {
                 private_dir(dir)
                     .and_then(|()| seedpipe_httpd::self_signed(Some(dir), &ips))
-                    .inspect_err(|e| {
-                        eprintln!(
-                            "seedpipe: cannot keep the self-signed certificate in {}: {e}; it is new at every start",
-                            dir.display()
+                    .inspect_err(|error| {
+                        tracing::warn!(
+                            dir = %dir.display(),
+                            %error,
+                            "cannot keep the self-signed certificate; it is new at every start"
                         );
                     })
                     .ok()
@@ -1134,8 +1125,8 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
         say!("seedpipe: {line}");
     }
     if lan_control && http_addr.ip().is_loopback() {
-        eprintln!(
-            "seedpipe: --lan-control has no effect on the loopback listener {http_addr}; listen on the network, e.g. --listen 0.0.0.0:{}",
+        tracing::warn!(
+            "--lan-control has no effect on the loopback listener {http_addr}; listen on the network, e.g. --listen 0.0.0.0:{}",
             http_addr.port()
         );
     }
@@ -1215,7 +1206,7 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
     match seedpipe_httpd::update::client(&defaults) {
         Ok(client) => drop(update.spawn(client)),
         Err(e) => {
-            eprintln!("seedpipe: no update check over the configured network path: {e}");
+            tracing::warn!(error = %e, "no update check over the configured network path");
             update.unavailable(format!(
                 "cannot send HTTP over the configured network path: {e}"
             ));
@@ -1228,7 +1219,7 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
         if let Some(store) = &store {
             match seedpipe_engine::EngineSettings::load(store.as_ref()) {
                 Ok(saved) => saved.apply(&mut cfg, locked),
-                Err(e) => eprintln!("seedpipe: ignoring saved engine settings: {e}"),
+                Err(error) => tracing::error!(%error, "ignoring saved engine settings"),
             }
         }
         cfg.peer_target = peer_limit(cfg.peer_target);
@@ -1262,7 +1253,7 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
                 match engine.restore().await {
                     Ok(0) => {}
                     Ok(n) => say!("seedpipe: {n} stored torrent(s)"),
-                    Err(e) => eprintln!("seedpipe: could not read stored torrents: {e}"),
+                    Err(error) => tracing::error!(%error, "could not read stored torrents"),
                 }
                 engine
             }
@@ -1462,7 +1453,7 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
                 // service manager (Restart=on-failure, KeepAlive) leaves it
                 // stopped; a failed listener still exits non-zero.
                 if stopped.is_err() {
-                    eprintln!("seedpipe: the engine did not stop within 5 s; exiting anyway");
+                    tracing::warn!("the engine did not stop within 5 s; exiting anyway");
                 }
                 if next.is_ok() {
                     seedpipe_httpd::recent::note_stopped();
@@ -1620,23 +1611,14 @@ fn open_store(
         Profile::Desktop => 4 << 20,
     };
     match RedbStore::open_or_reset(&path, cache) {
-        Ok((store, moved)) => {
-            if let Some(moved) = moved {
-                eprintln!(
-                    "seedpipe: {} was unreadable; kept as {} and started empty",
-                    path.display(),
-                    moved.display()
-                );
-            }
-            Ok(Some(Arc::new(store)))
-        }
+        // The store logs it when it moves an unreadable one aside and starts empty.
+        Ok((store, _)) => Ok(Some(Arc::new(store))),
         Err(
             e @ (OpenError::InUse(_) | OpenError::NewerSchema { .. } | OpenError::Format { .. }),
         ) => Err(e.to_string()),
         Err(e) if explicit => Err(format!("cannot open the state store: {e}")),
         Err(e) => {
-            tracing::warn!(error = %e, "cannot open the state store; torrents will not survive a restart");
-            eprintln!("seedpipe: {e}; torrents will not survive a restart");
+            tracing::error!(error = %e, "cannot open the state store; torrents will not survive a restart");
             *store_error = Some(e.to_string());
             Ok(None)
         }
@@ -1734,8 +1716,8 @@ pub(crate) fn lan_address(listen: std::net::IpAddr) -> Option<std::net::IpAddr> 
 #[cfg(all(unix, feature = "mdns"))]
 fn start_mdns(http: SocketAddr, console: bool) -> Option<crate::mdns::Responder> {
     let Some(std::net::IpAddr::V4(ip)) = lan_address(http.ip()) else {
-        eprintln!(
-            "seedpipe: --mdns needs the HTTP listener on an IPv4 LAN address, e.g. --listen 0.0.0.0:{}",
+        tracing::error!(
+            "--mdns needs the HTTP listener on an IPv4 LAN address, e.g. --listen 0.0.0.0:{}",
             http.port()
         );
         return None;
@@ -1747,7 +1729,7 @@ fn start_mdns(http: SocketAddr, console: bool) -> Option<crate::mdns::Responder>
             Some(responder)
         }
         Err(e) => {
-            eprintln!("seedpipe: cannot advertise with mDNS: {e}");
+            tracing::error!(error = %e, "cannot advertise with mDNS");
             None
         }
     }
@@ -1763,15 +1745,15 @@ fn start_dlna(
 ) -> Option<(Arc<seedpipe_httpd::DlnaServer>, seedpipe_httpd::Ssdp)> {
     let listen = http.ip();
     if listen.is_loopback() || !(listen.is_ipv4() || listen.is_unspecified()) {
-        eprintln!(
-            "seedpipe: --dlna needs the HTTP listener on an IPv4 LAN address, e.g. --listen 0.0.0.0:{}",
+        tracing::error!(
+            "--dlna needs the HTTP listener on an IPv4 LAN address, e.g. --listen 0.0.0.0:{}",
             http.port()
         );
         return None;
     }
     let name = format!("seedpipe on {}", seedpipe::host::machine_name());
     let Some(server) = seedpipe_httpd::DlnaServer::new(&name, secret) else {
-        eprintln!("seedpipe: cannot start DLNA: no system randomness for its key");
+        tracing::error!("cannot start DLNA: no system randomness for its key");
         return None;
     };
     let server = Arc::new(server);
@@ -3303,34 +3285,16 @@ mod tests {
 
     #[test]
     fn short_tokens_draw_a_warning_only_when_used_remotely() {
-        let none = || None;
         // The TV app's and the pairing codes' XXXX-XXXX is long enough.
-        assert!(short_token_warning("AURJ-78DD", true, none).is_none());
-        assert!(short_token_warning(&"x".repeat(SHORT_TOKEN), true, none).is_none());
+        assert!(!short_token("AURJ-78DD", true));
+        assert!(!short_token(&"x".repeat(SHORT_TOKEN), true));
         // Dashes and spaces do not count.
-        assert!(short_token_warning("AUR-J78D", true, none).is_some());
-        assert!(short_token_warning("AU RJ-78 D", true, none).is_some());
-        assert!(short_token_warning("ABC-123", true, none).is_some());
-        assert!(short_token_warning("ABC-123", false, none).is_none());
+        assert!(short_token("AUR-J78D", true));
+        assert!(short_token("AU RJ-78 D", true));
+        assert!(short_token("ABC-123", true));
+        assert!(!short_token("ABC-123", false));
         // Characters, not bytes.
-        assert!(short_token_warning(&"é".repeat(SHORT_TOKEN - 1), true, none).is_some());
-        // The warning offers the suggestion, or says what shape to use.
-        let warning =
-            short_token_warning("ABC-123", true, || Some("K7QM-2XRT".to_owned())).unwrap();
-        assert!(warning.contains("such as K7QM-2XRT"), "{warning}");
-        assert!(
-            short_token_warning("ABC-123", true, none)
-                .unwrap()
-                .contains("XXXX-XXXX")
-        );
-        // No suggestion is made when no warning is due.
-        let asked = std::cell::Cell::new(false);
-        let suggest = || {
-            asked.set(true);
-            None
-        };
-        assert!(short_token_warning("AURJ-78DD", true, suggest).is_none());
-        assert!(!asked.get());
+        assert!(short_token(&"é".repeat(SHORT_TOKEN - 1), true));
     }
 
     fn remote(server: &str, token: Option<&str>, allow_http: bool) -> Remote {

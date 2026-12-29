@@ -47,8 +47,14 @@ An update replaces the service file, but keeps it switched off if you set
 
 Entware's service scripts do not restart a program that stops by itself. If
 the console no longer answers, start the service again. They also hide why a
-start failed, such as a mistake in `config.json`. To see it, run seedpipe in the
-shell (Ctrl-C stops it):
+start failed, such as a mistake in `config.json`. The last lines of the log say it:
+
+```bash
+tail /tmp/seedpipe/seedpipe.log
+```
+
+Versions up to 1.8.0 do not log it. To see it there, run seedpipe in the shell
+(Ctrl-C stops it):
 
 ```bash
 /opt/bin/seedpipe serve --config /opt/etc/seedpipe/config.json

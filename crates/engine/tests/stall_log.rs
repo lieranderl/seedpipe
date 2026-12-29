@@ -422,14 +422,15 @@ async fn a_banned_peer_is_not_named() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_actor_panic_names_the_torrent_last() {
-    let fx = Fixture::new(64 * 1024, &[64 * 1024], 307);
+async fn an_actor_panic_does_not_name_the_torrent() {
+    let named = [("Secret.Movie.2026.mkv".to_owned(), 64 * 1024)];
+    let fx = Fixture::named(64 * 1024, &named, 307);
     let eng = engine(60_000).await;
     let t = add(&eng, &fx, vec![]);
     t.inject_actor_panic();
     let panicked = line(&["torrent actor panicked"], 5).await;
-    let start = "torrent actor panicked panic=injected actor panic restart=true torrent=";
-    assert!(panicked.contains(start), "{panicked}");
+    let end = ": torrent actor panicked panic=injected actor panic restart=true";
+    assert!(panicked.ends_with(end), "{panicked}");
     eng.shutdown().await;
 }
 

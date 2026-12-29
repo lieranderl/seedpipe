@@ -21,13 +21,26 @@ date when cutting the release.
   lock keeps it, and on a phone held upright its screens are laid out for the narrow
   width. On a TV nothing changes.
 
+### Changed
+
+- **`serve` logs its own problems.** A state directory that cannot be used, stored torrents
+  that cannot be read, a short token, DLNA or mDNS that cannot start: these were plain
+  lines on stderr. They are now log lines with a time and a level, so they are in the file
+  of `--log-file` and under **Recent warnings** too.
+
 ### Fixed
 
+- **The log says why `serve` did not start.** With `--log-file` the reason went only to
+  stderr, which a router's or a TV's start script may throw away. It is now in the file as
+  well. A crash (a panic), and a start that failed on a port in use, show under
+  **Previous run** in the web console.
 - **A log entry is always one line.** A torrent's name with a line break in it could add
   a line that looked like one of Seedpipe's own, or send commands to the terminal showing
   the log. Such characters are now written out, as in `\n`, also in what
   `seedpipe stream` prints about a torrent; in **Recent warnings** and the Android system
   log they become spaces.
+- The error about a fault inside Seedpipe no longer gives the torrent's name, so that a
+  photo of **Recent warnings** does not show it. With `-v` the next line does.
 
 ### Security
 

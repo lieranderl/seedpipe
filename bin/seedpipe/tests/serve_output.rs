@@ -168,3 +168,66 @@ fn a_failed_start_prints_only_on_stderr() {
     let error = lines.next().unwrap_or_default();
     assert!(error.contains("requires a token"), "{stderr}");
 }
+
+/// Why a start failed is in the log file too, and among the last warnings,
+/// which the next run shows.
+#[test]
+fn a_failed_start_is_in_the_log() {
+    let home = tempfile::tempdir().unwrap();
+    let log = home.path().join("serve.log");
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let https = taken.local_addr().unwrap().to_string();
+    let args = ["--token", TOKEN, "--https-listen", &https];
+    let args = [&args[..], &["--tls-self-signed", "--log-file"]].concat();
+    let args = [&args[..], &[log.to_str().unwrap()]].concat();
+    let out = serve(home.path(), &args).wait_with_output().unwrap();
+    assert!(!out.status.success());
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let why = stderr.trim_end().strip_prefix("seedpipe: ").unwrap();
+    assert!(why.contains(&https), "{why}");
+    let log = std::fs::read_to_string(log).unwrap();
+    assert!(
+        log.ends_with(&format!("Z ERROR seedpipe: {why}\n")),
+        "{log}"
+    );
+    let kept = std::fs::read_to_string(home.path().join("state/events.log")).unwrap();
+    assert!(
+        kept.ends_with(&format!(" ERROR seedpipe: {why}\n")),
+        "{kept}"
+    );
+}
+
+/// What `serve` has to complain about is a line of the log, with its time and
+/// level, wherever that goes, and among the last warnings.
+#[test]
+fn problems_go_to_the_log() {
+    for in_file in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("serve.log");
+        let mut args = vec!["--lan-control", "--token", "short-1"];
+        if in_file {
+            args.extend(["--log-file", file.to_str().unwrap()]);
+        }
+        let mut child = Running(serve(home.path(), &args));
+        let mut http = String::new();
+        BufReader::new(child.0.stdout.take().unwrap())
+            .read_line(&mut http)
+            .unwrap();
+        child.0.kill().unwrap();
+        let mut stderr = String::new();
+        let mut pipe = child.0.stderr.take().unwrap();
+        pipe.read_to_string(&mut stderr).unwrap();
+        let log = if in_file {
+            assert_eq!(stderr, "");
+            std::fs::read_to_string(file).unwrap()
+        } else {
+            stderr
+        };
+        let problem = "WARN seedpipe::daemon: the token has fewer than 8 characters";
+        assert!(log.contains(&format!("Z  {problem}")), "{log}");
+        assert!(!log.contains("a random one to use"), "{log}");
+        let kept = std::fs::read_to_string(home.path().join("state/events.log")).unwrap();
+        assert!(kept.contains(&format!(" {problem}")), "{kept}");
+    }
+}
