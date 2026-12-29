@@ -5,7 +5,7 @@
 use axum::{
     Extension,
     extract::{Multipart, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::{Html, IntoResponse, Redirect, Response},
 };
 
@@ -19,10 +19,36 @@ use super::{BrowserSession, Ui, settings, views::escape};
 /// What a submit left to show on the page.
 #[derive(Default)]
 pub(super) struct Outcome {
-    message: String,
+    saved: bool,
+    error: Option<String>,
     /// The rejected input, to correct instead of typing it again.
     rejected: Option<NetworkAccessUpdate>,
-    failed: bool,
+}
+
+impl Outcome {
+    pub fn confirmation(saved: bool) -> Self {
+        Self {
+            saved,
+            ..Self::default()
+        }
+    }
+
+    pub fn saved(&self) -> bool {
+        self.saved
+    }
+}
+
+const SAVED_COOKIE: &str = "__Secure-seedpipe_network_saved=1";
+pub(super) const CLEAR_SAVED_COOKIE: &str = "__Secure-seedpipe_network_saved=; Max-Age=0; Path=/ui/settings; Secure; HttpOnly; SameSite=Strict";
+
+/// A one-time confirmation after a native POST redirected back to HTTPS Settings.
+pub(super) fn saved_redirect(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|cookies| cookies.split(';'))
+        .any(|cookie| cookie.trim() == SAVED_COOKIE)
 }
 
 pub(super) async fn section(ui: &Ui, session: &BrowserSession, outcome: &Outcome) -> String {
@@ -40,11 +66,10 @@ pub(super) async fn section(ui: &Ui, session: &BrowserSession, outcome: &Outcome
             escape(text)
         )
     };
-    let mut status = match (outcome.message.as_str(), outcome.failed) {
-        ("", _) => String::new(),
-        (text, true) => alert("alert-error", text),
-        (text, false) => alert("alert-success", text),
-    };
+    let mut status = outcome
+        .error
+        .as_deref()
+        .map_or_else(String::new, |error| alert("alert-error", error));
     if let Some(error) = &view.error {
         status += &alert("alert-warning", error);
     }
@@ -77,7 +102,7 @@ pub(super) async fn section(ui: &Ui, session: &BrowserSession, outcome: &Outcome
         r#"<p class="text-sm text-base-content/75">This page came over plain HTTP, so it does not take a private key. Use Network access in the TV app’s Settings, or open the HTTPS settings once HTTPS is on.</p>"#.into()
     };
     format!(
-        r#"<div id="network-access" class="flex scroll-mt-6 flex-col gap-4 border-t border-base-300 pt-4">
+        r#"<div id="network-access" class="flex scroll-mt-20 flex-col gap-4 border-t border-base-300 pt-4 lg:scroll-mt-6">
         <h3 class="text-lg font-semibold">Network access</h3>{status}{connection}{expiry}{form}</div>"#,
     )
 }
@@ -108,10 +133,7 @@ pub(super) async fn save(
             match access.update(input).await {
                 Ok(view) if session.secure => return moved(view.https_url, &session.host),
                 Ok(_) => {
-                    let outcome = Outcome {
-                        message: "Network settings saved.".into(),
-                        ..Outcome::default()
-                    };
+                    let outcome = Outcome::confirmation(true);
                     return settings::render_page(&ui, &session, profile, &outcome).await;
                 }
                 Err(error) => (error, Some(typed)),
@@ -120,9 +142,9 @@ pub(super) async fn save(
         Err(error) => (error, None),
     };
     let outcome = Outcome {
-        message,
         rejected,
-        failed: true,
+        error: Some(message),
+        ..Outcome::default()
     };
     let page = settings::render_page(&ui, &session, profile, &outcome).await;
     (StatusCode::UNPROCESSABLE_ENTITY, page).into_response()
@@ -134,7 +156,10 @@ pub(super) async fn save(
 fn moved(https_url: Option<String>, host: &str) -> Response {
     let body = match https_url {
         Some(url) if url.strip_prefix("https://") == Some(host) => {
-            return Redirect::to("/ui/settings#network-access").into_response();
+            let flash =
+                format!("{SAVED_COOKIE}; Max-Age=30; Path=/ui/settings; Secure; HttpOnly; SameSite=Strict");
+            return ([(header::SET_COOKIE, flash)], Redirect::to("/ui/settings#network-access"))
+                .into_response();
         }
         Some(url) => format!(
             r#"<p>Network settings saved.</p><p><a href="{}/ui/settings#network-access">Open HTTPS settings</a></p>"#,
@@ -181,4 +206,37 @@ async fn read_form(mut form: Multipart) -> Result<NetworkAccessUpdate, String> {
         }
     }
     Ok(settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_origin_redirect_carries_a_settings_confirmation() {
+        let host = "seedpipe.local:8443";
+        let response = moved(Some(format!("https://{host}")), host);
+        assert_eq!(
+            response.headers()[header::LOCATION],
+            "/ui/settings#network-access"
+        );
+        let flash = response.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap_or_default();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::COOKIE,
+            flash
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .parse()
+                .expect("cookie"),
+        );
+        assert!(saved_redirect(&headers));
+        assert!(!saved_redirect(&HeaderMap::new()));
+
+        let response = moved(Some("https://seedpipe.local:9443".into()), host);
+        assert!(response.headers().get(header::SET_COOKIE).is_none());
+    }
 }

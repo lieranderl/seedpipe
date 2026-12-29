@@ -45,6 +45,23 @@ date when cutting the release.
   Until now you ended up in Seedpipe's library. After VLC, Seedpipe offers the next episode
   once you open it again.
 
+- **The web console's library stays in place.** What came and went above the torrents moved
+  the search and the list while you used them. **Playback**, **Continue watching** and
+  **Notices** are now buttons next to the heading, each with a count, and open what used to
+  appear on the page: open streams with their peers, speeds and buffer, unfinished files, and
+  requests for access and new releases. "Torrent removed." and other confirmations show in the
+  corner for a moment, and so do saved settings. The prompt to drop a `.torrent` file shows
+  only while the library is empty; dropping one on the page works as before.
+
+- **Files or Resume on every film in the web console.** On a computer or a tablet, each card
+  has a button that is always visible: **Resume** plays a torrent with one file from where it
+  stopped, and **Files** opens the file list. Before, the only hint was an icon on the cover
+  while the mouse was over it.
+
+- **The web console's settings are easier to get around.** The list of sections now has
+  **About** and marks the section you are in. On a phone it is one menu that stays at the top,
+  instead of a list above the settings.
+
 ### Fixed
 
 - **The Android app no longer opens twice.** After another app had sent it a link, its tile or

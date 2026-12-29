@@ -134,7 +134,7 @@ pub(super) struct KeyInput {
 /// The Posters section of the Settings page. It says whether there is a key,
 /// never what it is.
 pub(super) fn section(posters: &PosterSearch) -> String {
-    form(posters, "", false)
+    form(posters, "")
 }
 
 pub(super) async fn save(
@@ -154,7 +154,7 @@ pub(super) async fn save(
             )
             .await
         }
-        Err(error) => actions::patches(form(&ui.posters, &error, true), None),
+        Err(error) => actions::patches(form(&ui.posters, &error), None),
     }
 }
 
@@ -169,17 +169,17 @@ async fn store(ui: &Ui, key: Option<String>, done: &str) -> Response {
     } else {
         match ui.posters.save(key).await {
             // A new form, so the key typed does not stay in the page.
-            Ok(()) => return actions::replace(&form(&ui.posters, done, false)),
+            Ok(()) => return actions::replace_with_toast(&form(&ui.posters, ""), done),
             Err(error) => {
                 tracing::error!(%error, "could not save the TMDB key");
                 "Could not save the settings. Try again."
             }
         }
     };
-    actions::patches(form(&ui.posters, error, true), None)
+    actions::patches(form(&ui.posters, error), None)
 }
 
-fn form(posters: &PosterSearch, message: &str, failed: bool) -> String {
+fn form(posters: &PosterSearch, error: &str) -> String {
     let set = posters.enabled();
     let (badge, disabled, note) = if posters.fixed {
         (
@@ -217,7 +217,7 @@ fn form(posters: &PosterSearch, message: &str, failed: bool) -> String {
                 "Poster search is off until you add a key."
             },
         )
-        .replace("{{message}}", &views::message(message, failed))
+        .replace("{{message}}", &views::form_error(error))
 }
 
 #[cfg(test)]
@@ -253,7 +253,7 @@ mod tests {
             "Key removed. Poster search is off.",
             "The key is set at launch, so it cannot be changed here.",
         ] {
-            html.push(form(&free, text, false));
+            html.push(form(&free, text));
         }
         html.push(section(&on));
         html.push(section(&off));

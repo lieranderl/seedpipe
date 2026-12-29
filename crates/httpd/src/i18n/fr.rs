@@ -492,6 +492,16 @@ pub(super) const UI: &[(&str, &str)] = &[
     ),
     // The library page.
     ("Now streaming", "Diffusion en cours"),
+    ("No peers", "Aucun pair"),
+    ("Active sessions: {n}", "Sessions actives : {0}"),
+    (
+        "Playback needs attention",
+        "La lecture requiert votre attention",
+    ),
+    (
+        "Nothing is streaming or buffering.",
+        "Aucune diffusion ni mise en mémoire tampon en cours.",
+    ),
     ("Paste link", "Coller un lien"),
     ("Add torrent", "Ajouter un torrent"),
     ("Adding torrent…", "Ajout du torrent…"),
@@ -532,6 +542,8 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("Name", "Nom"),
     ("Largest first", "Plus volumineux d’abord"),
     ("Files", "Fichiers"),
+    ("Files for {}", "Fichiers de {0}"),
+    ("Resume", "Reprendre"),
     ("Playlist link (.m3u)", "Lien de la liste de lecture (.m3u)"),
     ("Copy magnet link", "Copier le lien magnet"),
     ("Description page", "Page de description"),
@@ -583,6 +595,12 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Ce que Seedpipe utilise lui-même. CPU à 100 % : tous les cœurs à sa disposition sont occupés ; « libres » : la mémoire encore à sa disposition.",
     ),
     ("Continue watching", "Reprendre la lecture"),
+    ("Notices", "Notifications"),
+    (
+        "No notices right now.",
+        "Aucune notification pour le moment.",
+    ),
+    ("No unfinished files.", "Aucun fichier en cours de lecture."),
     (", play from the start", ", lire depuis le début"),
     (
         "Removed from Continue watching.",

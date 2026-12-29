@@ -813,8 +813,11 @@ async fn page(
             &library.html(sort),
             &playback,
             sort,
-            &notice,
-            &views::access_requests(ui.access.as_deref()),
+            &views::continue_watching_now(&ui.engine),
+            views::Notices {
+                update: &notice,
+                access: &views::access_requests(ui.access.as_deref()),
+            },
             ui.posters.enabled(),
         )
     };
@@ -856,7 +859,7 @@ async fn events(
                 rx.changed().await.ok()?;
             }
             let current = rx.borrow_and_update().clone();
-            let mut patches = Vec::with_capacity(6);
+            let mut patches = Vec::with_capacity(8);
             // Only the items that changed, came or went.
             let library = match &previous {
                 Some(old) if Arc::ptr_eq(&old.library, &current.library) => Some(Vec::new()),
@@ -878,9 +881,22 @@ async fn events(
             }
             if previous
                 .as_ref()
-                .is_none_or(|old| old.playback != current.playback)
+                .is_none_or(|old| old.resume != current.resume)
             {
-                patches.push(PatchElements::new(&current.playback).write_as_axum_sse_event());
+                patches.push(PatchElements::new(current.resume.as_ref()).write_as_axum_sse_event());
+            }
+            if previous.as_ref().is_none_or(|old| {
+                old.playback.count != current.playback.count
+                    || old.playback.has_warning != current.playback.has_warning
+            }) {
+                patches
+                    .push(PatchElements::new(current.playback.badge()).write_as_axum_sse_event());
+            }
+            if previous
+                .as_ref()
+                .is_none_or(|old| old.playback.html != current.playback.html)
+            {
+                patches.push(PatchElements::new(&current.playback.html).write_as_axum_sse_event());
             }
             if previous
                 .as_ref()
@@ -1987,7 +2003,10 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert!(torrent.prebuffer_peek(seedpipe_types::FileIdx(0)).is_none());
-        assert!(body.contains("data-streams-idle"), "{body}");
+        assert!(
+            body.contains("data-streams-idle") && body.contains("Active sessions: 0"),
+            "{body}"
+        );
 
         // With a session for each viewer, Stop ends the one on its row.
         let own = |seconds: f64| {
@@ -2006,14 +2025,26 @@ mod tests {
         let (status, _, body) = stop(second).await;
         assert_eq!(status, StatusCode::OK);
         assert!(
-            body.contains(&row(first)) && !body.contains(&row(second)),
+            body.contains(&row(first))
+                && !body.contains(&row(second))
+                && body.contains("Active sessions: 1<"),
+            "{body}"
+        );
+        assert!(
+            body.contains("peers · ↓")
+                && body.contains("Download 0 B/s")
+                && body.contains("server buffer")
+                && body.contains("percent of target"),
             "{body}"
         );
         let peek = |id| torrent.prebuffer_session_peek(id, seedpipe_types::FileIdx(0));
         assert!(peek(first).is_some() && peek(second).is_none());
         let (_, _, body) = stop(first).await;
         assert!(peek(first).is_none());
-        assert!(body.contains("data-streams-idle"), "{body}");
+        assert!(
+            body.contains("data-streams-idle") && body.contains("Active sessions: 0"),
+            "{body}"
+        );
         engine.shutdown().await;
     }
 
@@ -2269,7 +2300,6 @@ mod tests {
                 "/ui/torrents/0000000000000000000000000000000000000000".to_owned(),
             ),
             (Method::GET, format!("/ui/torrents/{once}")),
-            (Method::POST, format!("/ui/torrents/{once}/keep")),
         ];
         let mut missed = Vec::new();
         for (method, uri) in pages {
@@ -2282,6 +2312,11 @@ mod tests {
                 missed.push(format!("{uri}: {text}"));
             }
         }
+        // Keep answers with a text signal, which is localized separately from HTML.
+        let kept =
+            crate::i18n::text(crate::i18n::Lang::Ru, actions::KEPT).expect("translated toast");
+        let toast = call(Method::POST, format!("/ui/torrents/{once}/keep"), "ru").await;
+        assert!(toast.contains(&format!(r#""_toast":"{kept}""#)), "{toast}");
         // The sign-in page of a console with a token.
         let store = Arc::new(seedpipe_engine::MemStore::default());
         let signed = console(&engine, &store).await;
@@ -2332,20 +2367,21 @@ mod tests {
             let body = axum::body::to_bytes(response.into_body(), 1 << 20)
                 .await
                 .unwrap_or_default();
-            let mut html = String::from_utf8_lossy(&body).into_owned();
-            if html.contains("data: elements ") {
-                html = html
-                    .lines()
-                    .filter_map(|line| line.strip_prefix("data: elements "))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-            }
+            let body = String::from_utf8_lossy(&body);
             let expected = match uri.as_str() {
                 "/ui" => "This also turns on Control from network",
                 "/ui/access/0000/deny" => "This request has expired or was already answered.",
                 _ => "Access allowed. Control from network is on now.",
             };
-            assert!(html.contains(expected), "{uri}: {html}");
+            assert!(body.contains(expected), "{uri}: {body}");
+            let html = if uri == "/ui" {
+                body.into_owned()
+            } else {
+                body.lines()
+                    .filter_map(|line| line.strip_prefix("data: elements "))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
             for text in crate::i18n::untranslated(&html, &KEPT_LATIN) {
                 missed.push(format!("{uri}: {text}"));
             }
@@ -2443,9 +2479,18 @@ mod tests {
             check
         };
         let html = library(Some(newer()), false).await;
-        let notice = r#"<div id="update-notice" role="status" class="alert alert-info alert-soft hidden" data-version="999.0.0" data-class:hidden="localStorage.getItem('seedpipe-update-dismissed') === el.dataset.version">
-  <div><p><span>seedpipe <span class="font-mono" translate="no">999.0.0</span> is out.</span> <a class="link" href="https://github.com/lieranderl/seedpipe/releases/tag/v999.0.0" target="_blank" rel="noopener noreferrer">What's new</a></p>"#;
+        let notice = r#"<div id="update-notice" role="status""#;
         assert!(html.contains(notice), "{html}");
+        assert!(
+            html.contains(r#"data-version="999.0.0""#)
+                && html.contains("https://github.com/lieranderl/seedpipe/releases/tag/v999.0.0"),
+            "{html}"
+        );
+        let (main, overlays) = html.split_once("</main>").expect("library main");
+        assert!(
+            !main.contains("update-notice") && overlays.contains(notice),
+            "{html}"
+        );
         assert!(html.contains(">Dismiss</button>"), "{html}");
 
         // No update: the check has not found one, found none newer, or is off.
@@ -2681,7 +2726,7 @@ mod tests {
 
     /// The library page sorts as asked (also without JavaScript, by a plain
     /// form), runs its controls through one click handler and console.js, and
-    /// dismissing a Continue watching item changes the strip in place instead
+    /// dismissing a Continue watching item changes its dialog in place instead
     /// of opening the file list (WEB-14).
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_library_sorts_and_dismisses_in_place() {
@@ -2826,7 +2871,9 @@ mod tests {
         )
         .await;
         assert!(
-            dismissed.contains(r#"<section id="continue-watching" hidden></section>"#),
+            dismissed.contains(
+                r#"<section id="continue-watching" class="mt-4" data-signals:_resume-count="0">"#
+            ),
             "{dismissed}"
         );
         assert!(
@@ -3102,11 +3149,14 @@ mod tests {
             r#"<li data-menu="keep"><button type="button" data-act="keep">Keep</button></li>"#
         ));
 
-        // Keep from the menu: a Datastar request, answered in the page's message.
+        // Keep from the menu: a Datastar request, answered with a toast.
         let (status, _, events) =
             call(Method::POST, format!("/ui/torrents/{menu_hash}/keep"), true).await;
         assert_eq!(status, StatusCode::OK);
-        assert!(events.contains(actions::KEPT), "{events}");
+        assert!(
+            events.contains(&format!(r#""_toast":"{}""#, actions::KEPT)),
+            "{events}"
+        );
         assert!(!menu.is_temporary());
         // Kept already: saying so again is no error.
         let (status, _, again) =
@@ -3371,7 +3421,10 @@ mod tests {
             let answer = call(app, Method::POST, "/ui/settings".into(), true, &form);
             async move {
                 let (_, body) = answer.await;
-                assert!(body.contains("Playback settings saved."), "{body}");
+                assert!(
+                    body.contains(r#""_toast":"Playback settings saved.""#),
+                    "{body}"
+                );
                 body.contains(r#"<option value="on" selected>"#)
             }
         };

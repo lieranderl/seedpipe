@@ -1,4 +1,5 @@
-<div data-signals="{_addOpen: false, _dialogOpen: false, _copyMessage: '', _category: '', _search: '', _libraryRevision: 0, _toast: '', _toastError: '', _dialogFailed: false, _removeHashes: [], _addLink: '', _addInvalid: false, _liveLost: false, _dialogLoading: false, sort: '{{sort}}'}"
+<div data-signals="{_addOpen: false, _dialogOpen: false, _copyMessage: '', _category: '', _search: '', _libraryRevision: 0, _toast: '', _toastError: '', _dialogFailed: false, _removeHashes: [], _addLink: '', _addInvalid: false, _liveLost: false, _resumeCount: 0, _accessCount: 0, _updatePending: false, _dialogLoading: false, sort: '{{sort}}'}"
+     data-computed:_notice-count="$_accessCount + ($_updatePending ? 1 : 0)"
      data-on:click="{{click}}"
      data-on:datastar-fetch="const kind = evt.detail.type; const live = evt.detail.el?.matches?.('#main, #library-sort, [data-events-reconnect]'); ['error', 'retries-failed'].includes(kind) &amp;&amp; live &amp;&amp; ($_liveLost = true); ['error', 'retrying', 'retries-failed'].includes(kind) &amp;&amp; !live &amp;&amp; ($_dialogFailed = true, $_toastError = kind === 'error' ? 'The server refused that request (' + (evt.detail.argsRaw?.status ?? 'error') + '). Reload the page and try again.' : 'Could not reach Seedpipe. Check the connection and try again.')"
      data-on:click__window="document.querySelectorAll('details.dropdown[open]').forEach((m) => (!m.contains(evt.target) || evt.target.closest('.dropdown-content button, .dropdown-content a')) &amp;&amp; (m.open = false))"
@@ -7,19 +8,28 @@
      data-on:dragover__window="evt.dataTransfer?.types?.includes('Files') &amp;&amp; evt.preventDefault()"
      data-on:drop__window="const input = document.querySelector('#add-torrent input[name=torrent]'); evt.dataTransfer?.files?.length &amp;&amp; input &amp;&amp; (evt.preventDefault(), input.files = evt.dataTransfer.files, $_addLink = '', $_addInvalid = false, $_addOpen = true)">
   <main id="main" class="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-5 sm:px-6 sm:py-8" data-init="{{events}}">
-    {{access}}
-    {{update}}
-    <section id="stream-activity" class="card border border-transparent bg-neutral text-neutral-content dark:border-[#3d424b] has-[[data-streams-idle]]:hidden" aria-labelledby="activity-heading">
-      <div class="card-body gap-2 p-3 sm:p-4">
-        <h2 id="activity-heading" class="text-xs font-semibold uppercase tracking-widest text-neutral-content/80">Now streaming</h2>
-        {{playback}}
-      </div>
-    </section>
-
     <section class="flex flex-col gap-4" aria-labelledby="library-heading">
       <div>
       <div class="flex flex-wrap items-end justify-between gap-3">
-        <h1 id="library-heading" tabindex="-1" class="text-3xl font-bold tracking-tight outline-none">Library</h1>
+        <div class="flex flex-wrap items-center gap-3">
+          <h1 id="library-heading" tabindex="-1" class="text-3xl font-bold tracking-tight outline-none">Library</h1>
+          <button id="playback-button" class="btn btn-outline" type="button" aria-haspopup="dialog" aria-controls="playback-dialog" aria-label="Playback" aria-describedby="playback-count"
+                  data-on:click="$_copyMessage = ''; $_playbackDialog.showModal()">
+            Playback {{playback-count}}
+          </button>
+          <div class="flex flex-wrap gap-2">
+            <button class="btn btn-outline" type="button" aria-haspopup="dialog" aria-controls="continue-dialog" aria-label="Continue watching" aria-describedby="continue-count"
+                    data-on:click="$_toast = ''; $_toastError = ''; $_continueDialog.showModal()">
+              Continue watching
+              <span id="continue-count" class="badge badge-sm w-8 shrink-0" data-class:badge-ghost="$_resumeCount === 0" data-class:badge-primary="$_resumeCount > 0" data-text="$_resumeCount">0</span>
+            </button>
+            <button class="btn btn-outline" type="button" aria-haspopup="dialog" aria-controls="notices-dialog" aria-label="Notices" aria-describedby="notices-count"
+                    data-on:click="$_toast = ''; $_toastError = ''; $_noticesDialog.showModal()">
+              Notices
+              <span id="notices-count" class="badge badge-sm w-8 shrink-0" role="status" data-class:badge-ghost="$_noticeCount === 0" data-class:badge-warning="$_accessCount > 0" data-class:badge-info="$_accessCount === 0 &amp;&amp; $_updatePending" data-text="$_noticeCount">0</span>
+            </button>
+          </div>
+        </div>
         <div class="flex gap-2">
         <button class="btn btn-outline hidden touch:inline-flex" type="button" aria-haspopup="dialog"
                 data-on:click="const open = () => $_addOpen = true; navigator.clipboard?.readText ? navigator.clipboard.readText().then((text) => { $_addLink = text.trim(); open() }).catch(open) : open()">
@@ -35,16 +45,6 @@
       <!-- Filled by live updates. It has its own row and height, so the page does not move then. -->
       <p class="mt-1 h-4 truncate text-xs text-base-content/75" title="What Seedpipe itself uses. 100% CPU is every core it may use, all busy; free is the memory still available to it.">{{load}}</p>
       </div>
-      <p id="message" role="status" class="text-sm empty:hidden"></p>
-      <div role="alert" class="alert alert-warning alert-soft hidden" data-class:hidden="!$_liveLost">
-        <span>Live updates stopped, so this page may be out of date.</span>
-        <button class="btn btn-sm" type="button" data-on:click="location.reload()">Reload</button>
-      </div>
-      <button type="button" class="hidden w-full cursor-pointer items-center justify-center gap-2 rounded-box border border-dashed border-base-content/25 bg-base-100/60 px-4 py-3 text-sm text-base-content/75 hover:border-base-content/50 hover:bg-base-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary [@media(hover:hover)_and_(pointer:fine)]:flex"
-              data-on:click="document.getElementById('add-torrent-file')?.click()">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg>
-        <span>Drop a <strong class="text-base-content">.torrent</strong> file anywhere or <span class="underline">choose one</span>, or paste a magnet link with <kbd class="kbd kbd-sm" data-text="/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘V' : 'Ctrl+V'">Ctrl+V</kbd></span>
-      </button>
       <div id="library-filters" class="flex flex-wrap items-center gap-3 [&:has(+#library_[data-library-empty])]:hidden" data-effect="seedpipe.filter($_search, $_category, $_libraryRevision)">
         <label class="input min-w-0 flex-[1_1_18rem]">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="opacity-60"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
@@ -79,6 +79,44 @@
     <li data-menu="debug"><a>Debug report</a></li>
     <li><button type="button" class="text-error" data-act="remove">Remove…</button></li>
   </template>
+  <dialog id="playback-dialog" class="modal dark:open:bg-black/70" aria-labelledby="activity-heading" data-ref:_playback-dialog>
+    <div class="modal-box mt-4 max-w-2xl self-start sm:mt-12">
+      <div class="flex items-center justify-between gap-3">
+        <h2 id="activity-heading" class="text-lg font-semibold">Now streaming</h2>
+        <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost touch:size-11" aria-label="Close dialog" autofocus data-ref:_playback-close>✕</button></form>
+      </div>
+      {{playback}}
+      <p role="status" class="mt-2 text-sm text-success empty:hidden" data-text="$_copyMessage"></p>
+      <p role="alert" class="mt-2 text-sm text-error empty:hidden" data-text="$_toastError"></p>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button tabindex="-1">Close</button></form>
+  </dialog>
+  <dialog id="continue-dialog" class="modal dark:open:bg-black/70" aria-labelledby="continue-heading" data-ref:_continue-dialog>
+    <div class="modal-box mt-4 max-w-2xl self-start sm:mt-12">
+      <div class="flex items-center justify-between gap-3">
+        <h2 id="continue-heading" class="text-lg font-semibold">Continue watching</h2>
+        <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost touch:size-11" aria-label="Close dialog" autofocus data-ref:_continue-close>✕</button></form>
+      </div>
+      {{resume}}
+      {{dialog-status}}
+    </div>
+    <form method="dialog" class="modal-backdrop"><button tabindex="-1">Close</button></form>
+  </dialog>
+  <dialog id="notices-dialog" class="modal dark:open:bg-black/70" aria-labelledby="notices-heading" data-ref:_notices-dialog>
+    <div class="modal-box mt-4 max-w-2xl self-start sm:mt-12">
+      <div class="flex items-center justify-between gap-3">
+        <h2 id="notices-heading" class="text-lg font-semibold">Notices</h2>
+        <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost touch:size-11" aria-label="Close dialog" autofocus data-ref:_notices-close>✕</button></form>
+      </div>
+      <div class="mt-4 flex flex-col gap-3">
+        <p class="hidden text-sm text-base-content/75" data-class:hidden="$_noticeCount !== 0">No notices right now.</p>
+        {{access}}
+        {{update}}
+      </div>
+      {{dialog-status}}
+    </div>
+    <form method="dialog" class="modal-backdrop"><button tabindex="-1">Close</button></form>
+  </dialog>
   <dialog id="add-dialog" class="modal dark:open:bg-black/70" aria-labelledby="add-heading"
           data-effect="$_addOpen ? (el.open || el.showModal()) : (el.open &amp;&amp; el.close())"
           data-on:close="$_addOpen = false; $_addInvalid = false; document.getElementById('add-message')?.replaceChildren()">
@@ -114,8 +152,14 @@
     </div>
     <form method="dialog" class="modal-backdrop"><button tabindex="-1">Close</button></form>
   </dialog>
-  <div role="status" class="toast toast-end z-50" data-effect="$_toast &amp;&amp; setTimeout(() => $_toast = '', 2500)">
-    <div class="alert alert-success alert-soft hidden" data-class:hidden="$_toast === ''"><span data-text="$_toast"></span></div>
-    <div role="alert" class="alert alert-warning alert-soft hidden" data-class:hidden="$_toastError === ''" data-effect="$_toastError &amp;&amp; setTimeout(() => $_toastError = '', 6000)"><span data-text="$_toastError"></span></div>
+  <div class="toast toast-end pointer-events-none z-50 max-w-full items-end whitespace-normal">
+    {{success-toast}}
+    <div role="alert" data-on-signal-patch__debounce.6s="$_toastError = ''" data-on-signal-patch-filter="{include: /^_toastError$/}">
+      <div class="alert alert-warning alert-soft hidden" data-class:hidden="$_toastError === ''"><span data-text="$_toastError"></span></div>
+    </div>
+    <div class="alert alert-warning alert-soft hidden" data-class:hidden="!$_liveLost">
+      <span role="alert">Live updates stopped, so this page may be out of date.</span>
+      <button class="btn btn-sm pointer-events-auto" type="button" data-on:click="location.reload()">Reload</button>
+    </div>
   </div>
 </div>
