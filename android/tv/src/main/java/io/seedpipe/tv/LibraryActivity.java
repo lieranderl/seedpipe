@@ -285,6 +285,10 @@ public final class LibraryActivity extends Activity {
     private boolean fromLink;
     /** Counts what was set to play, so a late {@link #returnToSender} never acts for a newer playback. */
     private int playId;
+    /** The request ({@link #generation}) that adds a link or gets it ready to play: Back then returns to its sender. */
+    private int linkRequest;
+    /** VLC starts for a link: {@link #onStop} takes the library out from under it. */
+    private boolean stepsAside;
     /** How long {@link #returnToSender} gives a new link that closed the player to arrive, and checks again. */
     private static final long RETURN_MS = 300;
     /** How long it waits for the window's focus; without it a dialog is open, and stays. */
@@ -728,6 +732,11 @@ public final class LibraryActivity extends Activity {
             } else {
                 addFile(uri, todo, details(intent, displayName(uri)));
             }
+            // Add alone shows the torrent in the library.
+            if (busy && todo != LinkAction.ADD) {
+                fromLink = true;
+                linkRequest = generation;
+            }
         } else if (OpenActivity.SEARCH.equals(action)) {
             String query = intent.getStringExtra(OpenActivity.EXTRA_QUERY);
             if (tab != 0) selectTab(0);
@@ -958,6 +967,10 @@ public final class LibraryActivity extends Activity {
         main.removeCallbacks(autoRefresh);
         main.removeCallbacks(detailStats);
         if (buffering != null) buffering.pause();
+        // Closing VLC shows what is under it. It has a task of its own and says nothing when it
+        // closes, so the library goes behind the app that sent the link now, while VLC covers it.
+        if (stepsAside) moveTaskToBack(true);
+        stepsAside = false;
         // Left with nothing to play (Home over "Up next", say): opened again, the app stays.
         if (playing == null && !busy && buffering == null && pendingLaunch == null) {
             endLink();
@@ -2587,9 +2600,10 @@ public final class LibraryActivity extends Activity {
     }
 
     /**
-     * After a link's video, or when none of its files was chosen ({@link #chooseVideo}), while
-     * {@link #fromLink} and {@link #playId} is {@code id}: puts the library behind the app that
-     * sent it, unless something else came up meanwhile (another link, a request, a dialog).
+     * After a link's video, or when it was given up before a player opened (Back while it was added
+     * or buffered, no file or no player chosen), while {@link #fromLink} and {@link #playId} is
+     * {@code id}: puts the library behind the app that sent it, unless something else came up
+     * meanwhile (another link, a request, a dialog).
      */
     private void returnToSender(int id) {
         if (!fromLink || id != playId) return;
@@ -3527,9 +3541,11 @@ public final class LibraryActivity extends Activity {
      */
     private void playLink(String hash, Video video, String title, boolean resume, List<Video> videos) {
         playAll = null;
+        int before = generation;
         playAt(hash, video, title, resume ? video.startMs() : 0, resume ? video.resumeBytes() : 0,
                 StartFile.list(videos, video), videos);
         fromLink = true;
+        if (generation != before) linkRequest = generation;
     }
 
     /**
@@ -3770,15 +3786,23 @@ public final class LibraryActivity extends Activity {
         return prefs.getString("component", null) == null ? I18n.t("Ask every time") : prefs.getString("name", I18n.t("Saved player"));
     }
 
-    /** Our own chooser: a press on a player starts it. The default is set in Settings. */
+    /**
+     * Our own chooser: a press on a player starts it. The default is set in Settings. Back returns
+     * to the app that sent the link, if one did.
+     */
     private void choosePlayer(Intent view, List<Player> players, String hash, int index) {
         String[] names = new String[players.size()];
         for (int i = 0; i < names.length; i++) names[i] = players.get(i).name;
+        int id = playId;
+        // No player: drop the prebuffer lease rather than let it hold memory until it lapses.
+        Runnable none = () -> {
+            cancelLease(hash, index);
+            returnToSender(id);
+        };
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(I18n.t("Play with"))
                 .setItems(names, (ignored, which) -> startPlayer(view, players.get(which), hash, index))
-                // No player: drop the prebuffer lease rather than let it hold memory until it lapses.
-                .setNegativeButton(I18n.t("Cancel"), (ignored, which) -> cancelLease(hash, index))
-                .setOnCancelListener(ignored -> cancelLease(hash, index))
+                .setNegativeButton(I18n.t("Cancel"), (ignored, which) -> none.run())
+                .setOnCancelListener(ignored -> none.run())
                 .setOnDismissListener(ignored -> asked = null)
                 .create();
         asked = hash;
@@ -3950,7 +3974,9 @@ public final class LibraryActivity extends Activity {
         if (stopped) return;
         Intent launch = new Intent(view).setComponent(player.component);
         boolean vlc = VLC.equals(player.component.getPackageName());
-        // VLC does not say when it closes, and coming back from it looks like opening Seedpipe: stay.
+        // VLC does not say when it closes, and coming back from it looks like opening Seedpipe:
+        // nothing returns to the sender then, so the library leaves as VLC opens (onStop).
+        stepsAside = vlc && fromLink;
         if (vlc) fromLink = false;
         if (JUST_PLUS.equals(player.component.getPackageName())) {
             // Its list of episodes shows it (2.22.2 shows none for a single file). The player loads it
@@ -4017,6 +4043,7 @@ public final class LibraryActivity extends Activity {
             playingLast = -1;
             playedWithoutResult = null;
             playedList = null;
+            stepsAside = false;
             cancelLease(hash, index);
             // A default that disappeared or refuses: forget it and ask next time.
             if (player.component.flattenToString().equals(preferredPlayer())) setPreferredPlayer(null);
@@ -4327,6 +4354,7 @@ public final class LibraryActivity extends Activity {
             if (done) return;
             playAll = null; // Play all ends with the file it was about to play.
             close();
+            returnToSender(playId);
             try {
                 // On the poller, after any lease POST still queued there, so the
                 // DELETE cannot overtake it and leave a lease nobody cancels.
@@ -5326,7 +5354,11 @@ public final class LibraryActivity extends Activity {
     private void back() {
         if (buffering != null) buffering.cancel();
         else if (panel != null) panel.close();
-        else if (busy) cancelRequest();
+        else if (busy) {
+            boolean link = generation == linkRequest;
+            cancelRequest();
+            if (link) returnToSender(playId);
+        }
         else if (onSubScreen()) showHome();
         else {
             // Only when a state change missed syncBack: leave as the system would.
