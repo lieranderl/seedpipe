@@ -22,6 +22,7 @@ public final class Tests {
         ExitReasonsTest.class,
         FormatTest.class,
         I18nTest.class,
+        LinkActionTest.class,
         LinkDetailsTest.class,
         LinksTest.class,
         MemoryPressureTest.class,

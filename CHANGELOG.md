@@ -14,6 +14,16 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Added
+
+- **Other apps can add a torrent, or add and play it, without the question.** With
+  **Settings > Library > Links from other apps** on **Play at once**, the Android app
+  only played what another app sent. The app can now send the text extra `action` with the
+  link: `add` saves the torrent in the library and returns to that app, `add_play` saves
+  and plays it, and `play` plays it without saving, as links without the extra still do.
+  If you chose **Play at once** earlier, this applies to you too: apps on the device can
+  then save torrents. With **Ask first** nothing changes.
+
 ## [1.9.0] - 2026-12-29
 
 ### Added

@@ -31,6 +31,8 @@ public final class OpenActivity extends Activity {
     static final String EXTRA_MAY_PLAY = "may_play";
     /** With {@link #ADD}: the title, the poster's address and the category the other app gave ({@link LinkDetails}), if any. */
     static final String EXTRA_TITLE = "title", EXTRA_POSTER = "poster", EXTRA_CATEGORY = "category";
+    /** With {@link #ADD}: what the other app asks for ({@link LinkAction#sent}), obeyed only where no question is due. */
+    static final String EXTRA_ACTION = "action";
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -63,6 +65,7 @@ public final class OpenActivity extends Activity {
                     .putExtra(EXTRA_TITLE, LinkDetails.title(sent(intent, EXTRA_TITLE)))
                     .putExtra(EXTRA_POSTER, LinkDetails.poster(sent(intent, EXTRA_POSTER)))
                     .putExtra(EXTRA_CATEGORY, LinkDetails.category(sent(intent, EXTRA_CATEGORY)))
+                    .putExtra(EXTRA_ACTION, LinkAction.sent(sent(intent, EXTRA_ACTION)).word)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         }
         if (Intent.ACTION_SEARCH.equals(action)) {
