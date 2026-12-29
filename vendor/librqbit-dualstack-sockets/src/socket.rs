@@ -137,8 +137,10 @@ impl MaybeDualstackSocket<Socket> {
             );
         }
 
+        // On Linux two UDP sockets that both set SO_REUSEADDR can be given the
+        // same port for port 0, and the newer one then gets the other's packets.
         #[cfg(not(windows))]
-        {
+        if !is_udp || opts.reuseport || addr.port() != 0 {
             socket
                 .set_reuse_address(true)
                 .map_err(Error::ReuseAddress)?;
