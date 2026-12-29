@@ -1315,7 +1315,7 @@ mod tests {
             total: 3,
         };
         stop_http(
-            &crate::http_client().build().unwrap(),
+            &crate::http_client().no_proxy().build().unwrap(),
             &url.parse().unwrap(),
             Id20::new([9; 20]),
             &context,
@@ -1323,8 +1323,11 @@ mod tests {
         )
         .await;
         let log = String::from_utf8(kept.0.lock().unwrap().clone()).unwrap();
-        assert!(log.contains("stopped announce failed"), "{log}");
-        assert!(log.contains("127.0.0.1"), "{log}");
+        // A release build with the Android app's feature has no debug lines.
+        if tracing::level_filters::STATIC_MAX_LEVEL >= tracing::Level::DEBUG {
+            let failed = log.lines().find(|l| l.contains("stopped announce failed"));
+            assert!(failed.unwrap().contains("tracker=\"127.0.0.1\""), "{log}");
+        }
         assert!(
             !log.contains("PASSKEY") && !log.contains("info_hash"),
             "{log}"
