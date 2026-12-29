@@ -568,6 +568,16 @@ impl Scheduler {
             .count()
     }
 
+    /// Whether a request is on the wire, and whether a peer that unchoked us has none.
+    pub fn wire(&self) -> (bool, bool) {
+        let (mut busy, mut idle) = (false, false);
+        for peer in self.peers.iter().flatten() {
+            busy |= peer.live > 0;
+            idle |= peer.live == 0 && !peer.choked;
+        }
+        (busy, idle)
+    }
+
     pub fn peer_info(&self, peer: PeerSlot) -> Option<PeerInfo> {
         let p = self.peers.get(peer.0 as usize)?.as_ref()?;
         let now = self.now;
@@ -717,6 +727,13 @@ impl Scheduler {
                 (p, pc.nrecv, pc.nreq, pc.slabs)
             })
             .collect()
+    }
+
+    /// Whether `pieces` are pinned for reader `id`: they come beside its window.
+    pub fn pins(&self, id: ReaderId, pieces: std::ops::Range<u32>) -> bool {
+        let reader = self.readers.iter().find(|r| r.id == id);
+        let pinned = |p| reader.is_some_and(|r| r.index.iter().any(|x| x.contains(&p)));
+        pieces.into_iter().all(pinned)
     }
 
     pub fn reader_info(&self, id: ReaderId) -> Option<ReaderInfo> {

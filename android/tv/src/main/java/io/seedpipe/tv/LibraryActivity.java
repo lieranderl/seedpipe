@@ -724,9 +724,9 @@ public final class LibraryActivity extends Activity {
             if ("magnet".equalsIgnoreCase(uri.getScheme())) {
                 String link = Links.torrentLink(uri.toString());
                 if (link == null) showError(I18n.t("This magnet link has no torrent in it."));
-                else addLink(link, watch);
+                else addLink(link, watch, details(intent, Links.magnetName(link)));
             } else {
-                addFile(uri, watch);
+                addFile(uri, watch, details(intent, displayName(uri)));
             }
         } else if (OpenActivity.SEARCH.equals(action)) {
             String query = intent.getStringExtra(OpenActivity.EXTRA_QUERY);
@@ -760,6 +760,7 @@ public final class LibraryActivity extends Activity {
         } else {
             name = displayName(uri);
         }
+        name = LinkDetails.shown(intent.getStringExtra(OpenActivity.EXTRA_TITLE), name);
         if (plays) {
             confirmed(intent, true);
             return;
@@ -778,6 +779,12 @@ public final class LibraryActivity extends Activity {
         // Another app opened this dialog, so a stray OK press must not add: start on Cancel.
         Button cancel = ask.getButton(DialogInterface.BUTTON_NEGATIVE);
         if (cancel != null) cancel.requestFocus();
+    }
+
+    /** What the app that sent this ADD says about the torrent, which its link or file calls {@code name}. */
+    private static Map<String, String> details(Intent intent, String name) {
+        return LinkDetails.of(intent.getStringExtra(OpenActivity.EXTRA_TITLE),
+                intent.getStringExtra(OpenActivity.EXTRA_POSTER), intent.getStringExtra(OpenActivity.EXTRA_CATEGORY), name);
     }
 
     private void confirmed(Intent intent, boolean watch) {
@@ -3285,7 +3292,7 @@ public final class LibraryActivity extends Activity {
     private void keep(String hash, String magnet) {
         request(I18n.t("Keeping torrent…"), () -> {
             SeedpipeApi client = api();
-            client.addLink(magnet, false);
+            client.addLink(magnet, false, Map.of());
             return client.torrents();
         }, list -> {
             showLibrary(list);
@@ -5084,30 +5091,33 @@ public final class LibraryActivity extends Activity {
 
     /** Adds a magnet link or info hash, then shows it (and asks for a category, if set to). */
     private void addLink(String link) {
-        addLink(link, false);
+        addLink(link, false, Map.of());
     }
 
-    /** Adds {@code link}; with {@code watch}, plays it instead of keeping it ({@link #added}). */
-    private void addLink(String link, boolean watch) {
+    /**
+     * Adds {@code link} with the {@link #details} sent beside it; with {@code watch}, plays it
+     * instead of keeping it ({@link #added}).
+     */
+    private void addLink(String link, boolean watch, Map<String, String> details) {
         request(I18n.t("Adding torrent…"), () -> {
             SeedpipeApi client = api();
-            JSONObject torrent = client.addLink(link, watch);
+            JSONObject torrent = client.addLink(link, watch, details);
             return new Added(torrent, client.torrents(), watch ? client.files(torrent.optString("info_hash")) : null);
         }, this::added);
     }
 
     /** Uploads the .torrent file at {@code uri} (the document picker's, or another app's), then shows it. */
     private void addFile(Uri uri) {
-        addFile(uri, false);
+        addFile(uri, false, Map.of());
     }
 
-    private void addFile(Uri uri, boolean watch) {
+    private void addFile(Uri uri, boolean watch, Map<String, String> details) {
         request(I18n.t("Adding torrent…"), () -> {
             SeedpipeApi client = api();
             JSONObject torrent;
             try (var input = getContentResolver().openInputStream(uri)) {
                 if (input == null) throw new IOException(I18n.t("Could not read the selected file"));
-                torrent = client.addFile(input, watch);
+                torrent = client.addFile(input, watch, details);
             }
             return new Added(torrent, client.torrents(), watch ? client.files(torrent.optString("info_hash")) : null);
         }, this::added);

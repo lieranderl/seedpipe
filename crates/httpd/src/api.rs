@@ -26,7 +26,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Authenticator, DEFAULT_PLAYBACK_TTL_SECS, MAX_PLAYBACK_TTL_SECS, entry_stream_path,
-    problem::Problem, release::display_title,
+    problem::Problem,
+    release::{display_title, sent_title},
 };
 
 /// Largest accepted add request body. axum's 2 MB default rejects the .torrent
@@ -1103,7 +1104,10 @@ pub(crate) async fn resolve(
     wait: Duration,
     keeping: Keeping,
 ) -> Result<(TorrentHandle, bool), Problem> {
-    let details = normalize_details(details)?;
+    let mut details = normalize_details(details)?;
+    if let Some(title) = &mut details.title {
+        *title = sent_title(title, details.category).into_owned();
+    }
     let magnet = matches!(link, Link::Magnet { .. });
     // A known torrent only needs loading: a short wait must not refuse it.
     let wait = match &link {

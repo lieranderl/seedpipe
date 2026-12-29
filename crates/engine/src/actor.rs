@@ -512,8 +512,10 @@ pub(crate) struct Actor {
     /// The pool's payload cap the scheduler last heard. Read from the pool every
     /// turn, so a change is never lost to a full inbox (CORE-16).
     pool_cap: u64,
-    /// Download rate smoothed over the 1 s samples, for the health verdicts.
+    /// Download rate smoothed over the 1 s samples, for the streams' statuses,
     dl_smooth: health::Smoothed,
+    /// and the one that the health verdicts use.
+    low_buffer: health::LowBuffer,
     backlog: VecDeque<HashJob>,
     local: VecDeque<Event>,
     cmds: Vec<Command>,
@@ -587,6 +589,7 @@ impl Actor {
             last_health: 0,
             pool_cap,
             dl_smooth: health::Smoothed::default(),
+            low_buffer: health::LowBuffer::default(),
             backlog: VecDeque::new(),
             local: VecDeque::new(),
             cmds: Vec::with_capacity(256),
@@ -728,6 +731,10 @@ impl Actor {
             }
             self.drain_backlog();
             self.store.end_turn();
+            if self.low_buffer.is_low() {
+                let (busy, idle) = self.sched.wire();
+                self.low_buffer.wire(busy, idle);
+            }
             self.sample_rates(now);
             self.log_stats();
             if stop {
@@ -1181,6 +1188,7 @@ impl Actor {
             let reading = |r: &Arc<ReaderState>| !r.paused.load(Ordering::Acquire);
             if !self.readers.values().any(reading) || matches!(self.activity, Activity::Asleep) {
                 self.dl_smooth = health::Smoothed::default();
+                self.low_buffer = health::LowBuffer::default();
             } else {
                 self.dl_smooth.update(self.rates.down, now);
             }
@@ -1501,7 +1509,10 @@ impl Actor {
                 continue;
             }
             let aim = *st.aim();
-            let at = st.pos.load(Ordering::Acquire);
+            let at = match (aim.detour, self.meta.file(file)) {
+                (Some(_), Some(f)) => f.offset + aim.start,
+                _ => st.pos.load(Ordering::Acquire),
+            };
             let reach = st.window.load(Ordering::Relaxed).max(pl);
             // One that still looks for its place is not at it.
             let covers = aim.since.is_none()
@@ -1560,6 +1571,17 @@ impl Actor {
             .get(&st.file)
             .and_then(|h| h.bytes_per_sec)
             .filter(|&n| n > 0);
+        let download = if matches!(self.activity, Activity::Asleep) {
+            0
+        } else {
+            self.dl_smooth.get()
+        };
+        if let Some(rate) = known {
+            // Along with `media_probed`, not at the next sweep: Auto goes by all three,
+            // and would ask for its maximum while the download rate is an old one.
+            st.download_bps.store(download, Ordering::Relaxed);
+            st.needed_bps.store(rate, Ordering::Relaxed);
+        }
         let rate = known.unwrap_or(crate::prebuffer::DEFAULT_NEEDED);
         // A probe that cannot finish (its head never scheduled: a piece larger
         // than the pinned share of a small cache) must not hold Auto for good:
@@ -1569,11 +1591,6 @@ impl Actor {
         st.media_probed.store(probed, Ordering::Relaxed);
         let asked = f64::from_bits(st.prebuffer_secs.load(Ordering::Relaxed));
         let secs = if asked.is_nan() {
-            let download = if matches!(self.activity, Activity::Asleep) {
-                0
-            } else {
-                self.dl_smooth.get()
-            };
             crate::prebuffer::buffer_secs(seedpipe_sched::BufferAsk::Auto, known, download, probed)
                 .unwrap_or(crate::prebuffer::DEFAULT_PREBUFFER_SECS)
         } else {
@@ -1597,7 +1614,10 @@ impl Actor {
         let waiting: smallvec::SmallVec<[FileIdx; 2]> = self
             .readers
             .values()
-            .filter(|st| st.prebuffer && st.aim().since.is_some())
+            .filter(|st| {
+                let aim = *st.aim();
+                st.prebuffer && (aim.since.is_some() || aim.detour.is_some())
+            })
             .map(|st| st.file)
             .collect();
         for &file in &waiting {
@@ -1662,12 +1682,14 @@ impl Actor {
         }
     }
 
-    /// [`Self::aim_prebuffer`] for each that still looks for its place, or settled
-    /// for an estimate before the film's index came.
+    /// [`Self::aim_prebuffer`] for each that still looks for its place or waits for
+    /// the film's index, or settled for an estimate before that came.
     fn aim_prebuffers(&mut self) {
         let waits = |st: &ReaderState| {
             let aim = *st.aim();
-            aim.since.is_some() || aim.estimated && crate::lock(&self.places).contains_key(&st.file)
+            aim.since.is_some()
+                || aim.estimated && crate::lock(&self.places).contains_key(&st.file)
+                || aim.ms.is_none() && (aim.detour.is_some() || self.wants_tail(st))
         };
         let waiting: smallvec::SmallVec<[_; 2]> = self
             .readers
@@ -1680,15 +1702,44 @@ impl Actor {
         }
     }
 
-    /// Bring prebuffer `id`, which was asked for a playback time, a step nearer to
-    /// it: to the file's head and then to the film's index, for what they say, and
-    /// to the place the index names once it was read. Without an index, or when it
-    /// does not come, to the estimate. `opening`: only decide, as the scheduler
-    /// hears of the reader next; the end of the turn does the rest.
+    /// Bring prebuffer `id`, which was asked for a playback time or waits for the
+    /// index of an MP4 ([`Self::wants_tail`]), a step nearer to its place: to the
+    /// file's head and then to the film's index, for what they say, and to the place
+    /// the index names once it was read. Without an index, or when it does not come,
+    /// to the estimate. `opening`: only decide, as the scheduler hears of the reader
+    /// next; the end of the turn does the rest.
     fn aim_prebuffer(&mut self, id: ReaderId, st: &ReaderState, opening: bool) {
         let mut aim = st.aim();
-        let (Some(ms), Some(f)) = (aim.ms, self.meta.file(st.file)) else {
+        let Some(f) = self.meta.file(st.file) else {
+            return;
+        };
+        let Some(ms) = aim.ms else {
             aim.since = None;
+            // A new one is planned first: what is pinned for it comes without this, and
+            // beside another film it would lose its start for it.
+            let goes = aim.detour.is_some() || self.sched.reader_info(id).is_some();
+            let tail = (goes && self.wants_tail(st)).then(|| self.next_detour(st.file));
+            let pinned = |r: &ByteRange| self.sched.pins(id, self.meta.geometry.pieces_for(*r));
+            let detour = tail
+                .flatten()
+                .filter(|r| aim.detour.is_some() || !pinned(r))
+                .map(|r| (r.start, r.end));
+            if aim.detour == detour {
+                return;
+            }
+            let pos = detour.map_or(f.offset + aim.start, |(at, _)| at);
+            st.pos.store(pos, Ordering::Release);
+            if opening || detour.is_some() {
+                aim.detour = detour;
+            }
+            drop(aim);
+            if !opening {
+                self.move_prebuffer(id, st, detour);
+            }
+            if detour.is_none() {
+                // Only now: its progress goes by the window planned at its start.
+                st.aim().detour = None;
+            }
             return;
         };
         let known = crate::lock(&self.places).get(&st.file).cloned();
@@ -1748,6 +1799,16 @@ impl Actor {
                 aim.since = None;
             }
         }
+    }
+
+    /// Whether Auto session `st` waits for the media rate of an MP4 whose index comes
+    /// after the film. Unless that is pinned, it gets it itself: a piece may be larger
+    /// than what is pinned of a small cache, so that it would never come. The player
+    /// reads it next, too.
+    fn wants_tail(&self, st: &ReaderState) -> bool {
+        matches!(self.probes.get(&st.file), Some(Probe::Tail(_)))
+            && f64::from_bits(st.prebuffer_secs.load(Ordering::Relaxed)).is_nan()
+            && self.clock.now().saturating_sub(st.opened) < AUTO_PROBE_WAIT
     }
 
     /// What is still to be read to learn where a time is in `file`: its head (and
@@ -1817,11 +1878,14 @@ impl Actor {
         let asleep = matches!(self.activity, Activity::Asleep);
         // Smoothed (τ = 5 s): one bad second must not flip a verdict.
         let download = if asleep { 0 } else { self.dl_smooth.get() };
-        let stall_after = self.sched.config().stall_ladder[1];
+        let [_, stall_after, stuck_after, _] = self.sched.config().stall_ladder;
         let cap = self.sched.cap_bytes();
         let geometry = &self.meta.geometry;
         let pl = geometry.piece_len() as u64;
         let shared = self.store.shared();
+        let (speed, measured) = (self.low_buffer.speed(), self.low_buffer.measured());
+        let dry = self.low_buffer.was_dry();
+        let (mut low, mut left) = (false, 0);
         for (&id, st) in &self.readers {
             let Some(info) = self.sched.reader_info(id) else {
                 continue;
@@ -1850,12 +1914,27 @@ impl Actor {
             };
             let ready = ready_from(geometry, shared, pos, pos + limit);
             let all_resident = ready >= remaining;
-            let buffer_full = ready
-                >= info
-                    .readahead_bytes
-                    .min(remaining)
-                    .saturating_sub(pl)
-                    .max(1);
+            let window = info.readahead_bytes.min(remaining);
+            let pieces = geometry.pieces_for(ByteRange::new(pos, pos + window));
+            let missing = pieces.clone().filter(|&p| !shared.has(PieceIdx(p)));
+            let (mut lacks, mut lacks_bytes) = (0, 0);
+            for p in missing.map(PieceIdx) {
+                lacks += 1;
+                let rest = shared.partial(p).map(|p| p.missing_bytes());
+                lacks_bytes += u64::from(rest.unwrap_or_else(|| geometry.piece_size(p)));
+            }
+            let buffer_full = if st.prebuffer {
+                ready >= window.saturating_sub(pl).max(1)
+            } else {
+                // Nearly half may be missing: a player takes the film in bursts, and
+                // what it took is on its way again. In whole pieces, as in a small
+                // cache one can be half of the window.
+                lacks * 2 < pieces.len()
+            };
+            if !all_resident && !buffer_full {
+                low = true;
+                left = left.max(lacks_bytes);
+            }
             let waiting = st.waiting_since.load(Ordering::Acquire);
             // After a pause it starts anew: the peers may be gone, and what was
             // read ahead.
@@ -1864,7 +1943,10 @@ impl Actor {
             let input = health::Input {
                 age: now.saturating_sub(started),
                 needed,
-                download,
+                download: speed,
+                measured,
+                dry,
+                arrives: download > 0,
                 all_resident,
                 buffer_full,
                 waiting: (waiting != 0).then(|| now.saturating_sub(waiting)),
@@ -1875,6 +1957,7 @@ impl Actor {
                     0
                 },
                 stall_after,
+                stuck_after,
             };
             let prev = st.health();
             let next = health::verdict(prev, &input);
@@ -1883,18 +1966,20 @@ impl Actor {
                 tracing::debug!(
                     stream = id.0,
                     health = next.as_str(),
-                    download_bps = download,
+                    download_bps = speed,
                     needed_bps = needed,
                     "stream health"
                 );
             }
             if next == StreamHealth::TooSlow {
                 let stream = (st.file, id);
-                if let Some(first) = self.slow_log.slow(looks, stream, download, needed) {
+                if let Some(first) = self.slow_log.slow(looks, stream, speed, needed) {
                     warn_slow(&first);
                 }
             }
         }
+        let received = self.counters.bytes_received.load(Ordering::Relaxed);
+        self.low_buffer.look(low, left, received, now);
     }
 
     /// A reader opened `file`: start probing its container unless that is under
