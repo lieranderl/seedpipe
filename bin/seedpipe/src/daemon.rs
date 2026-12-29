@@ -14,6 +14,8 @@ use seedpipe_engine::{Engine, EngineConfig, Id20, Link, MetaStore, TorrentCatego
 use seedpipe_httpd::{Authenticator, NoAuth, TokenAuth};
 use tokio::{net::TcpListener, sync::watch, task::JoinSet};
 
+use crate::logs::escaped;
+
 pub(crate) const TORRENTS: &str = "/api/v1/torrents";
 const RESUME: &str = "/api/v1/resume";
 
@@ -1009,7 +1011,7 @@ pub(crate) async fn serve(options: ServeOptions, config: Config) -> Result<(), S
         if !seedpipe_httpd::recent::keep_in(&dir) {
             tracing::warn!(
                 dir = %dir.display(),
-                "cannot write {FILE_NAME}; keeping the last warnings in memory only"
+                "cannot write {FILE_NAME}; keeping the last warnings in memory"
             );
         } else if let Some(state) = &state_dir
             && state.canonicalize().ok() != dir.canonicalize().ok()
@@ -2150,7 +2152,7 @@ fn file_table(files: &[FileRow]) -> String {
                 f.index.to_string(),
                 crate::units::size(f.bytes),
                 resume,
-                f.path.join("/"),
+                escaped(&f.path.join("/")).into_owned(),
             ]
         })
         .collect();
@@ -2207,7 +2209,12 @@ fn resume_table(rows: &[ResumeRow]) -> String {
             } else {
                 r.display_title.clone()
             };
-            [r.info_hash.clone(), r.file_index.to_string(), resume, title]
+            [
+                r.info_hash.clone(),
+                r.file_index.to_string(),
+                resume,
+                escaped(&title).into_owned(),
+            ]
         })
         .collect();
     let width = |i: usize, min: usize| {
@@ -2616,7 +2623,9 @@ impl Remote {
         let describe = |app: &Waiting| {
             let from = [app.address.as_deref(), app.origin.as_deref()];
             let from: Vec<&str> = from.into_iter().flatten().collect();
-            format!("{}  {}  {}", app.code, app.name, from.join("  "))
+            // Any device on the network can ask, by any name.
+            let app = format!("{}  {}  {}", app.code, app.name, from.join("  "));
+            escaped(&app).into_owned()
         };
         let Some((code, allow)) = answer else {
             for app in &waiting {
@@ -3782,6 +3791,28 @@ mod tests {
         );
         assert!(lines[3].contains("25%") && lines[3].contains("12") && lines[3].ends_with("Clip"));
         assert_eq!(resume_table(&[]), "Nothing to continue watching.\n");
+    }
+
+    #[test]
+    fn tables_write_out_the_control_characters_of_a_torrents_names() {
+        let name = r"a\u001b]0;x\u0007\nb.mkv";
+        let files: Vec<FileRow> = serde_json::from_str(&format!(
+            r#"[{{"index":0,"path":["Show","{name}"],"bytes":1000,"stream":"/s"}}]"#
+        ))
+        .unwrap();
+        let rows: Vec<ResumeRow> = serde_json::from_str(&format!(
+            r#"[{{"info_hash":"aa","file_index":3,"name":"x","display_title":"{name}",
+                "torrent_files":8,"file_name":"{name}","percent":50}}]"#
+        ))
+        .unwrap();
+        let shown = r"a\u{1b}]0;x\u{7}\nb.mkv";
+        for (table, end) in [
+            (file_table(&files), format!("  Show/{shown}\n")),
+            (resume_table(&rows), format!("  {shown} · {shown}\n")),
+        ] {
+            assert_eq!(table.lines().count(), 2, "{table}");
+            assert!(table.ends_with(&end), "{table}");
+        }
     }
 
     #[test]

@@ -1582,7 +1582,7 @@ fn match_file(meta: &Meta, media: &[(FileIdx, String)], sel: &str) -> Result<Fil
 fn ambiguous<'a>(sel: &str, hits: impl Iterator<Item = &'a (FileIdx, String)>) -> String {
     let list: Vec<String> = hits
         .take(10)
-        .map(|(f, p)| format!("  [file {}] {p}", f.0))
+        .map(|(f, p)| format!("  [file {}] {}", f.0, escaped(p)))
         .collect();
     format!(
         "\"{sel}\" matches several files; be more specific or use the index:\n{}",
@@ -1819,7 +1819,7 @@ fn print_info(meta: &Meta, json: bool) {
         );
         return;
     }
-    println!("name:       {}", meta.name);
+    println!("name:       {}", escaped(&meta.name));
     println!("info hash:  {}", meta.info_hash.as_string());
     println!(
         "size:       {} ({} bytes) in {} pieces of {}",
@@ -1830,7 +1830,7 @@ fn print_info(meta: &Meta, json: bool) {
     );
     println!("files:");
     for (i, f) in meta.files.iter().enumerate().filter(|(_, f)| !f.padding) {
-        println!("  {i:>4}  {:>14}  {}", f.len, f.path.join("/"));
+        println!("  {i:>4}  {:>14}  {}", f.len, escaped(&f.path.join("/")));
     }
 }
 

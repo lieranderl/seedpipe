@@ -53,23 +53,27 @@ date when cutting the release.
   now leave an error in the log.
 - **The `stream paused` warning says where the film stood still.** It gave the place and
   the peers of up to a second later, when the player was often far ahead, at a part that was
-  never missing. The pauses since the last such line are now logged when Seedpipe stops.
+  never missing. It also says of how many streams its sums are (`streams`). The pauses
+  since the last such line are now logged when Seedpipe stops.
+- After a full disk, `events.log` gets its lines again, with those it missed. It got none
+  until the next start, which then took a clean stop for a crash.
 - **The log says why `serve` did not start.** With `--log-file` the reason went only to
   stderr, which a router's or a TV's start script may throw away. It is now in the file as
   well. A crash (a panic), and a start that failed on a port in use, show under
   **Previous run** in the web console.
 - **A log entry is always one line.** A torrent's name with a line break in it could add
   a line that looked like one of Seedpipe's own, or send commands to the terminal showing
-  the log. Such characters are now written out, as in `\n`, also in what
-  `seedpipe stream` prints about a torrent; in **Recent warnings** and the Android system
-  log they become spaces.
+  the log. Such characters are now written out, as in `\n`, also where `stream`, `play`,
+  `info`, `files`, `resume` and `access` print the name of a torrent, a file or an app; in
+  **Recent warnings** and the Android system log they become spaces.
 - The error about a fault inside Seedpipe no longer gives the torrent's name, so that a
   photo of **Recent warnings** does not show it. With `-v` the next line does.
 
 ### Security
 
 - The log no longer contains a private tracker's passkey when a torrent stops while its
-  tracker is down. It did with `-vv`, and with `-v` in a log file.
+  tracker is down. It did with `-vv`, and with `-v` in a log file. With `-vvv` or
+  `--log-level trace` it had the address of every tracker; now it never has one.
 - A mistyped `--proxy` address is no longer repeated in the error, as it can contain a
   password (builds with the `proxy` feature). Nor are a `token` that stands without quotes
   in the config file, and the user name and password in a client command's `--server`.

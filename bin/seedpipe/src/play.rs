@@ -3,7 +3,10 @@
 
 use seedpipe_engine::{Id20, Resume, ResumeStart};
 
-use crate::daemon::{Failure, FileRow, Remote, Warm, clock};
+use crate::{
+    daemon::{Failure, FileRow, Remote, Warm, clock},
+    logs::escaped,
+};
 
 /// What `seedpipe play` was asked for.
 pub(crate) struct Play {
@@ -110,7 +113,7 @@ impl Remote {
             .await?;
         let added: Added = serde_json::from_str(&body).map_err(|e| e.to_string())?;
         if !self.quiet() {
-            eprintln!("added {} ({})", added.name, added.info_hash);
+            eprintln!("added {} ({})", escaped(&added.name), added.info_hash);
         }
         Ok(added.info_hash.parse().map_err(|_| {
             format!(
@@ -148,8 +151,9 @@ impl Remote {
                 |start| format!("resuming at {}", clock(start.ms)),
             );
             eprintln!(
-                "file {} ({path}, {}); {from}",
+                "file {} ({}, {}); {from}",
                 file.index,
+                escaped(&path),
                 crate::units::size(file.bytes)
             );
         }
