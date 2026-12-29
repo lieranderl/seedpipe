@@ -1,5 +1,5 @@
-// What the web player reports when the browser says that a file ended, and
-// whether Play all goes on (player.js):
+// What the web player reports when the browser says that a file ended, whether
+// Play all goes on, and what it does once it is too far behind (player.js):
 //   node crates/httpd/tests/player_ended.js
 "use strict";
 const assert = require("assert");
@@ -24,14 +24,19 @@ function element(extra = {}) {
   };
 }
 
-// Play an HLS file whose header says `duration` seconds until it ends at `at`.
-async function end(at, duration) {
+// Start an HLS file whose header says `duration` seconds.
+async function play(duration) {
   const posts = [];
   const visited = [];
   const timers = [];
+  const starts = [];
+  const closed = [];
+  const events = {};
+  const streams = [];
+  const plays = [];
   const media = element({
-    tagName: "VIDEO", readyState: 4, currentTime: 0, volume: 1, paused: false, ended: false,
-    defaultPlaybackRate: 1, buffered: [], load() {}, play: async () => {}, pause() {},
+    tagName: "VIDEO", seekable: { length: 0 }, readyState: 4, currentTime: 0, volume: 1, paused: false, ended: false,
+    defaultPlaybackRate: 1, buffered: [], load() {}, play: async () => { plays.push(1); }, pause() {},
   });
   const classes = new Set();
   const classList = { add: (name) => classes.add(name), remove: (name) => classes.delete(name), toggle() {} };
@@ -44,9 +49,11 @@ async function end(at, duration) {
   const answer = (status, body) => ({ status, ok: status < 300, redirected: false, json: async () => body });
   class Hls {
     static isSupported() { return true; }
-    static Events = { ERROR: "error" };
+    static Events = { ERROR: "error", LEVEL_UPDATED: "updated" };
     static ErrorDetails = {};
-    on() {} loadSource() {} attachMedia() {} destroy() {}
+    constructor() { streams.push(this); }
+    on(type, listener) { events[type] = listener; }
+    loadSource() {} attachMedia() {} destroy() {}
   }
   const window = element({ Hls });
   vm.runInNewContext(source, {
@@ -61,7 +68,11 @@ async function end(at, duration) {
     setTimeout: (run, delay) => timers.push({ run, delay }),
     async fetch(url, options = {}) {
       if (url === "/player/position") posts.push(JSON.parse(options.body));
-      if (url === "/hls") return answer(202, { url: "/session" });
+      if (url === "/hls") {
+        starts.push(JSON.parse(options.body).start_ms);
+        return answer(202, { url: "/session" });
+      }
+      if (url === "/session" && options.method === "DELETE") closed.push(url);
       if (url === "/session") {
         return answer(200, { state: "ready", start_ms: 0, duration_ms: duration * 1000, stream: "/stream" });
       }
@@ -71,6 +82,12 @@ async function end(at, duration) {
   for (let i = 0; i < 5; ++i) await settle();
   media.fire("canplay");
   media.fire("playing");
+  return { media, posts, visited, timers, classes, parts, starts, closed, plays, events, streams };
+}
+
+// Play it until it ends at `at`.
+async function end(at, duration) {
+  const { media, posts, visited, timers, classes, parts } = await play(duration);
   for (const { run, delay } of timers) if (delay === 2600) run();
   assert(classes.has("is-idle"), "the controls hide during playback");
   media.currentTime = at;
@@ -104,7 +121,53 @@ async function end(at, duration) {
   const { last, next } = await end(18, 0);
   assert.deepStrictEqual(last, { position_ms: 18000, duration_ms: null });
   assert.strictEqual(next, true);
-  console.log("player ended: 8 cases pass");
+  // The oldest segment left is at `from` when the player stands at 38 s.
+  const behind = [
+    [2, 72, true], [3, 72, true], [4, 72, false], [2, 30, false],
+    // hls.js skips from a quarter of a second on.
+    [2, 38.5, true], [2, 38.2, false],
+    // The conversion is finished, and with it the updates: the player runs dry.
+    [2, 72, true, "waiting"], [2, 30, false, "waiting"],
+  ];
+  for (const [readyState, from, again, event] of behind) {
+    const { media, starts, events, streams } = await play(film);
+    media.currentTime = 38;
+    media.readyState = readyState;
+    const details = { fragmentStart: from };
+    streams[0].latestLevelDetails = details;
+    if (event) media.fire(event);
+    else events.updated("updated", { details });
+    for (let i = 0; i < 5; ++i) await settle();
+    assert.deepStrictEqual(starts, again ? [0, 38000] : [0], `ready ${readyState}, from ${from}, ${event}`);
+  }
+  // Paused, it gives its place up at once, as after a long pause.
+  {
+    const { media, starts, closed, events } = await play(film);
+    media.currentTime = 38;
+    media.readyState = 2;
+    media.paused = true;
+    events.updated("updated", { details: { fragmentStart: 72 } });
+    for (let i = 0; i < 5; ++i) await settle();
+    assert.deepStrictEqual([starts, closed], [[0], ["/session"]]);
+    media.fire("waiting");
+    for (let i = 0; i < 5; ++i) await settle();
+    assert.deepStrictEqual(starts, [0]);
+  }
+  // Pause and Play while it waits for data: it is to play, also after the restart.
+  const { media, starts, plays, events } = await play(film);
+  media.currentTime = 38;
+  media.readyState = 2;
+  media.paused = true;
+  media.fire("pause");
+  media.paused = false;
+  media.fire("play");
+  events.updated("updated", { details: { fragmentStart: 72 } });
+  for (let i = 0; i < 5; ++i) await settle();
+  assert.deepStrictEqual(starts, [0, 38000]);
+  const before = plays.length;
+  media.fire("canplay");
+  assert.strictEqual(plays.length, before + 1);
+  console.log("player ended: 18 cases pass");
 })().catch((error) => {
   console.error(error);
   process.exit(1);

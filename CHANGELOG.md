@@ -58,6 +58,13 @@ date when cutting the release.
 - `seedpipe service install` takes `-v` and the other log options, as the guide said.
 - A full disk or a lack of file descriptors no longer fills the log, with up to ten lines
   a second. There is one line when it begins, one every 6 hours, and one when it is over.
+- **A film played in the browser with `--web-hls` keeps its place after pauses.** The
+  conversion goes on during a pause, and only its last part is kept. Once short pauses or
+  waits added up to about a minute, the film jumped ahead to what was left. Now the
+  conversion starts again where the viewer is.
+- A browser conversion that hangs ends after 3 minutes, with a warning in the log. It
+  blocked one of the two places for as long as its page was open. A failed one also gives
+  its place back when the page goes on asking for its status.
 - HTTPS settings saved in the console or the Android app that do not work after a restart
   now leave an error in the log.
 - **The `stream paused` warning says where the film stood still.** It gave the place and

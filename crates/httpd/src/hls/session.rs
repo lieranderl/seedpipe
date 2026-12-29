@@ -10,8 +10,9 @@ use std::{
     process::Stdio,
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
+    task::Poll,
     time::{Duration, Instant},
 };
 
@@ -23,6 +24,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use futures::StreamExt as _;
 use ring::{hmac, rand::SystemRandom};
 use seedpipe_engine::Engine;
 use serde::Deserialize;
@@ -46,6 +48,10 @@ const LOADING: Duration = Duration::from_secs(180);
 /// How long a conversion may take to publish once GStreamer has loaded.
 const STARTUP: Duration = Duration::from_secs(50);
 const IDLE: Duration = Duration::from_secs(45);
+/// How long a worker may neither publish nor read on, once it has published and
+/// the film's data is there. Only a stuck one does: between two distant keyframes
+/// it publishes nothing for minutes, but reads at the pace of the film.
+const STUCK: Duration = Duration::from_secs(180);
 const DISK_LIMIT: u64 = 256 << 20;
 const MAX_START_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 const MAX_TEXT: u64 = 4 << 20;
@@ -84,6 +90,11 @@ struct Session {
     directory: tempfile::TempDir,
     ended: AtomicU8,
     touched: Mutex<Instant>,
+    /// When the worker last published or took a part of the film.
+    moved: Mutex<Instant>,
+    /// The worker waits for the torrent, or its source is closed: it has read
+    /// the whole film, or is about to ask again.
+    waiting: AtomicBool,
     stop: watch::Sender<bool>,
     stopped: watch::Sender<bool>,
 }
@@ -99,6 +110,23 @@ impl Session {
             .unwrap_or_else(|e| e.into_inner())
             .elapsed()
             >= IDLE
+    }
+
+    fn progress(&self) {
+        *self.moved.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+    }
+
+    /// Whether the worker is [`STUCK`]. Not the player's doing: a paused one does
+    /// not hold the worker back.
+    fn stuck(&self) -> bool {
+        if self.waiting.load(Ordering::Acquire) {
+            self.progress();
+        }
+        self.moved
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .elapsed()
+            >= STUCK
     }
 
     async fn manifest(&self) -> Option<String> {
@@ -222,8 +250,11 @@ impl Hls {
     /// such session is open.
     pub(crate) async fn status(&self, id: &str) -> Option<Status> {
         let session = self.0.get(id)?;
-        session.touch();
         let ended = session.ended.load(Ordering::Acquire);
+        // A failed one goes even if its status is polled on: it takes a slot.
+        if matches!(ended, STARTING | COMPLETE) {
+            session.touch();
+        }
         Some(match ended {
             FAILED => Status::Failed("conversion"),
             UNSUPPORTED => Status::Failed("unsupported"),
@@ -296,6 +327,15 @@ impl Hls {
         if let Some(session) = self.0.get(id) {
             let mut touched = session.touched.lock().unwrap_or_else(|e| e.into_inner());
             *touched = touched.checked_sub(IDLE).unwrap_or(*touched);
+        }
+    }
+
+    /// Make session `id`'s worker look [`STUCK`].
+    #[cfg(all(test, unix))]
+    pub(super) fn stall(&self, id: &str) {
+        if let Some(session) = self.0.get(id) {
+            let mut moved = session.moved.lock().unwrap_or_else(|e| e.into_inner());
+            *moved = moved.checked_sub(STUCK).unwrap_or(*moved);
         }
     }
 
@@ -476,6 +516,8 @@ impl Manager {
             directory,
             ended: AtomicU8::new(STARTING),
             touched: Mutex::new(Instant::now()),
+            moved: Mutex::new(Instant::now()),
+            waiting: AtomicBool::new(false),
             stop,
             stopped,
         });
@@ -663,21 +705,42 @@ async fn source_file(
         .unwrap_or_else(|e| e.into_inner())
         .values()
         .find(|session| session.source_key == key)
-        .map(|session| (session.hash, session.file));
-    let Some((hash, file)) = media else {
+        .cloned();
+    let Some(session) = media else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let engine = manager.engine.clone();
     drop(manager);
-    crate::serve_media_range(
+    let response = crate::serve_media_range(
         engine,
-        &hash.as_string(),
-        &file.to_string(),
+        &session.hash.as_string(),
+        &session.file.to_string(),
         &method,
         &headers,
         true,
     )
-    .await
+    .await;
+    let mut film = response.into_parts();
+    let mut body = film.1.into_data_stream();
+    let source = Source(session);
+    film.1 = Body::from_stream(futures::stream::poll_fn(move |cx| {
+        let next = body.poll_next_unpin(cx);
+        source.0.waiting.store(next.is_pending(), Ordering::Release);
+        if let Poll::Ready(Some(Ok(_))) = next {
+            source.0.progress();
+        }
+        next
+    }));
+    Response::from_parts(film.0, film.1)
+}
+
+/// The body of a worker's request, which is over once this drops.
+struct Source(Arc<Session>);
+
+impl Drop for Source {
+    fn drop(&mut self) {
+        self.0.waiting.store(true, Ordering::Release);
+    }
 }
 
 async fn disk_limit_exceeded(directory: &FsPath) -> bool {
@@ -730,6 +793,7 @@ async fn convert(session: &Session, mut command: Command, mut stop: watch::Recei
             let mut tick = tokio::time::interval(Duration::from_secs(1));
             let mut loaded = None;
             let mut published = false;
+            let mut playlist = None;
             let ended = loop {
                 tokio::select! {
                     _ = stop.changed() => {
@@ -777,6 +841,14 @@ async fn convert(session: &Session, mut command: Command, mut stop: watch::Recei
                                 let _ = child.kill().await;
                                 break failed("it published nothing in time");
                             }
+                        }
+                        let latest = session.manifest().await;
+                        if latest != playlist {
+                            playlist = latest;
+                            session.progress();
+                        } else if published && session.stuck() {
+                            let _ = child.kill().await;
+                            break failed("it got stuck");
                         }
                     }
                 }
