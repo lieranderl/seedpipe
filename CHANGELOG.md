@@ -20,6 +20,12 @@ date when cutting the release.
   whatever the phone's rotation lock said. It now turns with the device or stays as the
   lock keeps it, and on a phone held upright its screens are laid out for the narrow
   width. On a TV nothing changes.
+- **Titles and posters from other apps.** When another app hands the Android app a torrent
+  with a title, a poster and a category, in the form TorrServe takes them, the torrent now
+  has them, in the library and under **Continue watching**, and the player shows the title.
+  A film from NUM shows as `Film (2026)` under **Movies**, a series as `Show S01E01-E03`
+  under **Series**. Before, it had no poster, no category and only the title that its name
+  gives. A torrent the library already has keeps its own.
 - **A setting for the log level.** `--log-level`, `SEEDPIPE_LOG_LEVEL` or `"log_level"` in
   the config file, and `option log_level` in the OpenWrt package, take `off`, `error`,
   `warn`, `info`, `debug` or `trace`. With `error`, a router's system log has only what
@@ -46,6 +52,9 @@ date when cutting the release.
 
 ### Fixed
 
+- On Linux and Android another program, or another part of Seedpipe, could in rare cases be
+  given the network port on which Seedpipe listens to UDP trackers. It then took the
+  trackers' answers, and they named no peers until a restart.
 - `seedpipe service install` takes `-v` and the other log options, as the guide said.
 - A full disk or a lack of file descriptors no longer fills the log, with up to ten lines
   a second. There is one line when it begins, one every 6 hours, and one when it is over.
@@ -61,14 +70,28 @@ date when cutting the release.
   stderr, which a router's or a TV's start script may throw away. It is now in the file as
   well. A crash (a panic), and a start that failed on a port in use, show under
   **Previous run** in the web console.
-- Asking the API for a film's tracks no longer cancels the buffering of that film.
-- On 32-bit devices the tracks of a film over 4 GiB could be read from the wrong place in
-  the file.
+- **No more "connection too slow" for a film that plays well.** Once the buffer is full,
+  the download is only as fast as the player reads, and that was compared with the speed
+  the film needs. The warning was left in **Recent warnings**, in the TV app's **Recent
+  stops** and in problem reports. Now the speed is measured only while less than half of
+  the buffer is left and the connection is busy.
+- A stream that has waited 10 seconds for data is no longer reported as `ok` because
+  other parts of the torrent arrive fast. Its health is now `unknown`, as it is when a
+  film stops because the cache is too small for two of them.
+- **MP4 films with their index at the end start sooner.** With the **Auto** buffer such
+  a film took about 10 seconds to start when the torrent's pieces are large: from 2 or
+  4 MiB on a TV, from 8 MiB on a computer. Seedpipe now gets the index first, and the
+  film starts after 2 to 4 seconds where the connection is fast enough.
+- While buffering waits for a film's index, the time left is no longer given as 0
+  seconds.
 - **A log entry is always one line.** A torrent's name with a line break in it could add
   a line that looked like one of Seedpipe's own, or send commands to the terminal showing
   the log. Such characters are now written out, as in `\n`, also where `stream`, `play`,
   `info`, `files`, `resume` and `access` print the name of a torrent, a file or an app; in
   **Recent warnings** and the Android system log they become spaces.
+- Asking the API for a film's tracks no longer cancels the buffering of that film.
+- On 32-bit devices the tracks of a film over 4 GiB could be read from the wrong place in
+  the file.
 - The error about a fault inside Seedpipe no longer gives the torrent's name, so that a
   photo of **Recent warnings** does not show it. With `-v` the next line does.
 

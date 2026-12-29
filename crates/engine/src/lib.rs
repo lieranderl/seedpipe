@@ -2051,7 +2051,7 @@ pub struct StreamStatus {
     /// Media bitrate estimate in bytes/s: probed from the container, else the
     /// sampled playback rate.
     pub needed_bps: Option<u64>,
-    /// Torrent download rate the verdict used, bytes/s.
+    /// Torrent download rate, smoothed over about 5 s, bytes/s.
     pub download_bps: u64,
     /// A prebuffer session ([`TorrentHandle::prebuffer`]), not a player.
     pub prebuffer: bool,

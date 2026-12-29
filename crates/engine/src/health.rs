@@ -102,6 +102,83 @@ impl Smoothed {
     }
 }
 
+/// The torrent's speed while the buffer of one of its streams is low and its peers are
+/// kept busy. Once the buffer is full, or all that is wanted is on its way, the download
+/// goes at the film's pace, and that says nothing about the connection.
+///
+/// Measured from look to look. Only those times count, and they add up until the buffer
+/// was good for [`WARM_UP`]: where one piece is half of it, it gets good and low in turns.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LowBuffer {
+    /// The last look: when, whether the buffer was low, what was left to fetch into it
+    /// and what the torrent had received.
+    at: Tick,
+    low: bool,
+    left: u64,
+    received: u64,
+    /// Since when the buffer is good, or low.
+    turned: Tick,
+    /// Since the last look: a peer that sends had nothing to send,
+    idle: bool,
+    /// and none of them had.
+    dry: bool,
+    /// Whether they had nothing to send before it.
+    was_dry: bool,
+    /// The time measured so far, which is also the clock of `speed`.
+    measured: Tick,
+    speed: Smoothed,
+}
+
+impl LowBuffer {
+    /// Whether it matters what the peers do until the next look.
+    pub fn is_low(&self) -> bool {
+        self.low
+    }
+
+    /// Between two looks: whether requests are on the wire, and whether a peer that
+    /// would send has none.
+    pub fn wire(&mut self, busy: bool, idle: bool) {
+        self.idle |= idle;
+        self.dry |= idle && !busy;
+    }
+
+    /// Whether a buffer is low at `now`, the bytes left to fetch into it, and what the
+    /// torrent has received so far.
+    pub fn look(&mut self, low: bool, left: u64, received: u64, now: Tick) {
+        let took = now.saturating_sub(self.at);
+        let came = received.saturating_sub(self.received);
+        // More than was left can come without a pause too, as the player moves on.
+        let paced = self.dry || self.idle && came >= self.left;
+        if low && self.low && took > 0 && !paced {
+            self.measured += took;
+            let rate = u128::from(came) * u128::from(ticks::secs(1)) / u128::from(took);
+            self.speed.update(rate as u64, self.measured);
+        }
+        if low != self.low {
+            self.turned = now;
+        } else if !low && now.saturating_sub(self.turned) >= WARM_UP {
+            (self.measured, self.speed) = (0, Smoothed::default());
+        }
+        (self.at, self.low, self.left, self.received) = (now, low, left, received);
+        self.was_dry = std::mem::take(&mut self.dry);
+        self.idle = false;
+    }
+
+    /// Bytes/s (0 before any data).
+    pub fn speed(&self) -> u64 {
+        self.speed.get()
+    }
+
+    pub fn measured(&self) -> Tick {
+        self.measured
+    }
+
+    /// The peers could have sent more than they were asked for before the last look.
+    pub fn was_dry(&self) -> bool {
+        self.was_dry
+    }
+}
+
 /// What one verdict looks at.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Input {
@@ -109,12 +186,19 @@ pub(crate) struct Input {
     pub age: Tick,
     /// Media rate (bytes/s): probed, else the sampled playback rate.
     pub needed: Option<u64>,
-    /// Torrent download rate (bytes/s).
+    /// Torrent download rate (bytes/s) while a buffer is low ([`LowBuffer`]),
     pub download: u64,
+    /// and for how long that was measured.
+    pub measured: Tick,
+    /// A moment ago the peers had nothing left to send ([`LowBuffer::was_dry`]).
+    pub dry: bool,
+    /// Data arrives, whatever the buffer.
+    pub arrives: bool,
     /// Every byte from the position to the reader's end is verified in memory.
     pub all_resident: bool,
-    /// The readahead the scheduler protects is filled: the download is not what
-    /// limits the stream, whatever its rate says (the scheduler stops fetching).
+    /// More than half of the readahead the scheduler protects is there, or nearly all
+    /// that a prebuffer waits for: the download is not what limits the stream, whatever
+    /// its rate says (the scheduler stops fetching when it is filled).
     pub buffer_full: bool,
     /// How long the reader has waited for a piece (None = not waiting).
     pub waiting: Option<Tick>,
@@ -125,6 +209,9 @@ pub(crate) struct Input {
     pub flowing: Tick,
     /// The scheduler's stall threshold that pokes discovery (stall_ladder[1], 3 s).
     pub stall_after: Tick,
+    /// The one that warns (stall_ladder[2], 10 s): past it the stream is stuck,
+    /// however fast the torrent's other pieces arrive.
+    pub stuck_after: Tick,
 }
 
 /// The next verdict for a reader whose last one was `prev`.
@@ -132,7 +219,7 @@ pub(crate) fn verdict(prev: StreamHealth, i: &Input) -> StreamHealth {
     if i.all_resident {
         return StreamHealth::Ok;
     }
-    if i.age < WARM_UP || (i.age < NO_DATA && i.download == 0 && i.served > 0) {
+    if i.age < WARM_UP || (i.age < NO_DATA && !i.arrives && i.served > 0) {
         return StreamHealth::Unknown;
     }
     match i.needed.filter(|&n| n > 0) {
@@ -141,6 +228,22 @@ pub(crate) fn verdict(prev: StreamHealth, i: &Input) -> StreamHealth {
                 return StreamHealth::Ok;
             }
             let rho = i.download as f64 / needed as f64;
+            // The buffer was fine a moment ago, or is but for the piece it waits for.
+            let unproven = i.measured < WARM_UP;
+            // The torrent's rate may be another file's, or that of pieces further on.
+            if (unproven || rho >= TOO_SLOW_ENTER) && i.waiting.is_some_and(|w| w >= i.stuck_after)
+            {
+                return StreamHealth::Unknown;
+            }
+            if unproven {
+                return match () {
+                    // It stops, and not for the speed: a small cache, a rare piece.
+                    () if i.flowing < WARM_UP => StreamHealth::Unknown,
+                    // All that was wanted came: it is the film that takes no more.
+                    () if i.dry => StreamHealth::Ok,
+                    () => prev,
+                };
+            }
             match prev {
                 StreamHealth::TooSlow if rho <= TOO_SLOW_LEAVE => StreamHealth::TooSlow,
                 StreamHealth::TooSlow | StreamHealth::Marginal if rho <= MARGINAL_LEAVE => {
@@ -277,7 +380,11 @@ mod tests {
             age: ticks::secs(30),
             needed: Some(MB),
             download: dl,
+            measured: ticks::secs(30),
+            arrives: dl > 0,
+            flowing: ticks::secs(30),
             stall_after: ticks::secs(3),
+            stuck_after: ticks::secs(10),
             ..Input::default()
         }
     }
@@ -399,9 +506,14 @@ mod tests {
             Unknown,
             "it has a buffer, the peers may come"
         );
-        i.download = 1;
+        (i.download, i.arrives) = (1, true);
         assert_eq!(verdict(Ok, &i), TooSlow, "data arrives, and slowly");
-        i.download = 0;
+        (i.download, i.measured, i.buffer_full) = (0, 0, true);
+        assert_eq!(verdict(Unknown, &i), Ok, "and the buffer is good");
+        i = Input {
+            served: MB,
+            ..known(0)
+        };
         i.age = ticks::secs(10);
         assert_eq!(verdict(Ok, &i), TooSlow, "nothing came");
         i.age = ticks::secs(4);
@@ -415,6 +527,119 @@ mod tests {
         assert_eq!(verdict(TooSlow, &i), Ok);
         i.waiting = Some(ticks::secs(1));
         assert_eq!(verdict(Ok, &i), TooSlow);
+    }
+
+    /// A second of a low buffer at `rate`, and the look after it.
+    fn low_second(m: &mut LowBuffer, rate: u64) {
+        m.look(true, 4 * MB, m.received + rate, m.at + ticks::secs(1));
+    }
+
+    /// A second in which the player took `rate`, and the look at a good buffer.
+    fn good_second(m: &mut LowBuffer, rate: u64) {
+        m.look(false, 0, m.received + rate, m.at + ticks::secs(1));
+    }
+
+    #[test]
+    fn only_a_low_buffer_is_measured() {
+        const S: Tick = ticks::secs(1);
+        use StreamHealth::*;
+        let judged = |m: &LowBuffer| {
+            let i = Input {
+                measured: m.measured(),
+                ..known(m.speed())
+            };
+            verdict(Ok, &i)
+        };
+        let mut m = LowBuffer::default();
+        // The buffer is full: the film's own speed is not looked at.
+        for _ in 0..10 {
+            good_second(&mut m, MB / 2);
+        }
+        assert_eq!((m.speed(), m.measured()), (0, 0));
+        // It gets low. The second before that does not count.
+        low_second(&mut m, MB / 2);
+        assert_eq!((m.speed(), m.measured()), (0, 0));
+        for ago in 1..5 {
+            low_second(&mut m, MB * 9 / 10);
+            assert_eq!(judged(&m), Ok, "it was full {ago} s ago");
+        }
+        low_second(&mut m, MB * 9 / 10);
+        assert_eq!(judged(&m), TooSlow);
+        // Good for a moment and again: what is measured stays, and nothing is added.
+        for _ in 0..4 {
+            good_second(&mut m, 0);
+        }
+        low_second(&mut m, 0);
+        assert_eq!((m.speed(), m.measured()), (MB * 9 / 10, 5 * S));
+        for _ in 0..6 {
+            good_second(&mut m, 0);
+        }
+        assert_eq!((m.speed(), m.measured()), (0, 0));
+        // Where it is low for less than a second at a time, that is none without data.
+        for _ in 0..10 {
+            good_second(&mut m, MB);
+            good_second(&mut m, 0);
+            low_second(&mut m, 0);
+        }
+        assert_eq!((m.speed(), m.measured()), (0, 0));
+    }
+
+    #[test]
+    fn only_busy_peers_are_measured() {
+        const S: Tick = ticks::secs(1);
+        let mut m = LowBuffer::default();
+        low_second(&mut m, 0);
+        // All that was wanted was on its way, or had come.
+        m.wire(true, false);
+        m.wire(false, true);
+        m.wire(true, false);
+        low_second(&mut m, MB);
+        assert_eq!((m.measured(), m.was_dry()), (0, true));
+        // One of several had nothing to do, and all that was left came.
+        m.wire(true, true);
+        low_second(&mut m, 4 * MB);
+        assert_eq!((m.measured(), m.was_dry()), (0, false));
+        // That may be a peer without the wanted pieces: less came than was left.
+        m.wire(true, true);
+        low_second(&mut m, 3 * MB);
+        assert_eq!(m.measured(), S);
+        // The player moved on meanwhile, so that more was wanted, and none was idle.
+        m.wire(true, false);
+        low_second(&mut m, 5 * MB);
+        assert_eq!(m.measured(), 2 * S);
+        // Nobody sends.
+        m.wire(false, false);
+        low_second(&mut m, 0);
+        assert_eq!((m.measured(), m.was_dry()), (3 * S, false));
+    }
+
+    #[test]
+    fn a_film_that_takes_no_more_is_ok() {
+        use StreamHealth::*;
+        let mut i = known(0);
+        i.measured = 0;
+        assert_eq!(verdict(Unknown, &i), Unknown);
+        i.dry = true;
+        assert_eq!(verdict(Unknown, &i), Ok);
+        i.flowing = ticks::secs(4);
+        assert_eq!(verdict(Ok, &i), Unknown, "it stopped a moment ago");
+    }
+
+    #[test]
+    fn a_stuck_stream_is_not_ok() {
+        use StreamHealth::*;
+        let mut i = known(12 * MB);
+        i.waiting = Some(ticks::secs(9));
+        assert_eq!(verdict(Ok, &i), Ok);
+        i.waiting = Some(ticks::secs(10));
+        assert_eq!(verdict(Ok, &i), Unknown, "the speed is not what is missing");
+        i.download = MB / 2;
+        assert_eq!(verdict(Ok, &i), TooSlow, "a slow download is still named");
+        // All but one piece is there: what was measured before that is no reason.
+        i.measured = 0;
+        assert_eq!(verdict(Ok, &i), Unknown);
+        i = known(12 * MB);
+        assert_eq!(verdict(Unknown, &i), Ok, "data flows again");
     }
 
     #[test]

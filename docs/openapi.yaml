@@ -2011,7 +2011,7 @@ components:
       type: object
       properties:
         category: {$ref: '#/components/schemas/TorrentCategory', default: none}
-        title: {$ref: '#/components/schemas/Title', description: Display title.}
+        title: {$ref: '#/components/schemas/Title', description: 'Display title. One that NUM sends, a release name after "[NUM] ", is saved as the title that name gives.'}
         original_title: {$ref: '#/components/schemas/Title', description: Original-language title.}
         poster_url: {$ref: '#/components/schemas/HttpUrl', description: The poster image.}
         description_url: {$ref: '#/components/schemas/HttpUrl', description: A description page.}
@@ -2115,9 +2115,11 @@ components:
       enum: [unknown, ok, marginal, too_slow]
       description: >-
         Whether the download keeps up with playback, judged about once a second from the
-        download rate and the media bitrate. unknown during the first 5 seconds of a
-        stream and after a pause (up to 10 while nothing has arrived yet), or while
-        there is too little to judge.
+        download rate and the media bitrate. ok while a player has more than half of its
+        read-ahead buffer: once that is full, the download goes no faster than the player
+        reads. unknown during the first 5 seconds of a stream and after a pause (up to 10 while
+        nothing has arrived yet), while a stream has to wait although the torrent
+        downloads fast enough, or while there is too little to judge.
     Prebuffer:
       type: object
       required: [session_id, shared, file_index, start_bytes, ready_bytes, target_bytes, asked_bytes, memory_limited, percent, ready, health, needed_bytes_per_sec, download_bytes_per_sec, eta_ms, auto, seconds]
@@ -2136,7 +2138,7 @@ components:
         health: {$ref: '#/components/schemas/StreamHealth'}
         needed_bytes_per_sec: {type: [integer, 'null'], minimum: 0, description: Media bitrate estimate. Null until known.}
         download_bytes_per_sec: {$ref: '#/components/schemas/Count'}
-        eta_ms: {type: [integer, 'null'], minimum: 0, description: Time to the target at the current download rate. Null when ready or nothing is arriving.}
+        eta_ms: {type: [integer, 'null'], minimum: 0, description: 'Time to the target at the current download rate. Null when it is reached, when nothing is arriving, and while the film''s index is still to say where start_ms is or what its bitrate is.'}
         auto: {type: boolean, description: The session was asked for auto.}
         seconds: {type: [number, 'null'], minimum: 0, description: 'Seconds of media the session holds before it is ready: what was asked, or Auto''s current choice. Null while Auto waits for the media rate (the session is not ready then).'}
     Torrent:

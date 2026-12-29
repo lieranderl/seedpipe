@@ -1282,6 +1282,16 @@ mod tests {
         }
     }
 
+    /// The port the system picked for our UDP socket stays ours: a later socket
+    /// on it would get the trackers' answers.
+    #[tokio::test]
+    async fn a_picked_udp_port_is_not_shared() {
+        use librqbit_dualstack_sockets::{BindOpts, UdpSocket};
+        let ours = UdpSocket::bind_udp(([127, 0, 0, 1], 0).into(), BindOpts::default()).unwrap();
+        let other = UdpSocket::bind_udp(ours.bind_addr(), BindOpts::default());
+        assert!(other.is_err(), "a second socket on {}", ours.bind_addr());
+    }
+
     /// A private tracker's address holds the user's passkey: a failed announce
     /// says which host did not answer, and no more.
     #[tokio::test]

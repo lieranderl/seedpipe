@@ -1426,6 +1426,36 @@ async fn an_uploaded_torrent_can_be_temporary() {
     engine.shutdown().await;
 }
 
+/// NUM sends a tracker's name as the title, after its own: the torrent gets
+/// the title that name gives.
+#[tokio::test]
+async fn an_add_reads_the_title_num_sends() {
+    let fx = Fixture::new(16 * 1024, &[100_000], 39);
+    let engine = Engine::start(config()).await;
+    let auth = Arc::new(seedpipe_httpd::TokenAuth::new("num-token"));
+    let addr = serve(seedpipe_httpd::router_with(engine.clone(), auth)).await;
+    let field = |name: &str, value: &str| {
+        format!("--fixture\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n")
+    };
+    let body = [
+        field("title", "[NUM] Синтел / Sintel / 2010 / BDRip (1080p)").as_bytes(),
+        field("category", "movie").as_bytes(),
+        b"--fixture\r\nContent-Disposition: form-data; name=\"torrent\"; filename=\"f.torrent\"\r\n\r\nd4:info",
+        &fx.meta_info,
+        b"e\r\n--fixture--\r\n",
+    ]
+    .concat();
+    let headers = [
+        ("Authorization", "Bearer num-token"),
+        ("Content-Type", "multipart/form-data; boundary=fixture"),
+    ];
+    let created = request(addr, "POST", "/api/v1/torrents", &headers, &body).await;
+    assert_eq!(created.status, 201);
+    assert_eq!(created.json()["title"], "Синтел (2010)");
+    assert_eq!(created.json()["category"], "movie");
+    engine.shutdown().await;
+}
+
 /// Adding a temporary torrent again and asking for its playback link count as
 /// use: each starts the idle wait again. One left alone goes.
 #[tokio::test]
