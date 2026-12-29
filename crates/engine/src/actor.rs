@@ -39,7 +39,7 @@ use crate::{
     peer::{self, PeerCtx, PeerEv},
     places::{Place, SeekIndex},
     probe,
-    reader::{Pauses, ReaderState},
+    reader::{PAUSED, Pauses, ReaderState},
     smartban::{SmartBan, Suspect},
     telemetry::{SchedulerTelemetry, TransferRates},
 };
@@ -378,27 +378,29 @@ fn warn_slow(spell: &health::SlowSpell) {
 #[derive(Debug, Default)]
 struct PauseLog {
     pauses: Pauses,
-    /// How it was at the last of them.
+    /// How it was when the last wait got that long. Once it is over, the stream may
+    /// be far ahead, at a piece that was never missing.
     last: Option<Stall>,
     /// No line before this tick.
     next: Tick,
 }
 
 impl PauseLog {
-    fn add(&mut self, new: Pauses, last: Stall) {
+    fn add(&mut self, new: Pauses) {
         self.pauses.count += new.count;
         self.pauses.waited += new.waited;
-        self.last = Some(last);
+    }
+
+    /// When the log gets the pauses there are, if any.
+    fn due_at(&self) -> Option<Tick> {
+        (self.pauses.count > 0).then_some(self.next)
     }
 
     /// The pauses to log at `now`, if there are any and it is time.
-    fn due(&mut self, now: Tick) -> Option<(Pauses, Stall)> {
-        if now < self.next {
-            return None;
-        }
-        let last = self.last.take()?;
+    fn due(&mut self, now: Tick) -> Option<Pauses> {
+        self.due_at().filter(|&at| at <= now)?;
         self.next = now.saturating_add(PAUSES_EVERY);
-        Some((std::mem::take(&mut self.pauses), last))
+        Some(std::mem::take(&mut self.pauses))
     }
 }
 
@@ -619,8 +621,7 @@ impl Actor {
                 wake = Some(wake.map_or(at, |other| other.min(at)));
             }
             // Also asleep: else they would come up when the film is next opened.
-            if self.pause_log.last.is_some() {
-                let at = self.pause_log.next;
+            if let Some(at) = self.pause_log.due_at() {
                 wake = Some(wake.map_or(at, |other| other.min(at)));
             }
             if let Some(at) = self.slow_log.due_at() {
@@ -728,6 +729,8 @@ impl Actor {
         }
         // What it has not said yet, it never will.
         self.log_slow(Tick::MAX);
+        self.take_pauses();
+        self.log_pauses(Tick::MAX);
         // Messages still queued (or racing in) after the stop: readers opened in
         // that window must end too, not wait forever.
         rx.close();
@@ -2507,6 +2510,10 @@ impl Actor {
                     tracing::info!(stream = reader.0, level, "stream waiting for data");
                 }
                 if let Some(st) = self.readers.get(&reader) {
+                    // Not a stream's first wait: that is no pause.
+                    if level == PAUSED && st.served.load(Ordering::Relaxed) > 0 {
+                        self.pause_log.last = Some(self.stall(reader, st));
+                    }
                     st.escalate(level, || {
                         warn_stall!(
                             &self.stall(reader, st),
@@ -2613,24 +2620,23 @@ impl Actor {
 
     /// Collect the readers' pauses for the log.
     fn take_pauses(&mut self) {
-        let mut log = std::mem::take(&mut self.pause_log);
-        for (&id, st) in &self.readers {
-            let new = st.take_pauses();
-            if new.count > 0 {
-                log.add(new, self.stall(id, st));
-            }
+        for st in self.readers.values() {
+            self.pause_log.add(st.take_pauses());
         }
-        self.pause_log = log;
     }
 
     /// Say that the film pauses, now and then: a stream that goes on before the
     /// 10 s warning leaves no other trace. A player with a buffer of its own may
-    /// have hidden some of it.
+    /// have hidden some of it. The sums are those of all the torrent's streams, the
+    /// rest is how it was 3 s into the last wait.
     fn log_pauses(&mut self, now: Tick) {
-        if let Some((pauses, last)) = self.pause_log.due(now) {
+        let Some(pauses) = self.pause_log.due(now) else {
+            return;
+        };
+        if let Some(last) = &self.pause_log.last {
             warn_stall!(
-                &last,
-                "stream paused: waits over 3 s",
+                last,
+                "stream paused: waits over 3 s, all streams",
                 waits = pauses.count,
                 waited_s = pauses.waited / ticks::secs(1)
             );
@@ -2776,34 +2782,20 @@ mod tests {
             count,
             waited: secs * S,
         };
-        let stall = |piece| Stall {
-            stream: ReaderId(1),
-            holders: 1,
-            unchoked: 1,
-            peers: 1,
-            known: 1,
-            down: String::new(),
-            need: String::new(),
-            file: 0,
-            at: 0,
-            piece,
-            piece_size: String::new(),
-            served: String::new(),
-            cache: String::new(),
-        };
         let mut log = PauseLog::default();
-        assert!(log.due(1000 * S).is_none(), "no pause, no line");
-        log.add(pause(1, 4), stall(1));
-        let (first, _) = log.due(1000 * S).unwrap();
-        assert_eq!(first, pause(1, 4));
-        log.add(pause(1, 3), stall(2));
-        log.add(pause(2, 9), stall(3));
+        log.add(Pauses::default());
+        assert_eq!(log.due_at(), None, "no pause, no line");
+        assert!(log.due(1000 * S).is_none());
+        log.add(pause(1, 4));
+        assert_eq!(log.due(1000 * S), Some(pause(1, 4)));
+        log.add(pause(1, 3));
+        log.add(pause(2, 9));
+        assert_eq!(log.due_at(), Some(1300 * S));
         assert!(log.due(1299 * S).is_none());
-        let (rest, last) = log.due(1300 * S).unwrap();
-        assert_eq!((rest, last.piece), (pause(3, 12), 3));
+        assert_eq!(log.due(1300 * S), Some(pause(3, 12)));
         assert!(log.due(1700 * S).is_none(), "nothing new");
-        log.add(pause(1, 5), stall(4));
-        assert_eq!(log.due(1701 * S).unwrap().0, pause(1, 5));
+        log.add(pause(1, 5));
+        assert_eq!(log.due(1701 * S), Some(pause(1, 5)));
     }
 
     const PIECE: usize = 64 << 10;

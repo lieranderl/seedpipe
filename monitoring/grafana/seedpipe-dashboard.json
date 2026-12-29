@@ -813,7 +813,7 @@
           "sort": "desc"
         }
       },
-      "description": "Time from a player stream opening to its first byte. Gaps mean no streams opened in the window."
+      "description": "Time from a player stream opening to its first byte. Gaps mean that no stream got a first byte in the window."
     },
     {
       "type": "timeseries",

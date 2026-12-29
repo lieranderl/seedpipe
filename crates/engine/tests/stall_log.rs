@@ -239,7 +239,10 @@ async fn a_film_that_keeps_pausing_makes_one_line() {
     assert_eq!(paused(first), 0, "the first wait: {:#?}", of(first));
     read(&mut r, 4 * PIECE).await;
     let said = line(&["stream paused", &format!(" stream={first}")], 5).await;
-    assert!(said.contains("waits over 3 s waits="), "{said}");
+    assert!(
+        said.contains("waits over 3 s, all streams waits="),
+        "{said}"
+    );
     assert!(said.contains(" waited_s="), "{said}");
     assert!(fields(&said).contains(" file=0 "), "{said}");
     // The hosts keep 300 bytes of a line. This is the longest one, and larger
@@ -261,6 +264,69 @@ async fn a_film_that_keeps_pausing_makes_one_line() {
     tokio::time::resume();
     assert_eq!((paused(first), paused(second)), (1, 1), "{:#?}", of(second));
     eng.shutdown().await;
+}
+
+/// Two films of one torrent pause and go on to their ends. The line says where the
+/// last of them stood still, not where it is by now.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pause_is_told_as_it_was() {
+    const PIECE: usize = 256 * 1024;
+    let fx = Fixture::new(PIECE as u32, &[8 * PIECE as u64; 2], 311);
+    let begins = Faults {
+        has: Some(|piece| piece % 8 < 2),
+        ..Faults::default()
+    };
+    let (rest, open) = paused_seeder(&fx).await;
+    let eng = engine(60_000).await;
+    let t = add(&eng, &fx, vec![seeder(&fx, begins).await, rest]);
+    let mut reading = Vec::new();
+    for file in 0..2 {
+        let mut r = t.open(FileIdx(file), 0).unwrap();
+        let end = format!(" stream={}", r.id().0);
+        reading.push(tokio::spawn(async move {
+            read(&mut r, usize::MAX).await;
+            r
+        }));
+        line(&["stream stuck", &end], 10).await;
+    }
+    open.send(true).unwrap();
+    let mut done = Vec::new();
+    for r in reading {
+        done.push(r.await.unwrap());
+    }
+    let ids = [done[0].id().0, done[1].id().0];
+    let said = line(&["stream paused", &format!(" stream={}", ids[1])], 5).await;
+    assert!(said.contains(" file=1 at=25% piece=10 "), "{said}");
+    assert!(said.contains(" piece_size=256KiB served=0.5MB "), "{said}");
+    assert!(said.contains(" holders=1 "), "{said}");
+    eng.shutdown().await;
+}
+
+/// What the log waits with, it says when the server stops.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_last_pauses_are_logged_at_the_stop() {
+    const PIECE: usize = 256 * 1024;
+    let fx = Fixture::new(PIECE as u32, &[8 * PIECE as u64], 312);
+    let slow = Faults {
+        rate_bps: Some(PIECE as u64),
+        ..Faults::default()
+    };
+    let eng = engine(60_000).await;
+    let t = add(&eng, &fx, vec![seeder(&fx, slow).await]);
+    let mut r = t.open(FileIdx(0), 0).unwrap();
+    let end = format!(" stream={}", r.id().0);
+    read(&mut r, 3 * PIECE).await;
+    line(&["stream paused", &end], 5).await;
+    read(&mut r, 3 * PIECE).await;
+    let paused = || {
+        lines("stream paused")
+            .iter()
+            .filter(|l| l.ends_with(&end))
+            .count()
+    };
+    assert_eq!(paused(), 1);
+    eng.shutdown().await;
+    assert_eq!(paused(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
