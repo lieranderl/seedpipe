@@ -5,6 +5,10 @@
 //! `SEEDPIPE_LOG_LEVEL` or `log_level` in the config file. The console's Recent
 //! warnings and `events.log` keep every warning and error whatever it is, so
 //! that a report still has the cause.
+//!
+//! Each line tells its level to whatever stores it, as that reads it: `<4>`
+//! before the line where stderr is the journal (sd-daemon(3)), the priority of a
+//! message to the system log (`--syslog`), else the word in the text.
 
 use std::{
     borrow::Cow,
@@ -17,17 +21,21 @@ use std::{
 use clap::{Args, ValueEnum};
 use seedpipe_httpd::recent;
 use tracing_subscriber::{
+    Layer,
     filter::LevelFilter,
     filter::Targets,
     fmt::{
-        self, FmtContext, FormatEvent, FormatFields,
-        format::{Format, Writer},
+        self, FmtContext, FormatEvent, FormatFields, MakeWriter,
+        format::{Format, Full, Writer},
+        time::FormatTime,
     },
     prelude::*,
     registry::LookupSpan,
 };
 
 use crate::status;
+#[cfg(target_os = "linux")]
+use crate::syslog;
 
 #[derive(Args)]
 pub(crate) struct LogArgs {
@@ -59,6 +67,21 @@ pub(crate) struct LogArgs {
     /// (Linux), ~/Library/Logs/seedpipe (macOS) or %LOCALAPPDATA%\seedpipe (Windows).
     #[arg(long, global = true, value_name = "PATH", help_heading = "Logging")]
     pub(crate) log_file: Option<PathBuf>,
+    /// Log to the system log at /dev/log, each line with its severity.
+    ///
+    /// For a service manager that records all of stderr as errors, as OpenWrt's
+    /// does; the systemd journal needs no option. While there is no system log,
+    /// logs go to stderr. Why a start failed always does, for that manager to
+    /// record. --log-file takes its place.
+    #[cfg(target_os = "linux")]
+    #[arg(
+        long,
+        global = true,
+        env = "SEEDPIPE_SYSLOG",
+        value_parser = clap::builder::BoolishValueParser::new(),
+        help_heading = "Logging"
+    )]
+    pub(crate) syslog: bool,
     /// Start the log file over at this size, keeping the previous one as PATH.old.
     ///
     /// Such as 512KiB, for a log in RAM. Each running seedpipe then needs a log
@@ -150,6 +173,8 @@ pub(crate) enum LogTo {
     /// Stderr (around the live status block when it is on).
     Stderr,
     File(PathBuf),
+    #[cfg(target_os = "linux")]
+    Syslog,
 }
 
 /// The log file, started over once it would pass `max` bytes.
@@ -238,42 +263,48 @@ pub(crate) fn init(
         .with_target("seedpipe", ours);
     // Told once the log is up.
     let mut failed = None;
-    let (file_layer, path) = match to {
-        LogTo::File(path) => match LogFile::open(&path, max) {
-            Ok(f) => (
-                Some(
-                    fmt::layer()
-                        .event_format(OneLine(Format::default()))
-                        .with_ansi(false)
-                        .with_writer(std::sync::Mutex::new(f))
-                        .with_filter(filter.clone()),
-                ),
-                Some(path),
-            ),
+    let mut path = None;
+    let layer = match to {
+        LogTo::Stderr => None,
+        LogTo::File(at) => match LogFile::open(&at, max) {
+            Ok(file) => {
+                path = Some(at);
+                let file = std::sync::Mutex::new(file);
+                Some(lines(Format::default(), Head::None, file, filter.clone()))
+            }
             Err(e) => {
-                failed = Some(format!("cannot open log file {}: {e}", path.display()));
-                (None, None)
+                failed = Some(format!("cannot open log file {}: {e}", at.display()));
+                None
             }
         },
-        _ => (None, None),
+        #[cfg(target_os = "linux")]
+        LogTo::Syslog => {
+            let mut to = syslog::Syslog::new(Path::new(syslog::PATH));
+            if let Err(e) = to.connect() {
+                failed = Some(format!("cannot log to {}: {e}", syslog::PATH));
+            }
+            // The time and the level are in what stands before the line.
+            let format = Format::default().without_time().with_level(false);
+            let to = std::sync::Mutex::new(to);
+            Some(lines(format, Head::Syslog, to, filter.clone()))
+        }
     };
-    // With the live block on (stderr chosen, or the file failed), print around it.
-    let around = live;
-    let stderr_layer = (file_layer.is_none() && path.is_none()).then(|| {
-        fmt::layer()
-            .event_format(OneLine(Format::default()))
-            .with_writer(move || -> Box<dyn Write> {
-                if around {
-                    Box::new(status::LogWriter)
-                } else {
-                    Box::new(io::stderr())
-                }
-            })
-            .with_filter(filter)
+    let layer = layer.unwrap_or_else(|| {
+        if live {
+            // Print around the live block.
+            let to = || status::LogWriter;
+            lines(Format::default(), Head::None, to, filter)
+        } else if stderr_is_journal() {
+            // The journal has the time. The level stays, as `journalctl` does
+            // not show it.
+            let format = Format::default().without_time();
+            lines(format, Head::Journal, io::stderr, filter)
+        } else {
+            lines(Format::default(), Head::None, io::stderr, filter)
+        }
     });
     let _ = tracing_subscriber::registry()
-        .with(file_layer)
-        .with(stderr_layer)
+        .with(layer)
         .with(live.then_some(status::EventsLayer))
         // Filtered, so this layer does not turn on the levels below WARN for
         // everyone (`tracing::enabled!` would then say yes to DEBUG).
@@ -284,6 +315,43 @@ pub(crate) fn init(
         tracing::error!(target: "seedpipe", "{failed}; logging to stderr");
     }
     path
+}
+
+/// A layer that writes the log's lines `to` somewhere.
+fn lines<S, T, W>(
+    format: Format<Full, T>,
+    head: Head,
+    to: W,
+    filter: Targets,
+) -> Box<dyn Layer<S> + Send + Sync>
+where
+    S: tracing::Subscriber + for<'a> LookupSpan<'a> + Send + Sync,
+    T: FormatTime + Send + Sync + 'static,
+    W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
+{
+    fmt::layer()
+        .event_format(OneLine { format, head })
+        .with_ansi(false)
+        .with_writer(to)
+        .with_filter(filter)
+        .boxed()
+}
+
+/// Whether stderr is the journal: `$JOURNAL_STREAM` has its device and inode.
+/// That it is set does not say so, as it stays for a program whose stderr was
+/// sent elsewhere (systemd.exec(5)).
+#[cfg(target_os = "linux")]
+fn stderr_is_journal() -> bool {
+    use std::os::{fd::AsFd, linux::fs::MetadataExt};
+    let stderr = || File::from(io::stderr().as_fd().try_clone_to_owned()?).metadata();
+    std::env::var("JOURNAL_STREAM").is_ok_and(|journal| {
+        stderr().is_ok_and(|at| journal == format!("{}:{}", at.st_dev(), at.st_ino()))
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn stderr_is_journal() -> bool {
+    false
 }
 
 /// Log each panic, on one line with its thread and place. Rust's own text stays
@@ -301,11 +369,32 @@ fn hook_panics(logged_there: bool) {
     }));
 }
 
+/// Print `text` where stderr is the journal: each line is an error.
+fn eprint_errors(text: &str) {
+    for line in text.lines().filter(|line| !line.is_empty()) {
+        eprintln!("<3>{line}");
+    }
+}
+
+/// End over a command line, or a variable, that is not valid.
+pub(crate) fn refuse(error: &clap::Error) -> ! {
+    if error.use_stderr() && stderr_is_journal() {
+        eprint_errors(&error.to_string());
+        std::process::exit(error.exit_code());
+    }
+    error.exit()
+}
+
 /// Say why the command ends: on stderr, where whoever started it looks. The
 /// reason of a `daemon` is in its log file too, when the log is `in_file`, and
 /// among its last warnings, which the next run shows.
 pub(crate) fn fatal(message: &str, daemon: bool, in_file: bool) {
-    eprintln!("seedpipe: {message}");
+    let line = format!("seedpipe: {message}");
+    if stderr_is_journal() {
+        eprint_errors(&line);
+    } else {
+        eprintln!("{line}");
+    }
     if daemon && in_file {
         tracing::error!(target: "seedpipe", "{message}");
     } else if daemon {
@@ -313,15 +402,30 @@ pub(crate) fn fatal(message: &str, daemon: bool, in_file: bool) {
     }
 }
 
-/// The usual format, with every event on one line whatever its text holds. The
-/// name of a torrent may contain a line break, which would start a line that
-/// looks like one of ours, or a sequence that drives the reader's terminal.
-struct OneLine(Format);
+/// What stands before a line for the one who stores it.
+#[derive(Clone, Copy)]
+enum Head {
+    None,
+    /// `<4>`: sd-daemon(3).
+    Journal,
+    #[cfg(target_os = "linux")]
+    Syslog,
+}
 
-impl<S, N> FormatEvent<S, N> for OneLine
+/// The usual format behind a [`Head`], with every event on one line whatever its
+/// text holds. The name of a torrent may contain a line break, which would start
+/// a line that looks like one of ours, or a sequence that drives the reader's
+/// terminal.
+struct OneLine<T> {
+    format: Format<Full, T>,
+    head: Head,
+}
+
+impl<S, N, T> FormatEvent<S, N> for OneLine<T>
 where
     S: tracing::Subscriber + for<'a> LookupSpan<'a>,
     N: for<'a> FormatFields<'a> + 'static,
+    T: FormatTime,
 {
     fn format_event(
         &self,
@@ -330,8 +434,31 @@ where
         event: &tracing::Event<'_>,
     ) -> std::fmt::Result {
         let mut line = String::new();
-        self.0.format_event(ctx, Writer::new(&mut line), event)?;
-        writeln!(out, "{}", escaped(line.trim_end_matches('\n')))
+        self.format
+            .format_event(ctx, Writer::new(&mut line), event)?;
+        // syslog(3)'s numbers.
+        let severity = match *event.metadata().level() {
+            tracing::Level::ERROR => 3,
+            tracing::Level::WARN => 4,
+            tracing::Level::INFO => 6,
+            _ => 7,
+        };
+        let line = line.trim_end_matches('\n');
+        // Without the time the level begins the line, padded to five letters.
+        let line = match self.head {
+            Head::None => line,
+            Head::Journal => {
+                write!(out, "<{severity}>")?;
+                line.trim_start()
+            }
+            #[cfg(target_os = "linux")]
+            Head::Syslog => {
+                let now = std::time::SystemTime::now();
+                out.write_str(&syslog::header(severity, now))?;
+                line.trim_start()
+            }
+        };
+        writeln!(out, "{}", escaped(line))
     }
 }
 
@@ -357,7 +484,7 @@ pub(crate) fn escaped(text: &str) -> Cow<'_, str> {
 /// with a WARN filter: it keeps whatever it is given.
 struct RecentLog;
 
-impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for RecentLog {
+impl<S: tracing::Subscriber> Layer<S> for RecentLog {
     fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
         let meta = event.metadata();
         let mut line = status::Line::default();
@@ -391,20 +518,28 @@ mod tests {
 
     /// What `log` writes, without the times.
     fn logged(log: impl FnOnce()) -> String {
+        let text = logged_as(Format::default(), Head::None, log);
+        text.split_inclusive('\n')
+            .map(|line| line.split_once("Z ").map_or(line, |(_, line)| line))
+            .collect()
+    }
+
+    fn logged_as<T: FormatTime + Send + Sync + 'static>(
+        format: Format<Full, T>,
+        head: Head,
+        log: impl FnOnce(),
+    ) -> String {
         let kept = Kept::default();
         let to = kept.clone();
         let subscriber = tracing_subscriber::registry().with(
             fmt::layer()
-                .event_format(OneLine(Format::default()))
+                .event_format(OneLine { format, head })
                 .with_ansi(false)
                 .with_writer(move || to.clone()),
         );
         tracing::subscriber::with_default(subscriber, log);
         let bytes = kept.0.lock().map(|kept| kept.clone()).unwrap_or_default();
-        let text = String::from_utf8(bytes).unwrap_or_default();
-        text.split_inclusive('\n')
-            .map(|line| line.split_once("Z ").map_or(line, |(_, line)| line))
-            .collect()
+        String::from_utf8(bytes).unwrap_or_default()
     }
 
     /// A torrent's name cannot start a line of the log or colour the terminal,
@@ -441,6 +576,33 @@ mod tests {
         assert_eq!(escaped("Фильм\\n\t№1"), "Фильм\\n\t№1");
     }
 
+    /// Whoever stores the log gets each line's level in its own way.
+    #[test]
+    fn the_journal_and_the_system_log_get_the_severity() {
+        let log = || {
+            tracing::error!(target: "seedpipe", "a\nb");
+            tracing::warn!(target: "seedpipe", file = 3, "c");
+        };
+        let journal = Format::default().without_time();
+        assert_eq!(
+            logged_as(journal, Head::Journal, log),
+            "<3>ERROR seedpipe: a\\nb\n<4>WARN seedpipe: c file=3\n"
+        );
+        #[cfg(target_os = "linux")]
+        {
+            let format = Format::default().without_time().with_level(false);
+            let text = logged_as(format, Head::Syslog, log);
+            let id = std::process::id();
+            let expected = [(27, r"a\nb"), (28, "c file=3")];
+            for (line, (priority, message)) in text.lines().zip(expected) {
+                assert!(line.starts_with(&format!("<{priority}>")), "{line}");
+                let end = format!(" seedpipe[{id}]: seedpipe: {message}");
+                assert!(line.ends_with(&end), "{line}");
+            }
+            assert_eq!(text.lines().count(), 2, "{text}");
+        }
+    }
+
     #[test]
     fn a_named_level_is_the_level_and_v_counts_from_the_default() {
         use LevelFilter as F;
@@ -468,6 +630,8 @@ mod tests {
             verbose,
             log_level,
             log_file: None,
+            #[cfg(target_os = "linux")]
+            syslog: false,
             log_max: None,
         };
         let (error, info) = (Some(LogLevel::Error), Some(LogLevel::Info));

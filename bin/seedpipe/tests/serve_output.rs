@@ -289,3 +289,55 @@ fn only_errors_are_logged_when_asked() {
     assert!(stdout.contains("; LAN control on; "), "{stdout}");
     assert!(stderr.contains(" WARN seedpipe::daemon: the token has"));
 }
+
+/// Where stderr is the systemd journal each line of the log has its severity,
+/// the reason a start failed too, and no second time stamp. The variable alone
+/// does not make it one.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_journal_gets_the_severity() {
+    use std::os::linux::fs::MetadataExt;
+    let run = |args: &[&str], elsewhere: bool| {
+        let home = tempfile::tempdir().unwrap();
+        // The journal is a socket; what counts is the device and inode.
+        let path = home.path().join("journal");
+        let file = std::fs::File::create(&path).unwrap();
+        let at = file.metadata().unwrap();
+        let journal = format!("{}:{}", at.st_dev(), at.st_ino() + u64::from(elsewhere));
+        let mut child = Running(
+            command(home.path(), args)
+                .env("JOURNAL_STREAM", journal)
+                .stderr(file)
+                .spawn()
+                .unwrap(),
+        );
+        let mut stdout = BufReader::new(child.0.stdout.take().unwrap());
+        let mut lines = String::new();
+        // To the end of a failed start, else to a line after the warning.
+        while stdout.read_line(&mut lines).unwrap() > 0 && !lines.contains("LAN control on") {}
+        child.0.kill().unwrap();
+        assert!(!lines.contains('<'), "{lines}");
+        std::fs::read_to_string(path).unwrap()
+    };
+    let short = ["--lan-control", "--token", "short-1"];
+    let problem = "WARN seedpipe::daemon: the token has fewer than 8 characters";
+    let log = run(&short, false);
+    assert!(log.starts_with(&format!("<4>{problem}")), "{log}");
+    let log = run(&short, true);
+    assert!(log.contains(&format!("Z  {problem}")), "{log}");
+    assert!(!log.contains("<4>"), "{log}");
+    let log = run(&["--lan-control"], false);
+    assert!(log.starts_with("<3>seedpipe: "), "{log}");
+    assert!(log.contains("requires a token"), "{log}");
+    // The same where the log itself is elsewhere.
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("log");
+    let log = run(
+        &["--lan-control", "--log-file", file.to_str().unwrap()],
+        false,
+    );
+    assert!(log.starts_with("<3>seedpipe: "), "{log}");
+    let log = run(&["--log-level", "loud"], false);
+    assert!(log.starts_with("<3>error: invalid value 'loud'"), "{log}");
+    assert!(log.lines().all(|line| line.starts_with("<3>")), "{log}");
+}
