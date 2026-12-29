@@ -88,11 +88,10 @@ fn args(list: &[&str]) -> Vec<String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unreachable_daemon_names_the_cause_and_how_to_start_it() {
-    // A port nobody listens on.
-    let port = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
+    // Nobody listens on port 1, and it is below the ports the system hands to the
+    // tests beside this one. Holding a port without listening is no substitute:
+    // macOS then lets a connection time out instead of refusing it.
+    let port = 1;
     let out = seedpipe(args(&[
         "ls",
         "--server",

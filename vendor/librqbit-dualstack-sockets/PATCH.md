@@ -16,5 +16,11 @@ seedpipe asked no tracker there, HTTP ones included. The patch binds `0.0.0.0`
 on the same port instead when a dual-stack socket was asked for and the error
 says the system has none. A port in use still fails.
 
+A UDP socket on port 0 no longer sets SO_REUSEADDR (unless `reuseport` is asked
+for). On Linux two sockets that both set it can be given the same port, and the
+newer one then takes the other's packets: seedpipe's tracker socket stopped
+hearing answers, rarely, when another program or another of its own sockets
+got its port.
+
 Nothing else changes.
 It also renames an unused parameter on Windows (`_name`), which warned once the crate became a path dependency.
