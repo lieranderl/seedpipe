@@ -39,6 +39,12 @@ date when cutting the release.
   **Always** had to be pressed after it. A default player is now chosen only under
   **Settings > Playback > Video player**; one chosen earlier with **Always** stays.
 
+- **Back to the app that sent the link in more cases.** The Android app already returned there
+  when a player closed. It now does so after VLC too, and when you press Back or **Cancel**
+  before a player opens: while the link is added or buffers, or in the **Play with** list.
+  Until now you ended up in Seedpipe's library. After VLC, Seedpipe offers the next episode
+  once you open it again.
+
 ## [1.9.0] - 2026-12-29
 
 ### Added
