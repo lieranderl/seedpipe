@@ -10,12 +10,14 @@ mod budget;
 mod clock;
 mod geometry;
 mod ids;
+mod outage;
 
 pub use bitset::BitSet;
 pub use budget::{Admit, Full, SlabBudget};
 pub use clock::{Clock, ManualClock, Tick, ticks};
 pub use geometry::{ByteRange, FileSpan, Geometry, GeometryError};
 pub use ids::{BlockKey, FileIdx, Gen, PeerSlot, PieceIdx, ReaderId};
+pub use outage::Outage;
 
 /// Size of a request block, as in every BitTorrent client.
 pub const BLOCK_LEN: u32 = 16 * 1024;

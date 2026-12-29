@@ -27,9 +27,20 @@ date when cutting the release.
   that cannot be read, a short token, DLNA or mDNS that cannot start: these were plain
   lines on stderr. They are now log lines with a time and a level, so they are in the file
   of `--log-file` and under **Recent warnings** too.
+- **An error in the log now means that something needs you.** A library that cannot be
+  opened, read or saved, an HTTP port that takes no connections, a blocklist that was not
+  loaded, an HLS or DLNA server that cannot start: these were warnings, beside peers that
+  were banned and films that stalled.
 
 ### Fixed
 
+- A full disk or a lack of file descriptors no longer fills the log, with up to ten lines
+  a second. There is one line when it begins, one every 6 hours, and one when it is over.
+- HTTPS settings saved in the console or the Android app that do not work after a restart
+  now leave an error in the log.
+- **The `stream paused` warning says where the film stood still.** It gave the place and
+  the peers of up to a second later, when the player was often far ahead, at a part that was
+  never missing. The pauses since the last such line are now logged when Seedpipe stops.
 - **The log says why `serve` did not start.** With `--log-file` the reason went only to
   stderr, which a router's or a TV's start script may throw away. It is now in the file as
   well. A crash (a panic), and a start that failed on a port in use, show under

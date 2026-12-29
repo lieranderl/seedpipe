@@ -70,7 +70,7 @@ impl PeerBlocklist {
                             Some(list)
                         }
                         Err(error) => {
-                            tracing::warn!(path = %self.path.display(), %error, "IP blocklist not loaded; nothing is blocked");
+                            tracing::error!(path = %self.path.display(), %error, "IP blocklist not loaded; nothing is blocked");
                             None
                         }
                     }

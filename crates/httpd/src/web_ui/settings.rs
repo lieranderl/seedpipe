@@ -246,7 +246,7 @@ impl Settings {
                 Ok(Some(saved)) => values = saved,
                 Ok(None) => {}
                 Err(error) => {
-                    tracing::warn!(%error, "could not load browser settings; using defaults")
+                    tracing::error!(%error, "could not load browser settings; using defaults")
                 }
             }
         }
@@ -393,7 +393,7 @@ pub(super) async fn save(
                     false,
                 ),
                 Err(error) => {
-                    tracing::warn!(%error, "could not save browser settings");
+                    tracing::error!(%error, "could not save browser settings");
                     (
                         input,
                         "Could not save the settings. Try again.".into(),

@@ -2036,7 +2036,8 @@ fn resume_result(engine: &Engine, result: Result<(), EngineError>) -> Result<Sta
         // A real store failure (full disk, I/O): the client should retry, not
         // conclude persistence is off.
         Err(error) => {
-            tracing::warn!(%error, "could not save a resume position");
+            // Every few seconds while a film plays; the engine warns.
+            tracing::debug!(%error, "could not save a resume position");
             Err(RESUME_NOT_SAVED)
         }
     }

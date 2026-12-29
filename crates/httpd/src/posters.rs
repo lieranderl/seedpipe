@@ -116,7 +116,7 @@ impl PosterSearch {
                 Ok(())
             };
             if let Err(error) = posters.blocking(read, None).await {
-                tracing::warn!(%error, "could not read the saved TMDB key");
+                tracing::error!(%error, "could not read the saved TMDB key");
             }
         }
         posters
@@ -229,7 +229,7 @@ fn saved_key(store: &dyn MetaStore) -> Option<String> {
     let bytes = match store.get_value(STORE_KEY) {
         Ok(bytes) => bytes?,
         Err(error) => {
-            tracing::warn!(%error, "could not read the saved TMDB key");
+            tracing::error!(%error, "could not read the saved TMDB key");
             return None;
         }
     };

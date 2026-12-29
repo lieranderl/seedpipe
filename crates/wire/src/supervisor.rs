@@ -3,7 +3,7 @@ use std::{
     io,
     net::SocketAddr,
     sync::{Arc, Weak},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use tokio::{
@@ -13,6 +13,8 @@ use tokio::{
 };
 
 use librqbit_dualstack_sockets::BindDevice;
+
+use seedpipe_types::Outage;
 
 use crate::{
     BoxConn, ConnectFuture, Transport, UtpTransport,
@@ -205,10 +207,16 @@ async fn supervise<T: Listener>(
     current: Option<watch::Sender<Option<Weak<T>>>>,
 ) {
     let mut delay = RETRY_MIN;
+    let mut outage = Outage::default();
+    let mut closed = Outage::default();
     loop {
         match active.accept().await {
             Ok((io, remote)) => {
                 delay = RETRY_MIN;
+                if let Some(failed) = outage.worked(Instant::now()) {
+                    let failed_s = failed.as_secs();
+                    tracing::warn!(kind = ?T::KIND, %addr, failed_s, "peers can connect again");
+                }
                 if output
                     .send(InboundConnection {
                         io,
@@ -224,7 +232,9 @@ async fn supervise<T: Listener>(
             Err(error) if exhausted(&error) => {
                 // Out of descriptors or memory: the listener is fine, so keep it and wait
                 // for resources instead of tearing it down or spinning.
-                tracing::warn!(kind = ?T::KIND, %addr, %error, "accept failed for lack of resources");
+                if outage.failed(Instant::now()).is_some() {
+                    tracing::warn!(kind = ?T::KIND, %addr, %error, "accept failed for lack of resources");
+                }
                 sleep(EXHAUSTED_BACKOFF).await;
             }
             Err(error) if transient(&error) => {
@@ -232,7 +242,9 @@ async fn supervise<T: Listener>(
                 sleep(Duration::from_millis(10)).await;
             }
             Err(error) => {
-                tracing::warn!(kind = ?T::KIND, %addr, %error, "listener stopped");
+                if outage.failed(Instant::now()).is_some() {
+                    tracing::warn!(kind = ?T::KIND, %addr, %error, "listener stopped; opening it again");
+                }
                 if let Some(current) = &current {
                     current.send_replace(None);
                 }
@@ -242,6 +254,7 @@ async fn supervise<T: Listener>(
                     delay = (delay * 2).min(RETRY_MAX);
                     match T::bind(addr, device.as_ref()).await {
                         Ok(listener) => {
+                            closed.worked(Instant::now());
                             active = Arc::new(listener);
                             if let Some(current) = &current {
                                 current.send_replace(Some(Arc::downgrade(&active)));
@@ -249,7 +262,12 @@ async fn supervise<T: Listener>(
                             break;
                         }
                         Err(error) => {
-                            tracing::warn!(kind = ?T::KIND, %addr, %error, "listener rebind failed")
+                            let now = Instant::now();
+                            // For the length told once peers can connect again.
+                            outage.failed(now);
+                            if closed.failed(now).is_some() {
+                                tracing::warn!(kind = ?T::KIND, %addr, %error, "listener rebind failed; will retry");
+                            }
                         }
                     }
                 }
@@ -407,6 +425,64 @@ mod tests {
         assert_eq!(start.elapsed(), EXHAUSTED_BACKOFF);
         assert_eq!(current.has_changed().ok(), Some(false));
         task.abort();
+    }
+
+    /// The socket is lost, and somebody else has the port.
+    struct LostListener;
+
+    impl Listener for LostListener {
+        const KIND: TransportKind = TransportKind::Tcp;
+
+        async fn bind(_: SocketAddr, _: Option<&BindDevice>) -> io::Result<Self> {
+            Err(io::ErrorKind::AddrInUse.into())
+        }
+
+        async fn accept(&self) -> io::Result<(BoxConn, SocketAddr)> {
+            Err(io::ErrorKind::InvalidInput.into())
+        }
+    }
+
+    /// The warnings of this thread, which runs a whole `#[tokio::test]`.
+    #[derive(Clone, Default)]
+    struct Warnings(Arc<std::sync::Mutex<Vec<String>>>);
+
+    impl tracing::Subscriber for Warnings {
+        fn enabled(&self, meta: &tracing::Metadata<'_>) -> bool {
+            *meta.level() <= tracing::Level::WARN
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::Id {
+            tracing::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::Id, _: &tracing::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            struct Line(String);
+            impl tracing::field::Visit for Line {
+                fn record_debug(&mut self, field: &tracing::field::Field, v: &dyn std::fmt::Debug) {
+                    self.0 += &format!(" {field}={v:?}");
+                }
+            }
+            let mut line = Line(String::new());
+            event.record(&mut line);
+            self.0.lock().unwrap().push(line.0);
+        }
+        fn enter(&self, _: &tracing::Id) {}
+        fn exit(&self, _: &tracing::Id) {}
+    }
+
+    /// Why the port cannot be opened again is told once, not with each try.
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_listener_says_once_why_it_stays_closed() {
+        let warnings = Warnings::default();
+        let _log = tracing::subscriber::set_default(warnings.clone());
+        let (output, _inbound) = mpsc::channel(1);
+        let addr = ([127, 0, 0, 1], 6881).into();
+        let lost = supervise(addr, None, Arc::new(LostListener), output, None);
+        let _ = tokio::time::timeout(Duration::from_secs(60), lost).await;
+        let lines = warnings.0.lock().unwrap();
+        assert_eq!(lines.len(), 2, "{lines:#?}");
+        assert!(lines[0].contains("listener stopped"), "{lines:#?}");
+        assert!(lines[1].contains("address in use"), "{lines:#?}");
     }
 
     #[tokio::test(start_paused = true)]

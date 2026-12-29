@@ -217,6 +217,8 @@ pub struct Faults {
     pub encrypted: bool,
     /// Serve at most this many payload bytes per second on each connection.
     pub rate_bps: Option<u64>,
+    /// Which pieces it has. Without: every one.
+    pub has: Option<fn(u32) -> bool>,
 }
 
 /// Start a seeder that has every piece, unchokes on Interested and serves requests.
@@ -299,13 +301,15 @@ async fn seeder_gated(
                 let Ok(mut peer) = PeerConnection::open(sock, &local, Role::Inbound).await else {
                     return;
                 };
-                if peer.capabilities().fast {
+                if peer.capabilities().fast && faults.has.is_none() {
                     let _ = peer.send_fast(FastMessage::HaveAll).await;
                 } else {
                     let pieces = (data.len() as u64).div_ceil(piece_len) as usize;
                     let mut bits = vec![0u8; pieces.div_ceil(8)];
                     for i in 0..pieces {
-                        bits[i / 8] |= 0x80 >> (i % 8);
+                        if faults.has.is_none_or(|has| has(i as u32)) {
+                            bits[i / 8] |= 0x80 >> (i % 8);
+                        }
                     }
                     let _ = peer
                         .send(&Message::Bitfield(librqbit_bencode::ByteBuf(&bits)))

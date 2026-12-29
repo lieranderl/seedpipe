@@ -189,7 +189,7 @@ impl RedbStore {
                 std::fs::rename(path, &aside).map_err(|e| {
                     OpenError::Io(format!("cannot move {} aside: {e}", path.display()))
                 })?;
-                tracing::warn!(path = %path.display(), moved_to = %aside.display(), %error, "store unreadable; starting empty");
+                tracing::error!(path = %path.display(), moved_to = %aside.display(), %error, "store unreadable; starting empty");
                 Self::open_locked(path, cache_bytes, &opening).map(|s| (s, Some(aside)))
             }
             Err(e) => Err(e),

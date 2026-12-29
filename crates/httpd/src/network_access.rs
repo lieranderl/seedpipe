@@ -155,17 +155,21 @@ impl NetworkAccess {
                 })
                 .transpose()
         })
-        .await;
+        .await
+        .map_err(|error| error.to_string())
+        .flatten();
         match saved {
-            Ok(Ok(Some(settings))) => {
+            Ok(Some(settings)) => {
                 if let Err(error) = self.apply(settings.clone(), false).await {
+                    tracing::error!(%error, "cannot serve HTTPS as saved");
                     let mut current = self.current.lock().await;
                     current.settings = settings;
                     current.error = Some(error);
                 }
             }
-            Ok(Ok(None)) => {}
-            _ => {
+            Ok(None) => {}
+            Err(error) => {
+                tracing::error!(%error, "cannot serve HTTPS as saved");
                 self.current.lock().await.error =
                     Some("Could not read the saved network settings.".into())
             }
@@ -262,7 +266,7 @@ impl NetworkAccess {
                         if let Err(error) =
                             crate::serve_with(router, listener, stopped, Some(configs)).await
                         {
-                            tracing::warn!(%error, "embedded HTTPS listener stopped");
+                            tracing::error!(%error, "embedded HTTPS listener stopped");
                         }
                     });
                     current.listener = Some(Listener {

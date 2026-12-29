@@ -106,7 +106,7 @@ fn system_roots(dirs: &[&str]) -> Vec<reqwest::Certificate> {
             return roots;
         }
     }
-    tracing::warn!("no system CA certificates found; HTTPS trackers will fail");
+    tracing::error!("no system CA certificates found; HTTPS trackers will fail");
     Vec::new()
 }
 

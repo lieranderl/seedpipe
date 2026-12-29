@@ -339,6 +339,15 @@ async fn serve_with(
     serve_limited(app, listener, shutdown, tls, limits).await
 }
 
+/// Whether accepting failed for one client only.
+fn client_gone(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind::*;
+    matches!(
+        error.kind(),
+        ConnectionAborted | ConnectionReset | ConnectionRefused | Interrupted
+    )
+}
+
 async fn serve_limited(
     app: Router,
     listener: tokio::net::TcpListener,
@@ -353,14 +362,29 @@ async fn serve_limited(
     let refusing = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_REFUSING));
     let mut conns = tokio::task::JoinSet::new();
     let stop = tokio_util_like::Stop::default();
+    let mut outage = seedpipe_types::Outage::default();
     loop {
         let (sock, peer_addr) = tokio::select! {
             () = &mut shutdown => break,
             a = listener.accept() => match a {
-                Ok(a) => a,
-                Err(e) => {
+                Ok(a) => {
+                    if let Some(failed) = outage.worked(std::time::Instant::now()) {
+                        let failed_s = failed.as_secs();
+                        tracing::warn!(scheme, failed_s, "HTTP connections are accepted again");
+                    }
+                    a
+                }
+                // A client that hung up while it waited: the listener is fine.
+                Err(error) if client_gone(&error) => {
+                    tracing::debug!(scheme, %error, "HTTP client gone before it was accepted");
+                    continue;
+                }
+                Err(error) => {
                     // EMFILE and friends: back off instead of spinning.
-                    tracing::warn!(error = %e, "HTTP accept failed");
+                    if let Some(failing) = outage.failed(std::time::Instant::now()) {
+                        let failing_s = failing.map(|d| d.as_secs());
+                        tracing::error!(scheme, %error, failing_s, "HTTP accept failed");
+                    }
                     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                     continue;
                 }

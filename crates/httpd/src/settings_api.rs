@@ -63,7 +63,7 @@ impl SaveError {
             Self::NoStore => "Persistence is off, so engine settings cannot be saved.".to_owned(),
             Self::Invalid(detail) => detail,
             Self::Store(error) => {
-                tracing::warn!(%error, "could not save engine settings");
+                tracing::error!(%error, "could not save engine settings");
                 "Could not save the settings. Try again.".to_owned()
             }
         }
@@ -192,7 +192,7 @@ impl SettingsService {
             return EngineSettings::default();
         };
         EngineSettings::load(store).unwrap_or_else(|error| {
-            tracing::warn!(%error, "could not read saved engine settings");
+            tracing::error!(%error, "could not read saved engine settings");
             EngineSettings::fallback(store)
         })
     }

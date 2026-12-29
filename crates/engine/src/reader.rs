@@ -27,7 +27,7 @@ use crate::{EngineMetrics, StreamHealth, actor::ActorMsg, clock::MonoClock};
 const MOVED_EVERY: Duration = Duration::from_millis(50);
 /// Watchdog steps (DESIGN §10): a wait that reached this one (3 s) may have paused
 /// the film, one that reached the next (10 s) is warned of.
-const PAUSED: u8 = 2;
+pub(crate) const PAUSED: u8 = 2;
 const STUCK: u8 = 3;
 
 /// What the log is to say about a reader's waits.
