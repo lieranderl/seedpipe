@@ -11,10 +11,25 @@ use seedpipe_engine::{TorrentCategory, TorrentDetails};
 /// series, else the name as it is. Without a category, only a name that is
 /// clearly a video's is changed; music and the rest keep theirs.
 pub(crate) fn display_title<'a>(details: &'a TorrentDetails, name: &'a str) -> Cow<'a, str> {
-    if let Some(title) = &details.title {
-        return Cow::Borrowed(title);
+    match &details.title {
+        Some(title) => Cow::Borrowed(title),
+        None => named_title(name, details.category),
     }
-    let film = match details.category {
+}
+
+/// The title to save for the one an app sent with a torrent it adds. NUM sends
+/// a tracker's name for the torrent, `[NUM] Film / Original / 2026 / BDRip`:
+/// that is read as a torrent's own name is, `Film (2026)`.
+pub(crate) fn sent_title(title: &str, category: TorrentCategory) -> Cow<'_, str> {
+    match title.strip_prefix("[NUM] ") {
+        Some(name) => named_title(name.trim_start(), category),
+        None => Cow::Borrowed(title),
+    }
+}
+
+/// What `name` says the title of a film or a series is, else the name.
+fn named_title(name: &str, category: TorrentCategory) -> Cow<'_, str> {
+    let film = match category {
         TorrentCategory::Movie => Some(true),
         TorrentCategory::Series => Some(false),
         TorrentCategory::None => None,
@@ -1025,6 +1040,42 @@ pub(crate) fn this_year() -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first two are what NUM 1.0.156 sends.
+    #[test]
+    fn a_title_from_num_is_read_as_a_name() {
+        use TorrentCategory::{Movie, None, Other, Series};
+        for (title, category, saved) in [
+            (
+                "[NUM] Колотун и волшебное королевство (2026) WEBRip 1080p",
+                Movie,
+                "Колотун и волшебное королевство (2026)",
+            ),
+            (
+                "[NUM] Лиля (1 сезон: 1-3 серии из 9) / 2026 / РУ / WEB-DLRip (AVC)",
+                Series,
+                "Лиля S01E01-E03",
+            ),
+            (
+                "[NUM] Синтел / Sintel / 2010 / ДБ / BDRip (1080p)",
+                Movie,
+                "Синтел (2010)",
+            ),
+            ("[NUM] Sintel.2010.1080p.mkv", None, "Sintel (2010)"),
+            ("[NUM] Sintel", Movie, "Sintel"),
+            ("[NUM] 2010 1080p", Other, "2010 1080p"),
+            // Any other title is the sender's to choose.
+            ("Sintel (2010) 1080p", Movie, "Sintel (2010) 1080p"),
+            (
+                "[Group] Sintel (2010) 1080p",
+                Movie,
+                "[Group] Sintel (2010) 1080p",
+            ),
+            ("[NUM]", Movie, "[NUM]"),
+        ] {
+            assert_eq!(sent_title(title, category), saved);
+        }
+    }
 
     fn release(name: &str) -> (Vec<String>, Option<u16>, bool) {
         let release = Release::parse(name, None, 2026);

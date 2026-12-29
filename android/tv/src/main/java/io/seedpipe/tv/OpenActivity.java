@@ -29,8 +29,8 @@ public final class OpenActivity extends Activity {
      * without asking. Absent, the library asks.
      */
     static final String EXTRA_MAY_PLAY = "may_play";
-    /** With {@link #ADD}: the title and the poster's address the other app gave ({@link LinkDetails}), if any. */
-    static final String EXTRA_TITLE = "title", EXTRA_POSTER = "poster";
+    /** With {@link #ADD}: the title, the poster's address and the category the other app gave ({@link LinkDetails}), if any. */
+    static final String EXTRA_TITLE = "title", EXTRA_POSTER = "poster", EXTRA_CATEGORY = "category";
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -62,6 +62,7 @@ public final class OpenActivity extends Activity {
             return library.setAction(ADD).setData(data).putExtra(EXTRA_MAY_PLAY, !web)
                     .putExtra(EXTRA_TITLE, LinkDetails.title(sent(intent, EXTRA_TITLE)))
                     .putExtra(EXTRA_POSTER, LinkDetails.poster(sent(intent, EXTRA_POSTER)))
+                    .putExtra(EXTRA_CATEGORY, LinkDetails.category(sent(intent, EXTRA_CATEGORY)))
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         }
         if (Intent.ACTION_SEARCH.equals(action)) {

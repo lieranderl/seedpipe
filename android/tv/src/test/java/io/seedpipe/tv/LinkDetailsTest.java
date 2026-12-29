@@ -11,19 +11,41 @@ final class LinkDetailsTest {
     private LinkDetailsTest() {}
 
     static void testATitleAndAPosterAreTheAddsFields() {
-        eq(Map.of("title", "Film", "poster_url", POSTER), LinkDetails.of("Film", POSTER, "Film.2024.1080p"));
-        eq(Map.of("title", "Film"), LinkDetails.of("Film", null, null));
-        eq(Map.of("poster_url", POSTER), LinkDetails.of("", POSTER, null));
-        eq(Map.of(), LinkDetails.of(null, null, null));
-        eq(Map.of(), LinkDetails.of(" ", "none", "Film"));
+        eq(Map.of("title", "Film", "poster_url", POSTER), LinkDetails.of("Film", POSTER, null, "Film.2024.1080p"));
+        eq(Map.of("title", "Film"), LinkDetails.of("Film", null, null, null));
+        eq(Map.of("poster_url", POSTER), LinkDetails.of("", POSTER, null, null));
+        eq(Map.of(), LinkDetails.of(null, null, null, null));
+        eq(Map.of(), LinkDetails.of(" ", "none", null, "Film"));
     }
 
     /** The server shows "Film (2024)" for this name, unless the same text is saved as the title. */
     static void testATitleThatOnlyRepeatsTheNameIsLeftOut() {
-        eq(Map.of(), LinkDetails.of("Film.2024.1080p ", null, "film.2024.1080p"));
-        eq(Map.of(), LinkDetails.of("Film.2024.1080p", null, "Film.2024.1080p.TORRENT"));
+        eq(Map.of(), LinkDetails.of("Film.2024.1080p ", null, null, "film.2024.1080p"));
+        eq(Map.of(), LinkDetails.of("Film.2024.1080p", null, null, "Film.2024.1080p.TORRENT"));
         String longName = "я".repeat(300);
-        eq(Map.of(), LinkDetails.of(longName, null, longName));
+        eq(Map.of(), LinkDetails.of(longName, null, null, longName));
+    }
+
+    /** What NUM 1.0.156 sends; the server reads the title out of its release name (sent_title in release.rs). */
+    static void testWhatNumSends() {
+        String title = "[NUM] Колотун и волшебное королевство (2026) WEBRip 1080p";
+        eq(Map.of("title", title, "poster_url", POSTER, "category", "movie"), LinkDetails.of(title, POSTER, "movie", "rutor.info"));
+        eq("Колотун и волшебное королевство (2026) WEBRip 1080p", LinkDetails.shown(title, "rutor.info"));
+    }
+
+    static void testAQuestionCallsATorrentByItsTitle() {
+        eq("Film", LinkDetails.shown(" Film\n", "Film.2024.1080p"));
+        eq("Film.2024.1080p", LinkDetails.shown(" ", "Film.2024.1080p"));
+        eq("[NUM]", LinkDetails.shown("[NUM] ", null));
+        eq(null, LinkDetails.shown(null, null));
+    }
+
+    static void testACategoryIsOneTheServerHas() {
+        eq("movie", LinkDetails.category(" Movie "));
+        eq("series", LinkDetails.category("tv"));
+        for (String same : new String[] {"series", "music", "other"}) eq(same, LinkDetails.category(same));
+        for (String text : new String[] {null, "", "none", "cartoon"}) eq(null, LinkDetails.category(text));
+        eq(Map.of("category", "series"), LinkDetails.of(null, null, "TV", null));
     }
 
     static void testATitleIsOneLine() {

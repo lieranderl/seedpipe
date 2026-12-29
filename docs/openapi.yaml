@@ -2011,7 +2011,7 @@ components:
       type: object
       properties:
         category: {$ref: '#/components/schemas/TorrentCategory', default: none}
-        title: {$ref: '#/components/schemas/Title', description: Display title.}
+        title: {$ref: '#/components/schemas/Title', description: 'Display title. One that NUM sends, a release name after "[NUM] ", is saved as the title that name gives.'}
         original_title: {$ref: '#/components/schemas/Title', description: Original-language title.}
         poster_url: {$ref: '#/components/schemas/HttpUrl', description: The poster image.}
         description_url: {$ref: '#/components/schemas/HttpUrl', description: A description page.}

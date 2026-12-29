@@ -760,8 +760,7 @@ public final class LibraryActivity extends Activity {
         } else {
             name = displayName(uri);
         }
-        // The link's own name says which release it is; the title sent with it is the next best.
-        if (name == null) name = details(intent, null).get("title");
+        name = LinkDetails.shown(intent.getStringExtra(OpenActivity.EXTRA_TITLE), name);
         if (plays) {
             confirmed(intent, true);
             return;
@@ -785,7 +784,7 @@ public final class LibraryActivity extends Activity {
     /** What the app that sent this ADD says about the torrent, which its link or file calls {@code name}. */
     private static Map<String, String> details(Intent intent, String name) {
         return LinkDetails.of(intent.getStringExtra(OpenActivity.EXTRA_TITLE),
-                intent.getStringExtra(OpenActivity.EXTRA_POSTER), name);
+                intent.getStringExtra(OpenActivity.EXTRA_POSTER), intent.getStringExtra(OpenActivity.EXTRA_CATEGORY), name);
     }
 
     private void confirmed(Intent intent, boolean watch) {
