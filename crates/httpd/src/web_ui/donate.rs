@@ -44,12 +44,13 @@ pub(super) fn section(lang: Lang) -> String {
     };
     let mut html =
         String::from(r#"<ul class="grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-3">"#);
-    for Method { name, hint, url } in methods {
+    for (index, Method { name, hint, url }) in methods.into_iter().enumerate() {
+        let button = if index == 0 { "btn btn-primary" } else { "btn" };
         let _ = write!(
             html,
             r#"
   <li class="flex flex-col gap-3 rounded-box border border-base-300 p-4">{code}
-    <a class="btn" href="{url}" target="_blank" rel="noopener noreferrer">{name} {external}</a>
+    <a class="{button}" href="{url}" target="_blank" rel="noopener noreferrer">{name} {external}</a>
     <p class="text-sm text-base-content/75">{hint}</p>
   </li>"#,
             code = qr(url),

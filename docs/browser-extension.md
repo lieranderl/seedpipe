@@ -46,7 +46,7 @@ A release's ZIP holds the same extension:
 ## 3. Connect it to the server
 
 1. In the extension's settings, enter **Server address** from step 1. To open the settings later, choose the Seedpipe icon, then **Settings**.
-2. Press **Connect** next to **Management token** and allow Chrome's request for access to the server. The settings show a two-digit number: select **Allow** where Seedpipe shows the same number, in the TV app or the web console, or run `seedpipe access NUMBER`. You should see **Connected. The token is saved.** A server that takes no access requests (an older one) says so: type the token from step 1 instead and press **Save and check**.
+2. Press **Connect** next to **Management token** and allow Chrome's request for access to the server. The settings show a two-digit number: select **Allow** where Seedpipe shows the same number, in the TV app or under **Notices** in the web console, or run `seedpipe access NUMBER`. You should see **Connected. The token is saved.** A server that takes no access requests (an older one) says so: type the token from step 1 instead and press **Save and check**.
    Then set the other choices and press **Save and check**. You should see **Saved. The server is connected.**
 3. To watch in the browser, open the server's address with `/ui` at the end, such as `http://127.0.0.1:7373/ui`, and sign in with the same token. To use VLC or another player instead, set **Play in** to the system player and save.
 4. Try it: right-click a magnet link and choose **Add and play**. [WebTorrent's free torrents](https://webtorrent.io/free-torrents) has films anyone may share.

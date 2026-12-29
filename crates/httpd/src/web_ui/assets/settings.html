@@ -1,18 +1,35 @@
 <main id="main" class="mx-auto flex max-w-6xl flex-wrap items-start gap-6 px-4 py-6 sm:px-6 sm:py-8"
-      data-signals="{_chosen: '', _seen: {playback: false, network: false, posters: false, access: false, support: false}, _top: {playback: false, network: false, posters: false, access: false, support: false}}">
+      data-signals="{_chosen: '', _seen: {playback: false, network: false, posters: false, access: false, support: false, about: false}, _top: {playback: false, network: false, posters: false, access: false, support: false, about: false}, _toast: '', _engineRestarting: false}"
+      data-computed:_section="$_chosen &amp;&amp; $_top[$_chosen] ? $_chosen : $_top.playback ? 'playback' : $_top.network ? 'network' : $_top.posters ? 'posters' : $_top.access ? 'access' : $_top.support ? 'support' : $_top.about ? 'about' : $_seen.playback ? 'playback' : $_seen.network ? 'network' : $_seen.posters ? 'posters' : $_seen.access ? 'access' : $_seen.support ? 'support' : $_seen.about ? 'about' : ''">
   <h1 class="basis-full text-3xl font-bold tracking-tight">Settings</h1>
+
+  <nav aria-label="Settings sections" class="sticky top-0 z-10 w-full bg-base-200 py-2 noscript:hidden lg:hidden"
+       data-signals:_settings-fragment="location.hash"
+       data-on:hashchange__window="$_settingsFragment = location.hash"
+       data-effect="const fragment = $_settingsFragment; $_chosen = fragment === '#network-access' ? 'access' : Array.from(el.querySelector('select').options).find(option => '#' + option.dataset.heading === fragment)?.value || ''">
+    <select class="select w-full sm:max-w-xs" aria-label="Settings sections" autocomplete="off"
+            data-effect="el.value = $_section || 'playback'"
+            data-on:change="const option = el.selectedOptions[0]; const hash = '#' + option.dataset.heading; history.replaceState(history.state, '', hash); $_settingsFragment = hash; $_chosen = option.value; document.querySelector(hash).scrollIntoView()">
+      <option value="playback" data-heading="playback-settings-heading">Playback</option>
+      <option value="network" data-heading="daemon-settings-heading">Network &amp; cache</option>
+      <option value="posters" data-heading="posters-heading">Posters</option>
+      <option value="access" data-heading="access-heading">Security &amp; access</option>
+      <option value="support" data-heading="support-heading">Support Seedpipe</option>
+      <option value="about" data-heading="about-heading">About</option>
+    </select>
+  </nav>
 
   <!-- The current section is the one chosen here while its heading is on screen,
        else the first one whose heading is, else the first one with any part on
        screen. A tall window can't scroll the last ones to its top. -->
-  <nav aria-label="Settings sections" class="flex-[1_1_12rem] lg:sticky lg:top-6 lg:max-w-56"
-       data-computed:_section="$_chosen &amp;&amp; $_top[$_chosen] ? $_chosen : $_top.playback ? 'playback' : $_top.network ? 'network' : $_top.posters ? 'posters' : $_top.access ? 'access' : $_top.support ? 'support' : $_seen.playback ? 'playback' : $_seen.network ? 'network' : $_seen.posters ? 'posters' : $_seen.access ? 'access' : $_seen.support ? 'support' : ''">
+  <nav aria-label="Settings sections" class="sticky top-6 hidden max-w-56 flex-[1_1_12rem] noscript:block lg:block">
     <ul class="menu w-full rounded-box border border-base-300 bg-base-100">
-      <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#playback-settings-heading" data-on:click="$_chosen = 'playback'" data-attr:aria-current="$_section == 'playback' &amp;&amp; 'location'">Playback</a></li>
-      <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#daemon-settings-heading" data-on:click="$_chosen = 'network'" data-attr:aria-current="$_section == 'network' &amp;&amp; 'location'">Network &amp; cache</a></li>
-      <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#posters-heading" data-on:click="$_chosen = 'posters'" data-attr:aria-current="$_section == 'posters' &amp;&amp; 'location'">Posters</a></li>
-      <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#access-heading" data-on:click="$_chosen = 'access'" data-attr:aria-current="$_section == 'access' &amp;&amp; 'location'">Security &amp; access</a></li>
-      <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#support-heading" data-on:click="$_chosen = 'support'" data-attr:aria-current="$_section == 'support' &amp;&amp; 'location'"><span class="whitespace-nowrap">Support Seedpipe</span> <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"/></svg></a></li>
+      <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#playback-settings-heading" data-on:click="$_chosen = 'playback'" data-class:menu-active="$_section === 'playback'" data-attr:aria-current="$_section === 'playback' &amp;&amp; 'location'">Playback</a></li>
+      <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#daemon-settings-heading" data-on:click="$_chosen = 'network'" data-class:menu-active="$_section === 'network'" data-attr:aria-current="$_section === 'network' &amp;&amp; 'location'">Network &amp; cache</a></li>
+      <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#posters-heading" data-on:click="$_chosen = 'posters'" data-class:menu-active="$_section === 'posters'" data-attr:aria-current="$_section === 'posters' &amp;&amp; 'location'">Posters</a></li>
+      <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#access-heading" data-on:click="$_chosen = 'access'" data-class:menu-active="$_section === 'access'" data-attr:aria-current="$_section === 'access' &amp;&amp; 'location'">Security &amp; access</a></li>
+      <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#support-heading" data-on:click="$_chosen = 'support'" data-class:menu-active="$_section === 'support'" data-attr:aria-current="$_section === 'support' &amp;&amp; 'location'"><span class="whitespace-nowrap">Support Seedpipe</span> <span class="text-primary">{{heart}}</span></a></li>
+      <li><a class="dark:aria-[current=location]:inset-ring dark:aria-[current=location]:inset-ring-base-content/45" href="#about-heading" data-on:click="$_chosen = 'about'" data-class:menu-active="$_section === 'about'" data-attr:aria-current="$_section === 'about' &amp;&amp; 'location'">About</a></li>
     </ul>
     <ul class="mt-4 flex flex-col gap-2 px-2 text-xs text-base-content/75">
       <li class="flex items-center gap-2"><span class="badge badge-xs badge-success badge-soft">Live</span>applies right away</li>
@@ -25,7 +42,7 @@
     <section class="card border border-base-300 bg-base-100" aria-labelledby="playback-settings-heading"
              data-on-intersect="$_seen.playback = true" data-on-intersect__exit="$_seen.playback = false">
       <div class="card-body gap-4">
-        <h2 id="playback-settings-heading" class="card-title scroll-mt-6"
+        <h2 id="playback-settings-heading" class="card-title scroll-mt-20 lg:scroll-mt-6"
             data-on-intersect="$_top.playback = true" data-on-intersect__exit="$_top.playback = false">Playback</h2>
         {{form}}
       </div>
@@ -35,7 +52,7 @@
              data-on-intersect="$_seen.network = true" data-on-intersect__exit="$_seen.network = false">
       <div class="card-body gap-4">
         <div>
-          <h2 id="daemon-settings-heading" class="card-title scroll-mt-6"
+          <h2 id="daemon-settings-heading" class="card-title scroll-mt-20 lg:scroll-mt-6"
               data-on-intersect="$_top.network = true" data-on-intersect__exit="$_top.network = false">Network &amp; cache</h2>
           <p class="text-sm text-base-content/75">Engine settings that apply when it starts.</p>
         </div>
@@ -46,7 +63,7 @@
     <section class="card border border-base-300 bg-base-100" aria-labelledby="posters-heading"
              data-on-intersect="$_seen.posters = true" data-on-intersect__exit="$_seen.posters = false">
       <div class="card-body gap-4">
-        <h2 id="posters-heading" class="card-title scroll-mt-6"
+        <h2 id="posters-heading" class="card-title scroll-mt-20 lg:scroll-mt-6"
             data-on-intersect="$_top.posters = true" data-on-intersect__exit="$_top.posters = false">Posters</h2>
         {{posters}}
       </div>
@@ -55,30 +72,35 @@
     <section class="card border border-base-300 bg-base-100" aria-labelledby="access-heading"
              data-on-intersect="$_seen.access = true" data-on-intersect__exit="$_seen.access = false">
       <div class="card-body gap-4">
-        <h2 id="access-heading" class="card-title scroll-mt-6"
+        <h2 id="access-heading" class="card-title scroll-mt-20 lg:scroll-mt-6"
             data-on-intersect="$_top.access = true" data-on-intersect__exit="$_top.access = false">Security &amp; access</h2>
         {{access}}
         {{network_access}}
       </div>
     </section>
 
-    <section class="card border border-base-300 bg-base-100" aria-labelledby="support-heading"
+    <section class="card border border-primary bg-base-100" aria-labelledby="support-heading"
              data-on-intersect="$_seen.support = true" data-on-intersect__exit="$_seen.support = false">
       <div class="card-body gap-4">
         <div>
-          <h2 id="support-heading" class="card-title scroll-mt-6"
-              data-on-intersect="$_top.support = true" data-on-intersect__exit="$_top.support = false">Support Seedpipe</h2>
+          <h2 id="support-heading" class="card-title scroll-mt-20 lg:scroll-mt-6"
+              data-on-intersect="$_top.support = true" data-on-intersect__exit="$_top.support = false"><span class="text-primary">{{heart}}</span> <span>Support Seedpipe</span></h2>
           <p class="text-sm text-base-content/75">Seedpipe is free. Donations pay for development time and test devices.</p>
         </div>
         {{donate}}
       </div>
     </section>
 
-    <section class="card border border-base-300 bg-base-100" aria-labelledby="about-heading">
+    <section class="card border border-base-300 bg-base-100" aria-labelledby="about-heading"
+             data-on-intersect="$_seen.about = true" data-on-intersect__exit="$_seen.about = false">
       <div class="card-body gap-4">
-        <h2 id="about-heading" class="card-title scroll-mt-6">About</h2>
+        <h2 id="about-heading" class="card-title scroll-mt-20 lg:scroll-mt-6"
+            data-on-intersect="$_top.about = true" data-on-intersect__exit="$_top.about = false">About</h2>
         {{about}}
       </div>
     </section>
   </div>
+  <div class="toast toast-end pointer-events-none z-50 items-end whitespace-normal">{{success-toast}}</div>
+  <div hidden data-on-signal-patch__debounce.6s="$_engineRestarting &amp;&amp; location.reload()" data-on-signal-patch-filter="{include: /^_engineRestarting$/}"></div>
+  {{network-saved}}
 </main>

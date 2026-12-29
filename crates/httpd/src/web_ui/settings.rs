@@ -330,14 +330,23 @@ pub(super) async fn page(
     State(ui): State<Ui>,
     Extension(session): Extension<BrowserSession>,
     profile: Option<Extension<ProfileName>>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
-    render_page(
+    let saved = session.secure && super::network_access::saved_redirect(&headers);
+    let mut page = render_page(
         &ui,
         &session,
         profile,
-        &super::network_access::Outcome::default(),
+        &super::network_access::Outcome::confirmation(saved),
     )
-    .await
+    .await;
+    if saved {
+        page.headers_mut().append(
+            header::SET_COOKIE,
+            axum::http::HeaderValue::from_static(super::network_access::CLEAR_SAVED_COOKIE),
+        );
+    }
+    page
 }
 
 pub(super) async fn render_page(
@@ -347,10 +356,20 @@ pub(super) async fn render_page(
     network: &super::network_access::Outcome,
 ) -> Response {
     let input = SettingsInput::from(&*ui.settings.values.lock().await);
-    let form = form(&ui.settings, &session.link_origin, &input, "", false);
+    let form = form(&ui.settings, &session.link_origin, &input, "");
     let effective =
         super::engine_settings::section(ui, profile.map(|Extension(name)| name.0)).await;
     let body = include_str!("assets/settings.html")
+        .replace("{{success-toast}}", views::SUCCESS_TOAST)
+        .replace(
+            "{{network-saved}}",
+            if network.saved() {
+                r#"<div hidden data-init="$_toast = 'Network settings saved.'"></div>
+  <noscript><p class="alert alert-success alert-soft">Network settings saved.</p></noscript>"#
+            } else {
+                ""
+            },
+        )
         .replace("{{form}}", &form)
         .replace("{{effective}}", &effective)
         .replace("{{posters}}", &super::posters::section(&ui.posters))
@@ -358,6 +377,10 @@ pub(super) async fn render_page(
         .replace(
             "{{network_access}}",
             &super::network_access::section(ui, session, network).await,
+        )
+        .replace(
+            "{{heart}}",
+            &super::icons::icon(super::icons::HEART, 18, true),
         )
         .replace("{{donate}}", &super::donate::section(session.lang))
         .replace(
@@ -412,19 +435,21 @@ pub(super) async fn save(
             )
         }
     };
+    let (error, signals) = if failed {
+        (message.as_str(), None)
+    } else {
+        (
+            "",
+            Some(serde_json::json!({ "_toast": message }).to_string()),
+        )
+    };
     actions::patches(
-        form(&ui.settings, &session.link_origin, &input, &message, failed),
-        None,
+        form(&ui.settings, &session.link_origin, &input, error),
+        signals.as_deref(),
     )
 }
 
-fn form(
-    settings: &Settings,
-    browser_origin: &str,
-    input: &SettingsInput,
-    message: &str,
-    failed: bool,
-) -> String {
+fn form(settings: &Settings, browser_origin: &str, input: &SettingsInput, error: &str) -> String {
     let hint = if settings.store.is_some() {
         "The address and lifetime apply to new console links. Changes are saved across restarts."
     } else {
@@ -433,7 +458,7 @@ fn form(
     include_str!("assets/settings-form.html")
         .replace("{{hint}}", hint)
         .replace("{{maximum}}", &MAX_MINUTES.to_string())
-        .replace("{{message}}", &views::message(message, failed))
+        .replace("{{message}}", &views::form_error(error))
         .replace(
             "{{fallback}}",
             &views::escape(settings.fallback_origin(browser_origin)),

@@ -72,15 +72,16 @@ pub(super) async fn add(
                     "Still fetching the torrent's details from peers. It appears in the library when they arrive."
                 }
             };
-            let message = views::message(text, false);
             let reset = PatchElements::new(views::add_form(ui.posters.enabled()))
                 .mode(ElementPatchMode::Replace)
                 .write_as_axum_sse_event();
+            let signals = serde_json::json!({
+                "_addOpen": false, "_addLink": "", "_addInvalid": false,
+                "_search": "", "_category": "", "_toast": text,
+            });
             response([
-                PatchElements::new(&message).write_as_axum_sse_event(),
                 reset,
-                PatchSignals::new(r#"{"_addOpen":false,"_addLink":"","_addInvalid":false,"_search":"","_category":""}"#)
-                    .write_as_axum_sse_event(),
+                PatchSignals::new(signals.to_string()).write_as_axum_sse_event(),
             ])
         }
         // An input error marks the link and file fields (aria-invalid, red outline).
@@ -179,24 +180,24 @@ async fn files_dialog(
 #[derive(Deserialize)]
 pub(super) struct ResumeFile {
     file: u32,
-    /// `continue`: dismissed from the Continue watching strip, which then
+    /// `continue`: dismissed from the Continue watching dialog, which then
     /// changes in place (no dialog opens, WEB-14).
     #[serde(default)]
     from: Option<String>,
 }
 
 /// Forget where a file stopped (and that it was watched), then show the file
-/// list again, or, from Continue watching, the strip without it.
+/// list again, or, from Continue watching, the list without it.
 pub(super) async fn clear_resume(
     State(ui): State<Ui>,
     Extension(session): Extension<BrowserSession>,
     Path(ih): Path<String>,
     Query(input): Query<ResumeFile>,
 ) -> Response {
-    let strip = input.from.as_deref() == Some("continue");
+    let continuing = input.from.as_deref() == Some("continue");
     let entry = match api::get_entry(&ui.engine, &ih) {
         Ok(entry) => entry,
-        Err(problem) if strip => return toast_error(problem.detail()),
+        Err(problem) if continuing => return toast_error(problem.detail()),
         Err(problem) => return dialog(Err(problem)),
     };
     // Otherwise the same row comes back with nothing said.
@@ -207,11 +208,11 @@ pub(super) async fn clear_resume(
             Some("Could not forget where it stopped. Try again.")
         }
     };
-    if strip {
+    if continuing {
         return match error {
             None => patches(
                 views::continue_watching_now(&ui.engine),
-                Some(r#"{"_toast":"Removed from Continue watching."}"#),
+                Some(r#"{"_toast":"Removed from Continue watching.","_toastError":""}"#),
             ),
             Some(error) => toast_error(error),
         };
@@ -221,8 +222,14 @@ pub(super) async fn clear_resume(
 
 /// The page's warning toast saying `text`.
 fn toast_error(text: &str) -> Response {
-    let signal = serde_json::json!({ "_toastError": text }).to_string();
+    let signal = serde_json::json!({ "_toast": "", "_toastError": text }).to_string();
     response([PatchSignals::new(signal).write_as_axum_sse_event()])
+}
+
+/// A successful dialog action returns to the library with a confirmation.
+fn close_with_toast(text: &str) -> Response {
+    let signals = serde_json::json!({ "_dialogOpen": false, "_toast": text });
+    response([PatchSignals::new(signals.to_string()).write_as_axum_sse_event()])
 }
 
 /// `GET /ui/torrents/{ih}`: the torrent's own page, with signed stream links
@@ -482,10 +489,7 @@ pub(super) async fn save_edit(
         }
     };
     match api::edit_details(&ui.engine, &ih, api::DetailsEdit::replace(details.clone())).await {
-        Ok(_) => patches(
-            views::message("Torrent details saved.", false),
-            Some(r#"{"_dialogOpen":false}"#),
-        ),
+        Ok(_) => close_with_toast("Torrent details saved."),
         Err(error) => dialog(Ok(views::edit_form(
             entry.info_hash(),
             entry.name(),
@@ -503,7 +507,7 @@ pub(super) const KEPT: &str = "Kept in the library.";
 /// with "Keep torrents in Seedpipe" off). As `POST /api/v1/torrents` without
 /// `temporary`, which is what the TV app sends: its magnet link added again,
 /// which keeps it. From the library's menu (a Datastar request) it says so in
-/// the page's message; from the torrent's page (a form) it goes back there.
+/// a toast; from the torrent's page (a form) it goes back there.
 pub(super) async fn keep(
     State(ui): State<Ui>,
     Path(ih): Path<String>,
@@ -526,7 +530,10 @@ pub(super) async fn keep(
         Err(problem) => Err(problem),
     };
     match (result, datastar) {
-        (Ok(_), true) => patches(views::message(KEPT, false), None),
+        (Ok(_), true) => {
+            let signals = serde_json::json!({ "_toast": KEPT });
+            response([PatchSignals::new(signals.to_string()).write_as_axum_sse_event()])
+        }
         (Ok(hash), false) => {
             axum::response::Redirect::to(&format!("/ui/torrents/{}", hash.as_string()))
                 .into_response()
@@ -570,12 +577,12 @@ pub(super) async fn deny_access(State(ui): State<Ui>, Path(id): Path<String>) ->
 /// Answer a request with `answer`, then show the ones left and what happened.
 fn answered(ui: &Ui, answer: impl FnOnce(&crate::AccessRequests) -> bool, done: &str) -> Response {
     let access = ui.access.as_deref();
-    let message = if access.is_some_and(answer) {
-        views::message(done, false)
+    let signals = if access.is_some_and(answer) {
+        serde_json::json!({ "_toast": done, "_toastError": "" })
     } else {
-        views::message("This request has expired or was already answered.", true)
+        serde_json::json!({ "_toast": "", "_toastError": "This request has expired or was already answered." })
     };
-    patches(format!("{}{message}", views::access_requests(access)), None)
+    patches(views::access_requests(access), Some(&signals.to_string()))
 }
 
 pub(super) async fn confirm_remove(State(ui): State<Ui>, Path(ih): Path<String>) -> Response {
@@ -588,10 +595,7 @@ pub(super) async fn remove(State(ui): State<Ui>, Path(ih): Path<String>) -> Resp
         Err(problem) => Err(problem),
     };
     match result {
-        Ok(()) => patches(
-            views::message("Torrent removed.", false),
-            Some(r#"{"_dialogOpen":false}"#),
-        ),
+        Ok(()) => close_with_toast("Torrent removed."),
         Err(problem) => dialog(Err(problem)),
     }
 }
@@ -634,10 +638,7 @@ pub(super) async fn remove_all(State(ui): State<Ui>, Json(input): Json<RemoveAll
         Ok(())
     });
     match removal.await {
-        Ok(Ok(())) => patches(
-            views::message("Torrents removed.", false),
-            Some(r#"{"_dialogOpen":false}"#),
-        ),
+        Ok(Ok(())) => close_with_toast("Torrents removed."),
         Ok(Err(problem)) => dialog(Err(problem)),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
@@ -781,8 +782,8 @@ pub(super) async fn stop_prebuffer(
         }
     }
     // The panel without the session, at once rather than at the next sample.
-    let panel = views::playback(&ui.engine).await;
-    patches(panel, None)
+    let playback = views::playback(&ui.engine).await;
+    patches(format!("{}{}", playback.badge(), playback.html), None)
 }
 
 /// The mark `file` stopped at, with the file's length.
@@ -938,12 +939,15 @@ pub(super) fn patches(html: String, signals: Option<&str>) -> Response {
     response([Some(patch), signal].into_iter().flatten())
 }
 
-/// Put `html` in place of the element with its id, without keeping what was
-/// typed in it.
-pub(super) fn replace(html: &str) -> Response {
-    response([PatchElements::new(html)
-        .mode(ElementPatchMode::Replace)
-        .write_as_axum_sse_event()])
+/// Reset a form, clearing what was typed, and confirm the successful action.
+pub(super) fn replace_with_toast(html: &str, message: &str) -> Response {
+    let signals = serde_json::json!({ "_toast": message }).to_string();
+    response([
+        PatchElements::new(html)
+            .mode(ElementPatchMode::Replace)
+            .write_as_axum_sse_event(),
+        PatchSignals::new(signals).write_as_axum_sse_event(),
+    ])
 }
 
 fn response(events: impl IntoIterator<Item = Event, IntoIter: Send + 'static>) -> Response {

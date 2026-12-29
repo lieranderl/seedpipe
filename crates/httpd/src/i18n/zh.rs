@@ -460,6 +460,13 @@ pub(super) const UI: &[(&str, &str)] = &[
     ),
     // The library page.
     ("Now streaming", "正在串流"),
+    ("No peers", "无节点"),
+    ("Active sessions: {n}", "活动会话：{0}"),
+    ("Playback needs attention", "播放需要注意"),
+    (
+        "Nothing is streaming or buffering.",
+        "当前没有正在串流或缓冲的内容。",
+    ),
     ("Paste link", "粘贴链接"),
     ("Add torrent", "添加种子"),
     ("Adding torrent…", "正在添加种子…"),
@@ -500,6 +507,8 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("Name", "名称"),
     ("Largest first", "最大优先"),
     ("Files", "文件"),
+    ("Files for {}", "{0} 的文件"),
+    ("Resume", "继续播放"),
     ("Playlist link (.m3u)", "播放列表链接（.m3u）"),
     ("Copy magnet link", "复制磁力链接"),
     ("Description page", "详情页"),
@@ -548,6 +557,10 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Seedpipe 自身的占用。CPU 100% 表示它可用的所有核心都已占满；“可用”是它还能使用的内存。",
     ),
     ("Continue watching", "继续观看"),
+    ("An app asks for access.", "有应用请求访问权限。"),
+    ("Notices", "通知"),
+    ("No notices right now.", "目前没有通知。"),
+    ("No unfinished files.", "没有未看完的文件。"),
     (", play from the start", "，从头播放"),
     ("Removed from Continue watching.", "已从继续观看中移除。"),
     // Card states.

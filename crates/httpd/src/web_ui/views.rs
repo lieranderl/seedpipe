@@ -19,7 +19,7 @@ use crate::release::display_title;
 const SLOW_WARNING: &str = "Connection too slow for smooth playback";
 const NO_PEERS_WARNING: &str =
     "No peers found yet, so nothing is downloading. Check the DHT and port settings.";
-/// The same warning for the compact Now streaming rows.
+/// Tooltip for the no-peers status in Now streaming.
 const NO_PEERS_SHORT: &str = "No peers yet, so nothing downloads.";
 /// How long a stream may go without peers or data before the console warns.
 const NO_PEERS_AFTER: Duration = Duration::from_secs(15);
@@ -42,14 +42,55 @@ pub(super) fn prebuffer_without_peers(engine: &Engine, hash: &Id20, file: u32) -
             && no_peers(status.peers, stream.download_bps, stream.age)
     })
 }
-const EMPTY_PLAYBACK: &str = r#"<div id="playback" data-streams-idle></div>"#;
+
+/// A library viewer's live stream details and toolbar summary.
+#[derive(PartialEq, Eq)]
+pub(super) struct Playback {
+    pub html: String,
+    pub count: usize,
+    pub has_warning: bool,
+}
+
+impl Default for Playback {
+    fn default() -> Self {
+        Self {
+            html: r#"<div id="playback" class="mt-4" data-streams-idle><p class="text-sm text-base-content/75">Nothing is streaming or buffering.</p></div>"#.to_owned(),
+            count: 0,
+            has_warning: false,
+        }
+    }
+}
+
+impl Playback {
+    pub fn badge(&self) -> String {
+        let count = self.count;
+        let visible = if count > 99 {
+            "99+".to_owned()
+        } else {
+            count.to_string()
+        };
+        // The mark says it without the colour.
+        let (color, mark, warning) = if self.has_warning {
+            ("badge-warning", "!", " · Playback needs attention")
+        } else if count > 0 {
+            ("badge-primary", "", "")
+        } else {
+            ("badge-ghost", "", "")
+        };
+        format!(
+            r#"<span id="playback-count" class="badge badge-sm {color} w-8 shrink-0" data-signals:_playback-warning="{}"><span aria-hidden="true">{visible}{mark}</span><span class="sr-only">Active sessions: {count}{warning}</span></span>"#,
+            self.has_warning
+        )
+    }
+}
 
 pub(super) struct Snapshot {
     pub library: Arc<Library>,
+    pub resume: Arc<str>,
     /// Bumped when a card's search text or category may have changed, so the
     /// page rechecks its filters.
     pub library_revision: u64,
-    pub playback: String,
+    pub playback: Playback,
     /// The [`access_requests`].
     pub access: String,
     /// The [`load::Meter`]'s line.
@@ -60,8 +101,9 @@ impl Snapshot {
     pub fn initial(engine: &Engine) -> Self {
         Self {
             library: Arc::new(library(engine, &Adding::default())),
+            resume: NOTHING_TO_CONTINUE.into(),
             library_revision: 0,
-            playback: EMPTY_PLAYBACK.to_owned(),
+            playback: Playback::default(),
             access: access_requests(None),
             load: load::EMPTY.to_owned(),
         }
@@ -201,9 +243,9 @@ pub(super) async fn sample(
             sampling.store(false, Ordering::Release);
             continue;
         }
-        let library = tick
-            .is_multiple_of(LIBRARY_EVERY)
-            .then(|| cards.render(&engine, &adding));
+        let render_library = tick.is_multiple_of(LIBRARY_EVERY);
+        let library = render_library.then(|| cards.render(&engine, &adding));
+        let resume = render_library.then(|| continue_watching_now(&engine));
         let load = load.line(tick);
         tick = tick.wrapping_add(1);
         let playback = playback(&engine).await;
@@ -214,8 +256,10 @@ pub(super) async fn sample(
         let woke = !sampling.swap(true, Ordering::AcqRel);
         snapshots.send_if_modified(|previous| {
             let library = library.filter(|(library, _)| *library != *previous.library);
+            let resume = resume.filter(|resume| resume != previous.resume.as_ref());
             let load = load.filter(|line| *line != previous.load);
             if library.is_none()
+                && resume.is_none()
                 && load.is_none()
                 && previous.playback == playback
                 && previous.access == access
@@ -231,6 +275,7 @@ pub(super) async fn sample(
             let load = load.unwrap_or_else(|| previous.load.clone());
             *previous = Arc::new(Snapshot {
                 library,
+                resume: resume.map_or_else(|| previous.resume.clone(), Arc::from),
                 library_revision: revision,
                 playback,
                 access,
@@ -301,17 +346,21 @@ pub(super) enum SignInError {
 
 /// The sign-in page, with the pairing-code form when `pairing` is on.
 pub(super) fn login(error: Option<SignInError>, pairing: bool) -> String {
+    let message = |text| {
+        format!(
+            r#"<p id="message" role="status" class="text-sm text-error empty:hidden">{}</p>"#,
+            escape(text)
+        )
+    };
     let error = match error {
         None => String::new(),
-        Some(SignInError::Token) => message("The management token was rejected.", true),
+        Some(SignInError::Token) => message("The management token was rejected."),
         Some(SignInError::Code) => message(
             "The pairing code was rejected: it is wrong, used or expired. Run seedpipe pair for a new one.",
-            true,
         ),
-        Some(SignInError::Busy) => message(
-            "Too many sign-in attempts from this device. Wait a moment and try again.",
-            true,
-        ),
+        Some(SignInError::Busy) => {
+            message("Too many sign-in attempts from this device. Wait a moment and try again.")
+        }
     };
     let pairing = if pairing {
         include_str!("assets/pair-form.html")
@@ -413,27 +462,30 @@ fn layout_with(page: Page, show_logout: bool, body: &str, script: &str) -> Strin
         .replace("{{script}}", &script)
         .replace("{{sprite}}", icons::sprite())
         .replace("{{navigation}}", &navigation)
+        .replace("{{heart}}", &icons::icon(icons::HEART, 16, true))
         .replace("{{language}}", language_menu())
         .replace("{{logout}}", logout)
         .replace("{{version}}", build_line())
         .replace("{{body}}", body)
 }
 
-/// The library page, its list in `sort` order.
-/// The library page. `notice` is the [`update_notice`], or empty; `access`
-/// the [`access_requests`].
+/// The two contents of the Library's Notices dialog.
+pub(super) struct Notices<'a> {
+    pub update: &'a str,
+    pub access: &'a str,
+}
+
+/// The library page, its torrent list in `sort` order.
 pub(super) fn page(
     show_logout: bool,
     library: &str,
-    playback: &str,
+    playback: &Playback,
     sort: Sort,
-    notice: &str,
-    access: &str,
+    resume: &str,
+    notices: Notices<'_>,
     find_posters: bool,
 ) -> String {
     let body = include_str!("assets/index.html")
-        .replace("{{access}}", access)
-        .replace("{{update}}", notice)
         .replace("{{click}}", CLICK)
         .replace("{{sorts}}", &sort_options(sort))
         .replace("{{sort}}", sort.as_str())
@@ -441,8 +493,21 @@ pub(super) fn page(
         .replace("{{load}}", load::EMPTY)
         .replace("{{add-form}}", &add_form(find_posters))
         .replace("{{categories}}", &category_filters())
-        .replace("{{playback}}", playback)
-        .replace("{{library}}", library);
+        .replace("{{success-toast}}", SUCCESS_TOAST)
+        .replace(
+            "{{dialog-status}}",
+            r#"<p role="status" class="mt-2 text-sm text-success empty:hidden" data-text="$_toast"></p>
+<p role="alert" class="mt-2 text-sm text-error empty:hidden" data-text="$_toastError"></p>
+<p role="alert" class="mt-2 hidden text-sm text-warning" data-class:hidden="!$_liveLost">Live updates stopped, so this page may be out of date.</p>"#,
+        )
+        .replace("{{playback-count}}", &playback.badge())
+        // Fill dynamic fragments from the end of the template. User-facing
+        // titles in a fragment can contain literal placeholder spellings.
+        .replacen("{{update}}", notices.update, 1)
+        .replacen("{{access}}", notices.access, 1)
+        .replacen("{{resume}}", resume, 1)
+        .replacen("{{playback}}", &playback.html, 1)
+        .replacen("{{library}}", library, 1);
     // Only the library page runs console.js; its Datastar expressions call it,
     // so it comes first.
     let script = format!(
@@ -466,10 +531,10 @@ pub(super) fn update_notice(release: Option<&crate::update::Release>) -> String 
     };
     let version = escape(&release.version);
     format!(
-        r#"<div id="update-notice" role="status" class="alert alert-info alert-soft hidden" data-version="{version}" data-class:hidden="localStorage.getItem('{UPDATE_DISMISSED}') === el.dataset.version">
+        r#"<div id="update-notice" role="status" class="alert alert-info alert-soft alert-vertical hidden justify-items-start text-left sm:alert-horizontal" data-version="{version}" data-init="$_updatePending = localStorage.getItem('{UPDATE_DISMISSED}') !== el.dataset.version" data-class:hidden="!$_updatePending">
   <div><p><span>seedpipe <span class="font-mono" translate="no">{version}</span> is out.</span> <a class="link" href="{url}" target="_blank" rel="noopener noreferrer">What's new</a></p>
   <p class="text-sm">Update it the way you installed it; on the TV, Settings &gt; About &gt; Check for updates installs it or names the file to install.</p></div>
-  <button class="btn btn-sm btn-ghost" type="button" data-on:click="const notice = el.closest('[data-version]'); localStorage.setItem('{UPDATE_DISMISSED}', notice.dataset.version); notice.remove()">Dismiss</button>
+  <button class="btn btn-sm btn-ghost touch:h-11" type="button" data-on:click="localStorage.setItem('{UPDATE_DISMISSED}', el.closest('[data-version]').dataset.version); $_noticesClose.focus(); $_updatePending = false">Dismiss</button>
 </div>"#,
         url = escape(&release.url),
     )
@@ -480,9 +545,12 @@ pub(super) fn update_notice(release: Option<&crate::update::Release>) -> String 
 /// request names itself, so everything in it is escaped, and nothing in it
 /// changes with time: the element is redrawn only when requests come or go.
 pub(super) fn access_requests(access: Option<&crate::AccessRequests>) -> String {
-    let mut out =
-        r#"<div id="access-requests" class="flex flex-col gap-3 empty:hidden">"#.to_owned();
-    for app in access.into_iter().flat_map(|access| access.waiting()) {
+    let waiting = access.map_or_else(Vec::new, crate::AccessRequests::waiting);
+    let mut out = format!(
+        r#"<div id="access-requests" class="flex flex-col gap-3 empty:hidden" data-signals:_access-count="{}">"#,
+        waiting.len()
+    );
+    for app in waiting {
         let from: Vec<&str> = [app.address.as_deref(), app.origin.as_deref()]
             .into_iter()
             .flatten()
@@ -494,13 +562,13 @@ pub(super) fn access_requests(access: Option<&crate::AccessRequests>) -> String 
         };
         let _ = write!(
             out,
-            r#"<div id="access-{id}" role="alert" class="alert alert-warning alert-soft">
+            r#"<div id="access-{id}" role="alert" class="alert alert-warning alert-soft alert-vertical justify-items-start text-left sm:alert-horizontal">
   <div class="min-w-0"><p class="font-semibold"><span translate="no">{name}</span> <span>asks for access.</span></p>
   <p class="text-sm break-all" translate="no">{from}</p>
   <p class="text-sm"><span>Allow it only if you asked for it and it shows the number</span> <strong class="font-mono text-lg" translate="no">{code}</strong></p>
   <p class="text-sm">It can then manage torrents and settings.</p>{network}</div>
-  <div class="flex gap-2"><button class="btn btn-sm btn-ghost" type="button" data-on:click="@post('/ui/access/{id}/deny')">Don't allow</button>
-  <button class="btn btn-sm btn-primary" type="button" data-on:click="@post('/ui/access/{id}/allow')">Allow</button></div>
+  <div class="flex flex-wrap gap-2"><button class="btn btn-sm btn-ghost touch:h-11" type="button" data-on:click="$_noticesClose.focus(); @post('/ui/access/{id}/deny')">Don't allow</button>
+  <button class="btn btn-sm btn-primary touch:h-11" type="button" data-on:click="$_noticesClose.focus(); @post('/ui/access/{id}/allow')">Allow</button></div>
 </div>"#,
             id = escape(&app.id),
             name = escape(&app.name),
@@ -512,14 +580,17 @@ pub(super) fn access_requests(access: Option<&crate::AccessRequests>) -> String 
     out
 }
 
-pub(super) fn message(text: &str, error: bool) -> String {
-    let class = if error {
-        "text-sm text-error empty:hidden"
-    } else {
-        "text-sm text-success empty:hidden"
-    };
+/// The confirmation in the corner, for 6 s after the text last changed (the
+/// same text again does not extend it). It clears itself
+/// in a timeout: a change inside the debounced handler would start the wait
+/// again, and cut the next message short.
+pub(super) const SUCCESS_TOAST: &str = r#"<div role="status" data-on-signal-patch__debounce.6s="setTimeout(() => $_toast = '')" data-on-signal-patch-filter="{include: /^_toast$/}">
+  <div class="alert alert-success alert-soft hidden" data-class:hidden="$_toast === ''"><span data-text="$_toast"></span></div>
+</div>"#;
+
+pub(super) fn form_error(text: &str) -> String {
     format!(
-        r#"<p id="message" role="status" class="{class}">{}</p>"#,
+        r#"<p role="alert" class="text-sm text-error empty:hidden">{}</p>"#,
         escape(text)
     )
 }
@@ -567,7 +638,7 @@ fn dialog_titled(title: &str, heading: &str, content: &str) -> String {
 pub(super) const CLICK: &str = "const a = seedpipe.act(evt); \
     const go = (r) => (r.dialog &amp;&amp; ($_dialogLoading = true, $_dialogFailed = false, $_dialogOpen = true), \
     r.method === 'get' ? @get(r.url, {retryMaxCount: 0}) : r.method === 'delete' ? @delete(r.url, {retryMaxCount: 0}) : @post(r.url, {retryMaxCount: 0})); \
-    a &amp;&amp; (a.copy ? a.copy.then((ok) => ok ? (a.inDialog ? ($_copyMessage = a.said) : ($_toast = a.said)) : go(a.fallback)) : go(a))";
+    a &amp;&amp; (a.copy ? ($_copyMessage = '', a.copy.then((ok) => ok ? (a.inDialog ? ($_copyMessage = a.said) : ($_toast = a.said)) : go(a.fallback))) : go(a))";
 
 /// Solid placeholder colours for torrents without a poster, picked by info hash.
 const TINTS: [&str; 8] = [
@@ -1727,9 +1798,6 @@ pub(super) struct Library {
     adding: Vec<Item>,
     /// Torrent cards, in info-hash order.
     cards: Vec<Item>,
-    /// The "Continue watching" strip (an empty, hidden `#continue-watching`
-    /// when nothing stopped part-way), patched by its id like the cards.
-    resume: String,
 }
 
 /// One element of the library list.
@@ -1831,19 +1899,21 @@ fn marked_new(html: &str) -> String {
     html.replacen(ITEM_TAG, "<li data-new ", 1)
 }
 
-/// How many files the console's "Continue watching" strip shows.
+/// How many files the console's "Continue watching" dialog shows.
 const CONTINUE_WATCHING: usize = 12;
-const NOTHING_TO_CONTINUE: &str = r#"<section id="continue-watching" hidden></section>"#;
+const NOTHING_TO_CONTINUE: &str = r#"<section id="continue-watching" class="mt-4" data-signals:_resume-count="0"><p class="text-sm text-base-content/75">No unfinished files.</p></section>"#;
 
-/// The "Continue watching" strip lists unfinished files, newest first. Each
+/// The "Continue watching" dialog lists unfinished files, newest first. Each
 /// entry opens its torrent's file picker. The small button forgets the mark in
 /// place (WEB-14). The visible text names the episode of a pack (CDX-14).
 fn continue_watching(items: &[seedpipe_engine::ResumeItem]) -> String {
     let mut rows = String::new();
+    let mut count = 0;
     for item in items {
         let Some(stopped) = stopped(Some(item.mark), item.len) else {
             continue;
         };
+        count += 1;
         let hash = item.info_hash.as_string();
         let index = item.file;
         let title = escape(&display_title(&item.details, &item.name));
@@ -1871,7 +1941,7 @@ fn continue_watching(items: &[seedpipe_engine::ResumeItem]) -> String {
         let _ = write!(
             rows,
             r#"
-<li class="card card-border border-base-300 w-72 max-w-[85vw] shrink-0 snap-start flex-row items-center gap-1 bg-base-100 p-2" data-ih="{hash}">
+<li id="resume-{hash}-{index}" class="card card-border min-w-0 flex-row items-center gap-1 border-base-300 bg-base-100 p-2" data-ih="{hash}">
   <button type="button" class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-field text-left focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-primary" data-act="files">
     {cover}
     <span class="min-w-0 flex-1">
@@ -1881,7 +1951,7 @@ fn continue_watching(items: &[seedpipe_engine::ResumeItem]) -> String {
       <progress class="progress progress-primary mt-1 h-1 w-full" value="{percent}" max="100" aria-hidden="true"></progress>
     </span>
   </button>
-  <button type="button" class="btn btn-ghost btn-sm btn-square shrink-0 touch:size-11" aria-label="Forget where {named} stopped" title="Forget where it stopped" data-act="dismiss" data-file="{index}">{x}</button>
+  <button type="button" class="btn btn-ghost btn-sm btn-square shrink-0 touch:size-11" aria-label="Forget where {named} stopped" title="Forget where it stopped" data-act="dismiss" data-file="{index}" data-on:click="$_continueClose.focus()">{x}</button>
 </li>"#,
             files = icons::glyph("file", 20),
             x = icons::glyph("x", 16),
@@ -1891,15 +1961,14 @@ fn continue_watching(items: &[seedpipe_engine::ResumeItem]) -> String {
         return NOTHING_TO_CONTINUE.to_owned();
     }
     format!(
-        r#"<section id="continue-watching" class="flex flex-col gap-2" aria-labelledby="continue-heading">
-  <h2 id="continue-heading" class="text-xs font-semibold uppercase tracking-widest text-base-content/75">Continue watching</h2>
-  <ul class="-mx-1 flex snap-x gap-3 overflow-x-auto px-1 pb-2">{rows}
+        r#"<section id="continue-watching" class="mt-4" data-signals:_resume-count="{count}">
+  <ul class="grid gap-3 sm:grid-cols-2">{rows}
   </ul>
 </section>"#
     )
 }
 
-/// The strip as it is now, for an answer that changed it.
+/// The current list, also used to answer the action that removed an entry.
 pub(super) fn continue_watching_now(engine: &Engine) -> String {
     continue_watching(&engine.continue_watching(CONTINUE_WATCHING))
 }
@@ -1918,14 +1987,21 @@ impl Library {
     pub fn html(&self, sort: Sort) -> String {
         if self.cards.is_empty() && self.adding.is_empty() {
             return format!(
-                r#"{LIBRARY_OPEN}<div data-library-empty class="flex flex-col items-center gap-2 rounded-box border border-dashed border-base-content/25 bg-base-100 px-4 py-12 text-center"><p class="text-lg font-semibold">No torrents yet</p><p class="text-sm text-base-content/75">Add a magnet link, info hash or .torrent file to get started.</p></div></div>"#
+                r#"{LIBRARY_OPEN}<div data-library-empty class="flex flex-col items-center gap-3 rounded-box border border-dashed border-base-content/25 bg-base-100 px-4 py-12 text-center">
+  <p class="text-lg font-semibold">No torrents yet</p>
+  <p class="text-sm text-base-content/75 [@media(hover:hover)_and_(pointer:fine)]:hidden">Add a magnet link, info hash or .torrent file to get started.</p>
+  <button id="library-upload" type="button" class="btn btn-outline hidden h-auto whitespace-normal py-2 [@media(hover:hover)_and_(pointer:fine)]:inline-flex"
+          data-on:click="document.getElementById('add-torrent-file')?.click()">
+    <svg class="shrink-0" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></svg>
+    <span>Drop a <strong>.torrent</strong> file anywhere or <span class="underline">choose one</span>, or paste a magnet link with <kbd class="kbd kbd-sm" data-text="/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘V' : 'Ctrl+V'">Ctrl+V</kbd></span>
+  </button>
+</div></div>"#
             );
         }
         let items = self.ordered(sort);
         let mut html =
             String::with_capacity(1024 + items.iter().map(|item| item.html.len()).sum::<usize>());
         html.push_str(LIBRARY_OPEN);
-        html.push_str(&self.resume);
         html.push_str(&self.summary);
         html.push_str(r#"<ul id="library-list" class="grid grid-cols-1 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))] sm:gap-x-5 sm:gap-y-6">"#);
         for item in items {
@@ -1967,9 +2043,6 @@ impl Library {
         }
         let mut patches = Vec::new();
         let mut morph = String::new();
-        if self.resume != old.resume {
-            morph.push_str(&self.resume);
-        }
         if self.summary != old.summary {
             morph.push_str(&self.summary);
         }
@@ -2061,13 +2134,11 @@ impl Cards {
         }
         self.0 = kept;
         let summary = summary(entries.len(), total);
-        let resume = continue_watching(&engine.continue_watching(CONTINUE_WATCHING));
         (
             Library {
                 summary,
                 adding,
                 cards,
-                resume,
             },
             rebuilt,
         )
@@ -2143,7 +2214,7 @@ fn card_key(entry: &Entry, details: &TorrentDetails, file: Option<&SingleFile>, 
     entry.total_len().hash(&mut hasher);
     entry.trackers().hash(&mut hasher);
     file.map(|file| {
-        let stopped = file.stopped.as_ref().map(|s| (s.at, &s.text));
+        let stopped = file.stopped.as_ref().map(|s| (s.at, s.start_ms, &s.text));
         (file.index, stopped, file.watched)
     })
     .hash(&mut hasher);
@@ -2290,6 +2361,23 @@ fn card_parts(
         Some(SingleFile { watched: true, .. }) => (choose(), mark("Watched")),
         _ => (choose(), String::new()),
     };
+    // The action every tile shows (a phone's rows are tapped on their cover,
+    // which always shows its glyph): it plays a single file from where it
+    // stopped, else opens the file list, as the cover always does. On a touch
+    // screen, where the buttons are bigger, it has a row of its own.
+    let resume = file.and_then(|file| {
+        let stopped = file.stopped.as_ref()?;
+        Some((file.index, stopped.start_ms?, stopped.clock()?))
+    });
+    let (card_label, card_aria, card_action, card_args) = match resume {
+        Some((index, at, time)) => (
+            "Resume",
+            format!("Resume {time}, {name}"),
+            "play",
+            format!(r#" data-file="{index}" data-start="{at}""#),
+        ),
+        None => ("Files", format!("Files for {name}"), "files", String::new()),
+    };
     let cover = poster(
         info_hash,
         details.poster_url.as_deref(),
@@ -2330,7 +2418,7 @@ fn card_parts(
         // The status has its own line, so no separator dot is needed after it.
         format!(r#"<span>{category_label}{size}</span>"#),
         format!(
-            r#"{stopped}</div><button type="button" class="btn btn-ghost btn-sm btn-square touch:size-11" title="{link_label}" aria-label="{link_label} for {name}" data-act="link"{link_file}>{link}</button><details class="dropdown dropdown-end noscript:hidden" data-preserve-attr="open"><summary class="btn btn-ghost btn-sm btn-square list-none touch:size-11" aria-label="More actions for {name}">{more}</summary><ul class="menu dropdown-content sp-menu" data-ignore-morph></ul></details></div></li>"#,
+            r#"{stopped}</div><button type="button" class="btn btn-sm btn-soft min-w-0 flex-1 px-2 max-sm:hidden touch:h-11 touch:basis-full" aria-label="{card_aria}" data-act="{card_action}"{card_args}>{card_label}</button><button type="button" class="btn btn-ghost btn-sm btn-square touch:size-11" title="{link_label}" aria-label="{link_label} for {name}" data-act="link"{link_file}>{link}</button><details class="dropdown dropdown-end noscript:hidden" data-preserve-attr="open"><summary class="btn btn-ghost btn-sm btn-square list-none touch:size-11" aria-label="More actions for {name}">{more}</summary><ul class="menu dropdown-content sp-menu" data-ignore-morph></ul></details></div></li>"#,
             // The controls' aria-labels name them; their icons add nothing.
             link = icons::glyph_in_hidden("link", 16),
             more = icons::glyph_in_hidden("more", 18),
@@ -2339,11 +2427,11 @@ fn card_parts(
 }
 
 /// The "Now streaming" panel as it is now.
-pub(super) async fn playback(engine: &Engine) -> String {
+pub(super) async fn playback(engine: &Engine) -> Playback {
     let mut torrents = engine.list();
     torrents.retain(|torrent| !torrent.stream_statuses().is_empty());
     if torrents.is_empty() {
-        return EMPTY_PLAYBACK.to_owned();
+        return Playback::default();
     }
     torrents.sort_unstable_by_key(TorrentHandle::info_hash);
     let mut samples = stream::iter(torrents.into_iter().map(|torrent| async move {
@@ -2351,7 +2439,9 @@ pub(super) async fn playback(engine: &Engine) -> String {
         (torrent, status)
     }))
     .buffered(8);
-    let mut html = String::from(r#"<div id="playback" class="flex flex-col gap-4">"#);
+    let mut html = String::from(r#"<div id="playback" class="mt-4 flex flex-col gap-4">"#);
+    let mut count = 0;
+    let mut has_warning = false;
     let threshold = Duration::from_micros(engine.config().sched.stall_ladder[2]);
     while let Some((torrent, status)) = samples.next().await {
         let hash = torrent.info_hash().as_string();
@@ -2366,35 +2456,29 @@ pub(super) async fn playback(engine: &Engine) -> String {
                 .map(|file| (file.padding, file.path.last())),
         )
         .is_some();
-        // Only buffering sessions and no player: one slim row per file.
-        let slim = status
-            .as_ref()
-            .is_ok_and(|status| status.streams.iter().all(|stream| stream.reader.prebuffer));
         let _ = write!(
             html,
-            r#"<article id="playing-{hash}" class="flex flex-col gap-2" data-ih="{hash}"><div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"><h3 class="{} font-semibold break-all" translate="no">{name}</h3>"#,
-            if slim { "text-base" } else { "text-lg" }
+            r#"<article id="playing-{hash}" class="flex flex-col gap-2" data-ih="{hash}"><div><h3 class="text-base font-semibold wrap-anywhere" translate="no">{name}</h3>"#,
         );
         if let Ok(status) = status {
-            // The slim bar keeps just the file rows.
-            if slim {
-                html.push_str(r#"</div><ul class="flex flex-col gap-2">"#);
-            } else {
-                let _ = write!(
-                    html,
-                    r#"<p class="text-xs text-neutral-content/80">{} peers · ↓ {}/s torrent download</p></div><ul class="flex flex-col gap-2">"#,
-                    status.connected,
-                    bytes(status.download_bytes_per_sec)
-                );
-            }
+            let torrent_stats = format!(
+                "{} peers · ↓ {}/s torrent download",
+                status.connected,
+                bytes(status.download_bytes_per_sec)
+            );
+            let _ = write!(
+                html,
+                r#"<p class="truncate text-xs text-base-content/75" title="{torrent_stats}">{torrent_stats}</p></div><ul class="flex flex-col gap-2">"#,
+            );
             let min_window = engine.config().sched.min_window;
             for stream in status.streams {
+                count += 1;
                 let reader = &stream.reader;
                 let file = torrent.meta().file(reader.file).map_or_else(
                     || format!("File {}", reader.file.0),
                     |file| escape(&file.path.join("/")),
                 );
-                let state = if reader.prebuffer {
+                let (state, ready_bytes, target_bytes, scan_limited, ready) = if reader.prebuffer {
                     // The session's own figures; peeking does not extend its lease.
                     let (ready, ready_bytes, target, auto) = torrent
                         .prebuffer_session_peek(reader.id, reader.file)
@@ -2421,7 +2505,7 @@ pub(super) async fn playback(engine: &Engine) -> String {
                                 )
                             },
                         );
-                    if ready {
+                    let state = if ready {
                         "Ready to play".to_owned()
                     } else {
                         let auto = auto
@@ -2431,90 +2515,116 @@ pub(super) async fn playback(engine: &Engine) -> String {
                             "Buffering {}%{auto}",
                             crate::api::percent(ready, ready_bytes, target)
                         )
-                    }
+                    };
+                    (state, ready_bytes, Some(target), false, ready)
                 } else {
-                    match (reader.paused, reader.waiting) {
+                    let state = match (reader.paused, reader.waiting) {
                         (true, _) => "Reader paused".to_owned(),
                         (_, Some(wait)) if wait >= threshold => {
                             format!("Stalled · {:.1}s", wait.as_secs_f32())
                         }
                         (_, Some(wait)) => format!("Waiting · {:.1}s", wait.as_secs_f32()),
                         _ => "Serving".to_owned(),
-                    }
+                    };
+                    let ready = stream
+                        .target_window_bytes
+                        .is_some_and(|target| stream.buffer_ready_bytes >= target);
+                    (
+                        state,
+                        stream.buffer_ready_bytes,
+                        stream.target_window_bytes,
+                        stream.buffer_scan_limited,
+                        ready,
+                    )
                 };
-                let at_least = if stream.buffer_scan_limited {
-                    "≥ "
-                } else {
-                    ""
-                };
-                let ready = bytes(stream.buffer_ready_bytes);
-                let target = stream
-                    .target_window_bytes
+                let at_least = if scan_limited { "≥ " } else { "" };
+                let ready_size = bytes(ready_bytes);
+                let target = target_bytes
                     .map(|target| format!(" / {} target", bytes(target)))
                     .unwrap_or_default();
-                let meter = stream
-                    .target_window_bytes
+                let meter = target_bytes
                     .filter(|target| *target > 0)
                     .map(|target| {
-                        let percent = (stream.buffer_ready_bytes.min(target) * 100 / target).min(100);
+                        let percent = crate::api::percent(ready, ready_bytes, target);
                         format!(r#"<progress class="progress progress-primary w-full" max="100" value="{percent}" aria-label="Server buffer {percent} percent of target">{percent}%</progress>"#)
                     })
                     .unwrap_or_default();
-                let seconds =
-                    crate::telemetry::buffer_seconds(stream.buffer_ready_bytes, reader.needed_bps)
-                        .map(|seconds| format!(" ({at_least}{seconds:.1} s)"))
-                        .unwrap_or_default();
-                let verdict = match reader.health {
-                    StreamHealth::Ok => {
-                        r#"<span class="badge badge-sm badge-success badge-soft">Speed OK</span>"#
-                    }
-                    health => health_badge(health),
-                };
-                let warning = if no_peers(status.connected, reader.download_bps, reader.age) {
-                    format!(
-                        r#"<p role="status" class="flex w-full items-start gap-1.5 font-medium text-[#ffbf5e]"><span class="mt-0.5 shrink-0">{}</span><span>{NO_PEERS_SHORT} <a class="underline" href="/ui/settings">Check settings</a></span></p>"#,
-                        icons::icon(icons::ALERT, 16, false)
-                    )
-                } else if reader.health == StreamHealth::TooSlow {
-                    format!(r#"<p class="font-medium text-[#ffbf5e]">{SLOW_WARNING}</p>"#)
-                } else {
+                let seconds = crate::telemetry::buffer_seconds(ready_bytes, reader.needed_bps)
+                    .map(|seconds| format!(" ({at_least}{seconds:.1} s)"))
+                    .unwrap_or_default();
+                let buffer = format!("server buffer {at_least}{ready_size}{seconds}{target}");
+                let sent = if reader.prebuffer {
                     String::new()
+                } else {
+                    format!(r#"<p>{} sent to player</p>"#, bytes(reader.served),)
+                };
+                let no_peers = no_peers(status.connected, reader.download_bps, reader.age);
+                // Without peers the speeds say nothing; the way out takes their line.
+                let rates = if no_peers {
+                    r#"<a class="link" href="/ui/settings">Check settings</a>"#.to_owned()
+                } else {
+                    rates(reader.download_bps, reader.needed_bps)
+                };
+                has_warning |= no_peers || reader.health == StreamHealth::TooSlow;
+                let health = if no_peers {
+                    format!(
+                        r#"<span class="badge badge-sm badge-soft badge-warning" title="{NO_PEERS_SHORT}">No peers</span>"#,
+                    )
+                } else {
+                    match reader.health {
+                        StreamHealth::Ok => {
+                            r#"<span class="badge badge-sm badge-success badge-soft">Speed OK</span>"#.to_owned()
+                        }
+                        health => health_badge(health).to_owned(),
+                    }
                 };
                 let index = reader.file.0;
                 let actions = stream_actions(index, reader.prebuffer.then_some(reader.id), &file);
                 // The file name reopens its playback dialog, where it already is.
                 let title = if single {
                     format!(
-                        r#"<button type="button" class="btn btn-sm btn-ghost px-2 text-neutral-content touch:h-11" aria-label="Playback link for {file}" data-act="reopen" data-file="{index}">{}Playback link</button>"#,
+                        r#"<button type="button" class="btn btn-sm btn-ghost px-2 touch:h-11" aria-label="Playback link for {file}" data-act="reopen" data-file="{index}">{}Playback link</button>"#,
                         icons::glyph("play", 20)
                     )
                 } else {
                     format!(
-                        r#"<button type="button" class="inline-flex min-w-0 cursor-pointer items-center text-left font-medium break-all underline underline-offset-2 decoration-neutral-content/40 hover:decoration-neutral-content touch:min-h-11" title="Show the playback link" data-act="reopen" data-file="{index}"><span translate="no">{file}</span></button>"#
+                        r#"<button type="button" class="link inline-flex min-w-0 items-center text-left font-medium wrap-anywhere touch:min-h-11" title="Show the playback link" data-act="reopen" data-file="{index}"><span translate="no">{file}</span></button>"#
                     )
                 };
-                if slim {
-                    let _ = write!(
-                        html,
-                        r#"<li class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-box bg-black/20 px-3 py-2 text-sm">{title}<span class="badge badge-sm badge-ghost">{state}</span><span class="flex-1"></span>{actions}{warning}</li>"#
-                    );
-                } else {
-                    let _ = write!(
-                        html,
-                        r#"<li class="flex flex-col gap-2 rounded-box bg-black/20 p-3 text-sm"><div class="flex flex-wrap items-center gap-2">{title}<span class="badge badge-sm badge-ghost">{state}</span>{verdict}<span class="flex-1"></span>{actions}</div>{meter}<p class="text-xs text-neutral-content/80">{rates} · server buffer {at_least}{ready}{seconds}{target} · {} sent to player</p>{warning}</li>"#,
-                        bytes(reader.served),
-                        rates = rates(reader.download_bps, reader.needed_bps),
-                    );
-                }
+                // Status updates occupy the same row, away from the action buttons, and
+                // on a phone the buffer has room for two lines.
+                let _ = write!(
+                    html,
+                    r#"<li class="card gap-2 bg-base-200 p-3 text-sm">
+  <div class="flex flex-wrap items-center justify-between gap-2">{title}{actions}</div>
+  <div class="flex h-6 min-w-0 items-center justify-between gap-2">
+    <span class="badge badge-sm badge-ghost min-w-0 shrink" title="{state}"><span class="truncate">{state}</span></span>
+    <span class="shrink-0" role="status">{health}</span>
+  </div>
+  <div class="flex h-2 items-center">{meter}</div>
+  <div class="grid gap-1 text-xs text-base-content/75">
+    <p>{rates}</p><p class="max-sm:min-h-8">{buffer}</p>{sent}
+  </div>
+</li>"#,
+                );
             }
             html.push_str("</ul>");
         } else {
-            html.push_str(r#"</div><p class="text-sm text-neutral-content/80">Stream statistics temporarily unavailable.</p>"#);
+            count += torrent.stream_statuses().len();
+            html.push_str(r#"</div><p class="text-sm text-base-content/75">Stream statistics temporarily unavailable.</p>"#);
         }
         html.push_str("</article>");
     }
     html.push_str("</div>");
-    html
+    if count == 0 {
+        Playback::default()
+    } else {
+        Playback {
+            html,
+            count,
+            has_warning,
+        }
+    }
 }
 
 /// A panel row's buttons: Copy link, and Stop for a buffering session (a
@@ -2522,17 +2632,17 @@ pub(super) async fn playback(engine: &Engine) -> String {
 /// `session`: a file has one for each viewer who buffers it. `file` is the
 /// escaped file name; the torrent is the row's article (`data-ih`).
 fn stream_actions(index: u32, session: Option<ReaderId>, file: &str) -> String {
-    const BUTTON: &str = "btn btn-sm btn-outline border-neutral-content/40 text-neutral-content hover:border-neutral-content hover:bg-neutral-content/10 hover:text-neutral-content touch:h-11";
+    const BUTTON: &str = "btn btn-sm btn-outline touch:h-11";
     let stop = if let Some(ReaderId(session)) = session {
         format!(
-            r#"<button type="button" class="{BUTTON}" aria-label="Stop buffering {file}" title="Stop buffering" data-act="stop" data-file="{index}" data-session="{session}">{}Stop</button>"#,
+            r#"<button type="button" class="{BUTTON}" aria-label="Stop buffering {file}" title="Stop buffering" data-act="stop" data-file="{index}" data-session="{session}" data-on:click="$_playbackClose.focus()">{}Stop</button>"#,
             icons::icon(icons::SQUARE, 14, true)
         )
     } else {
         String::new()
     };
     format!(
-        r#"<div class="flex gap-2"><button type="button" class="{BUTTON}" aria-label="Copy link for {file}" title="Copy stream link" data-act="link" data-file="{index}">{}Copy link</button>{stop}</div>"#,
+        r#"<div class="flex flex-wrap gap-2"><button type="button" class="{BUTTON}" aria-label="Copy link for {file}" title="Copy stream link" data-act="link" data-file="{index}">{}Copy link</button>{stop}</div>"#,
         icons::glyph("link", 16)
     )
 }
@@ -3149,10 +3259,14 @@ mod tests {
         let html = card(&entry, Some(&plain));
         assert!(html.starts_with(&format!(r#"<li id="torrent-{hash}" class="sp-card" data-category="none" data-search="name more" "#)), "{html}");
         assert!(html.contains(r#"aria-label="Choose a file to play from Name &amp; &lt;More&gt;" data-act="files">"#), "{html}");
-        // About 1.5 KB a card, where inline handlers made it about 7.7 KB
+        // About 1.8 KB a card, where inline handlers made it about 7.7 KB
         // (with the title's translate="no", which keeps it from translation).
         let bare = card(&stored(id, &["movie.mkv"], Vec::new()), Some(&plain));
-        assert!(bare.len() < 1640, "{} bytes: {bare}", bare.len());
+        assert!(bare.len() < 1850, "{} bytes: {bare}", bare.len());
+        // Nothing to resume: the visible action opens the file list too.
+        let files_action =
+            r#" aria-label="Files for Name &amp; &lt;More&gt;" data-act="files">Files</button>"#;
+        assert!(html.contains(files_action), "{html}");
         assert_eq!(html.matches("data-magnet=").count(), 1);
         assert_eq!(html.matches("udp%3A%2F%2Ft.example").count(), 3);
         // Controls name their action for the page's one click handler: no
@@ -3174,7 +3288,7 @@ mod tests {
         ));
         assert!(
             include_str!("assets/app.css")
-                .contains("@media (scripting:none){.noscript\\:hidden{display:none}}")
+                .contains("@media (scripting:none){.noscript\\:block{display:block}.noscript\\:hidden{display:none}}")
         );
         assert!(!html.contains("data-on:") && !html.contains("@post") && !html.contains("@get"));
         // A stored torrent has not started: no seeder count to show.
@@ -3198,6 +3312,9 @@ mod tests {
         assert!(html.contains(
             r#"aria-label="Resume or start over Name &amp; &lt;More&gt;" data-act="files">"#
         ));
+        // Its visible action plays from there at once.
+        assert!(html.contains(r#" aria-label="Resume 41:10, Name &amp; &lt;More&gt;" data-act="play" data-file="0" data-start="2470000">Resume</button>"#), "{html}");
+        assert!(!html.contains(files_action), "{html}");
 
         // Watched, its mark cleared: the card still opens the file list.
         let watched = SingleFile {
@@ -3210,7 +3327,7 @@ mod tests {
             html.contains(r#"<p class="sp-sub text-primary">Watched</p>"#),
             "{html}"
         );
-        assert!(html.contains(r#"data-act="files">"#) && !html.contains(r#"data-act="play""#));
+        assert!(html.contains(files_action) && !html.contains(r#"data-act="play""#));
         let details = entry.details();
         assert_ne!(
             card_key(&entry, &details, Some(&plain), false),
@@ -3386,10 +3503,7 @@ mod tests {
             html.starts_with(r#"<section id="continue-watching" class="#),
             "{html}"
         );
-        assert!(
-            html.contains(r#"aria-labelledby="continue-heading""#)
-                && html.contains(">Continue watching</h2>")
-        );
+        assert!(html.contains(r#"data-signals:_resume-count="3""#), "{html}");
         assert_eq!(html.matches("<li ").count(), 3);
         assert_eq!(html.matches(&format!(r#" data-ih="{hash}">"#)).count(), 3);
         assert_eq!(html.matches(r#"data-act="files">"#).count(), 3);
@@ -3399,8 +3513,8 @@ mod tests {
         assert!(html.contains(">Watched to about 40%<") && html.contains(r#"value="40""#));
         // The picker buttons are named by what they show, episode included.
         assert_eq!(html.matches("aria-label=").count(), 3);
-        // Dismissing forgets the mark in place: no dialog opens (WEB-14).
-        assert!(html.contains(r#"data-act="dismiss" data-file="3">"#));
+        // Dismissing forgets the mark inside the same dialog (WEB-14).
+        assert!(html.contains(r#"data-act="dismiss" data-file="3""#));
         assert!(!html.contains("dialog"));
         assert!(html.contains(r#"aria-label="Forget where Show &lt;1&gt;, E03.mkv stopped""#));
         assert!(html.contains(r#"aria-label="Forget where Show &lt;1&gt; stopped""#));
@@ -3465,12 +3579,10 @@ mod tests {
     fn library_updates_send_only_changed_cards() {
         let card = |n: u64, text: &str| item(&format!("torrent-{n}"), text, n, &format!("n{n}"), n);
         let summary = |n| format!(r#"<p id="library-summary">{n}</p>"#);
-        let resume = NOTHING_TO_CONTINUE.to_owned();
         let library = |count, adding: Vec<Item>, cards: Vec<Item>| Library {
             summary: summary(count),
             adding,
             cards,
-            resume: resume.clone(),
         };
         let old = library(2, Vec::new(), vec![card(1, "a"), card(2, "b")]);
         let sort = Sort::Newest;
@@ -3536,16 +3648,6 @@ mod tests {
         );
         assert_eq!(renamed.changes_since(&old, Sort::Name), None);
         assert!(renamed.changes_since(&old, Sort::Newest).is_some());
-        let strip = Library {
-            resume: "<section id=\"continue-watching\">x</section>".into(),
-            ..old.clone()
-        };
-        assert_eq!(
-            strip.changes_since(&old, sort),
-            Some(vec![Patch::Morph(
-                "<section id=\"continue-watching\">x</section>".into()
-            )])
-        );
         // A placeholder that registers becomes a card with another element id:
         // the placeholder goes and the card comes.
         let placeholder = |text: &str| item("adding-0", text, 0, "", 0);
@@ -3578,9 +3680,15 @@ mod tests {
         let empty = library(0, Vec::new(), Vec::new());
         assert_eq!(empty.changes_since(&old, sort), None);
         assert_eq!(old.changes_since(&empty, sort), None);
-        assert!(empty.html(sort).contains("No torrents yet"));
+        // Only the empty library asks for an upload.
+        let upload = r#"id="library-upload""#;
+        assert!(empty.html(sort).contains("No torrents yet") && empty.html(sort).contains(upload));
+        assert!(!old.html(sort).contains(upload));
         assert!(old.html(sort).starts_with(r#"<div id="library""#));
-        assert!(old.html(sort).contains(r#"<section id="continue-watching" hidden></section><p id="library-summary">2</p><ul id="library-list""#));
+        assert!(
+            old.html(sort)
+                .contains(r#"<p id="library-summary">2</p><ul id="library-list""#)
+        );
     }
 
     #[test]
@@ -3593,7 +3701,6 @@ mod tests {
                 item("torrent-b", "b", 10, "episode 9", 7),
                 item("torrent-c", "c", 20, "alpha", 1),
             ],
-            resume: String::new(),
         };
         let order = |sort| {
             lib.ordered(sort)
@@ -3626,7 +3733,18 @@ mod tests {
         // select would load one); Apply is only for a page without scripts.
         // The browser must not restore a choice over a list it does not
         // describe (autocomplete).
-        let html = page(false, "", "", Sort::Size, "", "", false);
+        let html = page(
+            false,
+            "",
+            &Playback::default(),
+            Sort::Size,
+            NOTHING_TO_CONTINUE,
+            Notices {
+                access: &access_requests(None),
+                update: "",
+            },
+            false,
+        );
         assert!(html.contains(&format!(r#"<select id="library-sort" name="sort" class="select w-auto" autocomplete="off" data-bind:sort data-on:change="const u = new URL(location.href); u.searchParams.set('sort', $sort); history.replaceState(history.state, '', u); {}"><option"#, super::super::EVENTS)), "{html}");
         // The `sort` signal starts in the page's order; the stream reads it.
         assert!(
@@ -3644,7 +3762,7 @@ mod tests {
         // The stream in the new order replaces the old one: its URL is the
         // same (the order is in the `sort` signal), so Datastar ends the old
         // one by itself, and the live check knows the select's stream.
-        assert!(html.contains(&format!(r#"<main id="main" class="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-5 sm:px-6 sm:py-8" data-init="{}">"#, super::super::EVENTS)), "{html}");
+        assert!(html.contains(&format!(r#"<main id="main" class="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-4 sm:px-6 sm:py-8" data-init="{}">"#, super::super::EVENTS)), "{html}");
         assert_eq!(super::super::EVENTS, "@get('/ui/events')");
         assert!(
             html.contains(
@@ -3652,21 +3770,34 @@ mod tests {
             ),
             "{html}"
         );
-        // The page's empty message lines take no room (empty:hidden), and so
-        // do the ones the server sends in their place.
+        // Every page leads to the ways to donate, with a heart.
+        assert!(html.contains(&format!(
+            r#"href="/ui/settings#support-heading" title="Support Seedpipe">{}<span"#,
+            icons::icon(icons::HEART, 16, true)
+        )));
+        // Dialog contents and confirmations live outside the library's flow.
+        let (main, overlays) = html.split_once("</main>").unwrap();
+        assert!(main.contains(r#"id="playback-count""#) && main.contains("Active sessions: 0"));
+        assert!(overlays.contains(r#"<dialog id="playback-dialog""#));
+        assert!(overlays.contains(r#"<dialog id="continue-dialog""#));
+        assert!(overlays.contains(r#"<dialog id="notices-dialog""#));
         assert!(
-            html.contains(r#"<p id="message" role="status" class="text-sm empty:hidden"></p>"#),
-            "{html}"
+            !main.contains(r#"id="continue-watching""#)
+                && !main.contains(r#"id="access-requests""#)
         );
+        assert!(
+            overlays.contains(NOTHING_TO_CONTINUE) && overlays.contains(r#"id="access-requests""#)
+        );
+        assert!(overlays.contains(r#"class="toast toast-end"#));
+        assert!(!html.contains(r#"id="message""#));
+        // Add errors still appear next to the relevant fields.
         assert!(
             html.contains(
                 r#"<p id="add-message" role="alert" class="text-sm text-error empty:hidden"></p>"#
             ),
             "{html}"
         );
-        assert!(
-            message("", false).contains("empty:hidden") && add_error("").contains("empty:hidden")
-        );
+        assert!(form_error("").contains("empty:hidden") && add_error("").contains("empty:hidden"));
         // No single-key shortcut takes focus (WCAG 2.1.4).
         assert!(!html.contains("aria-keyshortcuts"));
         assert!(!include_str!("assets/console.js").contains(r#"evt.key === "/""#));
@@ -3729,10 +3860,18 @@ mod tests {
             url: "https://github.com/x?a=1&b=2".to_owned(),
         };
         let html = update_notice(Some(&release));
-        assert!(html.starts_with(r#"<div id="update-notice" role="status" class="alert alert-info alert-soft hidden" data-version="9.0.0&quot;&lt;b&gt;&#39;" data-class:hidden="localStorage.getItem('seedpipe-update-dismissed') === el.dataset.version">"#), "{html}");
+        assert!(
+            html.starts_with(r#"<div id="update-notice" role="status""#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"data-version="9.0.0&quot;&lt;b&gt;&#39;""#),
+            "{html}"
+        );
+        assert!(html.contains(r#"data-init="$_updatePending = localStorage.getItem('seedpipe-update-dismissed') !== el.dataset.version""#), "{html}");
         assert!(html.contains(r#"seedpipe <span class="font-mono" translate="no">9.0.0&quot;&lt;b&gt;&#39;</span> is out."#), "{html}");
         assert!(html.contains(r#"<a class="link" href="https://github.com/x?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">What's new</a>"#), "{html}");
         assert!(!html.contains("<b>"), "{html}");
-        assert!(html.contains("localStorage.setItem('seedpipe-update-dismissed', notice.dataset.version); notice.remove()"), "{html}");
+        assert!(html.contains("localStorage.setItem('seedpipe-update-dismissed', el.closest('[data-version]').dataset.version); $_noticesClose.focus(); $_updatePending = false"), "{html}");
     }
 }

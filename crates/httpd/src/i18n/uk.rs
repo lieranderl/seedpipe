@@ -492,6 +492,13 @@ pub(super) const UI: &[(&str, &str)] = &[
     ),
     // The library page.
     ("Now streaming", "Активні потоки"),
+    ("No peers", "Немає пірів"),
+    ("Active sessions: {n}", "Активні сеанси: {0}"),
+    ("Playback needs attention", "Відтворення потребує уваги"),
+    (
+        "Nothing is streaming or buffering.",
+        "Зараз нічого не відтворюється й не буферизується.",
+    ),
     ("Paste link", "Вставити посилання"),
     ("Add torrent", "Додати торент"),
     ("Adding torrent…", "Додавання торента…"),
@@ -532,6 +539,8 @@ pub(super) const UI: &[(&str, &str)] = &[
     ("Name", "Назва"),
     ("Largest first", "Спочатку найбільші"),
     ("Files", "Файли"),
+    ("Files for {}", "Файли: {0}"),
+    ("Resume", "Продовжити"),
     (
         "Playlist link (.m3u)",
         "Посилання на список відтворення (.m3u)",
@@ -586,6 +595,10 @@ pub(super) const UI: &[(&str, &str)] = &[
         "Скільки використовує сам Seedpipe. ЦП 100% — зайняті всі доступні йому ядра; «вільно» — скільки пам’яті йому ще доступно.",
     ),
     ("Continue watching", "Продовжити перегляд"),
+    ("An app asks for access.", "Застосунок запитує доступ."),
+    ("Notices", "Сповіщення"),
+    ("No notices right now.", "Зараз немає сповіщень."),
+    ("No unfinished files.", "Немає недодивлених файлів."),
     (", play from the start", ", відтворити з початку"),
     (
         "Removed from Continue watching.",

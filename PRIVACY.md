@@ -87,7 +87,7 @@ In the TV app, **Web console** is on by default, so the app listens on the local
 
 The TV app can use another seedpipe on your network instead of its own engine (**Settings > Server**, off until you enter an address). It sends that server a request for access with the device's model name, and once allowed, everything you do in the app: the torrents you add, what you play and your position in each file. The library and viewing history are then kept on that server, for everyone who uses it, and peers and trackers see that server's IP address. The app keeps the server's address and its token in its private storage until you select **Remove…**. Unless the address starts with `https://`, the token and the video cross your network unencrypted.
 
-The web console sets two cookies, both strictly functional: `seedpipe_ui` keeps you signed in and `seedpipe_lang` remembers your language. There are no tracking cookies.
+The web console sets three cookies, all strictly functional: `seedpipe_ui` keeps you signed in, `seedpipe_lang` remembers your language, and `__Secure-seedpipe_network_saved`, over HTTPS only and for at most 30 seconds, lets the settings page confirm that network settings were saved. There are no tracking cookies.
 
 ## Logs
 

@@ -191,7 +191,7 @@ pub(super) async fn section(ui: &Ui, profile: Option<&str>) -> String {
     let saved = ui.engine_settings.saved().await;
     let settings = &ui.engine_settings;
     let input = EngineInput::from_saved(&saved, settings.defaults(), settings.locked());
-    form(ui, profile, &input, &input, &saved, "", false)
+    form(ui, profile, &input, &input, &saved, "")
 }
 
 pub(super) async fn save(
@@ -212,7 +212,6 @@ pub(super) async fn save(
             &input,
             &saved,
             "Could not read the settings form.",
-            true,
         ));
     };
     let (input, _) = EngineInput::from_pairs(&pairs, "");
@@ -221,7 +220,7 @@ pub(super) async fn save(
     let (shown, has_shown) = EngineInput::from_pairs(&pairs, "orig_");
     let new = match input.parse(settings.locked()) {
         Ok(new) => new,
-        Err(error) => return patch(form(&ui, profile, &input, &shown, &saved, &error, true)),
+        Err(error) => return patch(form(&ui, profile, &input, &shown, &saved, &error)),
     };
     let changed = if has_shown {
         input.changed_from(&shown)
@@ -232,34 +231,39 @@ pub(super) async fn save(
     let new = match settings.merge(&ui.engine, new).await {
         Ok(new) => new,
         Err(error) => {
-            return patch(form(
-                &ui,
-                profile,
-                &input,
-                &shown,
-                &saved,
-                &error.message(),
-                true,
-            ));
+            return patch(form(&ui, profile, &input, &shown, &saved, &error.message()));
         }
     };
     let input = EngineInput::from_saved(&new, settings.defaults(), settings.locked());
-    let message = match (settings.can_restart(), query.restart) {
+    let (message, restarting) = match (settings.can_restart(), query.restart) {
         (true, true) => {
             // A repeated click must not tear the engine down again as it comes up.
             if ui.claim_restart() {
                 settings.restart();
-                "Saved. Restarting the engine; this page reloads in a few seconds."
+                (
+                    "Saved. Restarting the engine; this page reloads in a few seconds.",
+                    true,
+                )
             } else {
-                "Saved. A restart is already under way; restart again in a few seconds to apply this change."
+                (
+                    "Saved. A restart is already under way; restart again in a few seconds to apply this change.",
+                    false,
+                )
             }
         }
         // Only settings that apply at once changed, and none waits from before.
-        _ if settings.pending(&ui.engine, &new).is_empty() => "Saved and applied.",
-        (true, false) => "Saved. Restart the engine to apply.",
-        (false, _) => "Saved. Restart seedpipe to apply.",
+        _ if settings.pending(&ui.engine, &new).is_empty() => ("Saved and applied.", false),
+        (true, false) => ("Saved. Restart the engine to apply.", false),
+        (false, _) => ("Saved. Restart seedpipe to apply.", false),
     };
-    patch(form(&ui, profile, &input, &input, &new, message, false))
+    let mut signals = serde_json::json!({ "_toast": message });
+    if restarting {
+        signals["_engineRestarting"] = true.into();
+    }
+    actions::patches(
+        form(&ui, profile, &input, &input, &new, ""),
+        Some(&signals.to_string()),
+    )
 }
 
 fn patch(html: String) -> Response {
@@ -274,8 +278,7 @@ fn form(
     input: &EngineInput,
     shown: &EngineInput,
     saved: &EngineSettings,
-    message: &str,
-    failed: bool,
+    error: &str,
 ) -> String {
     let settings = &ui.engine_settings;
     let defaults = settings.defaults();
@@ -752,20 +755,7 @@ fn form(
             views::escape(value)
         );
     }
-    let message = if message.is_empty() {
-        String::new()
-    } else {
-        let class = if failed { "text-error" } else { "text-success" };
-        let reload = if !failed && message.starts_with("Saved. Restarting") {
-            r#" data-init="setTimeout(() => location.reload(), 6000)""#
-        } else {
-            ""
-        };
-        format!(
-            r#"<p id="engine-message" role="status" class="text-sm {class}"{reload}>{}</p>"#,
-            views::escape(message)
-        )
-    };
+    let message = views::form_error(error);
     // The upload limit reads the uploading switch's signal, and comes before the
     // switch that would create it: an undeclared signal starts as "", which
     // disables the field and turns the switch off.
