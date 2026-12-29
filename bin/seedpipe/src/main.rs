@@ -24,6 +24,8 @@ mod select;
 mod service;
 mod source;
 mod status;
+#[cfg(target_os = "linux")]
+mod syslog;
 mod units;
 
 #[derive(Parser)]
@@ -808,6 +810,8 @@ fn log_target(cli: &Cli) -> logs::LogTo {
     match &cli.logs.log_file {
         Some(p) if p.as_os_str() == "-" => LogTo::Stderr,
         Some(p) => LogTo::File(p.clone()),
+        #[cfg(target_os = "linux")]
+        None if cli.logs.syslog => LogTo::Syslog,
         None if live => daemon::default_log_path().map_or(LogTo::Stderr, LogTo::File),
         None => LogTo::Stderr,
     }
@@ -817,7 +821,7 @@ fn main() -> ExitCode {
     seedpipe::host::mark_start();
     seedpipe_engine::install_crypto_provider();
     seedpipe::host::raise_fd_limit();
-    let cli = Cli::parse();
+    let cli = Cli::try_parse().unwrap_or_else(|error| logs::refuse(&error));
     let live = live_status(&cli.cmd);
     // Read before the log starts: it may set the level.
     let file = match &cli.cmd {

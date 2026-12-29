@@ -37,6 +37,13 @@ date when cutting the release.
   loaded, an HLS or DLNA server that cannot start: these were warnings, beside peers that
   were banned and films that stalled.
 
+- **The system's log knows how bad a line is.** On OpenWrt every line of Seedpipe's log was
+  `daemon.err`; warnings are now `daemon.warn` there. The word `WARN` is no longer in the
+  text, so a filter such as `logread -e 'seedpipe.* WARN'` has to look for `daemon.warn`.
+  Under systemd every line was plain information; `journalctl -p warning -u seedpipe` and
+  `-p err` now find them. For another system whose service manager takes all of stderr for
+  errors, `--syslog` (`SEEDPIPE_SYSLOG=1`) writes to `/dev/log`.
+
 ### Fixed
 
 - `seedpipe service install` takes `-v` and the other log options, as the guide said.

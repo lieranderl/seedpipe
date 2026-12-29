@@ -205,7 +205,7 @@ start_service() {
         --profile tv --cache-burst off \
         --listen 0.0.0.0:7373 --lan-control \
         --state-dir /etc/seedpipe
-    procd_set_param env SEEDPIPE_TOKEN="ваш-токен" SEEDPIPE_EVENTS_DIR=/tmp/log/seedpipe
+    procd_set_param env SEEDPIPE_TOKEN="ваш-токен" SEEDPIPE_EVENTS_DIR=/tmp/log/seedpipe SEEDPIPE_SYSLOG=1
     procd_set_param respawn
     procd_set_param stdout 1
     procd_set_param stderr 1

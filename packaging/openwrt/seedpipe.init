@@ -123,11 +123,15 @@ start_instance() {
 	env_option "$cfg" bt_port SEEDPIPE_BT_PORT
 	env_option "$cfg" save_every SEEDPIPE_SAVE_EVERY
 	env_option "$cfg" log_level SEEDPIPE_LOG_LEVEL
+	# procd records all of stderr as errors: straight in the system log, each
+	# line has its own severity.
+	procd_append_param env SEEDPIPE_SYSLOG=1
 	procd_set_param user seedpipe
 	procd_set_param group seedpipe
 	procd_set_param respawn
 	# serve takes up to 5 seconds to stop, procd's own limit.
 	procd_set_param term_timeout 10
+	# The lines about the start, and why one failed.
 	procd_set_param stdout 1
 	procd_set_param stderr 1
 	procd_close_instance

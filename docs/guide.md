@@ -500,18 +500,18 @@ Two TVs or more can watch at once; every stream goes through the same RAM cache 
 
 **Start with `seedpipe doctor`.** It checks this machine (the config file, whether serve's HTTP and BitTorrent ports are free, the state directory, the open-file limit and the cache against memory, and which of DHT, UPnP, NAT-PMP/PCP and LSD `serve` would use) and the daemon the client commands reach (whether it answers and accepts the token, its version, persistence, BitTorrent port and free disk space). Give it the same `--server`, `--token` and `--allow-http` as the failing command, or `--profile tv` on a small device. `seedpipe config show` prints the settings `serve` and the client commands would use and where each comes from; `seedpipe config show --remote` prints a running daemon's engine settings. `seedpipe doctor` and `seedpipe config show` also report any size, port, peer target, timeout or rate limit, from the environment or the config file, that `serve` would refuse.
 
-**Logs.** `serve` prints its routine messages, such as its addresses at startup, to stdout. Problems go to its log, one line each with the time (UTC) and the level: warnings and errors only, to stderr; `-v` adds info, `-vv` debug. `--log-file PATH` appends to a file instead, starting one level higher (info); `--log-max SIZE` (or `SEEDPIPE_LOG_MAX`) starts that file over at a size such as `512KiB` and keeps one older file. When `serve` cannot start, the reason is on stderr, and in the log file too, except for an option or a variable that is not valid: that is on stderr only. The last warnings and errors are also kept in `events.log` in the state directory, with the reason a run stopped, or a start failed after that directory was opened (a port in use, for example); the web console shows them under **Settings > About**, for this run and the one before. Where they end up depends on how the daemon runs:
+**Logs.** `serve` prints its routine messages, such as its addresses at startup, to stdout. Problems go to its log, one line each with the time (UTC) and the level: warnings and errors only, to stderr (the systemd journal and, on Linux with `--syslog` or `SEEDPIPE_SYSLOG=1`, the system log at `/dev/log` get the level as the line's priority, and the time their own way); `-v` adds info, `-vv` debug. `--log-file PATH` appends to a file instead, starting one level higher (info); `--log-max SIZE` (or `SEEDPIPE_LOG_MAX`) starts that file over at a size such as `512KiB` and keeps one older file. When `serve` cannot start, the reason is on stderr, and in the log file too, except for an option or a variable that is not valid: that is on stderr only. The last warnings and errors are also kept in `events.log` in the state directory, with the reason a run stopped, or a start failed after that directory was opened (a port in use, for example); the web console shows them under **Settings > About**, for this run and the one before. Where they end up depends on how the daemon runs:
 
 | Run by | Logs |
 |---|---|
 | A terminal | That terminal (`stream`'s live status sends them to `seedpipe.log` instead; see [One-shot streaming](#one-shot-streaming)) |
-| `seedpipe service install`, Linux | `journalctl --user -u seedpipe` |
+| `seedpipe service install`, Linux | `journalctl --user -u seedpipe`; `-p warning` leaves out the lines about each start |
 | `seedpipe service install`, macOS | `~/Library/Logs/seedpipe/serve.log` |
 | The system unit | `journalctl -u seedpipe` |
 | `brew services` | `$(brew --prefix)/var/log/seedpipe.log` |
 | Docker | `docker logs seedpipe` |
 | NSSM | The `AppStdout` file you set |
-| The OpenWrt package | `logread -e seedpipe` |
+| The OpenWrt package | `logread -e seedpipe`; `logread \| grep 'err seedpipe'` for errors only |
 | The Entware installer | `/tmp/seedpipe/seedpipe.log`, in RAM |
 
 **Log level.** `--log-level LEVEL`, the environment variable `SEEDPIPE_LOG_LEVEL` or `"log_level"` in the config file sets the lowest level that is logged, on stderr and in a log file alike:

@@ -117,8 +117,8 @@ uci get seedpipe.main.token
 
 ### The log
 
-`logread -e seedpipe` shows warnings and errors, and a few lines about each
-start. For errors only:
+`logread -e seedpipe` shows warnings (`daemon.warn`) and errors (`daemon.err`),
+and a few lines about each start (`daemon.info`). To log errors only:
 
 ```bash
 uci set seedpipe.main.log_level='error'
