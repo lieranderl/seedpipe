@@ -1929,7 +1929,10 @@ impl Actor {
         let wants = next.map_or(0, |p| u64::from(self.sched.slabs_wanted(p)));
         // Memory that came free is not taken before a peer can send the piece.
         let pool = self.store.pool().stats();
-        let refused = self.sched.out_of_memory() && pool.cap.saturating_sub(pool.used) < wants;
+        // Refused may be a later piece, while no peer has this one.
+        let refused = self.sched.out_of_memory()
+            && pool.cap.saturating_sub(pool.used) < wants
+            && next.is_some_and(|p| self.sched.on_offer(p));
         let gained = ready + u64::from(slabs) * u64::from(SLAB_LEN);
         let grew = st.gained.swap(gained, Ordering::Relaxed) != gained;
         let settled = aim.since.is_none() && aim.detour.is_none();

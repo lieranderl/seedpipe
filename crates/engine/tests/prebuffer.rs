@@ -653,10 +653,9 @@ async fn a_second_film_does_not_buffer_for_ever() {
     eng.shutdown().await;
 }
 
-/// A full cache alone is no reason to end a buffer: the scheduler makes room beside the
-/// film that plays, and it is the second film's peer that lacks the next piece.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_buffer_waits_for_a_rare_piece_beside_a_film() {
+/// A buffer beside a film that plays, from a peer that lacks the fourth piece, waits
+/// for that piece.
+async fn waits_for_the_fourth_piece(has: fn(u32) -> bool) {
     let mut cfg = config(Duration::from_secs(60));
     cfg.cache_bytes = 32 * MIB;
     let eng = Engine::start(cfg).await;
@@ -664,12 +663,12 @@ async fn a_buffer_waits_for_a_rare_piece_beside_a_film() {
     let playing = play(&first, 2.5);
     tokio::time::sleep(Duration::from_secs(4)).await;
     let fx = Fixture::new(1 << 20, &[40 * MIB], 78);
-    let three = Faults {
-        has: Some(|piece| piece < 3),
+    let faults = Faults {
+        has: Some(has),
         ..Faults::default()
     };
     let options = AddOptions {
-        peers: vec![seeder(&fx, three).await],
+        peers: vec![seeder(&fx, faults).await],
         ..AddOptions::default()
     };
     let second = eng.add(fx.meta(), options).unwrap();
@@ -686,6 +685,19 @@ async fn a_buffer_waits_for_a_rare_piece_beside_a_film() {
     }
     playing.abort();
     eng.shutdown().await;
+}
+
+/// A full cache alone is no reason to end a buffer: the scheduler makes room beside the
+/// film that plays, and it is the second film's peer that lacks the next piece.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_buffer_waits_for_a_rare_piece_beside_a_film() {
+    waits_for_the_fourth_piece(|piece| piece < 3).await;
+}
+
+/// Nor is it one that the pieces after the rare one took all the memory there was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_buffer_waits_for_a_rare_piece_before_others() {
+    waits_for_the_fourth_piece(|piece| piece != 3).await;
 }
 
 /// The same after another film was closed, when the peer stops.

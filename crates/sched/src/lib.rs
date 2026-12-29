@@ -491,6 +491,14 @@ impl Scheduler {
         self.out_of_memory
     }
 
+    /// Whether a peer that answers has piece `p`: without one it lacks no memory.
+    pub fn on_offer(&self, p: PieceIdx) -> bool {
+        self.peers
+            .iter()
+            .flatten()
+            .any(|peer| !peer.choked && !peer.snubbed && peer.holds(p.usize()))
+    }
+
     /// The slabs that piece `p` has no memory for yet.
     pub fn slabs_wanted(&self, p: PieceIdx) -> u32 {
         self.missing_slabs(p.usize())
