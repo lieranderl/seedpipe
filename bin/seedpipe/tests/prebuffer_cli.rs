@@ -180,14 +180,17 @@ async fn playback_prints_the_url_once_buffered() {
     );
     assert!(stderr.contains("buffering 100% ("), "stderr: {stderr}");
 
-    // The session is visible to the status API until its lease runs out.
-    let status = client
-        .get(format!("{base}/api/v1/torrents/{ih}/files/0/prebuffer"))
-        .bearer_auth(TOKEN)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(status.status(), 200);
+    // The session is visible to the status API until its lease runs out. It is
+    // the command's own, not the file's shared one.
+    let get = |path: &str| {
+        client
+            .get(format!("{base}/api/v1/torrents/{ih}/{path}"))
+            .bearer_auth(TOKEN)
+            .send()
+    };
+    let status = get("status").await.unwrap().text().await.unwrap();
+    assert!(status.contains(r#""prebuffer":true"#), "{status}");
+    assert_eq!(get("files/0/prebuffer").await.unwrap().status(), 404);
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -283,6 +286,11 @@ fn prebuffer_json(ready: bool) -> String {
     )
 }
 
+/// As a daemon answers for a caller's own session 7, or for the file's shared one.
+fn session_json(shared: bool, ready: bool) -> String {
+    prebuffer_json(ready).replacen('{', &format!(r#"{{"session_id":7,"shared":{shared},"#), 1)
+}
+
 fn playback_answer(method: &str, path: &str) -> Option<(u16, &'static str, String)> {
     (method == "POST" && path.ends_with("/playback"))
         .then(|| (200, "", format!(r#"{{"path":"/stream/{FAKE_IH}/0"}}"#)))
@@ -309,12 +317,12 @@ async fn run_playback_with(base: &str, prebuffer: &str) -> std::process::Output 
     .unwrap()
 }
 
-/// Buffering failing mid-way still prints the link (exit 0) and cancels the session.
+/// Buffering failing mid-way still prints the link (exit 0) and cancels its session.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn playback_prints_the_link_when_buffering_fails() {
     let (base, log) = fake_daemon(|method, path, _| {
         playback_answer(method, path).unwrap_or(match method {
-            "POST" => (200, "", prebuffer_json(false)),
+            "POST" => (200, "", session_json(false, false)),
             "GET" => (500, "", r#"{"detail":"boom"}"#.into()),
             _ => (204, "", String::new()),
         })
@@ -335,9 +343,113 @@ async fn playback_prints_the_link_when_buffering_fails() {
     let log = log.lock().unwrap();
     assert!(
         log.iter()
-            .any(|k| k.starts_with("DELETE ") && k.ends_with("/files/0/prebuffer")),
+            .any(|k| k.starts_with("DELETE ") && k.ends_with("/files/0/prebuffer/7")),
         "no DELETE: {log:?}"
     );
+}
+
+/// With no room for a session of its own it waits in the file's shared one, at
+/// once, and leaves that to the others who may wait in it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn playback_never_cancels_the_shared_session() {
+    let (base, log) = fake_daemon(|method, path, nth| {
+        playback_answer(method, path).unwrap_or(match (method, nth) {
+            ("POST", 0) => (
+                503,
+                "Retry-After: 5\r\n",
+                r#"{"type":"urn:seedpipe:problem:prebuffer-sessions-full","detail":"full"}"#.into(),
+            ),
+            ("POST", _) => (200, "", session_json(true, false)),
+            _ => (500, "", r#"{"detail":"boom"}"#.into()),
+        })
+    })
+    .await;
+    let out = run_playback(&base).await;
+    assert!(out.status.success(), "{out:?}");
+    let log = log.lock().unwrap();
+    let bodies: Vec<_> = log.iter().filter(|k| k.starts_with("BODY ")).collect();
+    assert_eq!(bodies.len(), 2, "no retries: {log:?}");
+    assert!(
+        bodies[0].contains("new_session") && !bodies[1].contains("new_session"),
+        "{log:?}"
+    );
+    assert!(
+        log.iter()
+            .any(|k| k.starts_with("GET ") && k.ends_with("/prebuffer")),
+        "{log:?}"
+    );
+    assert!(!log.iter().any(|k| k.starts_with("DELETE ")), "{log:?}");
+}
+
+/// A daemon from before own sessions and Auto refuses both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn playback_asks_an_older_daemon_for_less() {
+    let (base, log) = fake_daemon(|method, path, nth| {
+        playback_answer(method, path).unwrap_or(match (method, nth) {
+            ("POST", 0 | 1) => (
+                400,
+                "",
+                r#"{"type":"urn:seedpipe:problem:invalid-prebuffer-request"}"#.into(),
+            ),
+            ("POST", _) => (200, "", prebuffer_json(true)),
+            _ => (204, "", String::new()),
+        })
+    })
+    .await;
+    let out = run_playback_with(&base, "auto").await;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("buffering 100% ("), "stderr: {stderr}");
+    let log = log.lock().unwrap();
+    let last = log.iter().rfind(|k| k.starts_with("BODY ")).unwrap();
+    assert_eq!(last, r#"BODY {"seconds":10.0}"#, "{log:?}");
+}
+
+/// Data that never comes: it says so without a terminal too, and Ctrl-C ends
+/// the wait and this command's session.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn playback_says_when_no_data_comes() {
+    let (base, log) = fake_daemon(|method, path, _| {
+        playback_answer(method, path).unwrap_or(match method {
+            "GET" if path.ends_with(FAKE_IH) => (200, "", r#"{"peers":0}"#.into()),
+            "GET" | "POST" => (200, "", session_json(false, false)),
+            _ => (204, "", String::new()),
+        })
+    })
+    .await;
+    let out = tokio::task::spawn_blocking(move || {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_seedpipe"))
+            .envs(isolated::env())
+            .args(["playback", FAKE_IH, "--server", &base, "--file", "0"])
+            .args(["--prebuffer", "5"])
+            .env_remove("SEEDPIPE_CONFIG")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut err = BufReader::new(child.stderr.take().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let _ = err.read_line(&mut line);
+            // With the pipe, which a CLI that prints on must still find open.
+            let _ = tx.send((line, err));
+        });
+        let told = rx.recv_timeout(Duration::from_secs(40));
+        let pid = child.id().to_string();
+        Command::new("kill").args(["-INT", &pid]).status().unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+        told.map(|(line, _)| line).unwrap_or_default()
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        out.trim_end(),
+        "still buffering: no data yet, peers connected: 0; Ctrl-C to stop"
+    );
+    let log = log.lock().unwrap();
+    assert!(log.last().unwrap().ends_with("/prebuffer/7"), "{log:?}");
+    assert!(log.last().unwrap().starts_with("DELETE "), "{log:?}");
 }
 
 /// A daemon without the endpoint (404 on POST): the link still prints, nothing to cancel.
@@ -378,7 +490,8 @@ async fn playback_asks_for_auto() {
     );
     let log = log.lock().unwrap();
     assert!(
-        log.iter().any(|k| k == r#"BODY {"seconds":"auto"}"#),
+        log.iter()
+            .any(|k| k == r#"BODY {"new_session":true,"seconds":"auto"}"#),
         "{log:?}"
     );
 }

@@ -1301,8 +1301,8 @@ enum Show {
     Block,
     /// Stderr: progress lines unless `progress` is off (on a terminal; else
     /// only the full-buffer line); warnings when `warn`. With `player`
-    /// (`--exec`) and no progress lines on a terminal, one notice says the
-    /// player is held back, and a hint follows if no data arrives.
+    /// (`--exec`) a hint says when no data arrives and, without progress lines
+    /// on a terminal, a notice first that the player is held back.
     Stderr {
         progress: bool,
         warn: bool,
@@ -1312,9 +1312,6 @@ enum Show {
 
 /// How often `warm_up` polls the session.
 const WARM_POLL: Duration = Duration::from_millis(500);
-
-/// How long a held-back player waits without progress before `warm_up` says so.
-const WARM_HINT: Duration = Duration::from_secs(15);
 
 /// How often a ready session is refreshed while no player has opened the file
 /// (well inside the engine's 60 s lease).
@@ -1344,13 +1341,11 @@ async fn warm_up(t: &TorrentHandle, file: FileIdx, ask: BufferAsk, show: Show) -
     // A quiet wait before the player starts would look like a hang; progress
     // lines show only on a terminal.
     let lines = matches!(show, Show::Stderr { progress: true, .. }) && status::ansi();
-    let mut hint = match show {
-        Show::Stderr { player: true, .. } if !p.ready && !lines => {
-            eprintln!("buffering before starting the player; Ctrl-C to stop");
-            Some((std::time::Instant::now(), p.ready_bytes))
-        }
-        _ => None,
-    };
+    let player = matches!(show, Show::Stderr { player: true, .. });
+    if player && !p.ready && !lines {
+        eprintln!("buffering before starting the player; Ctrl-C to stop");
+    }
+    let mut stuck = status::Stuck::new();
     let color = status::color();
     let mut live = true;
     loop {
@@ -1396,13 +1391,13 @@ async fn warm_up(t: &TorrentHandle, file: FileIdx, ask: BufferAsk, show: Show) -
         if p.ready {
             break;
         }
-        if let Some((since, first)) = hint
-            && since.elapsed() >= WARM_HINT
-        {
-            if let Some(line) = stuck_hint(first, p.ready_bytes, p.target_bytes) {
-                eprintln!("{line}");
+        if player && stuck.told(p.ready_bytes) {
+            let peers = t.status().peers as u64;
+            let line = status::stuck_line(pct, p.ready_bytes, p.download_bps, Some(peers));
+            match progress.as_mut() {
+                Some(pr) => pr.note(&line),
+                None => eprintln!("{line}"),
             }
-            hint = None;
         }
         tokio::time::sleep(WARM_POLL).await;
         match t.prebuffer_status(file) {
@@ -1432,21 +1427,6 @@ async fn warm_up(t: &TorrentHandle, file: FileIdx, ask: BufferAsk, show: Show) -
         );
     }
     live
-}
-
-/// The one-line hint for a held-back player whose buffer has not grown from
-/// `first` bytes since the wait began; None when it has.
-fn stuck_hint(first: u64, ready_bytes: u64, target_bytes: u64) -> Option<String> {
-    if ready_bytes > first {
-        None
-    } else if ready_bytes == 0 {
-        Some("still buffering: no data yet".into())
-    } else {
-        Some(format!(
-            "still buffering: no progress ({}%)",
-            status::percent(ready_bytes, target_bytes, false)
-        ))
-    }
 }
 
 /// Refresh the ready session's lease every `KEEP_WARM` until it ends. When it
@@ -2210,19 +2190,6 @@ mod exec_tests {
 #[cfg(test)]
 mod warm_tests {
     use super::*;
-
-    #[test]
-    fn hint_only_without_progress() {
-        assert_eq!(
-            stuck_hint(0, 0, 100).as_deref(),
-            Some("still buffering: no data yet")
-        );
-        assert_eq!(
-            stuck_hint(40, 40, 100).as_deref(),
-            Some("still buffering: no progress (40%)")
-        );
-        assert_eq!(stuck_hint(0, 1, 100), None);
-    }
 
     /// A ready session keeps being refreshed (not just once) until it is gone.
     #[tokio::test]

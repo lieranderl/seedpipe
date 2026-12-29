@@ -71,6 +71,12 @@ date when cutting the release.
   the peers of up to a second later, when the player was often far ahead, at a part that was
   never missing. It also says of how many streams its sums are (`streams`). The pauses
   since the last such line are now logged when Seedpipe stops.
+- `seedpipe play`, `playback --prebuffer` and `stream --exec` say so when the buffer
+  has not grown for 15 seconds, with the reason and the number of peers. Before, `play`
+  and `playback` said nothing in a script, and on a terminal the percentage stood still.
+- `seedpipe play` and `playback --prebuffer` buffer for themselves. Another viewer
+  of the same file no longer moves or cancels their buffer, nor Ctrl-C another
+  viewer's.
 - After a full disk, `events.log` gets its lines again, with those it missed. It got none
   until the next start, which then took a clean stop for a crash.
 - **The log says why `serve` did not start.** With `--log-file` the reason went only to
