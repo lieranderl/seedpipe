@@ -70,6 +70,10 @@ date when cutting the release.
   stderr, which a router's or a TV's start script may throw away. It is now in the file as
   well. A crash (a panic), and a start that failed on a port in use, show under
   **Previous run** in the web console.
+- **A second film no longer buffers for ever beside one that plays.** On a small cache,
+  such as the 32 MiB of a TV, the first film can keep so much of it that the second one's
+  buffer never filled. After 5 seconds without room for more it now counts as full, and
+  the film starts.
 - **No more "connection too slow" for a film that plays well.** Once the buffer is full,
   the download is only as fast as the player reads, and that was compared with the speed
   the film needs. The warning was left in **Recent warnings**, in the TV app's **Recent

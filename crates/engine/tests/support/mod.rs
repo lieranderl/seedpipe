@@ -236,7 +236,7 @@ pub async fn late_seeder(fx: &Fixture) -> (SocketAddr, Arc<tokio::sync::Notify>)
     (addr, open)
 }
 
-/// Connect normally but hold back payload until the test releases the gate.
+/// Connect normally but hold back payload while the test keeps the gate shut.
 #[allow(dead_code)]
 pub async fn paused_seeder(fx: &Fixture) -> (SocketAddr, tokio::sync::watch::Sender<bool>) {
     let (open, gate) = tokio::sync::watch::channel(false);
@@ -370,7 +370,7 @@ async fn seeder_gated(
                         Ok(_) => continue,
                         Err(_) => return,
                     };
-                    if let Some(mut gate) = payload_gate.take()
+                    if let Some(gate) = payload_gate.as_mut()
                         && gate.wait_for(|open| *open).await.is_err()
                     {
                         return;

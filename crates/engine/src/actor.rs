@@ -17,7 +17,9 @@ use seedpipe_sched::{
     Command, DropReason, Event, MediaHints, Poke, SchedStats, Scheduler, StreamError,
 };
 use seedpipe_store::TorrentStore;
-use seedpipe_types::{ByteRange, Clock, FileIdx, PeerSlot, PieceIdx, ReaderId, Tick, ticks};
+use seedpipe_types::{
+    ByteRange, Clock, FileIdx, PeerSlot, PieceIdx, ReaderId, SLAB_LEN, Tick, ticks,
+};
 use seedpipe_wire::{BoxConn, PeerConnection};
 use tokio::{
     sync::{Notify, mpsc, oneshot, watch},
@@ -76,6 +78,9 @@ const MAX_PLACED: usize = 8;
 /// How long an Auto prebuffer waits for its file's container probe before
 /// it holds `DEFAULT_PREBUFFER_SECS` without a media rate.
 const AUTO_PROBE_WAIT: Tick = ticks::secs(10);
+/// How long a prebuffer gets no memory, and nothing more, before it counts as all
+/// that the cache has room for.
+const CROWDED_OUT: Tick = ticks::secs(5);
 /// Peers kept connected while every player is paused: the best-scoring ones
 /// (holding a paused player's next piece, then by rate shown), so a resume
 /// starts at speed without holding every socket.
@@ -1837,6 +1842,7 @@ impl Actor {
 
     /// Plan prebuffer `id` where it is now, or for its `detour`.
     fn move_prebuffer(&mut self, id: ReaderId, st: &ReaderState, detour: Option<(u64, u64)>) {
+        st.crowded.store(false, Ordering::Relaxed);
         let pos = st.pos.load(Ordering::Acquire);
         let end = detour.map(|(_, end)| end);
         self.feed(Event::PrebufferMoved { id, pos, end });
@@ -1892,6 +1898,9 @@ impl Actor {
             };
             st.window.store(info.readahead_bytes, Ordering::Relaxed);
             st.download_bps.store(download, Ordering::Relaxed);
+            if st.prebuffer {
+                self.see_crowded(st, info.readahead_bytes, now);
+            }
             if info.paused {
                 // The player stopped reading: nothing to judge until it resumes.
                 continue;
@@ -1924,7 +1933,8 @@ impl Actor {
                 lacks_bytes += u64::from(rest.unwrap_or_else(|| geometry.piece_size(p)));
             }
             let buffer_full = if st.prebuffer {
-                ready >= window.saturating_sub(pl).max(1)
+                // Memory is what a crowded one lacks, not speed.
+                ready >= window.saturating_sub(pl).max(1) || st.crowded.load(Ordering::Relaxed)
             } else {
                 // Nearly half may be missing: a player takes the film in bursts, and
                 // what it took is on its way again. In whole pieces, as in a small
@@ -1980,6 +1990,44 @@ impl Actor {
         }
         let received = self.counters.bytes_received.load(Ordering::Relaxed);
         self.low_buffer.look(low, left, received, now);
+    }
+
+    /// Whether prebuffer `st`, for which `window` bytes are planned, gained nothing for
+    /// [`CROWDED_OUT`] for want of memory: other films' readers keep the rest of the
+    /// cache for as long as they play. With what it holds its own film can play too.
+    fn see_crowded(&self, st: &ReaderState, window: u64, now: Tick) {
+        let aim = *st.aim();
+        if st.crowded.load(Ordering::Relaxed) {
+            return;
+        }
+        let geometry = &self.meta.geometry;
+        let shared = self.store.shared();
+        let pos = st.pos.load(Ordering::Acquire).min(st.end);
+        let asked = st.prebuffer_sent.load(Ordering::Relaxed).min(window);
+        let to = pos.saturating_add(asked).min(st.end);
+        let ready = ready_from(geometry, shared, pos, to);
+        let next = geometry.piece_at(pos + ready);
+        let slabs = next
+            .and_then(|p| shared.partial(p))
+            .map_or(0, |p| p.allocated_slabs());
+        // With none, its memory is there: that one is only slow to come.
+        let wants = next.map_or(0, |p| u64::from(self.sched.slabs_wanted(p)));
+        // Memory that came free is not taken before a peer can send the piece.
+        let pool = self.store.pool().stats();
+        // Refused may be a later piece, while no peer has this one.
+        let refused = self.sched.out_of_memory()
+            && pool.cap.saturating_sub(pool.used) < wants
+            && next.is_some_and(|p| self.sched.on_offer(p));
+        let gained = ready + u64::from(slabs) * u64::from(SLAB_LEN);
+        let grew = st.gained.swap(gained, Ordering::Relaxed) != gained;
+        let settled = aim.since.is_none() && aim.detour.is_none();
+        let full = ready > 0 && pos + ready < to && refused;
+        if grew || !settled || !full {
+            st.gained_at.store(now, Ordering::Relaxed);
+        } else if now.saturating_sub(st.gained_at.load(Ordering::Relaxed)) >= CROWDED_OUT {
+            tracing::debug!(ready, asked, "prebuffer crowded out");
+            st.crowded.store(true, Ordering::Relaxed);
+        }
     }
 
     /// A reader opened `file`: start probing its container unless that is under
@@ -2692,7 +2740,7 @@ impl Actor {
             unchoked += usize::from(info.is_some_and(|p| !p.choked));
         }
         let pool = self.store.pool().stats();
-        let mib = |slabs: u64| (slabs * u64::from(seedpipe_types::SLAB_LEN)) >> 20;
+        let mib = |slabs: u64| (slabs * u64::from(SLAB_LEN)) >> 20;
         Stall {
             stream: id,
             holders: piece.map_or(0, |p| self.sched.holders(p.usize()).len()),

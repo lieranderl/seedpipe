@@ -802,7 +802,7 @@ impl Scheduler {
     }
 
     /// Slabs of piece `p` not reserved yet.
-    fn missing_slabs(&self, p: usize) -> u32 {
+    pub(crate) fn missing_slabs(&self, p: usize) -> u32 {
         let all = self.geom.slabs_in(PieceIdx(p as u32));
         all.saturating_sub(self.pieces[p].slabs) as u32
     }
@@ -842,6 +842,7 @@ impl Scheduler {
             if !self.full_for(p) {
                 loop {
                     if budget.try_reserve(1, Admit::Normal).is_ok() {
+                        self.out_of_memory = false;
                         return true;
                     }
                     if !self.evict_one(p, now, budget, out) {
@@ -889,6 +890,7 @@ impl Scheduler {
                 }
             }
             self.mem_blocked = true;
+            self.out_of_memory = true;
             if !self.critical_piece(p) {
                 return false;
             }

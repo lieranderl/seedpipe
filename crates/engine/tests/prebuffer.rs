@@ -14,7 +14,7 @@ use seedpipe_engine::{
     StreamHealth, TorrentHandle, WarmFrom, WarmSession,
 };
 use seedpipe_types::{FileIdx, PieceIdx};
-use support::{Faults, Fixture, film, late_seeder, pattern, seeder};
+use support::{Faults, Fixture, film, late_seeder, pattern, paused_seeder, seeder};
 
 const MIB: u64 = 1 << 20;
 
@@ -759,6 +759,176 @@ async fn the_byte_of_a_saved_time_stands_for_the_time() {
     // Another byte is a place of its own.
     let other = t.prebuffer(file, 100 * MIB, 3.0).unwrap();
     assert_eq!((other.start, other.start_ms), (100 * MIB, None));
+    eng.shutdown().await;
+}
+
+/// A film of 200 MiB in pieces of 4 MiB that plays at `rate` MiB/s.
+fn paced(rate: f64, seed: u64) -> Fixture {
+    let len = 200 * MIB;
+    let mut data = webm(4 << 20, len as f64 / MIB as f64 / rate);
+    data.extend(pattern(len as usize - data.len(), seed));
+    Fixture::with_data(4 << 20, &[("film.webm".to_string(), len)], data)
+}
+
+/// Play the torrent's film at `rate` MiB/s until this is aborted.
+fn play(t: &TorrentHandle, rate: f64) -> tokio::task::JoinHandle<()> {
+    let mut player = t.open(FileIdx(0), 0).unwrap();
+    tokio::spawn(async move {
+        let (from, mut got) = (Instant::now(), 0u64);
+        while let Some(frame) = player.next().await {
+            got += frame.unwrap().len() as u64;
+            let at = Duration::from_secs_f64(got as f64 / MIB as f64 / rate);
+            tokio::time::sleep((from + at).saturating_duration_since(Instant::now())).await;
+        }
+    })
+}
+
+/// The buffer of a second film ends once it gets no more memory beside the one that
+/// plays: with what it holds, both play.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_second_film_does_not_buffer_for_ever() {
+    let mut cfg = config(Duration::from_secs(60));
+    cfg.cache_bytes = 32 * MIB;
+    let eng = Engine::start(cfg).await;
+    let first = add(&eng, &paced(2.5, 71)).await;
+    let second = add(&eng, &paced(5.0, 72)).await;
+    let playing = play(&first, 2.5);
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    second.prebuffer(FileIdx(0), 0, BufferAsk::Auto).unwrap();
+    let ready = wait_for("the second film", 20, || {
+        second.prebuffer_status(FileIdx(0)).filter(|s| s.ready)
+    })
+    .await;
+    assert!(ready.ready_bytes >= 4 * MIB, "{ready:?}");
+    assert!(ready.memory_limited, "{ready:?}");
+    // The first film is closed: the session goes on, and says so.
+    playing.abort();
+    let full = wait_for("the rest", 20, || {
+        let status = second.prebuffer_status(FileIdx(0)).unwrap();
+        (status.target_bytes > ready.target_bytes && status.ready).then_some(status)
+    })
+    .await;
+    assert!(full.ready_bytes > ready.ready_bytes, "{full:?}");
+    eng.shutdown().await;
+}
+
+/// A buffer beside a film that plays, from a peer that lacks the fourth piece, waits
+/// for that piece.
+async fn waits_for_the_fourth_piece(has: fn(u32) -> bool) {
+    let mut cfg = config(Duration::from_secs(60));
+    cfg.cache_bytes = 32 * MIB;
+    let eng = Engine::start(cfg).await;
+    let first = add(&eng, &Fixture::new(1 << 20, &[200 * MIB], 77)).await;
+    let playing = play(&first, 2.5);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let fx = Fixture::new(1 << 20, &[40 * MIB], 78);
+    let faults = Faults {
+        has: Some(has),
+        ..Faults::default()
+    };
+    let options = AddOptions {
+        peers: vec![seeder(&fx, faults).await],
+        ..AddOptions::default()
+    };
+    let second = eng.add(fx.meta(), options).unwrap();
+    second.prebuffer(FileIdx(0), 0, 10.0).unwrap();
+    let status = || second.prebuffer_status(FileIdx(0)).unwrap();
+    wait_for("its three pieces", 5, || {
+        (status().ready_bytes == 3 * MIB).then_some(())
+    })
+    .await;
+    for _ in 0..80 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let status = status();
+        assert!(!status.ready && !status.memory_limited, "{status:?}");
+    }
+    playing.abort();
+    eng.shutdown().await;
+}
+
+/// A full cache alone is no reason to end a buffer: the scheduler makes room beside the
+/// film that plays, and it is the second film's peer that lacks the next piece.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_buffer_waits_for_a_rare_piece_beside_a_film() {
+    waits_for_the_fourth_piece(|piece| piece < 3).await;
+}
+
+/// Nor is it one that the pieces after the rare one took all the memory there was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_buffer_waits_for_a_rare_piece_before_others() {
+    waits_for_the_fourth_piece(|piece| piece != 3).await;
+}
+
+/// The same after another film was closed, when the peer stops.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_buffer_waits_for_its_peers_beside_a_closed_film() {
+    let mut cfg = config(Duration::from_secs(60));
+    cfg.cache_bytes = 32 * MIB;
+    let eng = Engine::start(cfg).await;
+    let first = add(&eng, &Fixture::new(1 << 20, &[40 * MIB], 73)).await;
+    read_all(first.open(FileIdx(0), 0).unwrap()).await;
+    eng.set_rate_limits(2 * MIB, 0);
+    let fx = Fixture::new(1 << 20, &[40 * MIB], 74);
+    let (peer, gate) = paused_seeder(&fx).await;
+    let options = AddOptions {
+        peers: vec![peer],
+        ..AddOptions::default()
+    };
+    let second = eng.add(fx.meta(), options).unwrap();
+    gate.send(true).unwrap();
+    second.prebuffer(FileIdx(0), 0, 10.0).unwrap();
+    let status = || second.prebuffer_status(FileIdx(0)).unwrap();
+    wait_for("the first piece", 5, || {
+        (status().ready_bytes >= MIB).then_some(())
+    })
+    .await;
+    gate.send(false).unwrap();
+    for _ in 0..80 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let status = status();
+        assert!(!status.ready && !status.memory_limited, "{status:?}");
+    }
+    gate.send(true).unwrap();
+    wait_for("the rest", 10, || status().ready.then_some(())).await;
+    eng.shutdown().await;
+}
+
+/// Nor is a cache that was full: the first film was closed meanwhile, and it is the
+/// second one's peer that stopped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_buffer_waits_for_its_peers_once_there_is_memory_again() {
+    let mut cfg = config(Duration::from_secs(60));
+    cfg.cache_bytes = 32 * MIB;
+    let eng = Engine::start(cfg).await;
+    let first = add(&eng, &Fixture::new(1 << 20, &[100 * MIB], 75)).await;
+    let playing = play(&first, 2.5);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let fx = Fixture::new(1 << 20, &[100 * MIB], 76);
+    let (peer, gate) = paused_seeder(&fx).await;
+    let options = AddOptions {
+        peers: vec![peer],
+        ..AddOptions::default()
+    };
+    let second = eng.add(fx.meta(), options).unwrap();
+    gate.send(true).unwrap();
+    // For 3 s after it is closed the first film keeps what it read ahead. The second
+    // one wants more before that.
+    eng.set_rate_limits(4 * MIB, 0);
+    playing.abort();
+    second.prebuffer(FileIdx(0), 0, 20.0).unwrap();
+    let status = || second.prebuffer_status(FileIdx(0)).unwrap();
+    wait_for("more than there was room for", 15, || {
+        (status().ready_bytes >= 12 * MIB).then_some(())
+    })
+    .await;
+    gate.send(false).unwrap();
+    for _ in 0..80 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let status = status();
+        assert!(!status.ready && !status.memory_limited, "{status:?}");
+    }
+    gate.send(true).unwrap();
+    wait_for("the rest", 15, || status().ready.then_some(())).await;
     eng.shutdown().await;
 }
 

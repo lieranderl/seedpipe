@@ -122,6 +122,8 @@ pub struct Scheduler {
     /// A reservation failed for memory since memory was last freed (sticky across
     /// turns, unlike `normal_full`): peers may be idle for want of a victim.
     pub(crate) mem_blocked: bool,
+    /// The last piece that wanted memory got none.
+    pub(crate) out_of_memory: bool,
     pub(crate) crit_full: bool,
     /// Fewest slabs a piece was refused this turn out of the emergency slabs another
     /// piece left over (`reserve_slab`); `u32::MAX` if none was.
@@ -250,6 +252,7 @@ impl Scheduler {
             lingering_may_free: false,
             behind_may_free: false,
             mem_blocked: false,
+            out_of_memory: false,
             crit_full: false,
             crit_short: u32::MAX,
             asleep: false,
@@ -480,6 +483,25 @@ impl Scheduler {
     /// Effective memory cap in bytes.
     pub fn cap_bytes(&self) -> u64 {
         self.cap_bytes
+    }
+
+    /// Whether the last piece that wanted memory got none: what readers keep, also
+    /// those of other torrents, filled the cap then.
+    pub fn out_of_memory(&self) -> bool {
+        self.out_of_memory
+    }
+
+    /// Whether a peer that answers has piece `p`: without one it lacks no memory.
+    pub fn on_offer(&self, p: PieceIdx) -> bool {
+        self.peers
+            .iter()
+            .flatten()
+            .any(|peer| !peer.choked && !peer.snubbed && peer.holds(p.usize()))
+    }
+
+    /// The slabs that piece `p` has no memory for yet.
+    pub fn slabs_wanted(&self, p: PieceIdx) -> u32 {
+        self.missing_slabs(p.usize())
     }
 
     /// What this torrent's readers ask of the cache burst: the seconds of

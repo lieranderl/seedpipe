@@ -328,6 +328,7 @@ impl Scheduler {
         self.lingering_may_free = false;
         self.behind_may_free = false;
         self.mem_blocked = false;
+        self.out_of_memory = false;
         self.crit_full = false;
         self.crit_short = u32::MAX;
         self.drops += 1;

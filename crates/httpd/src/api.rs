@@ -1679,7 +1679,8 @@ pub(crate) struct Prebuffer {
     pub target_bytes: u64,
     /// What was asked: the seconds at the media rate, before the memory bound.
     pub asked_bytes: u64,
-    /// The cache holds only `target_bytes` of what was asked and cannot grow.
+    /// The cache holds only `target_bytes` of what was asked: it cannot grow, or other
+    /// films keep the rest.
     pub memory_limited: bool,
     pub percent: u8,
     pub ready: bool,

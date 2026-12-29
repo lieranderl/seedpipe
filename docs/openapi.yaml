@@ -2132,7 +2132,7 @@ components:
         ready_bytes: {$ref: '#/components/schemas/Count', description: Contiguous verified bytes from start_bytes, up to target_bytes.}
         target_bytes: {$ref: '#/components/schemas/Count', description: 'Bytes to warm. At least 1 MiB unless the rest of the file is smaller and at most the readahead the server protects; while the cache can still grow, the server grows it toward asked_bytes.'}
         asked_bytes: {$ref: '#/components/schemas/Count', description: 'What was asked: seconds at the media rate (1 MB/s while unknown; 10 seconds while Auto waits for the media rate), at least 1 MiB, at most the rest of the file.'}
-        memory_limited: {type: boolean, description: 'target_bytes is below asked_bytes and the cache cannot grow any further: the memory cache holds only target_bytes of what was asked (target_bytes / needed_bytes_per_sec seconds).'}
+        memory_limited: {type: boolean, description: 'target_bytes is below asked_bytes and the cache cannot grow any further, or other films keep the rest of it (after 5 seconds without memory for more): the memory cache holds only target_bytes of what was asked (target_bytes / needed_bytes_per_sec seconds).'}
         percent: {type: integer, minimum: 0, maximum: 100, description: 100 only once ready.}
         ready: {type: boolean}
         health: {$ref: '#/components/schemas/StreamHealth'}
