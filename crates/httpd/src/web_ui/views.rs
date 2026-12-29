@@ -580,7 +580,8 @@ pub(super) fn access_requests(access: Option<&crate::AccessRequests>) -> String 
     out
 }
 
-/// The confirmation in the corner, 6 s after the latest one. It clears itself
+/// The confirmation in the corner, for 6 s after the text last changed (the
+/// same text again does not extend it). It clears itself
 /// in a timeout: a change inside the debounced handler would start the wait
 /// again, and cut the next message short.
 pub(super) const SUCCESS_TOAST: &str = r#"<div role="status" data-on-signal-patch__debounce.6s="setTimeout(() => $_toast = '')" data-on-signal-patch-filter="{include: /^_toast$/}">
@@ -2552,17 +2553,22 @@ pub(super) async fn playback(engine: &Engine) -> Playback {
                     .map(|seconds| format!(" ({at_least}{seconds:.1} s)"))
                     .unwrap_or_default();
                 let buffer = format!("server buffer {at_least}{ready_size}{seconds}{target}");
-                let rates = rates(reader.download_bps, reader.needed_bps);
                 let sent = if reader.prebuffer {
                     String::new()
                 } else {
                     format!(r#"<p>{} sent to player</p>"#, bytes(reader.served),)
                 };
                 let no_peers = no_peers(status.connected, reader.download_bps, reader.age);
+                // Without peers the speeds say nothing; the way out takes their line.
+                let rates = if no_peers {
+                    r#"<a class="link" href="/ui/settings">Check settings</a>"#.to_owned()
+                } else {
+                    rates(reader.download_bps, reader.needed_bps)
+                };
                 has_warning |= no_peers || reader.health == StreamHealth::TooSlow;
                 let health = if no_peers {
                     format!(
-                        r#"<span class="badge badge-sm badge-soft badge-warning" title="{NO_PEERS_SHORT}">No peers</span> <a class="link text-xs" href="/ui/settings">Check settings</a>"#,
+                        r#"<span class="badge badge-sm badge-soft badge-warning" title="{NO_PEERS_SHORT}">No peers</span>"#,
                     )
                 } else {
                     match reader.health {
@@ -2592,7 +2598,7 @@ pub(super) async fn playback(engine: &Engine) -> Playback {
                     r#"<li class="card gap-2 bg-base-200 p-3 text-sm">
   <div class="flex flex-wrap items-center justify-between gap-2">{title}{actions}</div>
   <div class="flex h-6 min-w-0 items-center justify-between gap-2">
-    <span class="badge badge-sm badge-ghost min-w-0" title="{state}"><span class="truncate">{state}</span></span>
+    <span class="badge badge-sm badge-ghost min-w-0 shrink" title="{state}"><span class="truncate">{state}</span></span>
     <span class="shrink-0" role="status">{health}</span>
   </div>
   <div class="flex h-2 items-center">{meter}</div>
@@ -2636,7 +2642,7 @@ fn stream_actions(index: u32, session: Option<ReaderId>, file: &str) -> String {
         String::new()
     };
     format!(
-        r#"<div class="flex gap-2"><button type="button" class="{BUTTON}" aria-label="Copy link for {file}" title="Copy stream link" data-act="link" data-file="{index}">{}Copy link</button>{stop}</div>"#,
+        r#"<div class="flex flex-wrap gap-2"><button type="button" class="{BUTTON}" aria-label="Copy link for {file}" title="Copy stream link" data-act="link" data-file="{index}">{}Copy link</button>{stop}</div>"#,
         icons::glyph("link", 16)
     )
 }
@@ -3756,7 +3762,7 @@ mod tests {
         // The stream in the new order replaces the old one: its URL is the
         // same (the order is in the `sort` signal), so Datastar ends the old
         // one by itself, and the live check knows the select's stream.
-        assert!(html.contains(&format!(r#"<main id="main" class="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-5 sm:px-6 sm:py-8" data-init="{}">"#, super::super::EVENTS)), "{html}");
+        assert!(html.contains(&format!(r#"<main id="main" class="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-4 sm:px-6 sm:py-8" data-init="{}">"#, super::super::EVENTS)), "{html}");
         assert_eq!(super::super::EVENTS, "@get('/ui/events')");
         assert!(
             html.contains(

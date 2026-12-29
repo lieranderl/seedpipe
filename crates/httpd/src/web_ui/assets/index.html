@@ -11,20 +11,21 @@
     <section class="flex flex-col gap-3 sm:gap-4" aria-labelledby="library-heading">
       <div>
       <!-- Below lg the three dialogs have a row of their own; on a phone each
-           is a small tile, its count over its name, and the actions are icons. -->
-      <div class="flex flex-wrap items-center gap-3">
+           is a small tile, its count over its name, and the actions are icons.
+           reading-flow keeps the Tab order as shown. -->
+      <div class="flex flex-wrap items-center gap-3 [reading-flow:flex-visual]">
         <h1 id="library-heading" tabindex="-1" class="text-2xl font-bold tracking-tight outline-none sm:text-3xl">Library</h1>
-        <div class="flex gap-1 max-lg:order-last max-lg:w-full sm:gap-2">
-          <button id="playback-button" class="btn btn-outline noscript:hidden max-sm:h-auto max-sm:flex-auto max-sm:flex-col-reverse max-sm:gap-0.5 max-sm:px-0.5 max-sm:py-1.5 max-sm:text-[11px] max-sm:leading-tight min-[22rem]:max-sm:px-1 min-[22rem]:max-sm:text-xs" type="button" aria-haspopup="dialog" aria-controls="playback-dialog" aria-label="Playback" aria-describedby="playback-count"
+        <div class="flex gap-1 max-lg:order-last max-lg:w-full max-[19rem]:flex-wrap sm:gap-2">
+          <button id="playback-button" class="btn btn-outline noscript:hidden max-sm:h-auto max-sm:flex-auto max-sm:flex-col-reverse max-sm:gap-0.5 max-sm:px-0.5 max-sm:py-1.5 max-sm:text-[0.6875rem] max-sm:leading-tight min-[22rem]:max-sm:px-1 min-[22rem]:max-sm:text-xs" type="button" aria-haspopup="dialog" aria-controls="playback-dialog" aria-label="Playback" aria-describedby="playback-count"
                   data-on:click="$_copyMessage = ''; $_toast = ''; $_toastError = ''; $_playbackDialog.showModal()">
             Playback {{playback-count}}
           </button>
-          <button class="btn btn-outline noscript:hidden max-sm:h-auto max-sm:flex-auto max-sm:flex-col-reverse max-sm:gap-0.5 max-sm:px-0.5 max-sm:py-1.5 max-sm:text-[11px] max-sm:leading-tight min-[22rem]:max-sm:px-1 min-[22rem]:max-sm:text-xs" type="button" aria-haspopup="dialog" aria-controls="continue-dialog" aria-label="Continue watching" aria-describedby="continue-count"
+          <button class="btn btn-outline noscript:hidden max-sm:h-auto max-sm:flex-auto max-sm:flex-col-reverse max-sm:gap-0.5 max-sm:px-0.5 max-sm:py-1.5 max-sm:text-[0.6875rem] max-sm:leading-tight min-[22rem]:max-sm:px-1 min-[22rem]:max-sm:text-xs" type="button" aria-haspopup="dialog" aria-controls="continue-dialog" aria-label="Continue watching" aria-describedby="continue-count"
                 data-on:click="$_toast = ''; $_toastError = ''; $_continueDialog.showModal()">
             Continue watching
             <span id="continue-count" class="badge badge-sm w-8 shrink-0" data-class:badge-ghost="$_resumeCount === 0" data-class:badge-primary="$_resumeCount > 0" data-text="$_resumeCount">0</span>
           </button>
-          <button class="btn btn-outline noscript:hidden max-sm:h-auto max-sm:flex-auto max-sm:flex-col-reverse max-sm:gap-0.5 max-sm:px-0.5 max-sm:py-1.5 max-sm:text-[11px] max-sm:leading-tight min-[22rem]:max-sm:px-1 min-[22rem]:max-sm:text-xs" type="button" aria-haspopup="dialog" aria-controls="notices-dialog" aria-label="Notices" aria-describedby="notices-count"
+          <button class="btn btn-outline noscript:hidden max-sm:h-auto max-sm:flex-auto max-sm:flex-col-reverse max-sm:gap-0.5 max-sm:px-0.5 max-sm:py-1.5 max-sm:text-[0.6875rem] max-sm:leading-tight min-[22rem]:max-sm:px-1 min-[22rem]:max-sm:text-xs" type="button" aria-haspopup="dialog" aria-controls="notices-dialog" aria-label="Notices" aria-describedby="notices-count"
                 data-on:click="$_toast = ''; $_toastError = ''; $_noticesDialog.showModal()">
             Notices
             <span id="notices-count" class="badge badge-sm w-8 shrink-0" data-class:badge-ghost="$_noticeCount === 0" data-class:badge-warning="$_accessCount > 0" data-class:badge-info="$_accessCount === 0 &amp;&amp; $_updatePending" data-text="$_noticeCount">0</span>
@@ -46,7 +47,7 @@
       <p class="mt-1 h-4 truncate text-xs text-base-content/75" title="What Seedpipe itself uses. 100% CPU is every core it may use, all busy; free is the memory still available to it.">{{load}}</p>
       </div>
       <div id="library-filters" class="flex flex-wrap items-center gap-2 sm:gap-3 [&:has(+#library_[data-library-empty])]:hidden" data-effect="seedpipe.filter($_search, $_category, $_libraryRevision)">
-        <label class="input min-w-0 flex-1 basis-28 sm:basis-72">
+        <label class="input min-w-0 flex-1 basis-36 sm:basis-72">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="opacity-60"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
           <span class="sr-only">Search torrents</span>
           <input id="library-search" type="search" class="grow" data-bind:_search placeholder="Title, torrent name or info hash">
