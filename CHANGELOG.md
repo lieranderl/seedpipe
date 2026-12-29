@@ -24,6 +24,14 @@ date when cutting the release.
   If you chose **Play at once** earlier, this applies to you too: apps on the device can
   then save torrents. With **Ask first** nothing changes.
 
+- **`.torrent` links from chosen addresses on your network.** `serve --fetch-allow
+  192.168.1.10:9117`, or `"fetch_allow": ["192.168.1.10:9117"]` in the config file, lets the
+  server download `.torrent` links from a Jackett or Prowlarr on the LAN and leaves the rest
+  of the LAN closed. Until now the only way was `--fetch-private`, which opens every
+  address; it still works. List each host as its links write it, an address or a name, with
+  or without a port. Redirects are checked too. Versions up to 1.9.0 do not start with
+  `fetch_allow` in the config file, so remove it before going back to one.
+
 ### Changed
 
 - **One press starts the player.** In the Android app's **Play with** list, a press on a

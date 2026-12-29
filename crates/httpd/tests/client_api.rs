@@ -736,6 +736,86 @@ async fn torrent_links_to_private_hosts_are_refused() {
     engine.shutdown().await;
 }
 
+/// `--fetch-allow` opens the hosts it lists, as links write them, and nothing
+/// beside them: not another port, another name for the same address, or a
+/// redirect from a listed host.
+#[tokio::test]
+async fn torrent_links_may_lead_to_listed_hosts() {
+    use axum::http::{StatusCode, header};
+    let fx = Fixture::new(16 * 1024, &[100_000], 35);
+    let hash = fx.info_hash.as_string();
+    let torrent = [b"d4:info", fx.meta_info.as_slice(), b"e"].concat();
+    let site = indexer(torrent, format!("magnet:?xt=urn:btih:{hash}")).await;
+    let other = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let elsewhere = other.local_addr().unwrap();
+    // A listed host that sends every link to the one that is not.
+    let away = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let astray = away.local_addr().unwrap();
+    let router = axum::Router::new().fallback(move || async move {
+        let to = format!("http://{elsewhere}/a.torrent");
+        (StatusCode::FOUND, [(header::LOCATION, to)])
+    });
+    tokio::spawn(async move { axum::serve(away, router).await });
+
+    let by_name = format!("localhost:{}", site.port());
+    let headers = [
+        ("Authorization", "Bearer fetch-token"),
+        ("Content-Type", "application/json"),
+    ];
+    for (listed, open, shut) in [
+        (
+            vec![site.to_string(), astray.to_string()],
+            vec![
+                format!("{site}/dl/ok.torrent"),
+                format!("{site}/dl/private"),
+            ],
+            vec![
+                format!("{astray}/a.torrent"),
+                format!("{elsewhere}/a.torrent"),
+                format!("{by_name}/dl/ok.torrent"),
+            ],
+        ),
+        (
+            vec![by_name.clone()],
+            vec![format!("{by_name}/dl/ok.torrent")],
+            vec![
+                // Its redirect names the address, which is not listed.
+                format!("{by_name}/dl/private"),
+                format!("{site}/dl/ok.torrent"),
+                format!("localhost:{}/a.torrent", elsewhere.port()),
+            ],
+        ),
+    ] {
+        let engine = Engine::start(EngineConfig {
+            fetch_allow: listed.iter().map(|host| host.parse().unwrap()).collect(),
+            ..config()
+        })
+        .await;
+        let auth = Arc::new(seedpipe_httpd::TokenAuth::new("fetch-token"));
+        let addr = serve(seedpipe_httpd::router_with(engine.clone(), auth)).await;
+        for (links, allowed) in [(shut, false), (open, true)] {
+            for link in links {
+                let body = format!(r#"{{"link":"http://{link}"}}"#);
+                let answer =
+                    request(addr, "POST", "/api/v1/torrents", &headers, body.as_bytes()).await;
+                if allowed {
+                    assert!(matches!(answer.status, 200 | 201), "{listed:?} {link}");
+                    assert_eq!(answer.json()["info_hash"], hash.as_str());
+                } else {
+                    assert_eq!(answer.status, 502, "{listed:?} {link}");
+                    let detail = answer.json()["detail"].to_string();
+                    assert!(detail.contains("--fetch-allow"), "{link}: {detail}");
+                }
+            }
+        }
+        engine.shutdown().await;
+    }
+    assert!(
+        futures::FutureExt::now_or_never(other.accept()).is_none(),
+        "a host that is not listed was reached"
+    );
+}
+
 /// A SOCKS5 proxy (no authentication) that sends every connection to
 /// `target`, whatever host it names: a public indexer, as far as the fetch
 /// can tell.

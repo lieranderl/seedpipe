@@ -10,7 +10,9 @@ use std::{
 
 use clap::{Args, ValueEnum};
 use seedpipe::host::{peer_limit, playback_secret};
-use seedpipe_engine::{Engine, EngineConfig, Id20, Link, MetaStore, TorrentCategory};
+use seedpipe_engine::{
+    Engine, EngineConfig, Id20, Link, MetaStore, TorrentCategory, fetch_guard::FetchHost,
+};
 use seedpipe_httpd::{Authenticator, NoAuth, TokenAuth};
 use tokio::{net::TcpListener, sync::watch, task::JoinSet};
 
@@ -279,8 +281,23 @@ pub(crate) struct ServeOptions {
     /// server send requests to its own local services, the LAN or a cloud
     /// metadata endpoint. Through --proxy the proxy resolves host names, so
     /// only addresses written in links (and localhost) are refused.
+    /// --fetch-allow lets in chosen hosts instead of all of them.
     #[arg(long, help_heading = "Listeners and authentication")]
     fetch_private: bool,
+    /// Fetch .torrent links that name this host, although it is not public
+    /// (repeatable).
+    ///
+    /// Such as 192.168.1.10:9117 for a Jackett on the LAN; the rest of the LAN
+    /// stays closed. Write the host as the links do: an IP address, a name such
+    /// as jackett:9117, or [fd00::1]:9117. Without a port, every port of it is
+    /// allowed. A listed name is fetched wherever it resolves to, so list only
+    /// names you control. Redirects are checked the same way.
+    #[arg(
+        long,
+        value_name = "HOST[:PORT]",
+        help_heading = "Listeners and authentication"
+    )]
+    fetch_allow: Vec<FetchHost>,
     /// Enable the browser console at /ui on the HTTP listener.
     ///
     /// Open http://127.0.0.1:7373/ui with the default listener. If SEEDPIPE_TOKEN
@@ -461,6 +478,7 @@ struct FileConfig {
     public_origin: Option<String>,
     trust_proxy: bool,
     fetch_private: bool,
+    fetch_allow: Vec<FetchHost>,
     #[cfg(feature = "web-ui")]
     web_ui: bool,
     #[cfg(feature = "web-ui")]
@@ -878,6 +896,13 @@ pub(crate) async fn serve(options: ServeOptions, config: Config) -> Result<(), S
     cfg.public_trackers &= !(options.no_public_trackers || file.no_public_trackers);
     cfg.lsd &= !(options.no_lsd || file.no_lsd);
     cfg.fetch_private = options.fetch_private || file.fetch_private;
+    cfg.fetch_allow = options.fetch_allow.clone();
+    cfg.fetch_allow.extend(file.fetch_allow);
+    if cfg.fetch_private && !cfg.fetch_allow.is_empty() {
+        tracing::warn!(
+            "fetch_allow changes nothing while fetch_private is on: .torrent links may lead to any address"
+        );
+    }
     if let Some(check) = switch(
         options.update_check,
         options.no_update_check,

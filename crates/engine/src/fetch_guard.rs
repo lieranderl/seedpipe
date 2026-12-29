@@ -1,6 +1,6 @@
 //! Where a request made for a client may go (NEW-API-2): only to public
-//! unicast addresses, unless [`EngineConfig::fetch_private`] allows the rest.
-//! A client that hands the server a URL must not reach the server's own
+//! unicast addresses, unless [`EngineConfig::fetch_private`] allows the rest or
+//! [`EngineConfig::fetch_allow`] lists the URL's host. A client that hands the server a URL must not reach the server's own
 //! loopback services, its LAN, or a cloud metadata endpoint through it.
 //!
 //! The check runs on the addresses a name resolves to, inside the client's
@@ -9,6 +9,11 @@
 //! written in a URL never reach a resolver; [`allowed_host`] checks those on
 //! every hop.
 //!
+//! A listed host is matched as the URL writes it, with its port, before any
+//! resolver runs (a resolver never learns the port). So another name for a
+//! listed address stays refused, and a listed name is trusted wherever it leads.
+//!
+//! [`EngineConfig::fetch_allow`]: crate::EngineConfig::fetch_allow
 //! [`EngineConfig::fetch_private`]: crate::EngineConfig::fetch_private
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -86,6 +91,82 @@ pub fn allowed_host(host: &url::Host<&str>) -> bool {
             let name = name.trim_end_matches('.').to_ascii_lowercase();
             name != "localhost" && !name.ends_with(".localhost")
         }
+    }
+}
+
+/// A host that `.torrent` links may name although it is not public, on one port
+/// or on all of them ([`EngineConfig::fetch_allow`](crate::EngineConfig::fetch_allow)).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(try_from = "String")]
+pub struct FetchHost {
+    host: url::Host,
+    port: Option<u16>,
+}
+
+impl FetchHost {
+    /// Whether `url` names this host and port. The scheme's own port counts
+    /// when the URL has none.
+    pub fn matches(&self, url: &url::Url) -> bool {
+        let host = match url.host() {
+            Some(url::Host::Domain(name)) => url::Host::Domain(name.trim_end_matches('.')),
+            Some(host) => host,
+            None => return false,
+        };
+        self.host == host
+            && self
+                .port
+                .is_none_or(|port| url.port_or_known_default() == Some(port))
+    }
+}
+
+impl std::str::FromStr for FetchHost {
+    type Err = String;
+
+    /// `HOST[:PORT]`: an IP address (an IPv6 one in brackets before a port) or
+    /// a name. A range, a wildcard, a URL or a shortened address is an error,
+    /// so an entry never allows something else than it seems to.
+    fn from_str(input: &str) -> Result<Self, String> {
+        let entry = input.trim();
+        if let Ok(ip) = entry.parse::<Ipv6Addr>() {
+            return Ok(Self {
+                host: url::Host::Ipv6(ip),
+                port: None,
+            });
+        }
+        let parsed = || {
+            let (name, port) = match entry.rsplit_once(':') {
+                Some((name, port)) if !entry.ends_with(']') => {
+                    (name, Some(port.parse().ok().filter(|&port| port != 0)?))
+                }
+                _ => (entry, None),
+            };
+            let host = match url::Host::parse(name.trim_end_matches('.')).ok()? {
+                // `192.168.1` would be 192.168.0.1.
+                url::Host::Ipv4(ip) if ip.to_string() != name => return None,
+                url::Host::Domain(name)
+                    if !name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')) =>
+                {
+                    return None;
+                }
+                host => host,
+            };
+            Some(Self { host, port })
+        };
+        parsed().ok_or_else(|| {
+            format!(
+                "{input}: expected one host as links name it, with or without a port, such as 192.168.1.10:9117"
+            )
+        })
+    }
+}
+
+impl TryFrom<String> for FetchHost {
+    type Error = String;
+
+    fn try_from(entry: String) -> Result<Self, String> {
+        entry.parse()
     }
 }
 
@@ -175,6 +256,76 @@ mod tests {
         }
         assert!(allowed("https://indexer.example/dl/1"));
         assert!(allowed("http://93.184.216.34/"));
+    }
+
+    #[test]
+    fn listed_hosts_match_as_links_write_them() {
+        let lists = |entry: &str, url: &str| {
+            let entry: FetchHost = entry.parse().unwrap();
+            entry.matches(&url::Url::parse(url).unwrap())
+        };
+        for (entry, url) in [
+            ("192.168.1.10:9117", "http://192.168.1.10:9117/dl/1?key=a"),
+            ("192.168.1.10", "http://192.168.1.10:9117/"),
+            ("192.168.1.10", "https://192.168.1.10/"),
+            ("192.168.1.10:80", "http://192.168.1.10/"),
+            ("192.168.1.10:443", "https://192.168.1.10/"),
+            ("jackett:9117", "http://Jackett:9117/"),
+            ("NAS.lan.:9117", "http://nas.lan:9117/"),
+            ("nas.lan:9117", "http://nas.lan.:9117/"),
+            ("localhost:9117", "http://localhost:9117/"),
+            ("[fd00::1]:9117", "http://[fd00:0::1]:9117/"),
+            ("[fd00::1]", "http://[fd00::1]:9117/"),
+            ("fd00::1", "http://[fd00::1]:9117/"),
+            (" 10.0.0.2:9696 ", "http://10.0.0.2:9696/"),
+        ] {
+            assert!(lists(entry, url), "{entry} {url}");
+        }
+        for (entry, url) in [
+            ("192.168.1.10:9117", "http://192.168.1.10:9118/"),
+            ("192.168.1.10:9117", "http://192.168.1.10/"),
+            ("192.168.1.10:80", "https://192.168.1.10/"),
+            ("192.168.1.10:9117", "http://192.168.1.11:9117/"),
+            (
+                "192.168.1.10:9117",
+                "http://192.168.1.10.evil.example:9117/",
+            ),
+            ("192.168.1.10:9117", "http://192.168.1.10:9117@10.0.0.1/"),
+            ("nas.lan:9117", "http://evil.nas.lan:9117/"),
+            ("localhost:9117", "http://127.0.0.1:9117/"),
+            ("127.0.0.1:9117", "http://localhost:9117/"),
+        ] {
+            assert!(!lists(entry, url), "{entry} {url}");
+        }
+    }
+
+    #[test]
+    fn a_listed_host_is_one_host() {
+        for bad in [
+            "",
+            ":9117",
+            "*",
+            "*.lan",
+            "*:9117",
+            "192.168.1.0/24",
+            "192.168.1",
+            "192.168.1:9117",
+            "3232235786",
+            "0xc0a8010a",
+            "192.168.1.10:",
+            "192.168.1.10:0",
+            "192.168.1.10:99999",
+            "192.168.1.10:9117/",
+            "192.168.1.10:9117,192.168.1.11:9117",
+            "nas.lan,jackett",
+            "http://192.168.1.10:9117",
+            "http://nas.lan",
+            "user@nas.lan",
+            "[fd00::1",
+            "nas lan",
+        ] {
+            assert!(bad.parse::<FetchHost>().is_err(), "{bad}");
+        }
     }
 
     /// A name that resolves only to loopback fails the request with

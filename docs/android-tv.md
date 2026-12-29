@@ -142,7 +142,7 @@ With **Web console**, **Control from network** and **DLNA for smart TVs** all of
 
 **About.** **Version** (include it when you report a problem), **Check for updates** and **Check automatically** (see [Updating and uninstalling](#updating-and-uninstalling)), **Recent stops** (since when the app runs, and when and why Android says it last stopped: low memory, a crash, an update, which Android 11 and later record; then the engine's warnings and the app's notes from this run and the previous one, which says whether that run stopped cleanly; photograph it for a problem report), **Open-source licenses** (Seedpipe's license and the third-party notices) and **Privacy** (what stays on the TV and what others can see; see also [PRIVACY.md](../PRIVACY.md)).
 
-The TV app has no setting for fetching `.torrent` links from private addresses: it fetches them only from public addresses, so a Jackett or Prowlarr on the LAN cannot serve it `.torrent` links; magnet links work either way (see `--fetch-private` in the [guide](guide.md#configuration-and-lifecycle)).
+The TV app has no setting for fetching `.torrent` links from private addresses: it fetches them only from public addresses, so a Jackett or Prowlarr on the LAN cannot serve it `.torrent` links; magnet links work either way (see `--fetch-allow` in the [guide](guide.md#configuration-and-lifecycle)).
 
 ## Another Seedpipe on the network
 

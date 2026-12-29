@@ -325,6 +325,7 @@ fn serve_keys(profile: Profile) -> Vec<Key> {
         key("public_origin", None, "the request's Host"),
         key("trust_proxy", None, "false"),
         key("fetch_private", None, "false"),
+        key("fetch_allow", None, "none"),
     ];
     if cfg!(all(unix, feature = "mdns")) {
         keys.push(key("mdns", None, "false"));
@@ -961,6 +962,23 @@ mod tests {
     #[test]
     fn unknown_client_keys_are_refused() {
         assert!(serde_json::from_str::<ClientView>(r#"{"client":{"sever":"x"}}"#).is_err());
+    }
+
+    #[test]
+    fn a_fetch_allow_entry_is_checked() {
+        let check =
+            |config: &str| crate::daemon::check_config(Path::new("a.json"), config.as_bytes());
+        assert_eq!(
+            check(r#"{"fetch_allow": ["192.168.1.10:9117", "jackett"]}"#),
+            Ok(())
+        );
+        let error = check(r#"{"fetch_allow": ["192.168.1.0/24"]}"#)
+            .err()
+            .unwrap_or_default();
+        assert!(
+            error.contains("192.168.1.0/24: expected one host"),
+            "{error}"
+        );
     }
 
     #[test]

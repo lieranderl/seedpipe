@@ -191,6 +191,10 @@ pub struct EngineConfig {
     /// Off: a client that hands the server a URL cannot make it reach them
     /// ([`fetch_guard`]).
     pub fetch_private: bool,
+    /// Hosts `.torrent` links may name although their addresses are not public,
+    /// with [`fetch_private`](Self::fetch_private) off
+    /// ([`Engine::link_client`]).
+    pub fetch_allow: Vec<fetch_guard::FetchHost>,
     /// Ask GitHub about once a day whether a newer seedpipe release is out, so
     /// the console and the TV app can say so. The engine itself never checks:
     /// the daemon that hosts it does (`seedpipe_httpd::update`).
@@ -402,6 +406,7 @@ impl Default for EngineConfig {
             #[cfg(feature = "proxy")]
             egress: None,
             fetch_private: false,
+            fetch_allow: Vec::new(),
             update_check: true,
             store_error: None,
             download_limit: 0,
@@ -525,6 +530,8 @@ struct EngineInner {
     trackers: tokio::sync::Mutex<Option<TrackerClients>>,
     /// The client of [`Engine::http_client`], made on first use.
     http: std::sync::OnceLock<std::io::Result<reqwest::Client>>,
+    /// The one of [`Engine::link_client`] for listed hosts, likewise.
+    http_listed: std::sync::OnceLock<std::io::Result<reqwest::Client>>,
     network_changes: watch::Sender<()>,
     /// Bumped when the local addresses change: every torrent announces afresh.
     reannounce: watch::Sender<()>,
@@ -574,19 +581,19 @@ pub fn http_client_for(cfg: &EngineConfig) -> std::io::Result<reqwest::ClientBui
     Ok(http_client())
 }
 
-/// The client of [`Engine::http_client`] for `cfg`. Unless
-/// `cfg.fetch_private`, it connects only to public addresses
-/// ([`fetch_guard`]). Through a SOCKS5 proxy, which resolves names itself,
-/// only the hosts written in URLs can be checked (by the caller). The system's
-/// proxy settings are ignored: such a proxy would resolve names past the check.
-fn user_http_client(cfg: &EngineConfig) -> std::io::Result<reqwest::Client> {
+/// The client of [`Engine::http_client`] for `cfg`. Unless `private`, it
+/// connects only to public addresses ([`fetch_guard`]). Through a SOCKS5
+/// proxy, which resolves names itself, only the hosts written in URLs can be
+/// checked (by the caller). The system's proxy settings are ignored: such a
+/// proxy would resolve names past the check.
+fn user_http_client(cfg: &EngineConfig, private: bool) -> std::io::Result<reqwest::Client> {
     let builder = http_client_for(cfg)?.redirect(reqwest::redirect::Policy::none());
     // `proxy()` already turned the system's proxy off.
     #[cfg(feature = "proxy")]
     let socks = matches!(cfg.egress, Some(seedpipe_wire::Egress::Socks5(_)));
     #[cfg(not(feature = "proxy"))]
     let socks = false;
-    let builder = match (socks, cfg.fetch_private) {
+    let builder = match (socks, private) {
         (true, _) => builder,
         (false, true) => builder.no_proxy(),
         (false, false) => builder.no_proxy().dns_resolver(fetch_guard::PublicOnly),
@@ -797,6 +804,7 @@ impl Engine {
             held_peers,
             trackers: tokio::sync::Mutex::new(None),
             http: std::sync::OnceLock::new(),
+            http_listed: std::sync::OnceLock::new(),
             network_changes,
             reannounce,
             lsd: std::sync::Mutex::new(None),
@@ -995,8 +1003,30 @@ impl Engine {
     pub fn http_client(&self) -> Result<&reqwest::Client, &std::io::Error> {
         self.inner
             .http
-            .get_or_init(|| user_http_client(&self.inner.cfg))
+            .get_or_init(|| user_http_client(&self.inner.cfg, self.inner.cfg.fetch_private))
             .as_ref()
+    }
+
+    /// The client that may fetch `url`, a link a client of this server gave or
+    /// a redirect from one: [`http_client`](Self::http_client), or one that
+    /// connects to any address when [`EngineConfig::fetch_allow`] lists the
+    /// URL's host. `None` when the URL's host may not be fetched
+    /// ([`fetch_guard::allowed_host`]).
+    pub fn link_client(&self, url: &url::Url) -> Option<Result<&reqwest::Client, &std::io::Error>> {
+        let cfg = &self.inner.cfg;
+        if cfg.fetch_allow.iter().any(|listed| listed.matches(url)) {
+            return Some(
+                self.inner
+                    .http_listed
+                    .get_or_init(|| user_http_client(cfg, true))
+                    .as_ref(),
+            );
+        }
+        let allowed = cfg.fetch_private
+            || url
+                .host()
+                .is_some_and(|host| fetch_guard::allowed_host(&host));
+        allowed.then(|| self.http_client())
     }
 
     /// Why the configured peer port could not be bound at start (in use, or a
