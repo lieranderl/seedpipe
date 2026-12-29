@@ -76,9 +76,10 @@ impl fmt::Debug for Socks5Proxy {
 
 impl Socks5Proxy {
     /// `socks5://[user:password@]host[:port]` (`socks5h://` too; host names
-    /// are always resolved by the proxy). The port defaults to 1080.
+    /// are always resolved by the proxy). The port defaults to 1080. Errors do
+    /// not repeat `text`: it may hold a password, and they reach the log.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let bad = || format!("proxy {text:?}: expected socks5://[user:password@]host[:port]");
+        let bad = || "the proxy's address is not socks5://[user:password@]host[:port]".to_owned();
         let rest = text
             .strip_prefix("socks5://")
             .or_else(|| text.strip_prefix("socks5h://"))
@@ -117,9 +118,7 @@ impl Socks5Proxy {
             .as_ref()
             .is_some_and(|(user, password)| user.len() > 255 || password.len() > 255)
         {
-            return Err(format!(
-                "proxy {text:?}: user and password must be at most 255 bytes"
-            ));
+            return Err("the proxy's user and password must be at most 255 bytes each".to_owned());
         }
         Ok(Self {
             host: host.to_owned(),
@@ -317,6 +316,13 @@ mod tests {
         let v6 = Socks5Proxy::parse("socks5h://[::1]").unwrap();
         assert_eq!((v6.host.as_str(), v6.port), ("::1", 1080));
         assert_eq!(v6.client_url(), "socks5h://[::1]:1080");
+        // The password stays out of the message, which reaches the log.
+        let long = format!("socks5://me:secret{}@host", "x".repeat(255));
+        for text in ["socks://me:secret@host", "socks5://me:secret@host:x", &long] {
+            let error = Socks5Proxy::parse(text).unwrap_err();
+            assert!(!error.contains("secret"), "{error}");
+        }
+
         assert!(Socks5Proxy::parse("http://127.0.0.1:8080").is_err());
         assert!(Socks5Proxy::parse("socks5://host:notaport").is_err());
         assert!(Socks5Proxy::parse("socks5://user@host").is_err());

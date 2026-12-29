@@ -3,6 +3,7 @@
 use std::{io::IsTerminal, net::SocketAddr, process::ExitCode, time::Duration};
 
 use clap::{Parser, Subcommand};
+use logs::escaped;
 use seedpipe_engine::{
     AddOptions, BufferAsk, Engine, EngineConfig, Link, Meta, StreamHealth, TorrentHandle,
 };
@@ -12,6 +13,7 @@ use select::Naming;
 mod config;
 mod daemon;
 mod doctor;
+mod logs;
 #[cfg(all(unix, feature = "mdns"))]
 mod mdns;
 #[cfg(feature = "web-ui")]
@@ -804,13 +806,6 @@ pub(crate) fn buffers(ask: BufferAsk) -> bool {
     !matches!(ask, BufferAsk::Secs(s) if s <= 0.0)
 }
 
-/// Where logs go.
-enum LogTo {
-    /// Stderr (around the live status block when it is on).
-    Stderr,
-    File(std::path::PathBuf),
-}
-
 /// Whether `stream` will redraw its status block in place.
 fn live_status(cmd: &Cmd) -> bool {
     matches!(
@@ -824,7 +819,8 @@ fn live_status(cmd: &Cmd) -> bool {
     ) && status::ansi()
 }
 
-fn log_target(cli: &Cli) -> LogTo {
+fn log_target(cli: &Cli) -> logs::LogTo {
+    use logs::LogTo;
     let live = live_status(&cli.cmd);
     match &cli.log_file {
         Some(p) if p.as_os_str() == "-" => LogTo::Stderr,
@@ -834,169 +830,13 @@ fn log_target(cli: &Cli) -> LogTo {
     }
 }
 
-/// The log file, started over once it would pass `max` bytes.
-struct LogFile {
-    path: std::path::PathBuf,
-    file: std::fs::File,
-    len: u64,
-    max: Option<u64>,
-}
-
-impl LogFile {
-    fn open(path: &std::path::Path, max: Option<u64>) -> std::io::Result<Self> {
-        let file = Self::append(path)?;
-        let meta = file.metadata()?;
-        Ok(Self {
-            // Where a link leads, so that starting over leaves the link alone.
-            path: path.canonicalize().unwrap_or_else(|_| path.to_owned()),
-            len: meta.len(),
-            file,
-            // A device such as /dev/null is not to be moved aside.
-            max: max.filter(|&max| max > 0 && meta.is_file()),
-        })
-    }
-
-    fn append(path: &std::path::Path) -> std::io::Result<std::fs::File> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-    }
-
-    /// Move the full file to `PATH.old`, over the one before, and begin anew.
-    fn start_over(&mut self) -> std::io::Result<()> {
-        let mut old = self.path.clone().into_os_string();
-        old.push(".old");
-        match std::fs::rename(&self.path, old) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                // Not allowed there: keep to the limit without an older log.
-                // Windows refuses this to a handle that only appends.
-                self.file.set_len(0).or_else(|_| {
-                    let file = std::fs::OpenOptions::new().write(true).open(&self.path)?;
-                    file.set_len(0)
-                })
-            }
-            // Also when someone deleted it.
-            _ => {
-                self.file = Self::append(&self.path)?;
-                Ok(())
-            }
-        }
-    }
-}
-
-impl std::io::Write for LogFile {
-    /// `line` is a whole one: the subscriber writes each at once.
-    fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
-        let full = |max| self.len > 0 && self.len.saturating_add(line.len() as u64) > max;
-        if self.max.is_some_and(full) {
-            // If it fails, go on in the old file for as long again.
-            let _ = self.start_over();
-            self.len = 0;
-        }
-        let written = self.file.write(line)?;
-        self.len += written as u64;
-        Ok(written)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.file.flush()
-    }
-}
-
-/// Set up logging; returns the log file in use, if any. `max`: `--log-max`.
-fn init_logs(verbose: u8, to: LogTo, max: Option<u64>, live: bool) -> Option<std::path::PathBuf> {
-    use tracing_subscriber::{filter::LevelFilter, filter::Targets, fmt, prelude::*};
-    let to_file = matches!(to, LogTo::File(_));
-    // A file does not clutter anything: it gets info by default.
-    let level = match verbose + u8::from(to_file) {
-        0 => LevelFilter::WARN,
-        1 => LevelFilter::INFO,
-        2 => LevelFilter::DEBUG,
-        _ => LevelFilter::TRACE,
-    };
-    // Our crates at the chosen level; dependencies (DHT, trackers) only from -vvv.
-    let deps = if verbose >= 3 {
-        level
-    } else {
-        LevelFilter::WARN
-    };
-    let filter = Targets::new()
-        .with_default(deps)
-        .with_target("seedpipe", level)
-        .with_target("seedpipe_engine", level)
-        .with_target("seedpipe_httpd", level)
-        .with_target("seedpipe_discovery", level)
-        .with_target("seedpipe_wire", level);
-    let (file_layer, path) = match to {
-        LogTo::File(path) => match LogFile::open(&path, max) {
-            Ok(f) => (
-                Some(
-                    fmt::layer()
-                        .with_ansi(false)
-                        .with_writer(std::sync::Mutex::new(f))
-                        .with_filter(filter.clone()),
-                ),
-                Some(path),
-            ),
-            Err(e) => {
-                eprintln!("seedpipe: cannot open log file {}: {e}", path.display());
-                (None, None)
-            }
-        },
-        _ => (None, None),
-    };
-    // With the live block on (stderr chosen, or the file failed), print around it.
-    let around = live;
-    let stderr_layer = (file_layer.is_none() && path.is_none()).then(|| {
-        fmt::layer()
-            .with_writer(move || -> Box<dyn std::io::Write> {
-                if around {
-                    Box::new(status::LogWriter)
-                } else {
-                    Box::new(std::io::stderr())
-                }
-            })
-            .with_filter(filter)
-    });
-    let _ = tracing_subscriber::registry()
-        .with(file_layer)
-        .with(stderr_layer)
-        .with(live.then_some(status::EventsLayer))
-        // Filtered, so this layer does not turn on the levels below WARN for
-        // everyone (`tracing::enabled!` would then say yes to DEBUG).
-        .with(RecentLog.with_filter(LevelFilter::WARN))
-        .try_init();
-    path
-}
-
-/// Hands every warning and error to the web console's About (Recent
-/// warnings), whatever the log level and wherever the log itself goes. Add it
-/// with a WARN filter: it keeps whatever it is given.
-struct RecentLog;
-
-impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for RecentLog {
-    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
-        let meta = event.metadata();
-        let mut line = status::Line::default();
-        event.record(&mut line);
-        seedpipe_httpd::recent::note_log(
-            *meta.level() == tracing::Level::ERROR,
-            &format!("{}: {}{}", meta.target(), line.0, line.1),
-        );
-    }
-}
-
 fn main() -> ExitCode {
     seedpipe::host::mark_start();
     seedpipe_engine::install_crypto_provider();
     seedpipe::host::raise_fd_limit();
     let cli = Cli::parse();
     let live = live_status(&cli.cmd);
-    let log_file = init_logs(cli.verbose, log_target(&cli), cli.log_max, live);
+    let log_file = logs::init(cli.verbose, log_target(&cli), cli.log_max, live);
     if live && let Some(p) = &log_file {
         eprintln!("logs: {}", p.display());
     }
@@ -1313,9 +1153,10 @@ async fn run(cmd: Cmd) -> Result<(), daemon::Failure> {
                     return Err("the torrent has no media files for a playlist".into());
                 }
                 if !print_url {
-                    eprintln!("{}: playlist of {} files", t.meta().name, media.len());
+                    let name = escaped(&t.meta().name);
+                    eprintln!("{name}: playlist of {} files", media.len());
                     for (i, (f, path)) in media.iter().enumerate() {
-                        eprintln!("  {:>3}) {path} [file {}]", i + 1, f.0);
+                        eprintln!("  {:>3}) {} [file {}]", i + 1, escaped(path), f.0);
                     }
                 }
                 warm = media.first().map(|m| m.0);
@@ -1333,9 +1174,9 @@ async fn run(cmd: Cmd) -> Result<(), daemon::Failure> {
                 if !print_url {
                     eprintln!(
                         "{}: file {} ({}, {})",
-                        t.meta().name,
+                        escaped(&t.meta().name),
                         fidx.0,
-                        info.path.join("/"),
+                        escaped(&info.path.join("/")),
                         units::size(info.len)
                     );
                     if media.len() > 1 {
@@ -1669,10 +1510,10 @@ async fn choose_file(
     if quiet || !std::io::stdin().is_terminal() {
         return Ok(media[default].0);
     }
-    eprintln!("{}: {} media files", meta.name, media.len());
+    eprintln!("{}: {} media files", escaped(&meta.name), media.len());
     for (i, (f, path)) in media.iter().enumerate() {
         let len = meta.file(*f).map_or(0, |x| x.len);
-        eprintln!("  {:>3}) {path}  ({})", i + 1, units::size(len));
+        eprintln!("  {:>3}) {}  ({})", i + 1, escaped(path), units::size(len));
     }
     let n = media.len();
     let answer = tokio::task::spawn_blocking(move || {
@@ -2072,67 +1913,6 @@ mod tests {
             ..RateLimitArgs::default()
         };
         assert!(below.apply(&mut cfg).is_err());
-    }
-
-    /// `--log-max`: the file starts over before it passes the size, counting
-    /// what an earlier run left in it, and one older file stays.
-    #[test]
-    fn a_log_file_starts_over_at_its_limit() {
-        use std::io::Write;
-        let dir = std::env::temp_dir().join(format!("seedpipe-log-max-{}", std::process::id()));
-        let (path, old) = (dir.join("a.log"), dir.join("a.log.old"));
-        let read = |path| std::fs::read_to_string(path).unwrap_or_default();
-        let write = |max, lines: &[&str]| {
-            let mut log = super::LogFile::open(&path, max).unwrap_or_else(|e| panic!("{e}"));
-            for line in lines {
-                log.write_all(line.as_bytes())
-                    .unwrap_or_else(|e| panic!("{e}"));
-            }
-        };
-        write(Some(10), &["one\n", "two\n"]);
-        assert_eq!((read(&path), read(&old)), ("one\ntwo\n".into(), "".into()));
-        write(Some(10), &["three\n"]);
-        assert_eq!(
-            (read(&path), read(&old)),
-            ("three\n".into(), "one\ntwo\n".into())
-        );
-        write(Some(10), &["a line over the limit\n", "four\n"]);
-        assert_eq!(
-            (read(&path), read(&old)),
-            ("four\n".into(), "a line over the limit\n".into())
-        );
-        write(None, &["five\n"]);
-        write(Some(0), &["six\n"]);
-        assert_eq!(read(&path), "four\nfive\nsix\n", "no limit");
-
-        // No older log can be kept (its name is taken by a directory): the file
-        // still keeps to the limit.
-        assert!(std::fs::remove_file(&old).is_ok());
-        assert!(std::fs::create_dir_all(old.join("taken")).is_ok());
-        write(Some(20), &["seven, long enough\n", "eight\n"]);
-        assert_eq!(read(&path), "eight\n");
-
-        #[cfg(unix)]
-        {
-            // Deleted while in use: the next start-over makes it anew.
-            let mut log = super::LogFile::open(&path, Some(20)).unwrap_or_else(|e| panic!("{e}"));
-            assert!(std::fs::remove_dir_all(&dir).is_ok());
-            assert!(log.write_all(b"nine, long enough\n").is_ok());
-            assert!(log.write_all(b"ten\n").is_ok());
-            assert_eq!(read(&path), "ten\n");
-
-            // A link stays one, and its target starts over.
-            let link = dir.join("link.log");
-            assert!(std::os::unix::fs::symlink(&path, &link).is_ok());
-            log = super::LogFile::open(&link, Some(20)).unwrap_or_else(|e| panic!("{e}"));
-            assert!(log.write_all(b"eleven, long enough\n").is_ok());
-            assert!(link.is_symlink());
-            assert_eq!(
-                (read(&path), read(&old)),
-                ("eleven, long enough\n".into(), "ten\n".into())
-            );
-        }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(feature = "mse")]

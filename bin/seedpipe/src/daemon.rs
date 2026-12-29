@@ -451,6 +451,7 @@ struct FileConfig {
     peers: Option<usize>,
     profile: Option<Profile>,
     bt_port: Option<u16>,
+    #[serde(deserialize_with = "crate::config::secret")]
     token: Option<String>,
     lan_control: bool,
     allow_hosts: Vec<String>,
@@ -2673,14 +2674,14 @@ impl Remote {
                 _ if std::time::Instant::now() >= deadline => {
                     return Err(Failure::temporary(format!(
                         "the daemon at {} accepted the stop request but still runs after {} s",
-                        self.server,
+                        self.address(),
                         STOP_PATIENCE.as_secs()
                     )));
                 }
                 _ => {}
             }
         }
-        eprintln!("seedpipe: the daemon at {} stopped", self.server);
+        eprintln!("seedpipe: the daemon at {} stopped", self.address());
         Ok(())
     }
 
@@ -3039,6 +3040,15 @@ impl Remote {
         }
     }
 
+    /// The server for a message: without the user name and password it may
+    /// have for a reverse proxy.
+    fn address(&self) -> reqwest::Url {
+        let mut address = self.server.clone();
+        let _ = address.set_username("");
+        let _ = address.set_password(None);
+        address
+    }
+
     /// A request that got no answer, with every cause in its chain and, when
     /// nothing listens, how to start or find the daemon.
     pub(crate) fn transport_failure(&self, error: &reqwest::Error) -> Failure {
@@ -3066,7 +3076,10 @@ impl Remote {
                 causes.join(": ")
             };
             return Failure {
-                message: format!("cannot reach the daemon at {}: {why}\n{hint}", self.server),
+                message: format!(
+                    "cannot reach the daemon at {}: {why}\n{hint}",
+                    self.address()
+                ),
                 code: EX_UNAVAILABLE,
             };
         }

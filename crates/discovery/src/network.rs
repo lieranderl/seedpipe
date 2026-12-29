@@ -1126,8 +1126,11 @@ async fn stop_http(
         query.push_str(own);
     }
     url.set_query(Some(&query));
+    let tracker = url.host_str().map(str::to_owned);
     if let Err(error) = http.get(url).send().await {
-        tracing::debug!(%error, "stopped announce failed");
+        // The error names the whole URL, which can hold the user's passkey.
+        let error = error.without_url();
+        tracing::debug!(tracker, %error, "stopped announce failed");
     }
 }
 
@@ -1271,6 +1274,64 @@ mod tests {
             stopped.sort_unstable();
             assert_eq!(stopped, [1, 2], "background: {background}");
         }
+    }
+
+    /// A private tracker's address holds the user's passkey: a failed announce
+    /// says which host did not answer, and no more.
+    #[tokio::test]
+    async fn a_failed_stopped_announce_keeps_the_passkey_to_itself() {
+        #[derive(Clone, Default)]
+        struct Kept(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Kept {
+            fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend(line);
+                Ok(line.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let kept = Kept::default();
+        let to = kept.clone();
+        let _log = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::DEBUG)
+                .with_writer(move || to.clone())
+                .finish(),
+        );
+        // Nobody listens there once this is dropped.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/PASSKEY/announce", closed.local_addr().unwrap());
+        drop(closed);
+        let context = SourceCtx {
+            peer_id: Id20::new([4; 20]),
+            port: 6881,
+            stats: None,
+        };
+        let stats = Stopping {
+            uploaded: 1,
+            downloaded: 2,
+            total: 3,
+        };
+        stop_http(
+            &crate::http_client().no_proxy().build().unwrap(),
+            &url.parse().unwrap(),
+            Id20::new([9; 20]),
+            &context,
+            &stats.get(),
+        )
+        .await;
+        let log = String::from_utf8(kept.0.lock().unwrap().clone()).unwrap();
+        // A release build with the Android app's feature has no debug lines.
+        if tracing::level_filters::STATIC_MAX_LEVEL >= tracing::Level::DEBUG {
+            let failed = log.lines().find(|l| l.contains("stopped announce failed"));
+            assert!(failed.unwrap().contains("tracker=\"127.0.0.1\""), "{log}");
+        }
+        assert!(
+            !log.contains("PASSKEY") && !log.contains("info_hash"),
+            "{log}"
+        );
     }
 
     /// A refresh asks a UDP tracker once more, not as `started`, and the stream

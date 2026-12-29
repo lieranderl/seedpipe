@@ -21,6 +21,22 @@ date when cutting the release.
   lock keeps it, and on a phone held upright its screens are laid out for the narrow
   width. On a TV nothing changes.
 
+### Fixed
+
+- **A log entry is always one line.** A torrent's name with a line break in it could add
+  a line that looked like one of Seedpipe's own, or send commands to the terminal showing
+  the log. Such characters are now written out, as in `\n`, also in what
+  `seedpipe stream` prints about a torrent; in **Recent warnings** and the Android system
+  log they become spaces.
+
+### Security
+
+- The log no longer contains a private tracker's passkey when a torrent stops while its
+  tracker is down. It did with `-vv`, and with `-v` in a log file.
+- A mistyped `--proxy` address is no longer repeated in the error, as it can contain a
+  password (builds with the `proxy` feature). Nor are a `token` that stands without quotes
+  in the config file, and the user name and password in a client command's `--server`.
+
 ## [1.8.0] - 2026-12-28
 
 If you use the Lampa plugin, restart Lampa after updating Seedpipe: until then
