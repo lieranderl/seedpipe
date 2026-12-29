@@ -208,7 +208,7 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for EventsLayer {
         c.events.push_back((
             Instant::now(),
             *meta.level(),
-            format!("{}{}", line.0, line.1),
+            crate::logs::escaped(&format!("{}{}", line.0, line.1)).into_owned(),
         ));
         while c.events.len() > EVENTS_SHOWN {
             c.events.pop_front();

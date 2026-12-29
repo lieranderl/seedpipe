@@ -2,13 +2,23 @@
 //! on, and the warnings the web console keeps.
 
 use std::{
+    borrow::Cow,
     fs::{File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
 };
 
 use seedpipe_httpd::recent;
-use tracing_subscriber::{filter::LevelFilter, filter::Targets, fmt, prelude::*};
+use tracing_subscriber::{
+    filter::LevelFilter,
+    filter::Targets,
+    fmt::{
+        self, FmtContext, FormatEvent, FormatFields,
+        format::{Format, Writer},
+    },
+    prelude::*,
+    registry::LookupSpan,
+};
 
 use crate::status;
 
@@ -117,6 +127,7 @@ pub(crate) fn init(verbose: u8, to: LogTo, max: Option<u64>, live: bool) -> Opti
             Ok(f) => (
                 Some(
                     fmt::layer()
+                        .event_format(OneLine(Format::default()))
                         .with_ansi(false)
                         .with_writer(std::sync::Mutex::new(f))
                         .with_filter(filter.clone()),
@@ -134,6 +145,7 @@ pub(crate) fn init(verbose: u8, to: LogTo, max: Option<u64>, live: bool) -> Opti
     let around = live;
     let stderr_layer = (file_layer.is_none() && path.is_none()).then(|| {
         fmt::layer()
+            .event_format(OneLine(Format::default()))
             .with_writer(move || -> Box<dyn Write> {
                 if around {
                     Box::new(status::LogWriter)
@@ -152,6 +164,45 @@ pub(crate) fn init(verbose: u8, to: LogTo, max: Option<u64>, live: bool) -> Opti
         .with(RecentLog.with_filter(LevelFilter::WARN))
         .try_init();
     path
+}
+
+/// The usual format, with every event on one line whatever its text holds. The
+/// name of a torrent may contain a line break, which would start a line that
+/// looks like one of ours, or a sequence that drives the reader's terminal.
+struct OneLine(Format);
+
+impl<S, N> FormatEvent<S, N> for OneLine
+where
+    S: tracing::Subscriber + for<'a> LookupSpan<'a>,
+    N: for<'a> FormatFields<'a> + 'static,
+{
+    fn format_event(
+        &self,
+        ctx: &FmtContext<'_, S, N>,
+        mut out: Writer<'_>,
+        event: &tracing::Event<'_>,
+    ) -> std::fmt::Result {
+        let mut line = String::new();
+        self.0.format_event(ctx, Writer::new(&mut line), event)?;
+        writeln!(out, "{}", escaped(line.trim_end_matches('\n')))
+    }
+}
+
+/// `text` with its control characters written out (`\n`, `\u{1b}`), except tabs.
+pub(crate) fn escaped(text: &str) -> Cow<'_, str> {
+    let control = |c: char| c.is_control() && c != '\t';
+    if !text.contains(control) {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len() + 16);
+    for c in text.chars() {
+        if control(c) {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out.into()
 }
 
 /// Hands every warning and error to the web console's About (Recent
@@ -173,7 +224,75 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for RecentLog {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use super::*;
+
+    #[derive(Clone, Default)]
+    struct Kept(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Kept {
+        fn write(&mut self, line: &[u8]) -> io::Result<usize> {
+            self.0.lock().map(|mut kept| kept.extend(line)).ok();
+            Ok(line.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// What `log` writes, without the times.
+    fn logged(log: impl FnOnce()) -> String {
+        let kept = Kept::default();
+        let to = kept.clone();
+        let subscriber = tracing_subscriber::registry().with(
+            fmt::layer()
+                .event_format(OneLine(Format::default()))
+                .with_ansi(false)
+                .with_writer(move || to.clone()),
+        );
+        tracing::subscriber::with_default(subscriber, log);
+        let bytes = kept.0.lock().map(|kept| kept.clone()).unwrap_or_default();
+        let text = String::from_utf8(bytes).unwrap_or_default();
+        text.split_inclusive('\n')
+            .map(|line| line.split_once("Z ").map_or(line, |(_, line)| line))
+            .collect()
+    }
+
+    /// A torrent's name cannot start a line of the log or colour the terminal,
+    /// wherever it stands; any other event keeps the usual format to the byte,
+    /// which the TV apps' problem reports read.
+    #[test]
+    fn an_event_is_one_line_whatever_its_text_holds() {
+        let name = "film\n2026-01-01T00:00:00Z ERROR seedpipe: forged\r\x1b[31m\u{9b}2J";
+        let clean = r"film\n2026-01-01T00:00:00Z ERROR seedpipe: forged\r\u{1b}[31m\u{9b}2J";
+        let text = logged(|| {
+            tracing::warn!(target: "seedpipe", torrent = %name, file = 3, "stream opened");
+            tracing::warn!(target: "seedpipe", "broken {name}\n");
+            tracing::info_span!(target: "seedpipe", "stream", torrent = %name).in_scope(|| {
+                tracing::error!(target: "seedpipe", "stuck");
+            });
+        });
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "{text}");
+        assert_eq!(
+            lines[0],
+            format!(" WARN seedpipe: stream opened torrent={clean} file=3")
+        );
+        assert!(lines[1].starts_with(r" WARN seedpipe: broken film\n2026"));
+        assert!(lines[2].ends_with(" seedpipe: stuck"));
+        assert!(!text.contains(|c: char| c.is_control() && c != '\n'));
+
+        let text = logged(|| {
+            tracing::warn!(target: "seedpipe", torrent = "Фильм\\n\t№1", rate = 1.5, "slow");
+        });
+        assert_eq!(
+            text,
+            " WARN seedpipe: slow torrent=\"Фильм\\\\n\\t№1\" rate=1.5\n"
+        );
+        assert_eq!(escaped("Фильм\\n\t№1"), "Фильм\\n\t№1");
+    }
 
     /// `--log-max`: the file starts over before it passes the size, counting
     /// what an earlier run left in it, and one older file stays.

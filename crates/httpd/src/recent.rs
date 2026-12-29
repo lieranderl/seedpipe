@@ -151,12 +151,18 @@ fn cut(text: &str, max: usize) -> &str {
     &text[..end]
 }
 
+/// `text` with a space for each line break and other control character, so that a
+/// torrent's name cannot add a line of its own or drive the reader's terminal.
+pub fn one_line(text: &str) -> String {
+    text.replace(char::is_control, " ")
+}
+
 impl Recent {
     fn push(&mut self, level: Level, text: &str) {
         let line = Line {
             at: crate::auth::unix_seconds().unwrap_or_default(),
             level,
-            text: cut(text, LINE_MAX).replace('\n', " "),
+            text: one_line(cut(text, LINE_MAX)),
         };
         let stored = line.stored();
         keep(&mut self.lines, line);
@@ -336,7 +342,7 @@ mod tests {
         for n in 0..LINES + 5 {
             note_log(
                 n % 2 == 1,
-                &format!("line {n} <b>\nmore {}", "x".repeat(400)),
+                &format!("line {n} <b>\r\x1b[31mmore\n{}", "x".repeat(400)),
             );
         }
         let now = crate::auth::unix_seconds().unwrap() + 125;
@@ -345,7 +351,7 @@ mod tests {
         let lines: Vec<&str> = shown.lines().collect();
         assert_eq!(lines.len(), LINES, "{shown}");
         assert!(
-            lines[0].starts_with("-2m WARN line 44 <b> more xxx"),
+            lines[0].starts_with("-2m WARN line 44 <b>  [31mmore xxx"),
             "{shown}"
         );
         assert!(lines[1].starts_with("-2m ERROR line 43"), "{shown}");
