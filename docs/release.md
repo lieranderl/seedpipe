@@ -349,7 +349,7 @@ the workflow, and record the results in the release notes.
 | 3 | **Key check**: `adb install -r` of a debug-signed build over the release fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (the key is what protects the library) | | |
 | 4 | **Downgrade refused**: installing the previous release over the new one fails with `INSTALL_FAILED_VERSION_DOWNGRADE` | | |
 | 5 | **D-pad**: every screen (Home, Continue watching, details, Edit, Settings, Phone) is reachable and leavable with the remote alone; focus is always visible; Back closes overlays and cancels buffering | | |
-| 6 | **Player hand-off**: Play with no default asks for a player; **Just once** and **Always** both start playback; the default can be cleared in Settings | | |
+| 6 | **Player hand-off**: Play with no default asks for a player, and one press on it starts playback; a default set in Settings opens without the question and can be cleared there | | |
 | 7 | **Resume**: MX Player or Just Player stops part-way; the detail screen offers **Resume** at that time; VLC resumes from the estimated position | | |
 | 8 | **Buffering**: the buffer screen shows rates and peers; Back during buffering returns at once and drops the lease | | |
 | 9 | **Phone console**: the QR code signs a phone in; adding a torrent there appears on the TV within about 5 s | | |

@@ -3769,20 +3769,12 @@ public final class LibraryActivity extends Activity {
         return prefs.getString("component", null) == null ? I18n.t("Ask every time") : prefs.getString("name", I18n.t("Saved player"));
     }
 
-    /** Our own chooser, so a player can be kept as the default ("Always"). */
+    /** Our own chooser: a press on a player starts it. The default is set in Settings. */
     private void choosePlayer(Intent view, List<Player> players, String hash, int index) {
         String[] names = new String[players.size()];
         for (int i = 0; i < names.length; i++) names[i] = players.get(i).name;
-        int[] picked = {0};
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(I18n.t("Play with"))
-                .setSingleChoiceItems(names, 0, (ignored, which) -> picked[0] = which)
-                .setPositiveButton(I18n.t("Always"), (ignored, which) -> {
-                    Player player = players.get(picked[0]);
-                    setPreferredPlayer(player);
-                    showError(I18n.f("%s now opens videos. Change it in Settings.", player.name));
-                    startPlayer(view, player, hash, index);
-                })
-                .setNeutralButton(I18n.t("Just once"), (ignored, which) -> startPlayer(view, players.get(picked[0]), hash, index))
+                .setItems(names, (ignored, which) -> startPlayer(view, players.get(which), hash, index))
                 // No player: drop the prebuffer lease rather than let it hold memory until it lapses.
                 .setNegativeButton(I18n.t("Cancel"), (ignored, which) -> cancelLease(hash, index))
                 .setOnCancelListener(ignored -> cancelLease(hash, index))
