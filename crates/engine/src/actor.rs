@@ -512,8 +512,10 @@ pub(crate) struct Actor {
     /// The pool's payload cap the scheduler last heard. Read from the pool every
     /// turn, so a change is never lost to a full inbox (CORE-16).
     pool_cap: u64,
-    /// Download rate smoothed over the 1 s samples, for the health verdicts.
+    /// Download rate smoothed over the 1 s samples, for the streams' statuses,
     dl_smooth: health::Smoothed,
+    /// and the one that the health verdicts use.
+    low_buffer: health::LowBuffer,
     backlog: VecDeque<HashJob>,
     local: VecDeque<Event>,
     cmds: Vec<Command>,
@@ -587,6 +589,7 @@ impl Actor {
             last_health: 0,
             pool_cap,
             dl_smooth: health::Smoothed::default(),
+            low_buffer: health::LowBuffer::default(),
             backlog: VecDeque::new(),
             local: VecDeque::new(),
             cmds: Vec::with_capacity(256),
@@ -728,6 +731,10 @@ impl Actor {
             }
             self.drain_backlog();
             self.store.end_turn();
+            if self.low_buffer.is_low() {
+                let (busy, idle) = self.sched.wire();
+                self.low_buffer.wire(busy, idle);
+            }
             self.sample_rates(now);
             self.log_stats();
             if stop {
@@ -1181,6 +1188,7 @@ impl Actor {
             let reading = |r: &Arc<ReaderState>| !r.paused.load(Ordering::Acquire);
             if !self.readers.values().any(reading) || matches!(self.activity, Activity::Asleep) {
                 self.dl_smooth = health::Smoothed::default();
+                self.low_buffer = health::LowBuffer::default();
             } else {
                 self.dl_smooth.update(self.rates.down, now);
             }
@@ -1870,11 +1878,14 @@ impl Actor {
         let asleep = matches!(self.activity, Activity::Asleep);
         // Smoothed (τ = 5 s): one bad second must not flip a verdict.
         let download = if asleep { 0 } else { self.dl_smooth.get() };
-        let stall_after = self.sched.config().stall_ladder[1];
+        let [_, stall_after, stuck_after, _] = self.sched.config().stall_ladder;
         let cap = self.sched.cap_bytes();
         let geometry = &self.meta.geometry;
         let pl = geometry.piece_len() as u64;
         let shared = self.store.shared();
+        let (speed, measured) = (self.low_buffer.speed(), self.low_buffer.measured());
+        let dry = self.low_buffer.was_dry();
+        let (mut low, mut left) = (false, 0);
         for (&id, st) in &self.readers {
             let Some(info) = self.sched.reader_info(id) else {
                 continue;
@@ -1903,12 +1914,27 @@ impl Actor {
             };
             let ready = ready_from(geometry, shared, pos, pos + limit);
             let all_resident = ready >= remaining;
-            let buffer_full = ready
-                >= info
-                    .readahead_bytes
-                    .min(remaining)
-                    .saturating_sub(pl)
-                    .max(1);
+            let window = info.readahead_bytes.min(remaining);
+            let pieces = geometry.pieces_for(ByteRange::new(pos, pos + window));
+            let missing = pieces.clone().filter(|&p| !shared.has(PieceIdx(p)));
+            let (mut lacks, mut lacks_bytes) = (0, 0);
+            for p in missing.map(PieceIdx) {
+                lacks += 1;
+                let rest = shared.partial(p).map(|p| p.missing_bytes());
+                lacks_bytes += u64::from(rest.unwrap_or_else(|| geometry.piece_size(p)));
+            }
+            let buffer_full = if st.prebuffer {
+                ready >= window.saturating_sub(pl).max(1)
+            } else {
+                // Nearly half may be missing: a player takes the film in bursts, and
+                // what it took is on its way again. In whole pieces, as in a small
+                // cache one can be half of the window.
+                lacks * 2 < pieces.len()
+            };
+            if !all_resident && !buffer_full {
+                low = true;
+                left = left.max(lacks_bytes);
+            }
             let waiting = st.waiting_since.load(Ordering::Acquire);
             // After a pause it starts anew: the peers may be gone, and what was
             // read ahead.
@@ -1917,7 +1943,10 @@ impl Actor {
             let input = health::Input {
                 age: now.saturating_sub(started),
                 needed,
-                download,
+                download: speed,
+                measured,
+                dry,
+                arrives: download > 0,
                 all_resident,
                 buffer_full,
                 waiting: (waiting != 0).then(|| now.saturating_sub(waiting)),
@@ -1928,6 +1957,7 @@ impl Actor {
                     0
                 },
                 stall_after,
+                stuck_after,
             };
             let prev = st.health();
             let next = health::verdict(prev, &input);
@@ -1936,18 +1966,20 @@ impl Actor {
                 tracing::debug!(
                     stream = id.0,
                     health = next.as_str(),
-                    download_bps = download,
+                    download_bps = speed,
                     needed_bps = needed,
                     "stream health"
                 );
             }
             if next == StreamHealth::TooSlow {
                 let stream = (st.file, id);
-                if let Some(first) = self.slow_log.slow(looks, stream, download, needed) {
+                if let Some(first) = self.slow_log.slow(looks, stream, speed, needed) {
                     warn_slow(&first);
                 }
             }
         }
+        let received = self.counters.bytes_received.load(Ordering::Relaxed);
+        self.low_buffer.look(low, left, received, now);
     }
 
     /// A reader opened `file`: start probing its container unless that is under

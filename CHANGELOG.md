@@ -64,6 +64,14 @@ date when cutting the release.
   stderr, which a router's or a TV's start script may throw away. It is now in the file as
   well. A crash (a panic), and a start that failed on a port in use, show under
   **Previous run** in the web console.
+- **No more "connection too slow" for a film that plays well.** Once the buffer is full,
+  the download is only as fast as the player reads, and that was compared with the speed
+  the film needs. The warning was left in **Recent warnings**, in the TV app's **Recent
+  stops** and in problem reports. Now the speed is measured only while less than half of
+  the buffer is left and the connection is busy.
+- A stream that has waited 10 seconds for data is no longer reported as `ok` because
+  other parts of the torrent arrive fast. Its health is now `unknown`, as it is when a
+  film stops because the cache is too small for two of them.
 - **MP4 films with their index at the end start sooner.** With the **Auto** buffer such
   a film took about 10 seconds to start when the torrent's pieces are large: from 2 or
   4 MiB on a TV, from 8 MiB on a computer. Seedpipe now gets the index first, and the

@@ -445,6 +445,42 @@ async fn a_polled_session_of_ones_own_outlives_another_viewers_player() {
     eng.shutdown().await;
 }
 
+/// On a connection half as fast as the film, a prebuffer says so until it is full: more
+/// in the buffer makes it no faster.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_prebuffer_stays_too_slow_until_it_is_full() {
+    let len = 90 * MIB;
+    let film = webm(len as usize, 30.0);
+    let fx = Fixture::with_data(256 * 1024, &[("film.webm".to_string(), len)], film);
+    let mut cfg = config(Duration::from_secs(60));
+    // The cache holds less than what is asked for twice over.
+    cfg.cache_bytes = 32 << 20;
+    let eng = Engine::start(cfg).await;
+    let slow = Faults {
+        rate_bps: Some(3 * MIB / 2),
+        ..Faults::default()
+    };
+    let peers = vec![seeder(&fx, slow).await];
+    let options = AddOptions {
+        peers,
+        ..AddOptions::default()
+    };
+    let t = eng.add(fx.meta(), options).unwrap();
+    t.prebuffer(FileIdx(0), 0, 10.0).unwrap();
+    let mut named = false;
+    let full = wait_for("a full buffer", 60, || {
+        let s = t.prebuffer_status(FileIdx(0)).unwrap();
+        named |= s.health == StreamHealth::TooSlow;
+        let same = !named || s.ready || s.health == StreamHealth::TooSlow;
+        // The last piece may come between two looks at the connection.
+        assert!(same || s.ready_bytes + MIB > s.target_bytes, "{s:?}");
+        s.ready.then_some(s)
+    })
+    .await;
+    assert!(named, "{full:?}");
+    eng.shutdown().await;
+}
+
 /// A client may keep a session id after the torrent went; once it is loaded again, that
 /// id must not reach the session another viewer opened since.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

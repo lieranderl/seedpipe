@@ -568,6 +568,16 @@ impl Scheduler {
             .count()
     }
 
+    /// Whether a request is on the wire, and whether a peer that unchoked us has none.
+    pub fn wire(&self) -> (bool, bool) {
+        let (mut busy, mut idle) = (false, false);
+        for peer in self.peers.iter().flatten() {
+            busy |= peer.live > 0;
+            idle |= peer.live == 0 && !peer.choked;
+        }
+        (busy, idle)
+    }
+
     pub fn peer_info(&self, peer: PeerSlot) -> Option<PeerInfo> {
         let p = self.peers.get(peer.0 as usize)?.as_ref()?;
         let now = self.now;
