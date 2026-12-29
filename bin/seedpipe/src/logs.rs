@@ -70,8 +70,9 @@ pub(crate) struct LogArgs {
     /// Log to the system log at /dev/log, each line with its severity.
     ///
     /// For a service manager that records all of stderr as errors, as OpenWrt's
-    /// does; the systemd journal needs no option. Without a system log, logs go to
-    /// stderr. --log-file takes its place.
+    /// does; the systemd journal needs no option. While there is no system log,
+    /// logs go to stderr. Why a start failed always does, for that manager to
+    /// record. --log-file takes its place.
     #[cfg(target_os = "linux")]
     #[arg(
         long,
@@ -277,18 +278,16 @@ pub(crate) fn init(
             }
         },
         #[cfg(target_os = "linux")]
-        LogTo::Syslog => match syslog::Syslog::open(Path::new(syslog::PATH)) {
-            Ok(to) => {
-                // The time and the level are in what stands before the line.
-                let format = Format::default().without_time().with_level(false);
-                let to = std::sync::Mutex::new(to);
-                Some(lines(format, Head::Syslog, to, filter.clone()))
-            }
-            Err(e) => {
+        LogTo::Syslog => {
+            let mut to = syslog::Syslog::new(Path::new(syslog::PATH));
+            if let Err(e) = to.connect() {
                 failed = Some(format!("cannot log to {}: {e}", syslog::PATH));
-                None
             }
-        },
+            // The time and the level are in what stands before the line.
+            let format = Format::default().without_time().with_level(false);
+            let to = std::sync::Mutex::new(to);
+            Some(lines(format, Head::Syslog, to, filter.clone()))
+        }
     };
     let layer = layer.unwrap_or_else(|| {
         if live {

@@ -67,8 +67,8 @@ fn readable(message: &str) -> String {
 }
 
 /// Sends each line as a datagram. A log daemon that hangs costs one short wait,
-/// then lines, which are counted, until it reads again. One that was restarted
-/// is found again. While there is none the lines go to stderr.
+/// then lines, which are counted, until it reads again. One that comes later or
+/// was restarted is found with the next line. Until then they go to stderr.
 pub(crate) struct Syslog {
     path: PathBuf,
     socket: Option<UnixDatagram>,
@@ -76,19 +76,21 @@ pub(crate) struct Syslog {
 }
 
 impl Syslog {
-    pub(crate) fn open(path: &Path) -> io::Result<Self> {
-        Ok(Self {
+    pub(crate) fn new(path: &Path) -> Self {
+        Self {
             path: path.to_owned(),
-            socket: Some(Self::connect(path)?),
+            socket: None,
             lost: 0,
-        })
+        }
     }
 
-    fn connect(path: &Path) -> io::Result<UnixDatagram> {
+    pub(crate) fn connect(&mut self) -> io::Result<()> {
+        self.socket = None;
         let socket = UnixDatagram::unbound()?;
         socket.set_write_timeout(Some(Duration::from_millis(100)))?;
-        socket.connect(path)?;
-        Ok(socket)
+        socket.connect(&self.path)?;
+        self.socket = Some(socket);
+        Ok(())
     }
 
     fn send(&mut self, line: &[u8]) -> io::Result<()> {
@@ -121,11 +123,8 @@ impl Write for Syslog {
     fn write(&mut self, line: &[u8]) -> io::Result<usize> {
         let text = String::from_utf8_lossy(line.trim_ascii_end());
         let cut = text[..text.floor_char_boundary(LONGEST)].as_bytes();
-        if self.send(cut).is_err() {
-            self.socket = Self::connect(&self.path).ok();
-            if self.send(cut).is_err() {
-                writeln!(io::stderr(), "{}", readable(&text))?;
-            }
+        if self.send(cut).is_err() && self.connect().and_then(|()| self.send(cut)).is_err() {
+            writeln!(io::stderr(), "{}", readable(&text))?;
         }
         Ok(line.len())
     }
@@ -177,17 +176,22 @@ mod tests {
     }
 
     #[test]
-    fn a_hung_or_restarted_daemon_costs_no_more_than_lines() {
+    fn a_late_hung_or_restarted_daemon_costs_no_more_than_lines() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("log");
-        assert!(Syslog::open(&path).is_err());
+        let mut log = Syslog::new(&path);
+        assert!(log.connect().is_err());
+        log.write_all(b"<28>x seedpipe[1]: to stderr\n").unwrap();
         let daemon = UnixDatagram::bind(&path).unwrap();
-        let mut log = Syslog::open(&path).unwrap();
         let mut buf = [0; 2048];
         let received = |daemon: &UnixDatagram, buf: &mut [u8]| {
             let n = daemon.recv(buf).unwrap();
             String::from_utf8(buf[..n].to_vec()).unwrap()
         };
+
+        // It came after seedpipe.
+        log.write_all(b"<28>x seedpipe[1]: late\n").unwrap();
+        assert_eq!(received(&daemon, &mut buf), "<28>x seedpipe[1]: late");
 
         // Nobody reads: once the queue is full, one wait, and then none.
         let start = Instant::now();
