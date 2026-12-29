@@ -93,7 +93,7 @@ On 29 December 2026, we ran both standalone ARMv7 servers on the RT-G2 over 5 GH
 | Idle server memory (PSS) | **12.1 MiB** | 287.6 MiB |
 | Peak server memory per sustained run (PSS) | **84.5 MiB** | 362.4 MiB |
 
-These are server process measurements from 12 runs per engine on one swarm. The report includes raw data, setup details, older Android app and Mac runs, and a feature comparison. [Full benchmark](docs/vs-torrserver.md)
+These are server process measurements from 12 runs per engine on one swarm. Both used the same magnet and DHT. Seedpipe's built-in public trackers were on and TorrServer's retrackers were off. [Full benchmark and raw data](docs/vs-torrserver.md)
 
 ## Features
 

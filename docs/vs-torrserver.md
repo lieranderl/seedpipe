@@ -6,8 +6,8 @@ On the public Ubuntu 26.04.1 swarm, seedpipe delivered the first 16 MiB in 44% l
 
 ### Setup
 
-- **seedpipe 1.9.0.** Optimized Android ARMv7 CLI build from `1363512`, whose Git tree matches the `v1.9.0` tag and release commit `b35ab24`. TV profile with a 64 MiB base RAM cache and the default 128 MiB cache burst ceiling.
-- **TorrServer MatriX.153.** Official Android arm7 executable verified against the release checksum. 64 MiB RAM cache, disk cache off, retrackers and Bonjour off. [TorrServer release](https://github.com/YouROK/TorrServer/releases/tag/MatriX.153)
+- **seedpipe 1.9.0.** Optimized Android ARMv7 CLI build from `1363512`, whose Git tree matches the `v1.9.0` tag and release commit `b35ab24`. TV profile with a 64 MiB base RAM cache and the default 128 MiB cache burst ceiling. The 24 built-in public trackers were enabled by default. [Public tracker settings](guide.md#public-trackers)
+- **TorrServer MatriX.153.** Official Android arm7 executable verified against the release checksum. 64 MiB RAM cache, disk cache and Bonjour off, and `RetrackersMode=0` to disable adding retrackers. [TorrServer release](https://github.com/YouROK/TorrServer/releases/tag/MatriX.153)
 - **Device and swarm.** RT-G2 on Android 14, asleep throughout the checks, from 17:19 to 17:40 CET. Wi-Fi was at 5240 MHz, −37 dBm, with a reported 1080 Mbps link throughout. Both engines used the same magnet with the Ubuntu tracker and DHT. HTTP reads ran on the box over loopback.
 - **Run order.** Both server processes stayed up with fresh, separate state directories. After one warm-up per engine, 12 measured runs per engine were interleaved, with the torrent removed between runs. Six open-range and three closed-range runs each performed 16 seeks. Three sustained runs each performed eight closed-range seeks followed by a 256 MiB read. All 24 measured runs completed and all six sustained reads recorded 256 MiB.
 
@@ -30,7 +30,7 @@ On the public Ubuntu 26.04.1 swarm, seedpipe delivered the first 16 MiB in 44% l
 
 - Each seek reads 4 MiB. Open-range requests end when the client has read 4 MiB. Closed-range requests specify the end byte. The seek-only table rows pool 96 open and 48 closed seeks per engine, with nearest-rank p90. Seedpipe had the lower median in each of the nine pairs of seek-only runs.
 - Startup combines the file list and first-read times within each run before taking the median. It measures data delivery ahead of playback. CPU covers the full active run, and Android PSS counts the server process, sampled roughly every two seconds. TorrServer's median PSS 15 seconds after torrent removal was 343.1 MiB, against 12.2 MiB for seedpipe.
-- Results cover one swarm and one network session. Seeks within a run share peers. The older runs used different network conditions and, in some cases, the full Android apps.
+- Extra tracker settings differed between the engines and could affect which peers each engine found. The measured timings include that difference. Results cover one swarm and one network session, and seeks within a run share peers. The older runs used different network conditions and, in some cases, the full Android apps.
 
 Raw runs in execution order within each file are [open seeks](../bench/history/20261229-rtg2-v1.9.0-cli-seek-open.jsonl), [closed seeks](../bench/history/20261229-rtg2-v1.9.0-cli-seek-closed.jsonl), [sustained reads](../bench/history/20261229-rtg2-v1.9.0-cli-sustained.jsonl), and [warm-ups](../bench/history/20261229-rtg2-v1.9.0-cli-warmup.jsonl). The JSONL uses `sp` for seedpipe and `ts` for TorrServer. The warm-ups are excluded from the results.
 
@@ -387,7 +387,7 @@ TorrServer facts come from its MatriX.152 release, README and `server/settings/b
 
 The TV runs use [`bench/vs_torrserver.py`](../bench/vs_torrserver.py) from a computer connected to the box. It drives both APIs, runs the HTTP reads on the box over `adb shell`, and samples `/proc` and `dumpsys meminfo`. Keep the base caches equal, interleave the runs and remove the torrent from both servers before each run. The Mac runs use [`bench/vs_torrserver_desktop.py`](../bench/vs_torrserver_desktop.py) with both servers on the same machine. Set `SEEK_MODE=open` for open-range requests in either script.
 
-For the 29 December TV series, start the seedpipe CLI on the box with the TV profile, a 64 MiB base cache and HTTP on `127.0.0.1:7390`. Set `SP_CLI` to its process name and pass `-` as the token argument. Start TorrServer on `127.0.0.1:8090`. Set `SEEK_ONLY=1` for the 16-seek runs and leave it off for the eight-seek runs with the sustained read.
+For the 29 December TV series, start the seedpipe CLI on the box with the TV profile, a 64 MiB base cache and HTTP on `127.0.0.1:7390`. Keep seedpipe's public trackers enabled and set TorrServer's `RetrackersMode` to `0`. Set `SP_CLI` to the seedpipe process name and pass `-` as the token argument. Start TorrServer on `127.0.0.1:8090`. Set `SEEK_ONLY=1` for the 16-seek runs and leave it off for the eight-seek runs with the sustained read.
 
 The 17 December TV runs used the TV script as it is against the two apps (and, for the earlier command-line series, with `SP_CLI=sp-121`, which measures a command-line build started on the box instead of the TV app); the Mac runs used the desktop script as it is.
 
