@@ -78,7 +78,7 @@ seedpipe play 'part of the title' --exec mpv
 Torrent streaming is usually a sequential mode added to a general-purpose client, or a large server built for a NAS. seedpipe is designed only for playback, and for small devices:
 
 - **Playback comes first.** A deadline-driven scheduler fetches the bytes the player needs next before anything else, and races slow peers for the first blocks after a seek.
-- **It stays light.** The standard binary has no runtime dependencies and is about 12–14 MiB on Linux, macOS and Android (18 MiB on Windows); the engine inside the TV app is 7–11 MiB. RAM use is capped by design, so it suits TV boxes with 1–2 GiB of memory, single-board computers and small home servers.
+- **It stays light.** The standard binary has no runtime dependencies and is about 13–16 MiB on Linux, 9–13 MiB on Android, 18–21 MiB on Windows and 30 MiB on macOS (one file for both processors); the engine inside the TV app is 8–12 MiB. RAM use is capped by design, so it suits TV boxes with 1–2 GiB of memory, single-board computers and small home servers.
 - **It works with your player.** Plain HTTP byte ranges and M3U playlists, with no player or browser plugin to install.
 
 Measured on 17 December 2026 on an Android TV box, both installed as their Android apps, against TorrServer, the server that torrent catalog apps such as Lampa usually play through: same torrent, same 64 MiB cache, cold runs taking turns ([full benchmark, the Mac runs and caveats](docs/vs-torrserver.md)):
