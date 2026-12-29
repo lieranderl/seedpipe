@@ -359,6 +359,7 @@ fn serve_keys(profile: Profile) -> Vec<Key> {
         ),
         key("upload_limit", Some("SEEDPIPE_UPLOAD_LIMIT"), "0 (none)"),
         key("no_upload", None, "false"),
+        key("log_level", Some("SEEDPIPE_LOG_LEVEL"), "warn"),
     ]);
     if cfg!(feature = "blocklist") {
         keys.push(key("blocklist", Some("SEEDPIPE_BLOCKLIST"), "none"));
@@ -517,6 +518,9 @@ pub(crate) fn invalid(serve: &serde_json::Map<String, Value>) -> Vec<String> {
         ("idle_unload", &|v| number::<u32>(v).map(drop)),
         ("save_every", &|v| number::<u32>(v).map(drop)),
         ("keep_warm", &|v| number::<u32>(v).map(drop)),
+        ("log_level", &|v| {
+            choice::<crate::logs::LogLevel>(&v.to_ascii_lowercase())
+        }),
         #[cfg(feature = "mse")]
         ("encryption", &choice::<crate::EncryptionPolicy>),
     ];
@@ -989,6 +993,7 @@ mod tests {
         let env = vars(&[
             ("SEEDPIPE_LISTEN", "0.0.0.0:9000"),
             ("SEEDPIPE_UPLOAD_LIMIT", "64"),
+            ("SEEDPIPE_LOG_LEVEL", "error"),
             ("HOME", "/home/me"),
         ]);
         let report = report(&settings, Some(&located), &file, &env);
@@ -1021,6 +1026,10 @@ mod tests {
         assert_eq!(
             serve["no_upload"],
             json!({"value": "true", "source": "config file"})
+        );
+        assert_eq!(
+            serve["log_level"],
+            json!({"value": "error", "source": "SEEDPIPE_LOG_LEVEL"})
         );
         assert_eq!(
             serve["proxy"]["value"], "socks5://(credentials)@10.0.0.1:1080",

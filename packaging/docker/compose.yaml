@@ -21,6 +21,8 @@ services:
       # (default 80). `seedpipe serve --help` lists the other variables.
       # SEEDPIPE_CACHE: 128MiB
       # SEEDPIPE_PEERS: "60"
+      # Log errors only (default warn: warnings too)
+      # SEEDPIPE_LOG_LEVEL: error
     # For smart TVs over DLNA, add "--dlna" to the command and replace `ports`
     # with `network_mode: host` (Linux only), which its multicast discovery
     # needs. See docs/guide.md, "DLNA for smart TVs".

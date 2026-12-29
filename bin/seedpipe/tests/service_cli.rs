@@ -51,7 +51,8 @@ fn install_status_and_uninstall_drive_the_service_manager() {
     assert!(!refused.status.success());
     assert!(!unit.exists());
 
-    let installed = seedpipe(home.path(), &bin, &["service", "install", "--", "--no-dht"]);
+    let args = ["service", "install", "--", "--no-dht", "-v"];
+    let installed = seedpipe(home.path(), &bin, &args);
     assert!(
         installed.status.success(),
         "{}",
@@ -65,7 +66,7 @@ fn install_status_and_uninstall_drive_the_service_manager() {
         assert!(calls().contains("launchctl bootstrap gui/"), "{}", calls());
         assert!(calls().contains(&unit.display().to_string()));
     } else {
-        assert!(text.contains("\"serve\" \"--no-dht\""));
+        assert!(text.contains("\"serve\" \"--no-dht\" \"-v\""));
         assert!(
             calls().contains(
                 "systemctl --user daemon-reload\nsystemctl --user enable seedpipe.service\nsystemctl --user restart seedpipe.service\n"

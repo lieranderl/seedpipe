@@ -20,6 +20,11 @@ date when cutting the release.
   whatever the phone's rotation lock said. It now turns with the device or stays as the
   lock keeps it, and on a phone held upright its screens are laid out for the narrow
   width. On a TV nothing changes.
+- **A setting for the log level.** `--log-level`, `SEEDPIPE_LOG_LEVEL` or `"log_level"` in
+  the config file, and `option log_level` in the OpenWrt package, take `off`, `error`,
+  `warn`, `info`, `debug` or `trace`. With `error`, a router's system log has only what
+  needs you, and the address at each start. The default stays `warn`, and the web console
+  shows the last warnings whatever the level.
 
 ### Changed
 
@@ -34,6 +39,7 @@ date when cutting the release.
 
 ### Fixed
 
+- `seedpipe service install` takes `-v` and the other log options, as the guide said.
 - A full disk or a lack of file descriptors no longer fills the log, with up to ten lines
   a second. There is one line when it begins, one every 6 hours, and one when it is over.
 - HTTPS settings saved in the console or the Android app that do not work after a restart

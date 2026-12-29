@@ -77,6 +77,13 @@ makes that every hour. With `0`, positions and watched marks are written only
 when the service stops, and a power cut loses them. Versions up to 1.6.1 do not
 have this setting and do not start with it, so remove it before going back to one.
 
+### A shorter log
+
+The log in `/tmp/seedpipe` also says what seedpipe does, with the names of
+torrents. `"log_level": "warn"` in `config.json` leaves warnings and errors, and
+`"error"` only what needs you. Versions up to 1.8.0 do not have this setting and
+do not start with it, so remove it before going back to one.
+
 ### A new token
 
 All browsers, apps and TVs share the token. To take access from one of them,

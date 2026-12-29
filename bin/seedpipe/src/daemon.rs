@@ -488,6 +488,8 @@ struct FileConfig {
     keep_warm: Option<u32>,
     no_keep_awake: bool,
     no_update_check: bool,
+    /// See [`Config::log_level`].
+    log_level: Option<crate::logs::LogLevel>,
     /// The client commands' section, checked here so a typo fails early.
     #[serde(rename = "client")]
     _client: Option<crate::config::ClientConfig>,
@@ -538,6 +540,29 @@ pub(crate) fn check_config(path: &Path, bytes: &[u8]) -> Result<(), String> {
     parse_config(path, bytes).map(drop)
 }
 
+/// The config file as `serve` finds it. It is read once: it may be a pipe.
+pub(crate) struct Config {
+    /// The per-user default file, when it is that one.
+    found: Option<PathBuf>,
+    file: Result<FileConfig, String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            found: None,
+            file: Ok(FileConfig::default()),
+        }
+    }
+}
+
+impl Config {
+    /// For the log, which starts before `serve` does.
+    pub(crate) fn log_level(&self) -> Option<crate::logs::LogLevel> {
+        self.file.as_ref().ok()?.log_level
+    }
+}
+
 fn parse_config(path: &Path, bytes: &[u8]) -> Result<FileConfig, String> {
     let file: FileConfig =
         serde_json::from_slice(bytes).map_err(|e| format!("config {}: {e}", path.display()))?;
@@ -551,6 +576,19 @@ fn parse_config(path: &Path, bytes: &[u8]) -> Result<FileConfig, String> {
 }
 
 impl ServeOptions {
+    /// --config or SEEDPIPE_CONFIG, else the per-user default when it exists.
+    pub(crate) fn read_config(&self) -> Config {
+        let found = match self.config {
+            Some(_) => None,
+            None => crate::config::default_path().filter(|p| p.is_file()),
+        };
+        let file = match self.config.as_ref().or(found.as_ref()) {
+            Some(path) => crate::config::read(path).and_then(|bytes| parse_config(path, &bytes)),
+            None => Ok(FileConfig::default()),
+        };
+        Config { found, file }
+    }
+
     /// `--lan-control[=BOOL]` / `SEEDPIPE_LAN_CONTROL` / `--no-lan-control`:
     /// `Some` when any is given (it wins over the config file), `None` to use the
     /// file's `lan_control`. `--no-lan-control` wins over the environment.
@@ -699,13 +737,16 @@ fn short_token(token: &str, remote: bool) -> bool {
     remote && symbols < SHORT_TOKEN
 }
 
-/// Print a routine line of `serve` on stdout: service managers such as
-/// OpenWrt's procd log every line on stderr as an error. A caller may close
-/// stdout once it has read the address, so a failed write is ignored.
+/// Print a routine line of `serve` on stdout, unless only errors are wanted:
+/// service managers such as OpenWrt's procd log every line on stderr as an
+/// error, and one on stdout as information. A caller may close stdout once it
+/// has read the address, so a failed write is ignored.
 macro_rules! say {
     ($($line:tt)*) => {{
         use std::io::Write as _;
-        let _ = writeln!(std::io::stdout(), $($line)*);
+        if crate::logs::routine() {
+            let _ = writeln!(std::io::stdout(), $($line)*);
+        }
     }};
 }
 
@@ -763,22 +804,13 @@ impl Surfaces {
     }
 }
 
-pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
+/// `config`: from [`ServeOptions::read_config`].
+pub(crate) async fn serve(options: ServeOptions, config: Config) -> Result<(), String> {
     let mut early = EarlyLines::default();
-    // --config or SEEDPIPE_CONFIG, else the per-user default when it exists.
-    let config = options
-        .config
-        .clone()
-        .or_else(|| crate::config::default_path().filter(|p| p.is_file()));
-    let file: FileConfig = match config.as_deref() {
-        Some(path) => {
-            if options.config.is_none() {
-                early.0.push(format!("seedpipe: config {}", path.display()));
-            }
-            parse_config(path, &crate::config::read(path)?)?
-        }
-        None => FileConfig::default(),
-    };
+    if let Some(path) = &config.found {
+        early.0.push(format!("seedpipe: config {}", path.display()));
+    }
+    let file = config.file?;
     let profile = options.profile.or(file.profile).unwrap_or(Profile::Desktop);
     let mut cfg = profile.config();
     let cache_in_file = file.cache.is_some();
@@ -907,7 +939,8 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
         );
         // A suggested one on a terminal only, like the pairing code: the log
         // would keep it. The warning may be in a file, so this says what it is for.
-        if std::io::IsTerminal::is_terminal(&std::io::stderr())
+        if crate::logs::routine()
+            && std::io::IsTerminal::is_terminal(&std::io::stderr())
             && let Some(token) = seedpipe_httpd::random_short_token()
         {
             eprintln!("seedpipe: the token is short; a random one to use instead: {token}");
@@ -1104,10 +1137,9 @@ pub(crate) async fn serve(options: ServeOptions) -> Result<(), String> {
     let shutdown = shutdown_signal();
     println!("http://{http_addr}");
     if let Some((listener, _)) = &https {
-        say!(
-            "https://{}",
-            listener.local_addr().map_err(|e| e.to_string())?
-        );
+        use std::io::Write as _;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        let _ = writeln!(std::io::stdout(), "https://{addr}");
     }
     early.print();
     #[cfg(not(feature = "web-ui"))]

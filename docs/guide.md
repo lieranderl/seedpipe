@@ -268,6 +268,7 @@ The client commands (`ls`, `play`, `status` and the rest) read the same file (`-
 | Keep a paused torrent warm (seconds, default `300`; `0` turns it off) | `--keep-warm` | `SEEDPIPE_KEEP_WARM` | `keep_warm` |
 | Let the computer idle-sleep while streaming (see below) | `--no-keep-awake` | — | `no_keep_awake` |
 | Do not ask GitHub once a day for a newer release (see [Update check](#update-check); `--update-check` overrides the file) | `--no-update-check` | — | `no_update_check` |
+| Log level: `off`, `error`, `warn` (default), `info`, `debug` or `trace` (see [Logs](#troubleshooting)) | `--log-level`, `-v` | `SEEDPIPE_LOG_LEVEL` | `log_level` |
 
 While a stream is reading (a player or a prebuffer, not a paused stream), `serve` keeps macOS (a `PreventUserIdleSystemSleep` power assertion, visible in `pmset -g assertions`) and Windows (an idle-timer reset every 20 seconds) from idle-sleeping; the display may still sleep. It checks every 20 seconds and lets go once streaming stops. Linux has no such hook in `seedpipe`: start the daemon under `systemd-inhibit --what=idle:sleep seedpipe serve` to keep the machine awake while it runs. `stream` does not do this; the player it starts usually does.
 
@@ -344,7 +345,7 @@ The check is on by default. `--no-update-check`, or `"no_update_check": true` in
 
 ### Run as a service
 
-`seedpipe service install` runs `serve` in the background for your user: a systemd user unit on Linux (`~/.config/systemd/user/seedpipe.service`, logs in `journalctl --user -u seedpipe`) or a launchd agent on macOS (`~/Library/LaunchAgents/io.seedpipe.serve.plist`, logs in `~/Library/Logs/seedpipe/serve.log`). It writes the file, enables it at login and starts it; installing again replaces the file and restarts the service. Options after `--` go to `serve` and are checked first; relative paths in `--config`, `--state-dir`, `--tls-cert` and `--tls-key` are made absolute, since the service runs in another directory:
+`seedpipe service install` runs `serve` in the background for your user: a systemd user unit on Linux (`~/.config/systemd/user/seedpipe.service`, logs in `journalctl --user -u seedpipe`) or a launchd agent on macOS (`~/Library/LaunchAgents/io.seedpipe.serve.plist`, logs in `~/Library/Logs/seedpipe/serve.log`). It writes the file, enables it at login and starts it; installing again replaces the file and restarts the service. Options after `--` go to `serve` and are checked first; relative paths in `--config`, `--state-dir`, `--events-dir`, `--log-file`, `--tls-cert` and `--tls-key` are made absolute, since the service runs in another directory:
 
 ```bash
 seedpipe service install -- --web-ui --listen 0.0.0.0:7373 --lan-control
@@ -513,7 +514,17 @@ Two TVs or more can watch at once; every stream goes through the same RAM cache 
 | The OpenWrt package | `logread -e seedpipe` |
 | The Entware installer | `/tmp/seedpipe/seedpipe.log`, in RAM |
 
-To raise the level of a service, add `-v` to its `serve` options (for example `seedpipe service install -- -v --web-ui`).
+**Log level.** `--log-level LEVEL`, the environment variable `SEEDPIPE_LOG_LEVEL` or `"log_level"` in the config file sets the lowest level that is logged, on stderr and in a log file alike:
+
+| Level | What is logged |
+|---|---|
+| `off` | Nothing |
+| `error` | seedpipe or its data needs you: the library cannot be opened or saved, a port takes no connections, a part you turned on cannot start |
+| `warn` (default) | Also what seedpipe gets over by itself: a film that stalls, a peer that is banned, a network that changed |
+| `info` | Also what it does: streams, and torrents by name |
+| `debug`, `trace` | Details for a bug report; `trace` also from the libraries it uses |
+
+The option goes before the variable, and the variable before the file; `-v` goes before all three. With `error` or `off`, `serve` also prints only its addresses at startup, because a service manager puts its stdout into the same log. The web console still shows the last warnings and errors, and the reason a start failed is on stderr at every level. On OpenWrt, set `log_level` in the [package's settings](../packaging/openwrt/README.md#the-log); for a service, use the config file or give the option to `service install`, as in `seedpipe service install -- --log-level error --web-ui`. seedpipe 1.8.0 and older do not start with `log_level` in the config file, so remove it before you go back to one.
 
 **The daemon cannot be reached** (exit status 69). Start it with `seedpipe serve`, or check `--server` (or `SEEDPIPE_SERVER`, or `client.server` in the config file): without them, the client commands go to the address the config file's `listen` gives (a wildcard one such as `0.0.0.0:7373` over loopback), else `http://127.0.0.1:7373`. From another device, the daemon must listen on a LAN address (`--listen 0.0.0.0:7373`), and management over plain HTTP needs `--lan-control` on the daemon and `--allow-http` on the client; see [API only, console, LAN control](#api-only-console-lan-control).
 

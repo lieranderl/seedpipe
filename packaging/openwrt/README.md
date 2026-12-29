@@ -115,6 +115,22 @@ uci commit seedpipe
 uci get seedpipe.main.token
 ```
 
+### The log
+
+`logread -e seedpipe` shows warnings and errors, and a few lines about each
+start. For errors only:
+
+```bash
+uci set seedpipe.main.log_level='error'
+uci commit seedpipe
+/etc/init.d/seedpipe reload
+```
+
+Each start still adds a line with seedpipe's address (`daemon.info`). `info` and
+`debug` log more, `info` with the names of torrents. The console keeps showing
+the last warnings in **Settings > About**. Until a version newer than 1.8.0 is
+installed, the setting does nothing.
+
 ### Memory
 
 seedpipe keeps up to 32 MiB of a video in memory. On a router with more than

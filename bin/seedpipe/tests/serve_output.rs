@@ -43,7 +43,12 @@ impl Drop for Running {
 }
 
 fn serve(home: &Path, args: &[&str]) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_seedpipe"))
+    command(home, args).spawn().unwrap()
+}
+
+fn command(home: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_seedpipe"));
+    command
         .envs(isolated::env().map(|(name, _)| (name, home)))
         .args(["serve", "--listen", "0.0.0.0:0", "--no-dht", "--no-upnp"])
         .args(["--no-natpmp", "--no-update-check"])
@@ -52,11 +57,11 @@ fn serve(home: &Path, args: &[&str]) -> Child {
         .env_remove("SEEDPIPE_CONFIG")
         .env_remove("SEEDPIPE_TOKEN")
         .env_remove("SEEDPIPE_LAN_CONTROL")
+        .env_remove("SEEDPIPE_LOG_LEVEL")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap()
+        .stderr(Stdio::piped());
+    command
 }
 
 /// The first line, which callers read alone, is the address; every other line
@@ -230,4 +235,57 @@ fn problems_go_to_the_log() {
         let kept = std::fs::read_to_string(home.path().join("state/events.log")).unwrap();
         assert!(kept.contains(&format!(" {problem}")), "{kept}");
     }
+}
+
+/// With `error`, however it is set, `serve` prints its addresses and nothing
+/// below an error, while the last warnings are kept as ever; `-v` goes before it.
+#[test]
+fn only_errors_are_logged_when_asked() {
+    let run = |config: &str, variable: &str, args: &[&str], lines: usize| {
+        let (home, _) = home_with_config(config);
+        let secure = ["--https-listen", "127.0.0.1:0", "--tls-self-signed"];
+        let args = [&["--lan-control", "--token", "short-1"], &secure[..], args].concat();
+        let mut command = command(home.path(), &args);
+        if !variable.is_empty() {
+            command.env("SEEDPIPE_LOG_LEVEL", variable);
+        }
+        let mut child = Running(command.spawn().unwrap());
+        let mut stdout = BufReader::new(child.0.stdout.take().unwrap());
+        let mut first = String::new();
+        for _ in 0..lines {
+            stdout.read_line(&mut first).unwrap();
+        }
+        let kept = home.path().join("state/events.log");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !std::fs::read_to_string(&kept).is_ok_and(|text| text.contains("fewer than 8")) {
+            assert!(
+                Instant::now() < deadline,
+                "no warning in {}",
+                kept.display()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        child.0.kill().unwrap();
+        stdout.read_to_string(&mut first).unwrap();
+        let mut stderr = String::new();
+        let mut pipe = child.0.stderr.take().unwrap();
+        pipe.read_to_string(&mut stderr).unwrap();
+        (first, stderr)
+    };
+    let quiet = [
+        run(r#"{"log_level": "error"}"#, "", &[], 2),
+        run("{}", "ERROR", &[], 2),
+        run(r#"{"log_level": "debug"}"#, "", &["--log-level", "off"], 2),
+    ];
+    for (stdout, stderr) in quiet {
+        let lines: Vec<&str> = stdout.lines().collect();
+        assert_eq!(lines.len(), 2, "{stdout}");
+        assert!(lines[0].starts_with("http://"), "{stdout}");
+        assert!(lines[1].starts_with("https://"), "{stdout}");
+        assert_eq!(stderr, "");
+    }
+    let (stdout, stderr) = run(r#"{"log_level": "error"}"#, "off", &["-v"], 3);
+    assert!(stdout.contains("; LAN control on; "), "{stdout}");
+    assert!(stderr.contains(" WARN seedpipe::daemon: the token has"));
 }
