@@ -100,6 +100,7 @@ impl Write for LogFile {
 }
 
 /// Set up logging; returns the log file in use, if any. `max`: `--log-max`.
+/// Panics go to the log too.
 pub(crate) fn init(verbose: u8, to: LogTo, max: Option<u64>, live: bool) -> Option<PathBuf> {
     let to_file = matches!(to, LogTo::File(_));
     // A file does not clutter anything: it gets info by default.
@@ -122,6 +123,8 @@ pub(crate) fn init(verbose: u8, to: LogTo, max: Option<u64>, live: bool) -> Opti
         .with_target("seedpipe_httpd", level)
         .with_target("seedpipe_discovery", level)
         .with_target("seedpipe_wire", level);
+    // Told once the log is up.
+    let mut failed = None;
     let (file_layer, path) = match to {
         LogTo::File(path) => match LogFile::open(&path, max) {
             Ok(f) => (
@@ -135,7 +138,7 @@ pub(crate) fn init(verbose: u8, to: LogTo, max: Option<u64>, live: bool) -> Opti
                 Some(path),
             ),
             Err(e) => {
-                eprintln!("seedpipe: cannot open log file {}: {e}", path.display());
+                failed = Some(format!("cannot open log file {}: {e}", path.display()));
                 (None, None)
             }
         },
@@ -163,7 +166,38 @@ pub(crate) fn init(verbose: u8, to: LogTo, max: Option<u64>, live: bool) -> Opti
         // everyone (`tracing::enabled!` would then say yes to DEBUG).
         .with(RecentLog.with_filter(LevelFilter::WARN))
         .try_init();
+    hook_panics(path.is_none());
+    if let Some(failed) = failed {
+        tracing::error!(target: "seedpipe", "{failed}; logging to stderr");
+    }
     path
+}
+
+/// Log each panic, on one line with its thread and place. Rust's own text stays
+/// on stderr where the log is elsewhere, and for a backtrace.
+fn hook_panics(log_on_stderr: bool) {
+    let backtrace = std::env::var_os("RUST_BACKTRACE").is_some_and(|v| v != "0");
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let text = info.to_string().replace('\n', " ");
+        tracing::error!(target: "seedpipe", "thread {:?} {text}", thread.name().unwrap_or("?"));
+        if !log_on_stderr || backtrace {
+            previous(info);
+        }
+    }));
+}
+
+/// Say why the command ends: on stderr, where whoever started it looks. The
+/// reason of a `daemon` is in its log file too, when the log is `in_file`, and
+/// among its last warnings, which the next run shows.
+pub(crate) fn fatal(message: &str, daemon: bool, in_file: bool) {
+    eprintln!("seedpipe: {message}");
+    if daemon && in_file {
+        tracing::error!(target: "seedpipe", "{message}");
+    } else if daemon {
+        recent::note_log(true, &format!("seedpipe: {message}"));
+    }
 }
 
 /// The usual format, with every event on one line whatever its text holds. The
@@ -292,6 +326,23 @@ mod tests {
             " WARN seedpipe: slow torrent=\"Фильм\\\\n\\t№1\" rate=1.5\n"
         );
         assert_eq!(escaped("Фильм\\n\t№1"), "Фильм\\n\t№1");
+    }
+
+    #[test]
+    fn a_panic_is_an_error_on_one_line() {
+        let text = logged(|| {
+            hook_panics(true);
+            let caught = std::panic::catch_unwind(|| panic!("store {} is\ncorrupt", 7));
+            drop(std::panic::take_hook());
+            assert!(caught.is_err());
+        });
+        assert!(text.starts_with("ERROR seedpipe: thread \""), "{text}");
+        assert!(
+            text.contains(&format!("panicked at {}:", file!())),
+            "{text}"
+        );
+        assert!(text.ends_with(": store 7 is corrupt\n"), "{text}");
+        assert_eq!(text.lines().count(), 1, "{text}");
     }
 
     /// `--log-max`: the file starts over before it passes the size, counting

@@ -840,6 +840,8 @@ fn main() -> ExitCode {
     if live && let Some(p) = &log_file {
         eprintln!("logs: {}", p.display());
     }
+    let daemon = matches!(cli.cmd, Cmd::Serve(_));
+    let fatal = |message: &str| logs::fatal(message, daemon, log_file.is_some());
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(std::thread::available_parallelism().map_or(2, |n| n.get().min(4)))
         .enable_all()
@@ -847,14 +849,14 @@ fn main() -> ExitCode {
     {
         Ok(rt) => rt,
         Err(e) => {
-            eprintln!("seedpipe: cannot start the runtime: {e}");
+            fatal(&format!("cannot start the runtime: {e}"));
             return ExitCode::FAILURE;
         }
     };
     match rt.block_on(run(cli.cmd)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
-            eprintln!("seedpipe: {}", failure.message);
+            fatal(&failure.message);
             ExitCode::from(failure.code)
         }
     }
