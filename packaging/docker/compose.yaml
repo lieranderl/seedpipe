@@ -23,6 +23,8 @@ services:
       # SEEDPIPE_PEERS: "60"
       # Log errors only (default warn: warnings too)
       # SEEDPIPE_LOG_LEVEL: error
+      # Let .torrent links lead to a Jackett or Prowlarr on the LAN
+      # SEEDPIPE_FETCH_ALLOW: 192.168.1.10:9117
     # For smart TVs over DLNA, add "--dlna" to the command and replace `ports`
     # with `network_mode: host` (Linux only), which its multicast discovery
     # needs. See docs/guide.md, "DLNA for smart TVs".

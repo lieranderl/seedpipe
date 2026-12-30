@@ -39,7 +39,7 @@ Everything seedpipe does, by area. The [README](../README.md) has the short list
 - Apps such as Lampa ask for access instead of the token: allowed with one press on the TV, in the web console or with `seedpipe access`.
 - DNS-rebinding and cross-site request guards.
 - Self-signed TLS with a pinnable fingerprint, and a Content Security Policy on every page.
-- Server-side `.torrent` downloads reach only public addresses and the hosts listed with `--fetch-allow`, unless `--fetch-private` is given.
+- Server-side `.torrent` downloads reach only public addresses and the hosts and subnets listed with `--fetch-allow`, unless `--fetch-private` is given.
 
 **Networking**
 
