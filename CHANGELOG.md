@@ -14,6 +14,8 @@ date when cutting the release.
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-30
+
 ### Added
 
 - **Other apps can add a torrent, or add and play it, without the question.** With
@@ -42,8 +44,9 @@ date when cutting the release.
 - **Back to the app that sent the link in more cases.** The Android app already returned there
   when a player closed. It now does so after VLC too, and when you press Back or **Cancel**
   before a player opens: while the link is added or buffers, or in the **Play with** list.
-  Until now you ended up in Seedpipe's library. After VLC, Seedpipe offers the next episode
-  once you open it again.
+  Until now you ended up in Seedpipe's library. VLC does not say when it closes, so after it
+  Seedpipe offers the next episode once you open it again, and removes a torrent that you did
+  not save after up to about 15 minutes instead of 5.
 
 - **The web console's library stays in place.** What came and went above the torrents moved
   the search and the list while you used them. **Playback**, **Continue watching** and
