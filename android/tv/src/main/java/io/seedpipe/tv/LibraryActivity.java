@@ -3859,6 +3859,8 @@ public final class LibraryActivity extends Activity {
     private static final String JUST_PLUS = "com.justplus.player";
     /** Just+ 2.1.1, the first that takes a list (2.22.2 is 2022002). */
     private static final long JUST_PLUS_LISTS = 2001001;
+    /** UPlayer and UPlayer Beta, the players on Ugoos boxes. */
+    private static final String UPLAYER = "com.uapplication.uplayer";
 
     /**
      * Vimu with Play all's list (vimu.tv/player-api, as Lampa sends it): the file list type,
@@ -3954,6 +3956,32 @@ public final class LibraryActivity extends Activity {
         return new Intent(launch).putExtra("playlist", playlist);
     }
 
+    /**
+     * UPlayer's list: links, names and the place of the file to play. It takes a position ("resume")
+     * only for a list in groups, made for one video in several qualities (0.4.36 and 0.6.26), so a
+     * resume sends the files as a single group. "resumeOption" 1 starts at that position and 2 at the
+     * beginning; without it UPlayer goes by its own history. It keeps that under "playlistTitle" for
+     * groups and under the video's name otherwise, in another format, and crashes on the wrong one:
+     * so the title is one no video has (it is not shown).
+     */
+    private static Intent uplayerList(Intent launch, PlayList list) {
+        var urls = new ArrayList<String>();
+        for (Uri uri : list.uris) urls.add(uri.toString());
+        Intent uplayer = new Intent(launch)
+                .putStringArrayListExtra("titleList", list.names)
+                .putExtra("playlistTitle", "Seedpipe " + list.hash)
+                .putExtra("playlistPosition", list.start);
+        long position = launch.getIntExtra("position", 0);
+        if (position <= 0) return uplayer.putStringArrayListExtra("videoList", urls).putExtra("resumeOption", 2);
+        // A group's links are in the extra it names; the name shows in the player's menu of qualities.
+        String group = "Seedpipe";
+        return uplayer.putStringArrayListExtra("videoGroupList", new ArrayList<>(List.of(group)))
+                .putStringArrayListExtra(group, urls)
+                .putExtra("groupPosition", 0)
+                .putExtra("resume", position)
+                .putExtra("resumeOption", 1);
+    }
+
     /** What {@code launch} takes on its way to the player, in bytes. */
     private static int size(Intent launch) {
         Parcel parcel = Parcel.obtain();
@@ -3971,6 +3999,7 @@ public final class LibraryActivity extends Activity {
         if (pkg.startsWith(MX)) return mxList(launch, list);
         if (pkg.equals(DDD)) return dddList(launch, list);
         if (pkg.equals(JUST_PLUS)) return versionOf(pkg) >= JUST_PLUS_LISTS ? justPlusList(launch, list) : null;
+        if (pkg.startsWith(UPLAYER)) return uplayerList(launch, list);
         // VLC opens the playlist like a video, which also lets it load the first file's subtitles.
         if (pkg.equals(VLC) && list.playlist != null) return new Intent(launch).setDataAndType(list.playlist, launch.getType());
         return null;
@@ -5282,8 +5311,8 @@ public final class LibraryActivity extends Activity {
     }
 
     /**
-     * The player returned: save where it stopped if it said so (MX Player, Just Player and DDD
-     * send "position"/"duration", Just+ with a list "position_ms"/"duration_ms"). Players that report nothing
+     * The player returned: save where it stopped if it said so (MX Player, Just Player, DDD and
+     * UPlayer send "position"/"duration", Just+ with a list "position_ms"/"duration_ms"). Players that report nothing
      * still leave the byte offset the engine noted while streaming.
      */
     private void playerClosed(int resultCode, Intent result) {
@@ -5297,10 +5326,10 @@ public final class LibraryActivity extends Activity {
         Bundle extras = result == null ? null : result.getExtras();
         long position = extras == null ? -1 : number(extras, "position", "position_ms", "extra_position");
         long duration = extras == null ? -1 : number(extras, "duration", "duration_ms", "extra_duration");
-        // Played to the end (Vimu answers 1, the others say "end_by"): it is
+        // Played to the end (Vimu answers 1, UPlayer says "isEnded", the others "end_by"): it is
         // watched, with nothing left to resume.
         boolean finished = (resultCode == VIMU_COMPLETED && position <= 0)
-                || (extras != null && PlayerLists.toEnd(extras.getString("end_by")));
+                || (extras != null && (PlayerLists.toEnd(extras.getString("end_by")) || extras.getBoolean("isEnded")));
         int colon = file.indexOf(':');
         String hash = file.substring(0, colon);
         // With Play all's list the player says which file it stopped on (Vimu "url", the

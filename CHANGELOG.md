@@ -14,6 +14,15 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Added
+
+- **Play all hands UPlayer the whole list of episodes.** UPlayer, the player on Ugoos
+  boxes, got one file at a time from the Android app, so its own list and its **Next**
+  button had nothing to go to. It now gets every episode with its name, starts at the
+  chosen one, also part-way through it, and goes on to the next by itself. Seedpipe then
+  saves the place in the episode you stopped on, if you opened UPlayer's control bar while
+  watching: without that UPlayer does not say where it stopped, and the place is estimated.
+
 ## [1.10.0] - 2026-12-30
 
 ### Added
