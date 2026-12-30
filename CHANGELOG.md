@@ -14,6 +14,14 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Added
+
+- **Reset progress for a whole torrent.** In the Android app, the details of a torrent with
+  more than one file have a **Reset progress** button once a file was watched or stopped
+  part-way. It asks first, then clears the marks of every file at once, so a series looks
+  as if you had just added it. The torrent, its poster and its category stay. Until now you
+  had to clear each file, or remove the torrent and add it again.
+
 ## [1.10.1] - 2026-12-30
 
 There is no 1.10.0: this version has everything new since 1.9.0.
