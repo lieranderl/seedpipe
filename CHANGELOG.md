@@ -29,6 +29,11 @@ date when cutting the release.
   **Series** or with episode numbers such as `S01E02` in its file names. To play one
   episode only, select it in the file list.
 
+- **One card for a series under Continue watching.** The home screen of the Android app
+  and the TV's **Watch Next** row show only the episode of a series you watched last.
+  Switching episodes inside the player left a card for each one. Where the others stopped
+  is still in the series' file list.
+
 ### Fixed
 
 - The Android app gives a player the number of the episode with the title, as in

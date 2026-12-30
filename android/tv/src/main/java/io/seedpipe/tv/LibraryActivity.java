@@ -848,7 +848,7 @@ public final class LibraryActivity extends Activity {
     private void resumeFromWatchNext(String hash, int index) {
         if (hash == null) return;
         String key = hash + ":" + index;
-        for (JSONObject item : continueItems()) {
+        for (JSONObject item : resumeEntries()) {
             if (!key.equals(resumeKey(item))) continue;
             Video video = resumeVideo(item);
             JSONObject torrent = byHash.get(hash);
@@ -2137,7 +2137,7 @@ public final class LibraryActivity extends Activity {
     }
 
     /** The Continue watching entries Home can show: video files of torrents in the listing. */
-    private List<JSONObject> continueItems() {
+    private List<JSONObject> resumeEntries() {
         var items = new ArrayList<JSONObject>();
         for (int i = 0; i < resumeItems.length(); i++) {
             JSONObject item = resumeItems.optJSONObject(i);
@@ -2146,6 +2146,22 @@ public final class LibraryActivity extends Activity {
             if (!byHash.containsKey(item.optString("info_hash")) || mediaType(item.optString("file_name")) == null) continue;
             items.add(item);
         }
+        return items;
+    }
+
+    /**
+     * Continue watching as shown: of a series only the episode watched last. The player got the
+     * whole list, and every episode left in it part-way has a mark of its own.
+     */
+    private List<JSONObject> continueItems() {
+        var series = new java.util.HashSet<String>();
+        List<JSONObject> items = resumeEntries(); // Newest first.
+        items.removeIf(item -> {
+            String hash = item.optString("info_hash");
+            JSONObject torrent = byHash.get(hash);
+            boolean category = "series".equals((torrent == null ? item : torrent).optString("category"));
+            return Episodes.ofSeries(item.optString("file_name"), item.optInt("torrent_files", 1), category) && !series.add(hash);
+        });
         return items;
     }
 

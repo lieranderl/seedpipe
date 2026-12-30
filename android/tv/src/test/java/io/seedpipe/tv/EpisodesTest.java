@@ -30,6 +30,14 @@ final class EpisodesTest {
         eq("Film (2010)", Episodes.titled("Film (2010)", "Film.2010.1920x1080.mkv"));
     }
 
+    /** Continue watching shows one card for the episodes of a torrent, but each of its films. */
+    static void testAnEpisodeIsOfASeries() {
+        check(Episodes.ofSeries("Show.S01E02.mkv", 8, false), "by its number");
+        check(Episodes.ofSeries("Show - 02.mkv", 8, true), "by the category");
+        check(!Episodes.ofSeries("Film 2.mkv", 3, false), "one of several films");
+        check(!Episodes.ofSeries("Show.S01E02.mkv", 1, true), "the only file");
+    }
+
     static void testSeasonAndEpisode() {
         eq("[2, 10]", Arrays.toString(Episodes.seasonEpisode("Season 2/Show.S02E10.mkv")));
         eq("[1, 3]", Arrays.toString(Episodes.seasonEpisode("Show 1x03.avi")));
