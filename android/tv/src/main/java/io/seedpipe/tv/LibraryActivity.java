@@ -210,6 +210,8 @@ public final class LibraryActivity extends Activity {
     private final HashMap<String, ResumeCard> resumeCards = new HashMap<>();
     /** The Continue watching card focused last ("hash:index"), or null when a library card was. */
     private String focusResume;
+    /** The torrent whose Continue watching card went away while it was focused last ({@link #followCard}). */
+    private String lostCard;
     private View firstCard;
     private View removeAll;
     private String firstHash;
@@ -848,7 +850,7 @@ public final class LibraryActivity extends Activity {
     private void resumeFromWatchNext(String hash, int index) {
         if (hash == null) return;
         String key = hash + ":" + index;
-        for (JSONObject item : continueItems()) {
+        for (JSONObject item : resumeEntries()) {
             if (!key.equals(resumeKey(item))) continue;
             Video video = resumeVideo(item);
             JSONObject torrent = byHash.get(hash);
@@ -1718,6 +1720,7 @@ public final class LibraryActivity extends Activity {
             }
             addRemoveAll(visible);
         }
+        followCard();
         if (onRemoveAll && removeAll != null) removeAll.requestFocus();
         else keepFocus(focused);
         showHero(focusHash);
@@ -1908,6 +1911,7 @@ public final class LibraryActivity extends Activity {
             if (focused) {
                 focusHash = hash;
                 focusResume = null;
+                if (!hash.equals(lostCard)) lostCard = null;
                 showHero(hash);
             }
         });
@@ -2013,6 +2017,22 @@ public final class LibraryActivity extends Activity {
         if (second != null) actions.addView(button(second, SECONDARY, secondAction), margins(-2, dp(48), dp(14), 0, 0, 0));
         notice.addView(actions, margins(-2, -2, 0, dp(26), 0, dp(40)));
         noticeAction = primary;
+    }
+
+    /**
+     * The focused card of a series went on to another episode while the player was open: so does
+     * the focus. With an episode played to the end there is no card until the next one starts;
+     * the focus waits on the poster.
+     */
+    private void followCard() {
+        if (focusResume != null && !resumeCards.containsKey(focusResume)) lostCard = focusHash;
+        if (lostCard == null) return;
+        for (ResumeCard card : resumeCards.values()) {
+            if (!card.hash.equals(lostCard)) continue;
+            focusResume = card.key;
+            lostCard = null;
+            return;
+        }
     }
 
     private void restoreHomeFocus() {
@@ -2137,7 +2157,7 @@ public final class LibraryActivity extends Activity {
     }
 
     /** The Continue watching entries Home can show: video files of torrents in the listing. */
-    private List<JSONObject> continueItems() {
+    private List<JSONObject> resumeEntries() {
         var items = new ArrayList<JSONObject>();
         for (int i = 0; i < resumeItems.length(); i++) {
             JSONObject item = resumeItems.optJSONObject(i);
@@ -2147,6 +2167,25 @@ public final class LibraryActivity extends Activity {
             items.add(item);
         }
         return items;
+    }
+
+    /** The most Continue watching cards. */
+    private static final int CONTINUE_MAX = 20;
+
+    /**
+     * Continue watching as shown: of a series only the episode watched last. The player got the
+     * whole list, and every episode left in it part-way has a mark of its own.
+     */
+    private List<JSONObject> continueItems() {
+        var series = new java.util.HashSet<String>();
+        List<JSONObject> items = resumeEntries(); // Newest first.
+        items.removeIf(item -> {
+            String hash = item.optString("info_hash");
+            JSONObject torrent = byHash.get(hash);
+            boolean category = "series".equals((torrent == null ? item : torrent).optString("category"));
+            return Episodes.ofSeries(item.optString("file_name"), item.optInt("torrent_files", 1), category) && !series.add(hash);
+        });
+        return items.subList(0, Math.min(items.size(), CONTINUE_MAX));
     }
 
     /**
@@ -2334,6 +2373,7 @@ public final class LibraryActivity extends Activity {
             if (focused) {
                 focusHash = hash;
                 focusResume = key;
+                lostCard = null;
                 showResumeHero(holder);
             }
         });
@@ -2605,9 +2645,10 @@ public final class LibraryActivity extends Activity {
     /**
      * Up next: after file {@code index} of a pack played to the end, offer the file after it
      * ({@link StartFile#upNext}), for a series or files numbered like episodes (not an album or
-     * extras). It resumes where that file stopped, if it did. False when there is nothing to offer.
+     * extras). It resumes where that file stopped, if it did, and brings the others if the player
+     * had them as a {@code list}. False when there is nothing to offer.
      */
-    private boolean offerNext(String hash, int index, JSONArray files) {
+    private boolean offerNext(String hash, int index, JSONArray files, boolean list) {
         boolean chain = hash.equals(playAll);
         JSONObject torrent = byHash.get(hash);
         if ((torrent == null && !chain) || stopped || isDestroyed() || busy || overlay != null) {
@@ -2637,6 +2678,7 @@ public final class LibraryActivity extends Activity {
                 .setPositiveButton(I18n.f("Play %s", episode(after, videos)), (dialog, which) -> {
                     boolean link = fromLink && id == playId;
                     if (link) playLink(hash, after, name, after.resumable(), videos);
+                    else if (list) playAll(hash, after, name, after.resumable(), videos);
                     else play(hash, after, name, after.resumable());
                 })
                 .setNegativeButton(I18n.t("Not now"), (dialog, which) -> returnToSender(id))
@@ -2762,7 +2804,7 @@ public final class LibraryActivity extends Activity {
                         if (id != playId) return;
                         Video last = list == null ? null : PlayerLists.lastPlayed(playable(files), list, since);
                         int ended = last != null ? last.index : index;
-                        if (finishedIn(files, ended, since)) offerNext(hash, ended, files);
+                        if (finishedIn(files, ended, since)) offerNext(hash, ended, files, list != null);
                         else if (hash.equals(playAll)) playAll = null; // Stopped part-way: Play all ends.
                         settled();
                     });
@@ -5431,6 +5473,7 @@ public final class LibraryActivity extends Activity {
         }
         SeedpipeApi client = RemoteServer.client();
         if (client == null) return;
+        long since = playedSince;
         try {
             worker.execute(() -> {
                 try {
@@ -5438,7 +5481,16 @@ public final class LibraryActivity extends Activity {
                     boolean kept = !temporary(client.summary(hash));
                     if (kept && finished) client.setWatched(hash, index, true);
                     else if (kept) client.saveResume(hash, index, position, duration);
-                    JSONArray files = client.files(hash);
+                    JSONArray listing = client.files(hash);
+                    // Only near the end: before it, a mark of the next one is from a look at it.
+                    Video ahead = kept && last >= 0 && (finished || endedIn(listing, index)) ? PlayerLists.loadedAhead(playable(listing), index, since) : null;
+                    if (ahead != null) {
+                        // Watched before, it stays so: that drops its mark as well.
+                        if (ahead.watched) client.setWatched(hash, ahead.index, true);
+                        else client.clearResume(hash, ahead.index);
+                        listing = client.files(hash);
+                    }
+                    JSONArray files = listing;
                     main.post(() -> {
                         refreshContinue();
                         // A reported time near the end counts as finished too: no place was saved.
@@ -5448,7 +5500,7 @@ public final class LibraryActivity extends Activity {
                         if (torrent != null && hash.equals(detailHash) && detail.getVisibility() == View.VISIBLE && !busy) {
                             rerenderDetail(torrent, files);
                         }
-                        boolean next = ended && offerNext(hash, index, files);
+                        boolean next = ended && offerNext(hash, index, files, last >= 0);
                         if (!ended && hash.equals(playAll)) playAll = null; // Stopped part-way: Play all ends.
                         settled();
                         if (!next) returnToSender(id);
