@@ -40,6 +40,26 @@ final class PlayerLists {
         return "playback_completion".equals(endBy) || "completion".equals(endBy);
     }
 
+    /** A mark this far into a file, in ms, can be what a player loaded of it ahead of time. */
+    private static final long AHEAD_MS = 120_000;
+
+    /**
+     * The file after {@code played} (a file index) in {@code ordered}, if its mark since
+     * {@code since} (Unix seconds) is likely only what the player loaded: near the end of an episode
+     * Just+ begins to load the next one, and the server counts what is read. Null when there is none.
+     */
+    static Video loadedAhead(List<Video> ordered, int played, long since) {
+        for (Video file : ordered) {
+            if (file.index != played) continue;
+            Video next = StartFile.next(ordered, file);
+            if (next == null || !next.stopped() || next.resumeAt < since) return null;
+            // A time a player reported is where it was watched to.
+            if (next.resumeMs > 0) return next.estimated && next.resumeMs < AHEAD_MS ? next : null;
+            return next.resumeOffset * 20 < next.bytes ? next : null;
+        }
+        return null;
+    }
+
     /**
      * Of {@code files}, the one of {@code list} (file indexes) played last at or after
      * {@code since} (Unix seconds), by the server's marks: for a list in a player that reports

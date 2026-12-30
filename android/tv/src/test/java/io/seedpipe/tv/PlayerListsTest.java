@@ -46,6 +46,27 @@ final class PlayerListsTest {
         eq(null, PlayerLists.lastPlayed(List.of(first, second), new int[]{}, 95));
     }
 
+    /** The start of the next episode, loaded near the end of this one, is not a place to resume at. */
+    static void testTheFileLoadedAhead() {
+        Video first = played(1, 100);
+        Video loaded = ahead(33_000, true, 60, 100);
+        eq(loaded, PlayerLists.loadedAhead(List.of(first, loaded), 1, 95));
+        eq(null, PlayerLists.loadedAhead(List.of(first, loaded), 2, 95));
+        eq(null, PlayerLists.loadedAhead(List.of(first, played(3, 0), loaded), 1, 95));
+        // A mark from before this launch, a time the player told, or too far in: watched.
+        eq(null, PlayerLists.loadedAhead(List.of(first, loaded), 1, 101));
+        eq(null, PlayerLists.loadedAhead(List.of(first, ahead(33_000, false, 60, 100)), 1, 95));
+        eq(null, PlayerLists.loadedAhead(List.of(first, ahead(600_000, true, 60, 100)), 1, 95));
+        // Without a duration there is only the offset.
+        Video start = ahead(-1, false, 40, 100);
+        eq(start, PlayerLists.loadedAhead(List.of(first, start), 1, 95));
+        eq(null, PlayerLists.loadedAhead(List.of(first, ahead(-1, false, 60, 100)), 1, 95));
+    }
+
+    private static Video ahead(long resumeMs, boolean estimated, long offset, long at) {
+        return new Video(2, "E02.mkv", "E02.mkv", "video/x-matroska", 1_000, resumeMs, estimated, -1, offset, at, false, true, false, null);
+    }
+
     private static Video played(int index, long at) {
         String name = "E0" + index + ".mkv";
         return new Video(index, name, name, "video/x-matroska", 1_000, 1, false, 1_000, -1, at, false, true, false, null);

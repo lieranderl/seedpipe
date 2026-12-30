@@ -32,7 +32,8 @@ date when cutting the release.
 - **One card for a series under Continue watching.** The home screen of the Android app
   and the TV's **Watch Next** row show only the episode of a series you watched last.
   Switching episodes inside the player left a card for each one. Where the others stopped
-  is still in the series' file list.
+  is still in the series' file list. The start of the next episode that a player loads near
+  the end of the one before no longer counts as watching it.
 
 ### Fixed
 

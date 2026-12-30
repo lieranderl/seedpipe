@@ -27,7 +27,7 @@ final class SeedpipeApi {
     private static final String TAG = "Seedpipe";
     private static final String TORRENTS = "/api/v1/torrents";
     /** Continue watching: files that stopped part-way, newest first. */
-    private static final String CONTINUE_WATCHING = "/api/v1/resume?limit=20";
+    private static final String CONTINUE_WATCHING = "/api/v1/resume?limit=100";
     private static final String STATUS = "/api/v1/status";
     private static final String SETTINGS = "/api/v1/settings";
     /** Apps asking for the token ({@link AccessPrompt}). */
