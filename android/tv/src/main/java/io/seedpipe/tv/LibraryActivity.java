@@ -2418,8 +2418,8 @@ public final class LibraryActivity extends Activity {
     }
 
     /**
-     * A Continue watching entry: an episode goes on with its series ({@link #playAll}), whose
-     * files the entry does not hold; anything else plays alone.
+     * A Continue watching entry: {@link #playFile}, for which the torrent's files are read first,
+     * as the entry does not hold them.
      */
     private void playCard(JSONObject item, String title, boolean resume) {
         String hash = item.optString("info_hash");
@@ -2435,8 +2435,7 @@ public final class LibraryActivity extends Activity {
                 if (file.index != video.index) continue;
                 // As the listing has it now: it may have gone on elsewhere since the card was drawn.
                 boolean partWay = resume && file.resumable();
-                if (series(hash, videos, file)) playAll(hash, file, title, partWay, videos);
-                else play(hash, file, title, partWay);
+                playFile(hash, file, title, partWay, videos);
                 return;
             }
             play(hash, video, title, resume);
@@ -2645,10 +2644,9 @@ public final class LibraryActivity extends Activity {
     /**
      * Up next: after file {@code index} of a pack played to the end, offer the file after it
      * ({@link StartFile#upNext}), for a series or files numbered like episodes (not an album or
-     * extras). It resumes where that file stopped, if it did, and brings the others if the player
-     * had them as a {@code list}. False when there is nothing to offer.
+     * extras). It resumes where that file stopped, if it did. False when there is nothing to offer.
      */
-    private boolean offerNext(String hash, int index, JSONArray files, boolean list) {
+    private boolean offerNext(String hash, int index, JSONArray files) {
         boolean chain = hash.equals(playAll);
         JSONObject torrent = byHash.get(hash);
         if ((torrent == null && !chain) || stopped || isDestroyed() || busy || overlay != null) {
@@ -2678,8 +2676,7 @@ public final class LibraryActivity extends Activity {
                 .setPositiveButton(I18n.f("Play %s", episode(after, videos)), (dialog, which) -> {
                     boolean link = fromLink && id == playId;
                     if (link) playLink(hash, after, name, after.resumable(), videos);
-                    else if (list) playAll(hash, after, name, after.resumable(), videos);
-                    else play(hash, after, name, after.resumable());
+                    else playFile(hash, after, name, after.resumable(), videos);
                 })
                 .setNegativeButton(I18n.t("Not now"), (dialog, which) -> returnToSender(id))
                 .setOnCancelListener(dialog -> returnToSender(id))
@@ -2804,7 +2801,7 @@ public final class LibraryActivity extends Activity {
                         if (id != playId) return;
                         Video last = list == null ? null : PlayerLists.lastPlayed(playable(files), list, since);
                         int ended = last != null ? last.index : index;
-                        if (finishedIn(files, ended, since)) offerNext(hash, ended, files, list != null);
+                        if (finishedIn(files, ended, since)) offerNext(hash, ended, files);
                         else if (hash.equals(playAll)) playAll = null; // Stopped part-way: Play all ends.
                         settled();
                     });
@@ -2901,10 +2898,7 @@ public final class LibraryActivity extends Activity {
             boolean resume = begin.resume;
             // An episode brings its series, so Play all would do the same.
             boolean series = series(hash, videos, start);
-            Runnable go = () -> {
-                if (series) playAll(hash, start, name, resume, videos);
-                else play(hash, start, name, resume);
-            };
+            Runnable go = () -> playFile(hash, start, name, resume, videos);
             if (resume) {
                 String which = videos.size() > 1 ? " " + episode(start, videos) : "";
                 play = button(I18n.t("Resume") + which + " · " + start.resumeClock(), PRIMARY, go);
@@ -2950,7 +2944,7 @@ public final class LibraryActivity extends Activity {
         } else {
             body.addView(bold(label(I18n.t("Files"), 19, TEXT)), margins(-1, -2, 0, dp(22), 0, dp(2)));
             for (int i = 0; i < videos.size(); i++) {
-                View row = fileRow(i + 1, videos.get(i), hash, name);
+                View row = fileRow(i + 1, videos.get(i), hash, name, videos);
                 detailRows.add(row);
                 if (narrow) {
                     // The line under the name may wrap.
@@ -3049,7 +3043,7 @@ public final class LibraryActivity extends Activity {
         if (state(torrent) != STORED && detailStatsBox.getVisibility() != View.VISIBLE) main.post(detailStats);
     }
 
-    private View fileRow(int number, Video video, String hash, String title) {
+    private View fileRow(int number, Video video, String hash, String title, List<Video> videos) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(20), 0, dp(20), 0);
@@ -3066,8 +3060,8 @@ public final class LibraryActivity extends Activity {
         row.setOnFocusChangeListener((view, focused) -> lift(view, focused));
         row.setOnClickListener(view -> {
             if (busy) return;
-            if (video.progress() == null) play(hash, video, title, false);
-            else chooseStart(hash, video, title);
+            if (video.progress() == null) playFile(hash, video, title, false, videos);
+            else chooseStart(hash, video, title, videos);
         });
         row.setOnLongClickListener(view -> {
             if (!busy) fileActions(hash, video, title);
@@ -3624,15 +3618,15 @@ public final class LibraryActivity extends Activity {
     }
 
     /** A file that stopped part-way: resume, start over, or forget the mark. */
-    private void chooseStart(String hash, Video video, String title) {
+    private void chooseStart(String hash, Video video, String title, List<Video> videos) {
         var labels = new ArrayList<String>();
         var actions = new ArrayList<Runnable>();
         if (video.resumable()) {
             labels.add(I18n.f("Resume from %s", video.resumeClock()));
-            actions.add(() -> play(hash, video, title, true));
+            actions.add(() -> playFile(hash, video, title, true, videos));
         }
         labels.add(I18n.t("Play from the start"));
-        actions.add(() -> play(hash, video, title, false));
+        actions.add(() -> playFile(hash, video, title, false, videos));
         // Without a place part-way, Mark as unwatched does the same.
         if (!video.watched || video.stopped()) {
             labels.add(I18n.t("Forget where it stopped"));
@@ -3664,6 +3658,12 @@ public final class LibraryActivity extends Activity {
     private boolean series(String hash, List<Video> videos, Video video) {
         JSONObject torrent = byHash.get(hash);
         return StartFile.series(videos, video, torrent != null && "series".equals(torrent.optString("category")));
+    }
+
+    /** The file the viewer chose: an episode brings its series ({@link #playAll}), anything else plays alone. */
+    private void playFile(String hash, Video video, String title, boolean resume, List<Video> videos) {
+        if (series(hash, videos, video)) playAll(hash, video, title, resume, videos);
+        else play(hash, video, title, resume);
     }
 
     /** {@code video} alone. */
@@ -3738,9 +3738,9 @@ public final class LibraryActivity extends Activity {
     }
 
     /**
-     * Play all, and a series from its main button or card: {@code video}, then the files of {@code videos} after it that belong to it
-     * ({@link StartFile#queue}). Players that take a list ({@link #listed}) get it whole and play
-     * it themselves; others (Just Player) get one file per launch, and the next starts as the one
+     * Play all, and any episode of a series: {@code video}, then the files of {@code videos} after it
+     * that belong to it ({@link StartFile#queue}). Players that take a list ({@link #listed}) get it
+     * whole and play it themselves; others (Just Player) get one file per launch, and the next starts as the one
      * before plays to the end (see {@link #offerNext}); stopping part-way ends it.
      */
     private void playAll(String hash, Video video, String title, boolean resume, List<Video> videos) {
@@ -5500,7 +5500,7 @@ public final class LibraryActivity extends Activity {
                         if (torrent != null && hash.equals(detailHash) && detail.getVisibility() == View.VISIBLE && !busy) {
                             rerenderDetail(torrent, files);
                         }
-                        boolean next = ended && offerNext(hash, index, files, last >= 0);
+                        boolean next = ended && offerNext(hash, index, files);
                         if (!ended && hash.equals(playAll)) playAll = null; // Stopped part-way: Play all ends.
                         settled();
                         if (!next) returnToSender(id);

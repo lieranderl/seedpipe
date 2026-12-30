@@ -35,18 +35,18 @@ date when cutting the release.
 - **A listed address also opens the names that lead to it.** With
   `--fetch-allow 192.168.1.10:9117`, a link to `http://nas.lan:9117/` works when `nas.lan`
   resolves to that address. In 1.10.1 each name had to be listed.
-- **Continuing a series brings all its episodes.** In the Android app, **Continue
-  watching** on the home screen, the TV's own **Watch Next** row and the main button of
-  a series (**Resume**, **Play next**, **Play episode 1**) gave the player one episode, so
-  you could not switch to another one there. Vimu, MX Player, DDD Video Player, Just+
-  (2.1.1 or newer) and UPlayer now get the whole list, starting where you stopped, as
-  **Play all** did, and go on to the next episode by themselves. VLC cannot resume inside
-  a list: it plays the episode you stopped in alone, then the rest. With Just Player and
-  others the app starts the next episode when one plays to the end. A series no longer
-  has a separate **Play all** button; several films, albums and a film with extras keep
-  it, and their main button still plays one file. A series is a torrent in the category
-  **Series** or with episode numbers such as `S01E02` in its file names. To play one
-  episode only, select it in the file list.
+- **An episode brings its whole series.** In the Android app, **Continue watching** on
+  the home screen, the TV's own **Watch Next** row, the main button of a series
+  (**Resume**, **Play next**, **Play episode 1**) and an episode selected in the file
+  list gave the player one episode, so you could not switch to another one there. Vimu,
+  MX Player, DDD Video Player, Just+ (2.1.1 or newer) and UPlayer now get the whole list,
+  starting at that episode, as **Play all** did, and go on to the next episode by
+  themselves. VLC cannot resume inside a list: it plays the episode you stopped in alone,
+  then the rest. With Just Player and others the app starts the next episode when one
+  plays to the end. A series no longer has a separate **Play all** button; several films,
+  albums and a film with extras keep it, and their main button still plays one file. A
+  series is a torrent in the category **Series** or with episode numbers such as `S01E02`
+  in its file names.
 
 - **One card for a series under Continue watching.** The home screen of the Android app
   and the TV's **Watch Next** row show only the episode of a series you watched last.
