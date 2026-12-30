@@ -210,6 +210,8 @@ public final class LibraryActivity extends Activity {
     private final HashMap<String, ResumeCard> resumeCards = new HashMap<>();
     /** The Continue watching card focused last ("hash:index"), or null when a library card was. */
     private String focusResume;
+    /** The torrent whose Continue watching card went away while it was focused last ({@link #followCard}). */
+    private String lostCard;
     private View firstCard;
     private View removeAll;
     private String firstHash;
@@ -1718,6 +1720,7 @@ public final class LibraryActivity extends Activity {
             }
             addRemoveAll(visible);
         }
+        followCard();
         if (onRemoveAll && removeAll != null) removeAll.requestFocus();
         else keepFocus(focused);
         showHero(focusHash);
@@ -1908,6 +1911,7 @@ public final class LibraryActivity extends Activity {
             if (focused) {
                 focusHash = hash;
                 focusResume = null;
+                if (!hash.equals(lostCard)) lostCard = null;
                 showHero(hash);
             }
         });
@@ -2013,6 +2017,22 @@ public final class LibraryActivity extends Activity {
         if (second != null) actions.addView(button(second, SECONDARY, secondAction), margins(-2, dp(48), dp(14), 0, 0, 0));
         notice.addView(actions, margins(-2, -2, 0, dp(26), 0, dp(40)));
         noticeAction = primary;
+    }
+
+    /**
+     * The focused card of a series went on to another episode while the player was open: so does
+     * the focus. With an episode played to the end there is no card until the next one starts;
+     * the focus waits on the poster.
+     */
+    private void followCard() {
+        if (focusResume != null && !resumeCards.containsKey(focusResume)) lostCard = focusHash;
+        if (lostCard == null) return;
+        for (ResumeCard card : resumeCards.values()) {
+            if (!card.hash.equals(lostCard)) continue;
+            focusResume = card.key;
+            lostCard = null;
+            return;
+        }
     }
 
     private void restoreHomeFocus() {
@@ -2301,10 +2321,6 @@ public final class LibraryActivity extends Activity {
         for (JSONObject item : items) {
             line.addView(resumeCard(item), margins(dp(CARD_W + 2 * RING), dp(CARD_H + 2 * RING), 0, 0, dp(CARD_GAP - 2 * RING), 0));
         }
-        if (focusResume != null && !resumeCards.containsKey(focusResume)) {
-            // The card went on to another episode while the player was open: so does the focus.
-            for (ResumeCard card : resumeCards.values()) if (card.hash.equals(focusHash)) focusResume = card.key;
-        }
         // Select resumes at once, so say where the other choices are.
         var header = new SpannableStringBuilder(I18n.t("Continue watching"));
         int hint = header.length();
@@ -2357,6 +2373,7 @@ public final class LibraryActivity extends Activity {
             if (focused) {
                 focusHash = hash;
                 focusResume = key;
+                lostCard = null;
                 showResumeHero(holder);
             }
         });
@@ -5465,7 +5482,8 @@ public final class LibraryActivity extends Activity {
                     if (kept && finished) client.setWatched(hash, index, true);
                     else if (kept) client.saveResume(hash, index, position, duration);
                     JSONArray listing = client.files(hash);
-                    Video ahead = kept && last >= 0 ? PlayerLists.loadedAhead(playable(listing), index, since) : null;
+                    // Only near the end: before it, a mark of the next one is from a look at it.
+                    Video ahead = kept && last >= 0 && (finished || endedIn(listing, index)) ? PlayerLists.loadedAhead(playable(listing), index, since) : null;
                     if (ahead != null) {
                         // Watched before, it stays so: that drops its mark as well.
                         if (ahead.watched) client.setWatched(hash, ahead.index, true);
