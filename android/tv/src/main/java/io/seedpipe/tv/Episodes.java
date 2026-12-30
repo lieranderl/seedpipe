@@ -37,6 +37,17 @@ final class Episodes {
         return match.find() ? "E" + match.group(2) : I18n.f("file %d", position);
     }
 
+    /** {@code title} for one file in a player: with "E02" when the file's name numbers it and the title does not. */
+    static String titled(String title, String fileName) {
+        if (title == null || seasonEpisode(title) != null) return title;
+        Matcher match = SXE.matcher(fileName);
+        if (!match.find()) {
+            match = NXN.matcher(fileName);
+            if (!match.find()) return title;
+        }
+        return title + " · E" + match.group(2);
+    }
+
     /** {season, episode} from the file name part of {@code path}, or null when it has none. */
     static int[] seasonEpisode(String path) {
         String name = path.substring(path.lastIndexOf('/') + 1);

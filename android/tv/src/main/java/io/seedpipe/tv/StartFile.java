@@ -124,6 +124,17 @@ final class StartFile {
     }
 
     /**
+     * Whether {@code video} is an episode with others to go on to, so that playing it brings them
+     * all: the torrent's category says series ({@code category}), or its name and another file's
+     * number an episode. Not several films, an album, or a sample or extra of a series.
+     */
+    static boolean series(List<Video> ordered, Video video, boolean category) {
+        List<Video> list = list(ordered, video);
+        return list != null && (category || (Episodes.seasonEpisode(video.path) != null
+                && list.stream().filter(file -> Episodes.seasonEpisode(file.path) != null).count() > 1));
+    }
+
+    /**
      * Whether there is a choice of what to play: more than one file besides samples, extras and
      * separate sound tracks. The film of a disc is one, though a DVD splits it into parts and a
      * Blu-ray keeps menus and short clips beside it (here, files under half the largest).

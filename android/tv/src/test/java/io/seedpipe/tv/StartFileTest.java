@@ -88,6 +88,23 @@ final class StartFileTest {
         eq(null, StartFile.list(List.of(one), one));
     }
 
+    /** The main button and Continue watching bring the others only for an episode of a series. */
+    static void testAnEpisodeBringsItsSeries() {
+        Video one = file(0, "Show/Show.S01E01.mkv", 900);
+        Video two = file(1, "Show/Show.S02E01.mkv", 900);
+        Video sample = file(2, "Show/Sample/sample.mkv", 20);
+        check(StartFile.series(List.of(one, two, sample), two, false), "numbered episodes");
+        check(!StartFile.series(List.of(one, two, sample), sample, true), "the sample of a series");
+        check(!StartFile.series(List.of(one, sample), one, true), "one episode and its sample");
+        Video plain = file(3, "Show - 01.mkv", 900);
+        Video next = file(4, "Show - 02.mkv", 900);
+        check(StartFile.series(List.of(plain, next), plain, true), "without a season, in the category Series");
+        check(!StartFile.series(List.of(plain, next), plain, false), "without a season or the category");
+        check(!StartFile.series(List.of(one, next), one, false), "one numbered episode beside another file");
+        check(!StartFile.series(List.of(file(5, "Film.mkv", 9000), file(6, "Film 2.mkv", 8000)),
+                file(5, "Film.mkv", 9000), false), "two films");
+    }
+
     /** Play on a link asks which file only where there is a choice: not for a film and its extras. */
     static void testAChoiceNeedsSeveralFilesToPlay() {
         Video one = file(0, "Show/Show.S01E01.mkv", 900);

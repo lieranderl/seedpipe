@@ -22,6 +22,14 @@ final class EpisodesTest {
         eq("file 4", Episodes.shortLabel("Concert.mkv", 4));
     }
 
+    /** A player shows the title only, so one episode carries its number. */
+    static void testATitleForOneFileNumbersTheEpisode() {
+        eq("Show · E02", Episodes.titled("Show", "Show.S01E02.mkv"));
+        eq("Show · E03", Episodes.titled("Show", "Show 1x03.avi"));
+        eq("Show S01E02", Episodes.titled("Show S01E02", "Show.S01E02.mkv"));
+        eq("Film (2010)", Episodes.titled("Film (2010)", "Film.2010.1920x1080.mkv"));
+    }
+
     static void testSeasonAndEpisode() {
         eq("[2, 10]", Arrays.toString(Episodes.seasonEpisode("Season 2/Show.S02E10.mkv")));
         eq("[1, 3]", Arrays.toString(Episodes.seasonEpisode("Show 1x03.avi")));
