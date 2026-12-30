@@ -21,9 +21,20 @@ date when cutting the release.
   part-way. It asks first, then clears the marks of every file at once, so a series looks
   as if you had just added it. The torrent, its poster and its category stay. Until now you
   had to clear each file, or remove the torrent and add it again.
+- **Subnets for `--fetch-allow`, and `SEEDPIPE_FETCH_ALLOW`.** The addresses that
+  `.torrent` links may lead to on your network can now be a subnet:
+  `--fetch-allow 192.168.1.0/24`, or `192.168.1.0/24:9117` for one port. The variable takes
+  a list separated by commas, such as `SEEDPIPE_FETCH_ALLOW=127.0.0.1,192.168.1.0/24`, and
+  so does the option. A subnet lets anyone who may add torrents make Seedpipe send
+  requests to every device in it, so one address with its port stays the safer choice.
+  1.10.1 does not start with a subnet in the config file's `fetch_allow`, so remove it
+  before going back.
 
 ### Changed
 
+- **A listed address also opens the names that lead to it.** With
+  `--fetch-allow 192.168.1.10:9117`, a link to `http://nas.lan:9117/` works when `nas.lan`
+  resolves to that address. In 1.10.1 each name had to be listed.
 - **Continuing a series brings all its episodes.** In the Android app, **Continue
   watching** on the home screen, the TV's own **Watch Next** row and the main button of
   a series (**Resume**, **Play next**, **Play episode 1**) gave the player one episode, so

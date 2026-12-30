@@ -176,7 +176,8 @@ mod tests {
             egress,
             ..EngineConfig::default()
         };
-        let Ok(client) = crate::user_http_client(&cfg, false) else {
+        let Ok(client) = crate::user_http_client(&cfg, crate::fetch_guard::Reach::Open(Vec::new()))
+        else {
             return false;
         };
         let get = client
@@ -223,7 +224,7 @@ mod tests {
             ..EngineConfig::default()
         };
         assert!(
-            crate::user_http_client(&nul, false).is_err(),
+            crate::user_http_client(&nul, crate::fetch_guard::Reach::Open(Vec::new())).is_err(),
             "a NUL in the name"
         );
     }

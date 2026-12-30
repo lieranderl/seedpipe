@@ -281,20 +281,25 @@ pub(crate) struct ServeOptions {
     /// server send requests to its own local services, the LAN or a cloud
     /// metadata endpoint. Through --proxy the proxy resolves host names, so
     /// only addresses written in links (and localhost) are refused.
-    /// --fetch-allow lets in chosen hosts instead of all of them.
+    /// --fetch-allow opens chosen hosts and subnets instead of everything.
     #[arg(long, help_heading = "Listeners and authentication")]
     fetch_private: bool,
-    /// Fetch .torrent links that name this host, although it is not public
-    /// (repeatable).
+    /// Fetch .torrent links that lead to this host or subnet, although it is
+    /// not public (repeatable, or a list separated by commas).
     ///
     /// Such as 192.168.1.10:9117 for a Jackett on the LAN; the rest of the LAN
-    /// stays closed. Write the host as the links do: an IP address, a name such
-    /// as jackett:9117, or [fd00::1]:9117. Without a port, every port of it is
-    /// allowed. A listed name is fetched wherever it resolves to, so list only
-    /// names you control. Redirects are checked the same way.
+    /// stays closed. An IP address, [fd00::1]:9117, a subnet such as
+    /// 192.168.1.0/24 or 192.168.1.0/24:9117, or a name as links write it, such
+    /// as jackett:9117. Without a port, every port is allowed. Names that
+    /// resolve to a listed address are allowed too. A listed name is fetched
+    /// wherever it resolves to, so list only names you control. Redirects are
+    /// checked the same way. A subnet opens every device in it to whoever may
+    /// add torrents.
     #[arg(
         long,
-        value_name = "HOST[:PORT]",
+        value_name = "HOST|SUBNET[:PORT]",
+        env = "SEEDPIPE_FETCH_ALLOW",
+        value_delimiter = ',',
         help_heading = "Listeners and authentication"
     )]
     fetch_allow: Vec<FetchHost>,
@@ -3367,6 +3372,37 @@ mod tests {
                 serde_json::from_str(r#"{"encryption": "require"}"#).unwrap_or_default();
             assert_eq!(file.encryption, Some(crate::EncryptionPolicy::Require));
         }
+    }
+
+    #[test]
+    fn fetch_allow_takes_a_list_or_repeats() {
+        #[derive(clap::Parser)]
+        struct Serve {
+            #[command(flatten)]
+            options: ServeOptions,
+        }
+        let parse = |args: &[&str]| {
+            <Serve as clap::Parser>::try_parse_from([&["serve"], args].concat())
+                .map(|serve| serve.options.fetch_allow)
+        };
+        let list = ["127.0.0.1/32", "192.168.1.1", "nas.lan:9117"]
+            .map(|entry| entry.parse().unwrap_or_else(|e| panic!("{e}")));
+        for args in [
+            &["--fetch-allow", "127.0.0.1/32,192.168.1.1, nas.lan:9117"][..],
+            &[
+                "--fetch-allow=127.0.0.1/32,192.168.1.1",
+                "--fetch-allow=nas.lan:9117",
+            ],
+        ] {
+            assert_eq!(parse(args).unwrap_or_else(|e| panic!("{e}")), list);
+        }
+        assert!(parse(&["--fetch-allow", "127.0.0.1/32,192.168.1.1/24"]).is_err());
+        let serve = <Serve as clap::CommandFactory>::command();
+        let env = serve
+            .get_arguments()
+            .find(|arg| arg.get_id() == "fetch_allow")
+            .and_then(|arg| arg.get_env());
+        assert_eq!(env, Some(std::ffi::OsStr::new("SEEDPIPE_FETCH_ALLOW")));
     }
 
     #[test]

@@ -9,6 +9,7 @@ use std::{
 };
 
 use clap::ValueEnum;
+use seedpipe_engine::fetch_guard::FetchHost;
 use serde_json::{Value, json};
 
 use crate::daemon::{Failure, Profile, Remote, RemoteArgs};
@@ -325,7 +326,7 @@ fn serve_keys(profile: Profile) -> Vec<Key> {
         key("public_origin", None, "the request's Host"),
         key("trust_proxy", None, "false"),
         key("fetch_private", None, "false"),
-        key("fetch_allow", None, "none"),
+        key("fetch_allow", Some("SEEDPIPE_FETCH_ALLOW"), "none"),
     ];
     if cfg!(all(unix, feature = "mdns")) {
         keys.push(key("mdns", None, "false"));
@@ -519,6 +520,10 @@ pub(crate) fn invalid(serve: &serde_json::Map<String, Value>) -> Vec<String> {
         ("idle_unload", &|v| number::<u32>(v).map(drop)),
         ("save_every", &|v| number::<u32>(v).map(drop)),
         ("keep_warm", &|v| number::<u32>(v).map(drop)),
+        ("fetch_allow", &|v| {
+            v.split(',')
+                .try_for_each(|entry| entry.parse::<FetchHost>().map(drop))
+        }),
         ("log_level", &|v| {
             choice::<crate::logs::LogLevel>(&v.to_ascii_lowercase())
         }),
@@ -559,14 +564,23 @@ fn serve_map(
         .unwrap_or(Profile::Desktop);
     let mut serve = serde_json::Map::new();
     for key in serve_keys(profile) {
+        let in_file = file.get(key.name).filter(|value| !value.is_null());
         let (value, source) = if let Some(value) = from_env(key.env) {
             let value = match key.name {
                 "token" | "tmdb_key" => "(set)".to_owned(),
                 "proxy" => without_credentials(&value),
                 _ => value,
             };
-            (value, key.env.unwrap_or_default().to_owned())
-        } else if let Some(value) = file.get(key.name).filter(|value| !value.is_null()) {
+            let env = key.env.unwrap_or_default();
+            match in_file.filter(|_| key.name == "fetch_allow") {
+                // The file's list is added to it.
+                Some(Value::Array(more)) if !more.is_empty() => (
+                    format!("{value}, {}", shown(key.name, &json!(more))),
+                    format!("{env} and config file"),
+                ),
+                _ => (value, env.to_owned()),
+            }
+        } else if let Some(value) = in_file {
             (shown(key.name, value), "config file".to_owned())
         } else {
             (key.default, "default".to_owned())
@@ -965,19 +979,41 @@ mod tests {
     }
 
     #[test]
-    fn a_fetch_allow_entry_is_checked() {
+    fn fetch_allow_entries_are_checked() {
         let check =
             |config: &str| crate::daemon::check_config(Path::new("a.json"), config.as_bytes());
         assert_eq!(
-            check(r#"{"fetch_allow": ["192.168.1.10:9117", "jackett"]}"#),
+            check(r#"{"fetch_allow": ["192.168.1.10:9117", "jackett", "172.16.0.0/12"]}"#),
             Ok(())
         );
-        let error = check(r#"{"fetch_allow": ["192.168.1.0/24"]}"#)
+        let error = check(r#"{"fetch_allow": ["192.168.1.1/24"]}"#)
             .err()
             .unwrap_or_default();
+        assert!(error.contains("is written 192.168.1.0/24"), "{error}");
+
+        // The variable's list and the file's are one, and both are checked.
+        let file = json!({"fetch_allow": ["jackett:9117", "10.0.0.2"]});
+        let file = file.as_object().unwrap_or_else(|| panic!("an object"));
+        let show = |file: &serde_json::Map<String, Value>, list: &str| {
+            let env = |key: &str| (key == "SEEDPIPE_FETCH_ALLOW").then(|| list.into());
+            let serve = serve_map(file, &env);
+            (serve["fetch_allow"].clone(), invalid(&serve))
+        };
+        assert_eq!(
+            show(file, "127.0.0.1/32,192.168.1.1"),
+            (
+                json!({
+                    "value": "127.0.0.1/32,192.168.1.1, jackett:9117, 10.0.0.2",
+                    "source": "SEEDPIPE_FETCH_ALLOW and config file",
+                }),
+                vec![]
+            )
+        );
+        let (shown, errors) = show(&serde_json::Map::new(), "127.0.0.1/32;192.168.1.1");
+        assert_eq!(shown["source"], "SEEDPIPE_FETCH_ALLOW");
         assert!(
-            error.contains("192.168.1.0/24: expected one host"),
-            "{error}"
+            matches!(&errors[..], [e] if e.contains("fetch_allow")),
+            "{errors:?}"
         );
     }
 

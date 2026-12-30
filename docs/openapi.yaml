@@ -2023,7 +2023,7 @@ components:
         - type: object
           required: [link]
           properties:
-            link: {type: string, description: 'BitTorrent v1 magnet, hexadecimal info hash, or http(s) URL of a .torrent file, which the server fetches (16 MiB, 20 s, 5 redirects; a redirect to a magnet is followed; only public addresses and hosts listed with serve --fetch-allow, on every hop, unless the daemon runs with --fetch-private).'}
+            link: {type: string, description: 'BitTorrent v1 magnet, hexadecimal info hash, or http(s) URL of a .torrent file, which the server fetches (16 MiB, 20 s, 5 redirects; a redirect to a magnet is followed; only public addresses and hosts or subnets listed with serve --fetch-allow, on every hop, unless the daemon runs with --fetch-private).'}
             wait_seconds: {type: [integer, 'null'], minimum: 0, maximum: 120, default: 20, description: 'How long to wait for a new magnet''s metadata before answering 503; as the query parameter, which it may not repeat. null means the default.'}
             temporary: {type: boolean, default: false, description: 'Play without keeping: the torrent is never stored (it is gone after a restart, and keeps no resume positions) and is removed once nothing has streamed or prebuffered it for 5 minutes (a failed one too). If it was played, a request by its playback link adds it again, still temporary, for the next 12 hours, while the link itself is valid (ttl_seconds); one that was deleted stays deleted. An add without the flag keeps a temporary torrent from then on; the flag leaves a kept torrent kept.'}
     AddTorrentForm:
@@ -2032,7 +2032,7 @@ components:
         - $ref: '#/components/schemas/TorrentDetails'
         - type: object
           properties:
-            link: {type: string, description: 'BitTorrent v1 magnet, hexadecimal info hash, or http(s) URL of a .torrent file, which the server fetches (16 MiB, 20 s, 5 redirects; a redirect to a magnet is followed; only public addresses and hosts listed with serve --fetch-allow, on every hop, unless the daemon runs with --fetch-private).'}
+            link: {type: string, description: 'BitTorrent v1 magnet, hexadecimal info hash, or http(s) URL of a .torrent file, which the server fetches (16 MiB, 20 s, 5 redirects; a redirect to a magnet is followed; only public addresses and hosts or subnets listed with serve --fetch-allow, on every hop, unless the daemon runs with --fetch-private).'}
             torrent: {type: string, format: binary}
             temporary: {type: string, enum: ['true', 'false'], default: 'false', description: 'Play without keeping, as in AddTorrentJson.'}
     PrebufferRequest:
@@ -2073,7 +2073,7 @@ components:
       additionalProperties: false
       required: [link]
       properties:
-        link: {type: string, description: 'BitTorrent v1 magnet, hexadecimal info hash, or http(s) URL of a .torrent file, which the server fetches (16 MiB, 20 s, 5 redirects; a redirect to a magnet is followed; only public addresses and hosts listed with serve --fetch-allow, on every hop, unless the daemon runs with --fetch-private).'}
+        link: {type: string, description: 'BitTorrent v1 magnet, hexadecimal info hash, or http(s) URL of a .torrent file, which the server fetches (16 MiB, 20 s, 5 redirects; a redirect to a magnet is followed; only public addresses and hosts or subnets listed with serve --fetch-allow, on every hop, unless the daemon runs with --fetch-private).'}
         file: {type: integer, minimum: 0, maximum: 4294967295, description: 'Zero-based file index. Default: the file stopped part-way most recently, else the one after the last watched, else the first episode or the film; without media, the largest file.'}
         start_ms: {$ref: '#/components/schemas/Count', description: 'The playback time to warm from, when the player will not start at the returned resume_position_ms. start_bytes, if given too, is only the estimate to use until the file''s seek index is read.'}
         start_bytes: {$ref: '#/components/schemas/Count', description: 'File-relative offset to warm from. Default: where a player that starts at the returned resume_position_ms reads from (for a reported time in a file of unknown duration, the offset streamed last, or 0 if it was not streamed here); 0 without resume_position_ms.'}

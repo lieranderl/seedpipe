@@ -10,8 +10,8 @@
 //! Indexers often redirect a download link to a magnet; that redirect ends the
 //! fetch and the magnet is used.
 //!
-//! Every hop may reach only public addresses (NEW-API-2), unless its URL names
-//! a host listed with `--fetch-allow` or the server was started with
+//! Every hop may reach only public addresses (NEW-API-2) and the hosts and
+//! subnets listed with `--fetch-allow`, unless the server was started with
 //! `--fetch-private`: the engine picks the client for each URL
 //! ([`Engine::link_client`]), and that client checks the addresses a name
 //! resolves to as it connects.
@@ -50,7 +50,7 @@ const fn failed(detail: &'static str) -> Problem {
 }
 
 const PRIVATE: Problem = failed(
-    "the .torrent link leads to a loopback or LAN address, which this server fetches only from hosts listed with --fetch-allow, or from any host with --fetch-private",
+    "the .torrent link leads to a loopback or LAN address, which this server fetches only from hosts and subnets listed with --fetch-allow, or from any with --fetch-private",
 );
 
 /// Whether `error` came from refusing a non-public address.
@@ -66,7 +66,7 @@ fn refused(error: &reqwest::Error) -> bool {
 }
 
 /// The client for a request to `url`, whose host may be fetched.
-fn client_for<'a>(engine: &'a Engine, url: &url::Url) -> Result<&'a reqwest::Client, Problem> {
+fn client_for(engine: &Engine, url: &url::Url) -> Result<reqwest::Client, Problem> {
     engine.link_client(url).ok_or(PRIVATE)?.map_err(|error| {
         tracing::warn!(%error, "no HTTP client for .torrent links");
         failed("this server cannot fetch .torrent links over its configured network path")
@@ -202,7 +202,7 @@ mod tests {
         };
         let public = engine(false, &[]).await;
         let private = engine(true, &[]).await;
-        let listed = engine(false, &["127.0.0.1:9117", "10.0.0.1"]).await;
+        let listed = engine(false, &["127.0.0.1:9117", "10.0.0.0/24"]).await;
         let from = url::Url::parse("https://indexer.example/dl/1").unwrap();
         let hop = |engine: &Engine, to: &str| {
             client_for(engine, &next_hop(&from, to, 1).unwrap()).map(drop)

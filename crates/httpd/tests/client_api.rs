@@ -736,9 +736,9 @@ async fn torrent_links_to_private_hosts_are_refused() {
     engine.shutdown().await;
 }
 
-/// `--fetch-allow` opens the hosts it lists, as links write them, and nothing
-/// beside them: not another port, another name for the same address, or a
-/// redirect from a listed host.
+/// `--fetch-allow` opens the addresses and subnets it lists, by any name that
+/// leads there, and the names it lists; nothing beside them: not another port,
+/// the address of a listed name, or a redirect from a listed host.
 #[tokio::test]
 async fn torrent_links_may_lead_to_listed_hosts() {
     use axum::http::{StatusCode, header};
@@ -768,11 +768,28 @@ async fn torrent_links_may_lead_to_listed_hosts() {
             vec![
                 format!("{site}/dl/ok.torrent"),
                 format!("{site}/dl/private"),
+                format!("{by_name}/dl/ok.torrent"),
             ],
             vec![
                 format!("{astray}/a.torrent"),
                 format!("{elsewhere}/a.torrent"),
-                format!("{by_name}/dl/ok.torrent"),
+                format!("localhost:{}/a.torrent", elsewhere.port()),
+            ],
+        ),
+        (
+            vec![
+                format!("127.0.0.0/8:{}", site.port()),
+                format!("127.0.0.0/8:{}", astray.port()),
+                "192.168.0.0/16".to_owned(),
+            ],
+            vec![
+                format!("{site}/dl/private"),
+                format!("{by_name}/dl/private"),
+            ],
+            vec![
+                format!("{astray}/a.torrent"),
+                format!("{elsewhere}/a.torrent"),
+                format!("localhost:{}/a.torrent", elsewhere.port()),
             ],
         ),
         (
