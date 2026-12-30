@@ -22,6 +22,26 @@ date when cutting the release.
   as if you had just added it. The torrent, its poster and its category stay. Until now you
   had to clear each file, or remove the torrent and add it again.
 
+### Changed
+
+- **Continuing a series brings all its episodes.** In the Android app, **Continue
+  watching** on the home screen, the TV's own **Watch Next** row and the main button of
+  a series (**Resume**, **Play next**, **Play episode 1**) gave the player one episode, so
+  you could not switch to another one there. Vimu, MX Player, DDD Video Player, Just+
+  (2.1.1 or newer) and UPlayer now get the whole list, starting where you stopped, as
+  **Play all** did, and go on to the next episode by themselves. VLC cannot resume inside
+  a list: it plays the episode you stopped in alone, then the rest. With Just Player and
+  others the app starts the next episode when one plays to the end. A series no longer
+  has a separate **Play all** button; several films, albums and a film with extras keep
+  it, and their main button still plays one file. A series is a torrent in the category
+  **Series** or with episode numbers such as `S01E02` in its file names. To play one
+  episode only, select it in the file list.
+
+### Fixed
+
+- The Android app gives a player the number of the episode with the title, as in
+  **Some Show · E02**, also when it plays only one. It gave the title of the series alone.
+
 ## [1.10.1] - 2026-12-30
 
 There is no 1.10.0: this version has everything new since 1.9.0.

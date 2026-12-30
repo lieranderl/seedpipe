@@ -317,7 +317,7 @@ public final class LibraryActivity extends Activity {
      */
     private static final int HOLD_PLAYER_MAX = 4 * 60, HOLD_ASLEEP_MAX = 10;
     private int heldAsleep;
-    /** A torrent playing all its files (Play all): as one plays to the end, the next starts. */
+    /** A torrent playing all its files (Play all, or a series from its main button or card): as one plays to the end, the next starts. */
     private String playAll;
     /** The player title for {@link #playAll}. */
     private String playAllTitle;
@@ -853,7 +853,7 @@ public final class LibraryActivity extends Activity {
             Video video = resumeVideo(item);
             JSONObject torrent = byHash.get(hash);
             String title = torrent == null ? item.optString("display_title") : title(torrent);
-            if (video.resumable()) play(hash, video, title, true);
+            if (video.resumable()) playCard(item, title, true);
             else openDetail(hash);
             return;
         }
@@ -2374,7 +2374,33 @@ public final class LibraryActivity extends Activity {
             resumeMenu(card);
             return;
         }
-        play(card.hash, video, playerTitle(card), true);
+        playCard(card.item, playerTitle(card), true);
+    }
+
+    /**
+     * A Continue watching entry: an episode goes on with its series ({@link #playAll}), whose
+     * files the entry does not hold; anything else plays alone.
+     */
+    private void playCard(JSONObject item, String title, boolean resume) {
+        String hash = item.optString("info_hash");
+        Video video = resumeVideo(item);
+        if (item.optInt("torrent_files", 1) <= 1) {
+            play(hash, video, title, resume);
+            return;
+        }
+        endLink();
+        request(preparing(resume ? video.startMs() : 0), () -> api().files(hash), files -> {
+            List<Video> videos = playable(files);
+            for (Video file : videos) {
+                if (file.index != video.index) continue;
+                // As the listing has it now: it may have gone on elsewhere since the card was drawn.
+                boolean partWay = resume && file.resumable();
+                if (series(hash, videos, file)) playAll(hash, file, title, partWay, videos);
+                else play(hash, file, title, partWay);
+                return;
+            }
+            play(hash, video, title, resume);
+        });
     }
 
     private String playerTitle(ResumeCard card) {
@@ -2390,10 +2416,10 @@ public final class LibraryActivity extends Activity {
         var actions = new ArrayList<Runnable>();
         if (video.resumable()) {
             labels.add(I18n.f("Resume from %s", video.resumeClock()));
-            actions.add(() -> play(hash, video, playerTitle(card), true));
+            actions.add(() -> playCard(card.item, playerTitle(card), true));
         }
         labels.add(I18n.t("Play from the start"));
-        actions.add(() -> play(hash, video, playerTitle(card), false));
+        actions.add(() -> playCard(card.item, playerTitle(card), false));
         labels.add(I18n.t("Open details"));
         actions.add(() -> openDetail(hash));
         labels.add(I18n.t("Forget where it stopped"));
@@ -2831,21 +2857,26 @@ public final class LibraryActivity extends Activity {
             Start begin = Start.of(videos);
             Video start = begin.video;
             boolean resume = begin.resume;
+            // An episode brings its series, so Play all would do the same.
+            boolean series = series(hash, videos, start);
+            Runnable go = () -> {
+                if (series) playAll(hash, start, name, resume, videos);
+                else play(hash, start, name, resume);
+            };
             if (resume) {
                 String which = videos.size() > 1 ? " " + episode(start, videos) : "";
-                play = button(I18n.t("Resume") + which + " · " + start.resumeClock(), PRIMARY,
-                        () -> play(hash, start, name, true));
+                play = button(I18n.t("Resume") + which + " · " + start.resumeClock(), PRIMARY, go);
             } else if (start.stopped() && videos.size() > 1) {
                 // Part-way, but at no known time: from its start.
-                play = button(I18n.f("Play %s", episode(start, videos)), PRIMARY, () -> play(hash, start, name, false));
+                play = button(I18n.f("Play %s", episode(start, videos)), PRIMARY, go);
             } else if (StartFile.nextUp(videos) >= 0 && !start.stopped()) {
-                play = button(I18n.t("Play next") + " · " + episode(start, videos), PRIMARY, () -> play(hash, start, name, false));
+                play = button(I18n.t("Play next") + " · " + episode(start, videos), PRIMARY, go);
             } else {
                 String label = videos.size() > 1 && "series".equals(torrent.optString("category")) ? I18n.t("Play episode 1") : I18n.t("Play");
-                play = button(label, PRIMARY, () -> play(hash, start, name, false));
+                play = button(label, PRIMARY, go);
             }
             actions.add(play);
-            if (videos.size() > 1) actions.add(button(I18n.t("Play all"), SECONDARY, () -> playAll(hash, start, name, resume, videos)));
+            if (videos.size() > 1 && !series) actions.add(button(I18n.t("Play all"), SECONDARY, () -> playAll(hash, start, name, resume, videos)));
         }
         if (temporary && magnet != null) actions.add(button(I18n.t("Keep"), SECONDARY, () -> keep(hash, magnet)));
         if (magnet != null) {
@@ -3481,6 +3512,8 @@ public final class LibraryActivity extends Activity {
      */
     private static final class PlayList {
         final String hash;
+        /** The torrent's, without the episode. */
+        final String title;
         final ArrayList<Uri> uris = new ArrayList<>();
         final ArrayList<String> names = new ArrayList<>();
         final ArrayList<String> files = new ArrayList<>();
@@ -3490,8 +3523,9 @@ public final class LibraryActivity extends Activity {
         /** The files from {@link #start} on as an M3U playlist, for VLC; null without one. */
         Uri playlist;
 
-        PlayList(String hash) {
+        PlayList(String hash, String title) {
             this.hash = hash;
+            this.title = title;
         }
     }
 
@@ -3510,7 +3544,7 @@ public final class LibraryActivity extends Activity {
             if (file != null && file.optString("stream", "").startsWith("/stream/")) streams.put(file.optInt("index", -1), file);
         }
         String credential = client.torrentCredential(hash);
-        PlayList list = new PlayList(hash);
+        PlayList list = new PlayList(hash, title);
         int first = 0;
         for (int i = 0; i < queue.size(); i++) if (queue.get(i).index == index) first = PlayerLists.from(queue.size(), i);
         for (Video video : queue.subList(first, Math.min(queue.size(), first + PlayerLists.MAX))) {
@@ -3584,6 +3618,13 @@ public final class LibraryActivity extends Activity {
                 .setNegativeButton(I18n.t("Cancel"), null).show();
     }
 
+    /** Whether {@code video} is an episode of torrent {@code hash}, a series: {@link StartFile#series}. */
+    private boolean series(String hash, List<Video> videos, Video video) {
+        JSONObject torrent = byHash.get(hash);
+        return StartFile.series(videos, video, torrent != null && "series".equals(torrent.optString("category")));
+    }
+
+    /** {@code video} alone. */
     private void play(String hash, Video video, String title, boolean resume) {
         playAll = null;
         playAt(hash, video, title, resume ? video.startMs() : 0, resume ? video.resumeBytes() : 0);
@@ -3655,7 +3696,7 @@ public final class LibraryActivity extends Activity {
     }
 
     /**
-     * Play all: {@code video}, then the files of {@code videos} after it that belong to it
+     * Play all, and a series from its main button or card: {@code video}, then the files of {@code videos} after it that belong to it
      * ({@link StartFile#queue}). Players that take a list ({@link #listed}) get it whole and play
      * it themselves; others (Just Player) get one file per launch, and the next starts as the one
      * before plays to the end (see {@link #offerNext}); stopping part-way ends it.
@@ -3681,6 +3722,8 @@ public final class LibraryActivity extends Activity {
         endLink();
         int index = video.index;
         String mime = video.mime;
+        // One title would name every file of a list, so a list has its own ({@link PlayList#title}).
+        String single = Episodes.titled(title, video.name);
         // Before buffering: without a player there is nothing to buffer for.
         List<Player> players = players(new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("http://127.0.0.1/stream"), mime));
         if (players.isEmpty()) players = players(new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("http://127.0.0.1/stream"), anyType(mime)));
@@ -3691,7 +3734,7 @@ public final class LibraryActivity extends Activity {
         // VLC starts a playlist at its beginning only: a resume gets the one file.
         boolean playlist = startMs <= 0 && players.stream().anyMatch(player -> VLC.equals(player.component.getPackageName()));
         int buffer = prebufferSetting();
-        request(startMs > 0 ? I18n.f("Preparing to resume at %s…", clock(startMs)) : I18n.t("Preparing stream…"), () -> {
+        request(preparing(startMs), () -> {
             SeedpipeApi client = api();
             PlayList list = queue == null ? null : playList(client, hash, title, queue, all, index, playlist);
             Uri uri = list != null ? list.uris.get(list.start) : client.playback(hash, index);
@@ -3706,7 +3749,7 @@ public final class LibraryActivity extends Activity {
             pendingList = prepared.list;
             if (buffer == BufferChoice.OFF) {
                 // No buffering: start the player now, or once the activity is back.
-                Runnable launch = () -> launchPlayer(prepared.uri, prepared.subs, mime, title, hash, index, startMs);
+                Runnable launch = () -> launchPlayer(prepared.uri, prepared.subs, mime, single, hash, index, startMs);
                 if (stopped) {
                     pendingLaunch = launch;
                     pendingHash = hash;
@@ -3718,11 +3761,15 @@ public final class LibraryActivity extends Activity {
             }
             // From the background, show the overlay instead: it launches once the activity is back.
             if (prepared.status != null && prepared.status.ready && !stopped) {
-                launchPlayer(prepared.uri, prepared.subs, mime, title, hash, index, startMs);
+                launchPlayer(prepared.uri, prepared.subs, mime, single, hash, index, startMs);
             } else {
-                new Buffering(hash, index, prepared.uri, prepared.subs, mime, title, startMs, startBytes, buffer).show(prepared);
+                new Buffering(hash, index, prepared.uri, prepared.subs, mime, single, startMs, startBytes, buffer).show(prepared);
             }
         });
+    }
+
+    private static String preparing(long startMs) {
+        return startMs > 0 ? I18n.f("Preparing to resume at %s…", clock(startMs)) : I18n.t("Preparing stream…");
     }
 
     /** Settings > Buffer before play: {@link BufferChoice#AUTO} (the default), 0 (start at once) or seconds. */
@@ -4089,11 +4136,12 @@ public final class LibraryActivity extends Activity {
         Intent listed = null;
         if (list != null && list.hash.equals(hash) && list.indexes.get(list.start) == index) {
             String pkg = player.component.getPackageName();
-            listed = listed(launch, pkg, list);
+            Intent whole = new Intent(launch).putExtra("title", list.title).putExtra("forcename", list.title);
+            listed = listed(whole, pkg, list);
             // The poster is in every item of a list, on top of what playList counted: leave it out
             // rather than the list.
             if (listed != null && launch.hasExtra("thumbnail") && size(listed) > PlayerLists.MAX_BYTES) {
-                Intent bare = new Intent(launch);
+                Intent bare = new Intent(whole);
                 bare.removeExtra("thumbnail");
                 listed = listed(bare, pkg, list);
             }
