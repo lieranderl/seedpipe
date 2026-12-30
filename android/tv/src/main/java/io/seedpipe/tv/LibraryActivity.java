@@ -2909,6 +2909,10 @@ public final class LibraryActivity extends Activity {
         }
         detailEdit = button(I18n.t("Edit"), SECONDARY, () -> editDetails(hash));
         actions.add(detailEdit);
+        // A single file has the same in its own menu.
+        if (videos.size() > 1 && videos.stream().anyMatch(video -> video.progress() != null)) {
+            actions.add(button(I18n.t("Reset progress"), SECONDARY, () -> confirmReset(hash, name)));
+        }
         actions.add(button(I18n.t("Remove"), SECONDARY, () -> confirmRemove(hash, name)));
         body.addView(actions, margins(-1, -2, 0, dp(22), 0, dp(4)));
         // Live numbers while the torrent is loaded; hidden for a stored one.
@@ -3393,6 +3397,35 @@ public final class LibraryActivity extends Activity {
                 renderDetail(torrent, detailFiles);
                 if (detailEdit != null) detailEdit.requestFocus();
             }
+        });
+    }
+
+    private void confirmReset(String hash, String name) {
+        showOnCancel(new AlertDialog.Builder(this).setTitle(I18n.f("Reset progress of “%s”?", name))
+                .setMessage(I18n.t("All its files become unwatched, and the places where they stopped are forgotten. The torrent stays in the library."))
+                .setNegativeButton(I18n.t("Cancel"), null)
+                .setPositiveButton(I18n.t("Reset"), (ignored, which) -> resetProgress(hash)).create());
+    }
+
+    /** Forgets every mark of a torrent, also of files Detail hides, as if it had just been added. */
+    private void resetProgress(String hash) {
+        // Back stops the loop: see removeAll.
+        int ticket = generation + 1;
+        request(I18n.t("Resetting…"), () -> {
+            SeedpipeApi client = api();
+            JSONArray files = client.files(hash);
+            for (int i = 0; i < files.length(); i++) {
+                JSONObject file = files.getJSONObject(i);
+                if (!file.optBoolean("watched") && !file.has("resume_at")) continue;
+                if (ticket != generation) throw new InterruptedIOException(I18n.t("Cancelled."));
+                client.clearResume(hash, file.getInt("index"));
+            }
+            return client.files(hash);
+        }, files -> {
+            refreshContinue();
+            JSONObject torrent = byHash.get(hash);
+            // Not rerenderDetail: the button that had the focus is gone.
+            if (torrent != null) renderDetail(torrent, files);
         });
     }
 
