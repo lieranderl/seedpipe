@@ -14,16 +14,9 @@ date when cutting the release.
 
 ## [Unreleased]
 
-### Added
+## [1.10.1] - 2026-12-30
 
-- **Play all hands UPlayer the whole list of episodes.** UPlayer, the player on Ugoos
-  boxes, got one file at a time from the Android app, so its own list and its **Next**
-  button had nothing to go to. It now gets every episode with its name, starts at the
-  chosen one, also part-way through it, and goes on to the next by itself. Seedpipe then
-  saves the place in the episode you stopped on, if you opened UPlayer's control bar while
-  watching: without that UPlayer does not say where it stopped, and the place is estimated.
-
-## [1.10.0] - 2026-12-30
+There is no 1.10.0: this version has everything new since 1.9.0.
 
 ### Added
 
@@ -42,6 +35,14 @@ date when cutting the release.
   address; it still works. List each host as its links write it, an address or a name, with
   or without a port. Redirects are checked too. Versions up to 1.9.0 do not start with
   `fetch_allow` in the config file, so remove it before going back to one.
+
+- **Play all hands UPlayer the whole list of episodes.** UPlayer, the player on Ugoos
+  boxes, got one file at a time from the Android app, so its own list and its **Next**
+  button had nothing to go to. It now gets every episode with its name, starts at the
+  chosen one, also part-way through it, and goes on to the next by itself. Seedpipe then
+  saves the place in the episode you stopped on, if you opened UPlayer's control bar while
+  watching: without that UPlayer does not say where it stopped, and the place is estimated.
+  Tested with UPlayer 0.4.36.
 
 ### Changed
 
