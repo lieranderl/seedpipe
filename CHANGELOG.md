@@ -62,6 +62,8 @@ date when cutting the release.
   before it jumps to where you stopped. Lampa's own player starts every film from the
   beginning. The plugin now sends it to the place before it plays, and the picture stays
   black until it is there. Lampa's setting that asks where to start works as before.
+- A magnet link or an address with a broken base32 info hash (`=` in the middle) gets a
+  "bad link" or "not found" error. The request got no answer, and `seedpipe add` crashed.
 
 ## [1.10.1] - 2026-12-30
 

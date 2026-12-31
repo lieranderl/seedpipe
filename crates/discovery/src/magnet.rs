@@ -1,14 +1,16 @@
-//! Magnet links, read with librqbit's parser but without its `so` handling.
+//! Magnet links, read with librqbit's parser, but without its `so` handling and
+//! without the hashes it panics on.
 
 use librqbit_core::magnet::Magnet;
+use seedpipe_wire::parse_info_hash;
 use url::Url;
 
 /// Parse a magnet link, ignoring its BEP 53 file selection (`so=`).
 ///
 /// Always use this, never [`Magnet::parse`]: that one expands every `so` range
 /// into a list of indices, so a short link with a huge range aborts the process
-/// on the failed allocation. seedpipe has no use for the selection. The error is
-/// the parser's message.
+/// on the failed allocation, and it panics on a base32 hash of the wrong size.
+/// seedpipe has no use for the selection. The error is the parser's message.
 pub fn parse_magnet(link: &str) -> Result<Magnet, String> {
     // Not a URL: a bare info hash, or an error worded by the parser below.
     let Ok(mut url) = Url::parse(link) else {
@@ -21,6 +23,19 @@ pub fn parse_magnet(link: &str) -> Result<Magnet, String> {
         .filter(|(key, _)| key != "so")
         .map(|(key, value)| (key.into_owned(), value.into_owned()))
         .collect();
+    for (_, topic) in kept.iter().filter(|(key, _)| key == "xt") {
+        let whole = if let Some(hash) = topic.strip_prefix("urn:btih:") {
+            parse_info_hash(hash).is_some()
+        } else if let Some(hash) = topic.strip_prefix("urn:btmh:1220") {
+            // A v2 hash is always hex (BEP 9); the parser also takes base32.
+            hash.len() == 64
+        } else {
+            true
+        };
+        if !whole {
+            return Err("the info hash is malformed".into());
+        }
+    }
     url.query_pairs_mut().clear().extend_pairs(kept);
     Magnet::parse(url.as_str()).map_err(|e| e.to_string())
 }
@@ -73,6 +88,29 @@ mod tests {
                 "https://t.example/announce?key=a%2Fb&x=1"
             ]
         );
+    }
+
+    #[test]
+    fn base32_of_the_wrong_size_fails() {
+        // Each used to panic in the parser: 17 bytes for 20 (found by the
+        // metainfo fuzz target), the same with `=` escaped, 35 bytes for 32.
+        let v2 = "A".repeat(56);
+        for bad in [
+            "magnet:?xt=urn:btih:A55555Y=555555Y=555555Y=55555555",
+            "magnet:?xt=urn:btih:A55555Y%3D555555Y%3D555555Y%3D55555555",
+            &format!("magnet:?xt=urn:btih:{HASH}&xt=urn:btmh:1220{v2}"),
+        ] {
+            assert!(parse_magnet(bad).is_err(), "{bad:?}");
+        }
+        // Whole ones still parse, also beside a v2 hash.
+        let v2 = "ab".repeat(32);
+        for good in [
+            "magnet:?xt=urn:btih:Z7QRDHYBENCWPCNLZXXQCI2FM6E2XTPP",
+            &format!("magnet:?xt=urn:btih:{HASH}&xt=urn:btmh:1220{v2}"),
+        ] {
+            let magnet = parse_magnet(good).unwrap();
+            assert_eq!(magnet.as_id20().unwrap().as_string(), HASH, "{good:?}");
+        }
     }
 
     #[test]

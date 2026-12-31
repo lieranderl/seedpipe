@@ -6,6 +6,7 @@ mod encryption;
 mod extension;
 mod frame;
 mod handshake;
+mod info_hash;
 mod metadata;
 #[cfg(feature = "mse")]
 pub mod mse;
@@ -23,6 +24,7 @@ pub use frame::{
     inspect_frame,
 };
 pub use handshake::{Capabilities, Handshake, Role, handshake};
+pub use info_hash::parse_info_hash;
 pub use librqbit_core::Id20;
 pub use librqbit_dualstack_sockets::BindDevice;
 pub use librqbit_peer_protocol::{Message, Request, extended};

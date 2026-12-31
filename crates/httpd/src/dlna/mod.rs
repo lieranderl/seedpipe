@@ -33,7 +33,6 @@ use std::{
     cell::OnceCell,
     collections::HashMap,
     net::{IpAddr, SocketAddr, SocketAddrV4},
-    str::FromStr,
     sync::{Arc, PoisonError, RwLock},
 };
 
@@ -46,7 +45,7 @@ use axum::{
 };
 use ring::hmac;
 use seedpipe_engine::{Engine, Entry, ResumeItem, StoredFile};
-use seedpipe_wire::Id20;
+use seedpipe_wire::{Id20, parse_info_hash};
 
 pub use ssdp::{Ssdp, start_ssdp};
 use xml::Node;
@@ -461,10 +460,10 @@ impl Object {
         }
         let (kind, rest) = id.split_once('/')?;
         if kind == "t" {
-            return Some(Self::Torrent(Id20::from_str(rest).ok()?));
+            return Some(Self::Torrent(parse_info_hash(rest)?));
         }
         let (hash, file) = rest.split_once('/')?;
-        let (hash, file) = (Id20::from_str(hash).ok()?, file.parse().ok()?);
+        let (hash, file) = (parse_info_hash(hash)?, file.parse().ok()?);
         match kind {
             "f" => Some(Self::File(hash, file)),
             "r" => Some(Self::Resumed(hash, file)),
@@ -758,7 +757,7 @@ async fn media(
     ) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let (Ok(hash), Ok(index)) = (Id20::from_str(ih), file.parse::<u32>()) else {
+    let (Some(hash), Ok(index)) = (parse_info_hash(ih), file.parse::<u32>()) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let now = crate::auth::unix_seconds().unwrap_or(u64::MAX);

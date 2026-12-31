@@ -8,13 +8,19 @@
 # nightly runs, slow machines among them: GitHub's ubuntu-24.04 runners were up
 # to 1.7x apart on the same code (2026-12-23 and 2026-12-24).
 #
-# The median of the four nightlies of 2026-12-16 to 2026-12-19, all on faster
-# machines. The worst values of the 16 nightlies before this file were 702 and
-# 819330, up to 1.43x these lines, both on slower machines.
+# loopback_throughput: the median of the four nightlies of 2026-12-16 to
+# 2026-12-19, all on faster machines; the worst of the 16 nightlies before this
+# file was 819330, 1.43x that, on a slower one.
+#
+# turn_p50_ns: the median of the seven nightlies of 2026-12-25 to 2026-12-31,
+# which gave 489 to 862. It was 499, from the same faster machines, and failed
+# on slower ones on 2026-12-29 (782) and 2026-12-31 (862) with no slowdown: the
+# commits of 2026-12-28, 2026-12-30 and 2026-12-31 ran equally fast (about 800)
+# on one machine.
 #
 # Not gated: cache_hit_ttfb, whose median varied 2.7x between runs (its test
 # fails at a p99 over 2 ms), and the p99 tails. Not gated yet: the scheduler's
 # ns_per_request and ns_per_block, new on 2026-12-25; turn_p50_ns is a turn that
 # issues no request, so add their lines once several nightlies show the spread.
-fill_128p_4r.turn_p50_ns	499
+fill_128p_4r.turn_p50_ns	721
 loopback_throughput.ns_per_mib	572800
