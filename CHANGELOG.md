@@ -16,6 +16,13 @@ date when cutting the release.
 
 ### Added
 
+- **Save and play for links from other apps.** **Settings > Library > Links from other apps**
+  in the Android app has a third choice. **Play at once** plays a torrent without keeping
+  it, so it is gone soon after you stop watching. **Save and play** saves it in the library
+  and plays it, also without a question, when the other app sends a title, a poster and a
+  category with it, as NUM does. A torrent that comes without one of them still asks. The
+  setting now opens a list, and **Ask first** stays the default. An app that says what to
+  do with its link, with the extra `action`, still gets that.
 - **Reset progress for a whole torrent.** In the Android app, the details of a torrent with
   more than one file have a **Reset progress** button once a file was watched or stopped
   part-way. It asks first, then clears the marks of every file at once, so a series looks

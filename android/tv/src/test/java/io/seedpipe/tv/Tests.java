@@ -24,6 +24,7 @@ public final class Tests {
         I18nTest.class,
         LinkActionTest.class,
         LinkDetailsTest.class,
+        LinkModeTest.class,
         LinksTest.class,
         MemoryPressureTest.class,
         PlayerListsTest.class,

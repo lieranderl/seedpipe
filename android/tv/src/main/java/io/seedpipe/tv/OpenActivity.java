@@ -26,7 +26,7 @@ public final class OpenActivity extends Activity {
     static final String EXTRA_QUERY = "query";
     /**
      * With {@link #ADD}: no web page sent it, so Settings > Links from other apps may play it
-     * without asking. Absent, the library asks.
+     * without asking ({@link LinkMode}). Absent, the library asks.
      */
     static final String EXTRA_MAY_PLAY = "may_play";
     /** With {@link #ADD}: the title, the poster's address and the category the other app gave ({@link LinkDetails}), if any. */
@@ -65,7 +65,8 @@ public final class OpenActivity extends Activity {
                     .putExtra(EXTRA_TITLE, LinkDetails.title(sent(intent, EXTRA_TITLE)))
                     .putExtra(EXTRA_POSTER, LinkDetails.poster(sent(intent, EXTRA_POSTER)))
                     .putExtra(EXTRA_CATEGORY, LinkDetails.category(sent(intent, EXTRA_CATEGORY)))
-                    .putExtra(EXTRA_ACTION, LinkAction.sent(sent(intent, EXTRA_ACTION)).word)
+                    // Null when it asks for nothing: then the setting says.
+                    .putExtra(EXTRA_ACTION, LinkAction.sent(sent(intent, EXTRA_ACTION), LinkAction.ADD).word)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         }
         if (Intent.ACTION_SEARCH.equals(action)) {

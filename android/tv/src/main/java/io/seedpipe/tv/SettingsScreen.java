@@ -155,10 +155,11 @@ final class SettingsScreen {
                     render(LibraryActivity.ASK_CATEGORY);
                 });
         page.addView(category, LibraryActivity.margins(-1, app.dp(76), 0, 0, 0, 0));
-        boolean playsLinks = app.playsLinks();
+        LinkMode linkMode = app.linkMode();
         View links = actionRow(LibraryActivity.PLAY_LINKS, I18n.t("Links from other apps"),
-                I18n.t("Whether a torrent another app opens here plays, or is added, without the “Add torrent?” question."),
-                I18n.t(playsLinks ? "Play at once" : "Ask first"), () -> setPlaysLinks(!playsLinks));
+                I18n.t(linkMode == LinkMode.SAVE ? "When a torrent comes with a title, a poster and a category. Otherwise it asks."
+                        : "Whether a torrent another app opens here plays, or is added, without the “Add torrent?” question."),
+                I18n.t(linkMode.label), this::chooseLinkMode);
         page.addView(links, LibraryActivity.margins(-1, app.dp(76), 0, app.dp(8), 0, 0));
         page.addView(LibraryActivity.bold(app.label(I18n.t("Server"), 32, LibraryActivity.TEXT)), LibraryActivity.margins(-1, -2, 0, app.dp(28), 0, app.dp(14)));
         page.addView(actionRow("server", I18n.t("Server"),
@@ -400,23 +401,36 @@ final class SettingsScreen {
         return row;
     }
 
-    /** Links from other apps: turning Play at once on says first what it allows; asking again needs no question. */
-    private void setPlaysLinks(boolean on) {
+    private void chooseLinkMode() {
+        LinkMode[] modes = LinkMode.values();
+        String[] items = new String[modes.length];
+        for (int i = 0; i < items.length; i++) items[i] = I18n.t(modes[i].label);
+        new AlertDialog.Builder(app).setTitle(I18n.t("Links from other apps"))
+                .setSingleChoiceItems(items, app.linkMode().ordinal(), (dialog, which) -> {
+                    dialog.dismiss();
+                    setLinkMode(modes[which]);
+                })
+                .setNegativeButton(I18n.t("Cancel"), null).show();
+    }
+
+    /** Links from other apps: no longer asking about every link says first what that allows. */
+    private void setLinkMode(LinkMode mode) {
         Runnable set = () -> {
-            app.setPlaysLinks(on);
+            app.setLinkMode(mode);
             render(LibraryActivity.PLAY_LINKS);
         };
-        if (!on) {
+        if (mode == LinkMode.ASK || app.linkMode() != LinkMode.ASK) {
             set.run();
             return;
         }
         LibraryActivity.showOnCancel(new AlertDialog.Builder(app).setTitle(I18n.t("Play links without asking?"))
-                .setMessage(remote
+                .setMessage((remote
                         ? I18n.f("Any app on this device can then start a torrent or save one in the library. Seedpipe at %s downloads and shares it. Links a browser marks as opened from a web page still ask.",
                                 RemoteServer.name())
                         : I18n.t("Any app on this device can then start a torrent or save one in the library. It downloads and is shared from this device. Links a browser marks as opened from a web page still ask."))
+                        + (mode == LinkMode.SAVE ? " " + I18n.t("So does a torrent sent without a title, a poster or a category.") : ""))
                 .setNegativeButton(I18n.t("Cancel"), null)
-                .setPositiveButton(I18n.t("Play at once"), (dialog, which) -> set.run())
+                .setPositiveButton(I18n.t(mode.label), (dialog, which) -> set.run())
                 .create());
     }
 

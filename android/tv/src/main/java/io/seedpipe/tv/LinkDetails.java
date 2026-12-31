@@ -44,6 +44,14 @@ final class LinkDetails {
         return title == null ? name : title.startsWith("[NUM] ") ? title.substring("[NUM] ".length()) : title;
     }
 
+    /**
+     * Whether a torrent sent with these needs nothing more in the library: a title, a poster and
+     * a category, each one the server can take. A title that repeats the torrent's name counts.
+     */
+    static boolean complete(String title, String poster, String category) {
+        return title(title) != null && poster(poster) != null && category(category) != null;
+    }
+
     /** The server's word for the category TorrServe and NUM call {@code text}, else null. */
     static String category(String text) {
         String word = text == null ? "" : text.trim().toLowerCase(Locale.ROOT);
