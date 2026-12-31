@@ -58,6 +58,10 @@ date when cutting the release.
 
 - The Android app gives a player the number of the episode with the title, as in
   **Some Show · E02**, also when it plays only one. It gave the title of the series alone.
+- A film you continue in Lampa on a Samsung or LG TV no longer shows its first second
+  before it jumps to where you stopped. Lampa's own player starts every film from the
+  beginning. The plugin now sends it to the place before it plays, and the picture stays
+  black until it is there. Lampa's setting that asks where to start works as before.
 
 ## [1.10.1] - 2026-12-30
 

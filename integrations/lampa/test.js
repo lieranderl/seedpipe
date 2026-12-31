@@ -41,6 +41,9 @@ var player = {};
 /** The plugin's listeners: for a new position in Lampa's timeline, and by event of Lampa's player. */
 var moved = null;
 var playerEvents = {};
+/** The same by event of its picture, and that picture's element. */
+var videoEvents = {};
+var screen = null;
 var menuOpen = null;
 var testButton = null;
 var testField = null;
@@ -74,6 +77,7 @@ function element(html) {
         },
         first: function () { return el; },
         before: function () { return el; },
+        remove: function () { el.gone = true; return el; },
         text: function (value) {
             if (value === undefined) return '';
             el.shows = value;
@@ -103,6 +107,17 @@ function select(params) {
         template('selectbox_item', item);
     });
     select.last = params;
+}
+
+/** A Lampa listener's `follow`: calling `events[name]` calls every follower, in order. */
+function follower(events) {
+    return function (event, fn) {
+        var before = events[event];
+        events[event] = function (data) {
+            if (before) before(data);
+            fn(data);
+        };
+    };
 }
 
 /** Every element made from markup, to find a row's label. */
@@ -177,7 +192,8 @@ var Lampa = {
         render: function () { return element(); }
     },
     Player: {
-        listener: { follow: function (event, fn) { playerEvents[event] = fn; } },
+        listener: { follow: follower(playerEvents) },
+        playdata: function () { return player.data; },
         play: function (data) {
             player.data = data;
             text.push(data.title);
@@ -186,6 +202,12 @@ var Lampa = {
         playlist: function (list) { player.playlist = list; },
         callback: function () {},
         runas: function () {}
+    },
+    PlayerVideo: {
+        listener: { follow: follower(videoEvents) },
+        video: function () { return screen; },
+        render: function () { return element('<div class="player-video__display">'); },
+        to: function (time) { screen.calls.push('to ' + time); }
     },
     Utils: {
         hash: function (value) { return String(value); },
@@ -713,6 +735,123 @@ check('a position from elsewhere: not the player\'s own, nor one the server know
         assert.strictEqual(player.data.timeline.time, 4800);
     });
 });
+
+(function () {
+    var is = Lampa.Platform.is;
+    /** Lampa's player with a film that stopped at 40 minutes, up to where it waits for the TV's player. */
+    var open = function (view, own) {
+        var calls = [];
+        var film = { seedpipe: own !== false, timeline: Object.assign({ time: 2400, percent: 33, duration: 7200 }, view) };
+        var loaded = null;
+        screen = { calls: calls, currentTime: 0, addEventListener: function (event, fn) { if (event === 'loadedmetadata') loaded = fn; } };
+        sandbox.webapis = {
+            avplay: Object.create({
+                prepareAsync: function () { calls.push('prepare'); },
+                seekTo: function (ms) { calls.push('seek ' + ms); if (film.refused) throw new Error('InvalidStateError'); }
+            })
+        };
+        film.refused = view && view.refused;
+        player.data = film;
+        made = [];
+        // What Lampa does: its own timeline first, then the plugin's followers.
+        film.timeline.continued = false;
+        playerEvents.start(film);
+        sandbox.webapis.avplay.prepareAsync();
+        playerEvents.ready(film);
+        return {
+            calls: calls,
+            view: film.timeline,
+            metadata: function () { if (loaded) loaded(); },
+            black: function () { return made.some(function (el) { return /background:#000/.test(el.html) && !el.gone; }); },
+            tell: function (now) { screen.currentTime = now; videoEvents.timeupdate({ current: now, duration: 7200 }); }
+        };
+    };
+    var flags = function (it) { return [it.view.stop_recording, it.view.continued, it.black()]; };
+
+    store.player_timecode = 'continue';
+    store.player = 'tizen';
+    Lampa.Platform.is = function (name) { return name === 'tizen'; };
+
+    // Samsung's player takes the place before it loads the film, once.
+    var it = open();
+    assert.deepStrictEqual(it.calls, ['seek 2400000', 'prepare']);
+    assert.ok(!Object.keys(sandbox.webapis.avplay).length, 'the TV\'s player stays changed');
+    // Until it tells a time, the picture is black, and Lampa neither jumps nor saves one.
+    assert.deepStrictEqual(flags(it), [true, false, true]);
+    it.tell(0);
+    assert.deepStrictEqual(flags(it), [true, false, true]);
+    it.tell(2399);
+    assert.deepStrictEqual(flags(it), [false, true, false]);
+    assert.strictEqual(it.calls.length, 2, 'jumped once more');
+
+    // It starts in its place: shown before the first time is told.
+    it = open();
+    screen.currentTime = 2400;
+    videoEvents.canplay({});
+    assert.deepStrictEqual(flags(it), [true, false, false]);
+
+    // Refused: the film starts at 0, black, and jumps at its first time.
+    it = open({ refused: true });
+    videoEvents.canplay({});
+    it.tell(0.4);
+    assert.deepStrictEqual(it.calls, ['seek 2400000', 'prepare', 'to 2400']);
+    assert.deepStrictEqual(flags(it), [false, true, true]);
+    it.tell(2400);
+    assert.deepStrictEqual(flags(it), [false, true, false]);
+    // One that never gets there is shown all the same.
+    it = open({ refused: true });
+    [0.4, 0.9, 1.4, 1.9, 2.4].forEach(function (now) { it.tell(now); });
+    assert.deepStrictEqual(it.calls, ['seek 2400000', 'prepare', 'to 2400']);
+    assert.deepStrictEqual(flags(it), [false, true, false]);
+
+    // Closed before that: nothing stays held back.
+    it = open();
+    playerEvents.destroy({});
+    assert.deepStrictEqual(flags(it), [false, false, false]);
+
+    // Lampa starts these at 0 or asks first, and other sources' files are its own.
+    [[{ time: 9 }], [{ percent: 90 }], [{ time: 7190 }], [{ duration: 0 }], [{}, false]].forEach(function (args) {
+        it = open(args[0], args[1]);
+        assert.deepStrictEqual(it.calls, ['prepare']);
+        assert.deepStrictEqual(flags(it), [undefined, false, false]);
+    });
+    ['ask', 'again'].forEach(function (choice) {
+        store.player_timecode = choice;
+        assert.deepStrictEqual(open().calls, ['prepare']);
+    });
+    store.player_timecode = 'continue';
+
+    // A <video>, as in Lampa's other player on Samsung and on LG: once it knows the film.
+    store.player = 'inner';
+    it = open();
+    assert.deepStrictEqual([it.calls, screen.currentTime], [['prepare'], 0]);
+    it.metadata();
+    assert.strictEqual(screen.currentTime, 2400);
+    // Not there yet while it still loads the place.
+    screen.seeking = true;
+    videoEvents.canplay({});
+    assert.ok(it.black());
+    screen.seeking = false;
+    it.tell(2400);
+    assert.deepStrictEqual(flags(it), [false, true, false]);
+    // LG: Lampa opens the film again after it read the tracks, from where it was by then.
+    it.view.time = 2401;
+    it.view.continued = false;
+    screen.currentTime = 0;
+    videoEvents.reset_continue({});
+    assert.deepStrictEqual(flags(it), [true, false, true]);
+    it.metadata();
+    assert.strictEqual(screen.currentTime, 2401);
+
+    playerEvents.destroy({});
+    Lampa.Platform.is = is;
+    delete store.player_timecode;
+    delete store.player;
+    delete sandbox.webapis;
+    screen = null;
+    checks++;
+    console.log('ok - a film goes on in its place without showing its start');
+}());
 
 check('marks: one request each, and a notice when the server did not take it', function () {
     withTorrent(function (open, calls) {

@@ -34,5 +34,16 @@ for torrents is used), Lampa's `torrent_server_other` setting (the stream's
 origin, written before each playback when empty or last written by the plugin,
 which `seedpipe_server_other` remembers: with `torrent_hash`, Lampa then counts
 the video as a torrent and plays no advert), `Lampa.Timeline` (progress, kept in step with
-seedpipe's resume marks) and `Lampa.Plugins` (keeps a loopback plugin address
-on `http`).
+seedpipe's resume marks), `Lampa.PlayerVideo` (a film goes on from its place
+instead of showing its start first: see below) and `Lampa.Plugins` (keeps a
+loopback plugin address on `http`).
+
+Lampa's own player opens a film at 0 and jumps at its first `timeupdate`
+(`src/interaction/player/timeline.js` there). For its files the plugin sets the
+place earlier: with `webapis.avplay.seekTo` between Samsung's `open` and
+`prepareAsync`, for which it wraps `prepareAsync` for one call, and at
+`loadedmetadata` for a `<video>`. On LG, Lampa opens each film a second time
+after it has read the tracks, and `reset_continue` tells of that. Until the
+player tells a time, `timeline.stop_recording` keeps Lampa from jumping and
+from saving a time, and a black element covers the picture. If the first time
+is not the place, the plugin jumps as Lampa does.

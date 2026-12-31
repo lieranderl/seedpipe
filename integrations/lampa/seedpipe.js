@@ -836,6 +836,112 @@
         });
     }
 
+    /**
+     * Where Lampa's own player will jump to in `data`, a file of this plugin, by
+     * its rules for the saved place; 0 where it does not jump, or asks first.
+     */
+    function savedPlace(data) {
+        var view = data && data.seedpipe && data.timeline;
+        if (!view || Lampa.Storage.field('player_timecode') !== 'continue') return 0;
+        return view.time > 10 && view.percent < 90 && view.time < view.duration - 15 ? view.time : 0;
+    }
+
+    /**
+     * Give Samsung's player `time` to start from in the call that has it load the
+     * film Lampa opens next: it takes one between `open` and `prepareAsync` only.
+     * Returns what takes the change back.
+     */
+    function prepareAt(time) {
+        var av = window.webapis && window.webapis.avplay;
+        if (!av || !av.prepareAsync || !Lampa.Platform.is('tizen') || Lampa.Storage.field('player') !== 'tizen') return null;
+        var own = Object.prototype.hasOwnProperty.call(av, 'prepareAsync');
+        var prepare = av.prepareAsync;
+        var undo = function () {
+            if (own) av.prepareAsync = prepare;
+            else delete av.prepareAsync;
+        };
+        try {
+            av.prepareAsync = function () {
+                undo();
+                try { av.seekTo(Math.round(time * 1000)); } catch (e) { /* It starts at 0, see startInPlace. */ }
+                return prepare.apply(av, arguments);
+            };
+        } catch (e) {
+            return null;
+        }
+        return undo;
+    }
+
+    /**
+     * Lampa's own player starts every film at 0 and jumps to the saved place at
+     * its first time update, so a TV loads and plays about a second of the film's
+     * start first. Here the player goes to the place before it plays, and the
+     * picture stays black until it is there. Where that fails, it jumps as Lampa does.
+     */
+    function startInPlace() {
+        var video = Lampa.PlayerVideo;
+        if (!video) return;
+        var undo = null;
+        /** The film on its way to its place: its timeline, the place, the black over it, and how often the player told a time. */
+        var going = null;
+        var end = function () {
+            if (undo) undo();
+            undo = null;
+            if (!going) return;
+            going.cover.remove();
+            going.view.stop_recording = false;
+            going = null;
+        };
+        var opened = function (data) {
+            end();
+            var time = savedPlace(data);
+            var element = video.video();
+            if (!time || !element) return;
+            going = {
+                view: data.timeline,
+                time: time,
+                cover: $('<div style="position:fixed;top:0;left:0;width:100%;height:100%;background:#000"></div>'),
+                told: 0
+            };
+            video.render().find('.player-video__display').append(going.cover);
+            // Until the player tells a time, Lampa neither jumps nor saves one.
+            going.view.stop_recording = true;
+            // For a <video>; Samsung's player has no such event and has its place by now.
+            element.addEventListener('loadedmetadata', function () {
+                if (element === video.video()) element.currentTime = time;
+            });
+        };
+        Lampa.Player.listener.follow('start', function (data) {
+            end();
+            var time = savedPlace(data);
+            if (time) undo = prepareAt(time);
+        });
+        Lampa.Player.listener.follow('ready', opened);
+        Lampa.Player.listener.follow('destroy', end);
+        // On LG Lampa opens a film twice: the first time to read its tracks.
+        video.listener.follow('reset_continue', function () { opened(Lampa.Player.playdata()); });
+        var there = function (now) { return now > going.time / 2 && !video.video().seeking; };
+        // The time is told only every half second: show a film that starts in its place at once.
+        video.listener.follow('canplay', function () {
+            if (going && there(video.video().currentTime)) going.cover.remove();
+        });
+        video.listener.follow('timeupdate', function (e) {
+            // A player may tell 0 before it knows its time.
+            if (!going || !(e.current > 0)) return;
+            going.told++;
+            if (going.told === 1) {
+                going.view.stop_recording = false;
+                if (!there(e.current) && !going.view.continued) {
+                    going.view.continued = true;
+                    return video.to(going.time);
+                }
+                going.view.continued = true;
+            }
+            // A player that never gets there plays on.
+            if (there(e.current) || going.told > 4) end();
+        });
+    }
+
     // ------------------------------------------------------------- playback
 
     /** The torrent list's "mark as watched" callback for the start it precedes. */
@@ -2163,6 +2269,7 @@
         settings();
         hooks();
         followTimeline();
+        startInPlace();
     }
 
     explainNotLoaded();
