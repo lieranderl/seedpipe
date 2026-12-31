@@ -71,6 +71,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -289,6 +290,12 @@ public final class LibraryActivity extends Activity {
     private int playId;
     /** The request ({@link #generation}) that adds a link or gets it ready to play: Back then returns to its sender. */
     private int linkRequest;
+    /** What {@link #linkRequest} added, as it was sent. */
+    private Intent linkSent;
+    /** The info hash of the magnet being added; null when none is. */
+    private String addedHash;
+    /** The server looks for that torrent's metadata, to play it: that can take a minute, so what is opened next goes first. */
+    private boolean searching;
     /** VLC starts for a link: {@link #onStop} takes the library out from under it. */
     private boolean stepsAside;
     /** How long {@link #returnToSender} gives a new link that closed the player to arrive, and checks again. */
@@ -501,7 +508,7 @@ public final class LibraryActivity extends Activity {
         setIntent(intent);
         if (updateAsked(intent)) updates.notified();
         Intent open = opened(intent);
-        if (open == null) return;
+        if (open == null || !goesFirst(open)) return;
         // Something new to show here: what played before no longer goes back to its sender.
         if (!busy && buffering == null) endLink();
         hold(open);
@@ -509,6 +516,21 @@ public final class LibraryActivity extends Activity {
         if (loaded && busy) pendingPlays = false;
         if (!loaded && !busy) refresh();
         else openPending();
+    }
+
+    /**
+     * Whether to act on {@code open}, just brought here. What still waits for a torrent's metadata
+     * to play it ({@link #searching}) then ends, unless {@code open} is that same link again.
+     */
+    private boolean goesFirst(Intent open) {
+        if (!searching) return true;
+        Uri link = open.getData();
+        if (Objects.equals(link, linkSent.getData()) && Objects.equals(open.getStringExtra(OpenActivity.EXTRA_ACTION),
+                linkSent.getStringExtra(OpenActivity.EXTRA_ACTION))) return false;
+        // The same torrent in another way: the server's search goes on for that.
+        if (link != null && addedHash != null && addedHash.equalsIgnoreCase(Links.infoHash(link.toString()))) addedHash = null;
+        cancelRequest();
+        return true;
     }
 
     /**
@@ -760,6 +782,7 @@ public final class LibraryActivity extends Activity {
             if (busy && todo != LinkAction.ADD) {
                 fromLink = true;
                 linkRequest = generation;
+                linkSent = intent;
             }
         } else if (OpenActivity.SEARCH.equals(action)) {
             String query = intent.getStringExtra(OpenActivity.EXTRA_QUERY);
@@ -3401,7 +3424,7 @@ public final class LibraryActivity extends Activity {
     private void keep(String hash, String magnet) {
         request(I18n.t("Keeping torrent…"), () -> {
             SeedpipeApi client = api();
-            client.addLink(magnet, false, Map.of());
+            client.addLink(magnet, false, Map.of(), seconds -> {});
             return client.torrents();
         }, list -> {
             showLibrary(list);
@@ -5292,14 +5315,40 @@ public final class LibraryActivity extends Activity {
 
     /**
      * Adds {@code link} with the {@link #details} sent beside it, then does
-     * the rest of {@code todo} ({@link #added}).
+     * the rest of {@code todo} ({@link #added}). Shows how long the server has been looking for a
+     * magnet's metadata.
      */
     private void addLink(String link, LinkAction todo, Map<String, String> details) {
+        // The ticket request() takes next.
+        int ticket = generation + 1;
         request(I18n.t("Adding torrent…"), () -> {
             SeedpipeApi client = api();
-            JSONObject torrent = client.addLink(link, !todo.keeps, details);
+            JSONObject torrent = client.addLink(link, !todo.keeps, details, seconds -> runOnUiThread(() -> {
+                if (ticket != generation) return;
+                searching = todo.plays;
+                progress(I18n.t("Getting the torrent's details from peers…") + "  ·  " + I18n.f("%d s", seconds));
+            }));
             return new Added(torrent, client.torrents(), todo.plays ? client.files(torrent.optString("info_hash")) : null, todo);
         }, this::added);
+        if (busy && ticket == generation) addedHash = Links.infoHash(link);
+    }
+
+    /** Back while the server looks for a magnet's metadata: it would find it and add the torrent later. */
+    private void cancelAdd(String hash) {
+        SeedpipeApi client = RemoteServer.client();
+        if (client == null) return;
+        try {
+            // Before anything asked for next, which may add the same torrent again.
+            worker.execute(() -> {
+                try {
+                    client.cancelAdd(hash);
+                } catch (Exception error) {
+                    Log.d(TAG, "No add to cancel", error);
+                }
+            });
+        } catch (RejectedExecutionException closing) {
+            // Closing.
+        }
     }
 
     /** Uploads the .torrent file at {@code uri} (the document picker's, or another app's), then shows it. */
@@ -5629,6 +5678,8 @@ public final class LibraryActivity extends Activity {
         busy = false;
         running = null;
         runningFailure = null;
+        addedHash = null;
+        searching = false;
         syncBack();
         showMessage("");
         // After this request's own result has run.
@@ -5643,7 +5694,8 @@ public final class LibraryActivity extends Activity {
     /**
      * Back while busy: drop the request's result, interrupt it and close its connection (a
      * request otherwise holds the screen for up to its read timeout), and report "Cancelled."
-     * the way that request reports failures. A call the server already got may still apply.
+     * the way that request reports failures. A call the server already got may still apply, but
+     * the search for a magnet's metadata ends ({@link #cancelAdd}).
      */
     void cancelRequest() {
         generation++;
@@ -5656,10 +5708,14 @@ public final class LibraryActivity extends Activity {
         Future<?> job = running;
         Thread thread = runningThread;
         Result<String> failure = runningFailure;
+        String hash = addedHash;
         running = null;
         runningFailure = null;
+        addedHash = null;
+        searching = false;
         if (job != null) job.cancel(true);
         if (thread != null) SeedpipeApi.abort(thread);
+        if (hash != null) cancelAdd(hash);
         showMessage("");
         if (failure != null) failure.accept(I18n.t("Cancelled."));
         main.post(updates::requestEnded);

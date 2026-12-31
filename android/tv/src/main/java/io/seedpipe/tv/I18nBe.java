@@ -88,6 +88,8 @@ final class I18nBe {
         "Add magnet", "Дадаць magnet-спасылку",
         "Enter a magnet link or info hash", "Увядзіце magnet-спасылку або інфахэш",
         "Adding torrent…", "Дадаём торэнт…",
+        "Getting the torrent's details from peers…", "Атрымліваем звесткі пра торэнт ад піраў…",
+        "%d s", "%d с",
         "Could not read the selected file", "Не ўдалося прачытаць выбраны файл",
         "This device has no compatible file picker. You can add a magnet link.",
         "На гэтай прыладзе няма сумяшчальнай праграмы для выбару файлаў. Можна дадаць magnet-спасылку.",

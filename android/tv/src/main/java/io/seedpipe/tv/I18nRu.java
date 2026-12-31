@@ -88,6 +88,8 @@ final class I18nRu {
         "Add magnet", "Добавить magnet-ссылку",
         "Enter a magnet link or info hash", "Введите magnet-ссылку или инфо-хеш",
         "Adding torrent…", "Добавляем торрент…",
+        "Getting the torrent's details from peers…", "Получаем данные торрента от пиров…",
+        "%d s", "%d с",
         "Could not read the selected file", "Не удалось прочитать выбранный файл",
         "This device has no compatible file picker. You can add a magnet link.",
         "На этом устройстве нет подходящего выбора файлов. Можно добавить magnet-ссылку.",

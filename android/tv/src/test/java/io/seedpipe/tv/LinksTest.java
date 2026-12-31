@@ -47,6 +47,16 @@ final class LinksTest {
         eq(false, Links.hasInfoHash("magnet:"));
     }
 
+    /** What names a running add at the server, to cancel it. */
+    static void testInfoHash() {
+        String hash = "0123456789abcdef0123456789abcdef01234567";
+        eq(hash, Links.infoHash(hash));
+        eq(hash, Links.infoHash("magnet:?dn=Film&xt=urn%3Abtih%3A" + hash + "&tr=x"));
+        eq("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", Links.infoHash("magnet:?xt=urn:btih:ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"));
+        eq(null, Links.infoHash("magnet:?xt=urn:btmh:1220" + hash));
+        eq(null, Links.infoHash("content://downloads/7"));
+    }
+
     /** What a browser hands over always asks, whichever of the two marks it leaves. */
     static void testWebPageLinksAreTold() {
         eq(true, Links.fromWebPage(true, null));
