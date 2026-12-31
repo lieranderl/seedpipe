@@ -352,7 +352,7 @@ public final class LibraryActivity extends Activity {
      * waiting for the library to load and for the request running now ({@link #openPending}).
      */
     private Intent pendingOpen;
-    /** Whether {@link #pendingOpen} may play without asking: {@link #playsLinks} was on as it came, and no web page sent it. */
+    /** Whether {@link #pendingOpen} may play without asking: {@link #playsLink} said so as it came, and no web page sent it. */
     private boolean pendingPlays;
     /** When {@link #openPending} stops waiting for the window's focus and asks (uptime), or 0. */
     private long focusBy;
@@ -377,7 +377,9 @@ public final class LibraryActivity extends Activity {
     /** The library's own preferences, and the flag set once the viewer declines Nearby devices for good. */
     private static final String LIBRARY_PREFS = "library", LOCAL_NETWORK_DECLINED = "local_network_declined";
     static final String ASK_CATEGORY = "ask_category";
+    /** {@link #linkMode}: whether links may play without the question, and whether those are kept then. */
     static final String PLAY_LINKS = "play_links";
+    private static final String SAVE_LINKS = "save_links";
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -686,7 +688,7 @@ public final class LibraryActivity extends Activity {
     /** Keeps {@code intent} (or null) for {@link #openPending}. */
     private void hold(Intent intent) {
         pendingOpen = intent;
-        pendingPlays = intent != null && playsLinks() && OpenActivity.ADD.equals(intent.getAction())
+        pendingPlays = intent != null && OpenActivity.ADD.equals(intent.getAction()) && playsLink(intent)
                 && intent.getBooleanExtra(OpenActivity.EXTRA_MAY_PLAY, false) && accepted(intent.getData());
         focusBy = 0;
     }
@@ -697,12 +699,12 @@ public final class LibraryActivity extends Activity {
     }
 
     /**
-     * Whether {@link #pendingOpen} plays without the question: the setting is on, no web page
+     * Whether {@link #pendingOpen} plays without the question: the setting lets it, no web page
      * sent it, the server can add it, and it would not interrupt buffering or a panel, or drop
      * unsaved settings.
      */
     private boolean playsPending() {
-        return pendingPlays && playsLinks() && overlay == null
+        return pendingPlays && playsLink(pendingOpen) && overlay == null
                 && (settingsScreen == null || settingsScreen.edits().length() == 0);
     }
 
@@ -774,8 +776,8 @@ public final class LibraryActivity extends Activity {
      * name it and ask before anything downloads (and is shared from this TV's address). Asks over
      * whatever is on screen; only Add or Play interrupts it, through {@link #openPending} again.
      * Play adds, then plays, of several files the one chosen ({@link #added}): what catalog apps
-     * such as NUM hand over is meant to be watched. With {@code plays} it does so without asking,
-     * or adds, or adds and plays, if the app that sent the link asked for that.
+     * such as NUM hand over is meant to be watched. With {@code plays} it does not ask: it does
+     * what the app that sent the link asked for, else what the setting says ({@link LinkMode}).
      */
     private void confirmAdd(Intent intent, boolean plays) {
         Uri uri = intent.getData();
@@ -794,7 +796,7 @@ public final class LibraryActivity extends Activity {
         }
         name = LinkDetails.shown(intent.getStringExtra(OpenActivity.EXTRA_TITLE), name);
         if (plays) {
-            confirmed(intent, LinkAction.sent(intent.getStringExtra(OpenActivity.EXTRA_ACTION)));
+            confirmed(intent, LinkAction.sent(intent.getStringExtra(OpenActivity.EXTRA_ACTION), linkMode().action));
             return;
         }
         String what = name != null ? I18n.f("“%s”", name) : I18n.t(magnet ? "a magnet link" : "a .torrent file");
@@ -5386,16 +5388,22 @@ public final class LibraryActivity extends Activity {
         getSharedPreferences(LIBRARY_PREFS, MODE_PRIVATE).edit().putBoolean(ASK_CATEGORY, on).apply();
     }
 
-    /**
-     * Settings > Library > Links from other apps: whether a link or file another app hands over
-     * plays without the question ({@link #confirmAdd}). Off by default: any app can send one.
-     */
-    boolean playsLinks() {
-        return getSharedPreferences(LIBRARY_PREFS, MODE_PRIVATE).getBoolean(PLAY_LINKS, false);
+    /** Settings > Library > Links from other apps: when a link or file another app hands over needs the question ({@link #confirmAdd}). */
+    LinkMode linkMode() {
+        var prefs = getSharedPreferences(LIBRARY_PREFS, MODE_PRIVATE);
+        return !prefs.getBoolean(PLAY_LINKS, false) ? LinkMode.ASK
+                : prefs.getBoolean(SAVE_LINKS, false) ? LinkMode.SAVE : LinkMode.PLAY;
     }
 
-    void setPlaysLinks(boolean on) {
-        getSharedPreferences(LIBRARY_PREFS, MODE_PRIVATE).edit().putBoolean(PLAY_LINKS, on).apply();
+    void setLinkMode(LinkMode mode) {
+        getSharedPreferences(LIBRARY_PREFS, MODE_PRIVATE).edit().putBoolean(PLAY_LINKS, mode != LinkMode.ASK)
+                .putBoolean(SAVE_LINKS, mode == LinkMode.SAVE).apply();
+    }
+
+    /** Whether {@link #linkMode} lets the torrent in this ADD play without the question. */
+    private boolean playsLink(Intent intent) {
+        return linkMode().skipsQuestion(LinkDetails.complete(intent.getStringExtra(OpenActivity.EXTRA_TITLE),
+                intent.getStringExtra(OpenActivity.EXTRA_POSTER), intent.getStringExtra(OpenActivity.EXTRA_CATEGORY)));
     }
 
     /**

@@ -76,4 +76,15 @@ final class LinkDetailsTest {
             eq(null, LinkDetails.poster(text));
         }
     }
+
+    static void testCompleteNeedsAllThree() {
+        eq(true, LinkDetails.complete("[NUM] Film (2026) WEBRip 1080p", POSTER, "movie"));
+        eq(true, LinkDetails.complete("Show", POSTER, "TV"));
+        eq(false, LinkDetails.complete(null, POSTER, "movie"));
+        eq(false, LinkDetails.complete(" ", POSTER, "movie"));
+        eq(false, LinkDetails.complete("Film", null, "movie"));
+        eq(false, LinkDetails.complete("Film", "none", "movie"));
+        eq(false, LinkDetails.complete("Film", POSTER, null));
+        eq(false, LinkDetails.complete("Film", POSTER, "cartoon"));
+    }
 }

@@ -8,7 +8,7 @@ enum LinkAction {
     ADD(null, true, false),
     /** Play it without keeping it. */
     PLAY("play", false, true),
-    /** Keep it and play it: only when the app that sent the link asked for it. */
+    /** Keep it and play it: when Links from other apps says so, or the app that sent the link. */
     ADD_AND_PLAY("add_play", true, true),
     /** Keep it and go back to the app that sent the link, which asked for that. */
     ADD_AND_RETURN("add", true, false);
@@ -25,12 +25,12 @@ enum LinkAction {
 
     /**
      * What the extra {@code action} beside a link asks for: {@code add}, {@code add_play} or
-     * {@code play}, in any case; anything else, or null, plays, as before the extra existed.
-     * It never replaces the question: it counts only where a link may play without one.
+     * {@code play}, in any case; {@code otherwise} for anything else, or null. It never replaces
+     * the question: it counts only where a link may play without one ({@link LinkMode}).
      */
-    static LinkAction sent(String text) {
+    static LinkAction sent(String text, LinkAction otherwise) {
         String word = text == null ? "" : text.trim().toLowerCase(Locale.ROOT);
         for (LinkAction action : values()) if (word.equals(action.word)) return action;
-        return PLAY;
+        return otherwise;
     }
 }
