@@ -739,11 +739,12 @@ check('a position from elsewhere: not the player\'s own, nor one the server know
 (function () {
     var is = Lampa.Platform.is;
     /** Lampa's player with a film that stopped at 40 minutes, up to where it waits for the TV's player. */
-    var open = function (view, own) {
+    var open = function (view, own, kept) {
         var calls = [];
         var film = { seedpipe: own !== false, timeline: Object.assign({ time: 2400, percent: 33, duration: 7200 }, view) };
-        var loaded = null;
-        screen = { calls: calls, currentTime: 0, addEventListener: function (event, fn) { if (event === 'loadedmetadata') loaded = fn; } };
+        screen = kept || { loaded: [], addEventListener: function (event, fn) { if (event === 'loadedmetadata') screen.loaded.push(fn); } };
+        screen.calls = calls;
+        screen.currentTime = 0;
         sandbox.webapis = {
             avplay: Object.create({
                 prepareAsync: function () { calls.push('prepare'); },
@@ -761,7 +762,7 @@ check('a position from elsewhere: not the player\'s own, nor one the server know
         return {
             calls: calls,
             view: film.timeline,
-            metadata: function () { if (loaded) loaded(); },
+            metadata: function () { screen.loaded.forEach(function (fn) { fn(); }); },
             black: function () { return made.some(function (el) { return /background:#000/.test(el.html) && !el.gone; }); },
             tell: function (now) { screen.currentTime = now; videoEvents.timeupdate({ current: now, duration: 7200 }); }
         };
@@ -842,6 +843,11 @@ check('a position from elsewhere: not the player\'s own, nor one the server know
     assert.deepStrictEqual(flags(it), [true, false, true]);
     it.metadata();
     assert.strictEqual(screen.currentTime, 2401);
+    // In a picture-in-picture window the next episode gets the same <video>: not this place.
+    playerEvents.destroy({});
+    it = open({ time: 0, percent: 0, duration: 0 }, true, screen);
+    it.metadata();
+    assert.strictEqual(screen.currentTime, 0);
 
     playerEvents.destroy({});
     Lampa.Platform.is = is;

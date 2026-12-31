@@ -897,7 +897,7 @@
             var time = savedPlace(data);
             var element = video.video();
             if (!time || !element) return;
-            going = {
+            var film = going = {
                 view: data.timeline,
                 time: time,
                 cover: $('<div style="position:fixed;top:0;left:0;width:100%;height:100%;background:#000"></div>'),
@@ -906,9 +906,10 @@
             video.render().find('.player-video__display').append(going.cover);
             // Until the player tells a time, Lampa neither jumps nor saves one.
             going.view.stop_recording = true;
-            // For a <video>; Samsung's player has no such event and has its place by now.
+            // For a <video>, which Lampa may keep for the next film; Samsung's player
+            // has no such event and has its place by now.
             element.addEventListener('loadedmetadata', function () {
-                if (element === video.video()) element.currentTime = time;
+                if (going === film) element.currentTime = time;
             });
         };
         Lampa.Player.listener.follow('start', function (data) {
