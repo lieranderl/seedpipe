@@ -10,7 +10,7 @@ use super::*;
 const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
 
 fn hash() -> Id20 {
-    Id20::from_str(HASH).unwrap()
+    parse_info_hash(HASH).unwrap()
 }
 
 #[test]
@@ -33,6 +33,7 @@ fn object_ids_round_trip() {
         "1",
         "t/",
         "t/zz",
+        "t/A55555Y=555555Y=555555Y=55555555",
         "f/x",
         &format!("f/{HASH}"),
         &format!("f/{HASH}/x"),
@@ -96,7 +97,7 @@ fn media_credentials_name_one_file_and_expire() {
     assert!(server.verify(hash(), 2, &credential, 999));
     assert!(!server.verify(hash(), 2, &credential, 1_000), "expired");
     assert!(!server.verify(hash(), 3, &credential, 0), "another file");
-    let other = Id20::from_str("1123456789abcdef0123456789abcdef01234567").unwrap();
+    let other = parse_info_hash("1123456789abcdef0123456789abcdef01234567").unwrap();
     assert!(!server.verify(other, 2, &credential, 0), "another torrent");
     let later = credential.replacen("1000.", "9000.", 1);
     assert!(!server.verify(hash(), 2, &later, 0), "the expiry is signed");

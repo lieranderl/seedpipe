@@ -11,7 +11,7 @@ use axum::{
 };
 use seedpipe_engine::{Engine, Entry, Meta, StoredFile};
 use seedpipe_types::FileIdx;
-use seedpipe_wire::Id20;
+use seedpipe_wire::parse_info_hash;
 
 use crate::{auth::PlaybackQuery, content_type, entry_stream_path};
 
@@ -270,7 +270,7 @@ pub(crate) async fn playlist(
         .strip_suffix(".m3u")
         .or(name.strip_suffix(".m3u8"))
         .unwrap_or(&name);
-    let Some(t) = ih.parse::<Id20>().ok().and_then(|ih| engine.entry(&ih)) else {
+    let Some(t) = parse_info_hash(ih).and_then(|ih| engine.entry(&ih)) else {
         return (StatusCode::NOT_FOUND, "no such torrent\n").into_response();
     };
     let Ok(only) = requested_files(query.as_deref()) else {

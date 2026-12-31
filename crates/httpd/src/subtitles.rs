@@ -30,7 +30,7 @@ use axum::{
 use futures::StreamExt;
 use seedpipe_engine::{Engine, EngineError, Entry, StoredFile};
 use seedpipe_types::FileIdx;
-use seedpipe_wire::Id20;
+use seedpipe_wire::{Id20, parse_info_hash};
 use tokio::sync::Semaphore;
 
 /// The largest subtitle file converted; real ones are well under 1 MiB.
@@ -384,7 +384,7 @@ fn status(code: StatusCode, msg: &'static str) -> Response {
 /// Read whole (it is small), from the cache or the swarm like any stream; at
 /// most [`CONVERSIONS`] at once. `HEAD` checks the file and reads nothing.
 pub(crate) async fn serve_vtt(engine: Engine, ih: &str, file: &str, method: &Method) -> Response {
-    let (Ok(info_hash), Ok(index)) = (ih.parse::<Id20>(), file.parse::<u32>()) else {
+    let (Some(info_hash), Ok(index)) = (parse_info_hash(ih), file.parse::<u32>()) else {
         return status(StatusCode::NOT_FOUND, "no such subtitle\n");
     };
     let fidx = FileIdx(index);

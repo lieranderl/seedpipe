@@ -21,7 +21,7 @@ use seedpipe_engine::{
     TorrentCategory, TorrentDetails, TorrentHandle, TrackKind, WarmFrom, WarmSession,
 };
 use seedpipe_types::{FileIdx, ReaderId};
-use seedpipe_wire::Id20;
+use seedpipe_wire::{Id20, parse_info_hash};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -118,7 +118,7 @@ pub(crate) const FILE_NOT_FOUND: Problem =
 /// A running or stored torrent; a stored one is not loaded.
 pub(crate) fn get_entry(engine: &Engine, ih: &str) -> Result<Entry, Problem> {
     engine
-        .entry(&ih.parse::<Id20>().map_err(|_| NOT_FOUND)?)
+        .entry(&parse_info_hash(ih).ok_or(NOT_FOUND)?)
         .ok_or(NOT_FOUND)
 }
 
@@ -865,7 +865,7 @@ pub(crate) async fn edit_details(
     ih: &str,
     input: DetailsEdit,
 ) -> Result<Entry, Problem> {
-    let ih = ih.parse::<Id20>().map_err(|_| NOT_FOUND)?;
+    let ih = parse_info_hash(ih).ok_or(NOT_FOUND)?;
     let edit = input.validated()?;
     match engine.edit_details(ih, edit).await {
         Ok(entry) => Ok(entry),
@@ -887,7 +887,7 @@ async fn remove(
     State(engine): State<Engine>,
     Path(ih): Path<String>,
 ) -> Result<StatusCode, Problem> {
-    let ih = ih.parse::<Id20>().map_err(|_| NOT_FOUND)?;
+    let ih = parse_info_hash(&ih).ok_or(NOT_FOUND)?;
     match remove_torrent(&engine, ih).await {
         Err(problem) if problem == NOT_FOUND && engine.cancel_add(&ih) => {}
         result => result?,
@@ -943,7 +943,7 @@ async fn add_job(
     State(engine): State<Engine>,
     Path(ih): Path<String>,
 ) -> Result<Response, Problem> {
-    let ih = ih.parse::<Id20>().map_err(|_| ADD_NOT_FOUND)?;
+    let ih = parse_info_hash(&ih).ok_or(ADD_NOT_FOUND)?;
     let job = engine.add_job(&ih).ok_or(ADD_NOT_FOUND)?;
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
@@ -957,7 +957,7 @@ async fn cancel_add(
     State(engine): State<Engine>,
     Path(ih): Path<String>,
 ) -> Result<StatusCode, Problem> {
-    let ih = ih.parse::<Id20>().map_err(|_| ADD_NOT_FOUND)?;
+    let ih = parse_info_hash(&ih).ok_or(ADD_NOT_FOUND)?;
     if engine.cancel_add(&ih) {
         Ok(StatusCode::NO_CONTENT)
     } else {

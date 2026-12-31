@@ -12,6 +12,7 @@ use datastar::prelude::{ElementPatchMode, PatchElements, PatchSignals};
 use futures::{Stream, StreamExt, stream};
 use seedpipe_engine::{BufferAsk, Id20, TorrentDetails};
 use seedpipe_types::{FileIdx, ReaderId};
+use seedpipe_wire::parse_info_hash;
 use serde::Deserialize;
 
 use super::{BrowserSession, Ui, views};
@@ -618,11 +619,11 @@ pub(super) struct RemoveAll {
 /// Remove the listed torrents. One that is already gone is fine; any other
 /// failure stops there and is shown.
 pub(super) async fn remove_all(State(ui): State<Ui>, Json(input): Json<RemoveAll>) -> Response {
-    let Ok(hashes) = input
+    let Some(hashes) = input
         .torrents
         .iter()
-        .map(|hash| hash.parse::<Id20>())
-        .collect::<Result<Vec<_>, _>>()
+        .map(|hash| parse_info_hash(hash))
+        .collect::<Option<Vec<_>>>()
     else {
         return StatusCode::BAD_REQUEST.into_response();
     };

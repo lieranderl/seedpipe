@@ -49,8 +49,6 @@ pub mod update;
 #[cfg(feature = "web-ui")]
 mod web_ui;
 
-use std::str::FromStr;
-
 use axum::{
     Router,
     body::Body,
@@ -61,7 +59,7 @@ use axum::{
 };
 use seedpipe_engine::{Engine, EngineError, Entry, StoredFile, TorrentHandle};
 use seedpipe_types::FileIdx;
-use seedpipe_wire::Id20;
+use seedpipe_wire::{Id20, parse_info_hash};
 
 pub use access::{
     ACCESS_REQUEST_TTL, AccessRequest, AccessRequests, with_access_requests, with_opening_surfaces,
@@ -757,7 +755,7 @@ pub(crate) const LOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 /// kind it can `play`.
 #[cfg(any(feature = "web-ui", all(feature = "hls", not(target_os = "android"))))]
 pub(crate) async fn bring_back(engine: &Engine, ih: &str, file: u32, play: fn(&str) -> bool) {
-    let Ok(info_hash) = Id20::from_str(ih) else {
+    let Some(info_hash) = parse_info_hash(ih) else {
         return;
     };
     let playable = |f: StoredFile| !f.padding && f.path.last().is_some_and(|name| play(name));
@@ -784,7 +782,7 @@ async fn serve_media_range(
     headers: &HeaderMap,
     conversion: bool,
 ) -> Response {
-    let Ok(info_hash) = Id20::from_str(ih) else {
+    let Some(info_hash) = parse_info_hash(ih) else {
         return status(StatusCode::NOT_FOUND, "no such torrent\n");
     };
     let Ok(index) = file.parse::<u32>() else {

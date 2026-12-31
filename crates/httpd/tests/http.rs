@@ -815,6 +815,27 @@ async fn torrent_registration_reports_creation_once_and_structured_errors() {
     assert_eq!(zero.status, 400);
     let problem: serde_json::Value = serde_json::from_slice(&zero.body).unwrap();
     assert_eq!(problem["type"], "urn:seedpipe:problem:invalid-torrent");
+    // So did a base32 info hash with `=` inside: the request got no answer.
+    let hash = "A55555Y=555555Y=555555Y=55555555";
+    let link = format!("{{\"link\":\"magnet:?xt=urn:btih:{hash}\"}}");
+    let json = [("Content-Type", "application/json")];
+    let padded = request_with_body(addr, "POST", api, &json, link.as_bytes()).await;
+    assert_eq!(padded.status, 400);
+    let problem: serde_json::Value = serde_json::from_slice(&padded.body).unwrap();
+    assert_eq!(problem["type"], "urn:seedpipe:problem:invalid-torrent");
+    for (method, path) in [
+        ("GET", format!("/api/v1/torrents/{hash}")),
+        ("DELETE", format!("/api/v1/torrents/{hash}")),
+        ("PATCH", format!("/api/v1/torrents/{hash}")),
+        ("GET", format!("/api/v1/adds/{hash}")),
+        ("DELETE", format!("/api/v1/adds/{hash}")),
+        ("GET", format!("/stream/{hash}/0")),
+        ("GET", format!("/stream/{hash}/0.vtt")),
+        ("GET", format!("/playlist/{hash}.m3u")),
+    ] {
+        let r = request_with_body(addr, method, &path, &json, b"{}").await;
+        assert_eq!(r.status, 404, "{method} {path}");
+    }
     engine.shutdown().await;
 }
 
