@@ -27,16 +27,23 @@ final class Links {
 
     /** Whether a magnet link names its torrent by a whole v1 info hash, as the server needs. */
     static boolean hasInfoHash(String magnet) {
-        int query = magnet.indexOf('?');
+        return infoHash(magnet) != null;
+    }
+
+    /** The v1 info hash of a {@link #torrentLink}, as it has it (hex or base32); null when it has none. */
+    static String infoHash(String link) {
+        if (HASH.matcher(link).matches()) return link;
+        int query = link.indexOf('?');
         String topic = "urn:btih:";
-        for (String part : magnet.substring(query + 1).trim().split("&")) {
+        for (String part : link.substring(query + 1).trim().split("&")) {
             if (!part.regionMatches(true, 0, "xt=", 0, 3)) continue;
             // Decoded, as the server reads it: some apps encode the colons.
             String value = decoded(part.substring(3));
-            if (value.regionMatches(true, 0, topic, 0, topic.length())
-                    && HASH.matcher(value.substring(topic.length())).matches()) return true;
+            if (!value.regionMatches(true, 0, topic, 0, topic.length())) continue;
+            String hash = value.substring(topic.length());
+            if (HASH.matcher(hash).matches()) return hash;
         }
-        return false;
+        return null;
     }
 
     /** A query value percent-decoded, or as it came with a stray '%'. */

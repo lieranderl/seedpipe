@@ -88,6 +88,8 @@ final class I18nUk {
         "Add magnet", "Додати magnet-посилання",
         "Enter a magnet link or info hash", "Введіть magnet-посилання або інфохеш",
         "Adding torrent…", "Додаємо торент…",
+        "Getting the torrent's details from peers…", "Отримуємо дані торента від пірів…",
+        "%d s", "%d с",
         "Could not read the selected file", "Не вдалося прочитати вибраний файл",
         "This device has no compatible file picker. You can add a magnet link.",
         "На цьому пристрої немає сумісного засобу вибору файлів. Можна додати magnet-посилання.",

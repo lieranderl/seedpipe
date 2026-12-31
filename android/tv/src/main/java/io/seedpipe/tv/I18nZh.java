@@ -88,6 +88,8 @@ final class I18nZh {
         "Add magnet", "添加磁力链接",
         "Enter a magnet link or info hash", "输入磁力链接或信息哈希",
         "Adding torrent…", "正在添加种子…",
+        "Getting the torrent's details from peers…", "正在从节点获取种子信息…",
+        "%d s", "%d 秒",
         "Could not read the selected file", "无法读取所选文件",
         "This device has no compatible file picker. You can add a magnet link.",
         "这台设备没有兼容的文件选择器。你可以添加磁力链接。",

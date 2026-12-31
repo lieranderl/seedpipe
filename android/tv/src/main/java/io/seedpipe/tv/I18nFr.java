@@ -88,6 +88,8 @@ final class I18nFr {
         "Add magnet", "Ajouter un lien magnet",
         "Enter a magnet link or info hash", "Saisissez un lien magnet ou un info hash",
         "Adding torrent…", "Ajout du torrent…",
+        "Getting the torrent's details from peers…", "Récupération des informations du torrent auprès des pairs…",
+        "%d s", "%d s",
         "Could not read the selected file", "Impossible de lire le fichier sélectionné",
         "This device has no compatible file picker. You can add a magnet link.",
         "Cet appareil n’a pas de sélecteur de fichiers compatible. Vous pouvez ajouter un lien magnet.",

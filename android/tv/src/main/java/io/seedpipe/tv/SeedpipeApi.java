@@ -19,6 +19,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.IntConsumer;
 import javax.net.ssl.SSLException;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -26,6 +27,8 @@ import org.json.JSONObject;
 final class SeedpipeApi {
     private static final String TAG = "Seedpipe";
     private static final String TORRENTS = "/api/v1/torrents";
+    /** Magnets being added, by info hash. */
+    private static final String ADDS = "/api/v1/adds/";
     /** Continue watching: files that stopped part-way, newest first. */
     private static final String CONTINUE_WATCHING = "/api/v1/resume?limit=100";
     private static final String STATUS = "/api/v1/status";
@@ -37,7 +40,7 @@ final class SeedpipeApi {
     private static final int POLL_TIMEOUT = 5000;
     /** Read timeout for starting a prebuffer: the server may first load a stored torrent (up to 20 s). */
     private static final int PREBUFFER_START_TIMEOUT = 25000;
-    /** Read timeout for adding a magnet: the server waits up to 20 s for its metadata. */
+    /** Read timeout for adding a torrent: the server may first load a stored one, or wait for a magnet's metadata (up to 20 s). */
     private static final int ADD_TIMEOUT = 25000;
     /** Read timeout for a poster search: the server gives TMDB up to 15 s. */
     private static final int POSTERS_TIMEOUT = 20000;
@@ -138,10 +141,17 @@ final class SeedpipeApi {
     /** The server answered with an error {@code status}. */
     static final class Refused extends IOException {
         final int status;
+        /** To an add: the server still looks for the magnet's metadata ({@link AddWait}). */
+        final boolean searching;
 
         Refused(int status, String message) {
+            this(status, message, false);
+        }
+
+        Refused(int status, String message, boolean searching) {
             super(message);
             this.status = status;
+            this.searching = searching;
         }
     }
 
@@ -288,17 +298,30 @@ final class SeedpipeApi {
      * Adds a magnet link or info hash; returns the torrent summary. A {@code temporary} one is not
      * kept in the library; one the library has already stays kept. {@code details} are a new
      * torrent's own ({@link LinkDetails}, or empty); one the server has keeps those it has. A
-     * poster the server does not take is left out.
+     * poster the server does not take is left out. While the server looks for a magnet's metadata,
+     * {@code waiting} gets the seconds so far every {@link AddWait#STEP_SECONDS}.
      */
-    JSONObject addLink(String link, boolean temporary, Map<String, String> details) throws Exception {
-        JSONObject payload = new JSONObject(details).put("link", link);
+    JSONObject addLink(String link, boolean temporary, Map<String, String> details, IntConsumer waiting) throws Exception {
+        JSONObject payload = new JSONObject(details).put("link", link).put("wait_seconds", AddWait.STEP_SECONDS);
         if (temporary) payload.put("temporary", true);
-        try {
-            return new JSONObject(request("POST", TORRENTS, payload.toString().getBytes(StandardCharsets.UTF_8),
-                    "application/json", ADD_TIMEOUT));
-        } catch (Refused refused) {
-            return addLink(link, temporary, withoutPoster(details, refused));
+        byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+        var wait = new AddWait(SystemClock.elapsedRealtime());
+        while (true) {
+            try {
+                return new JSONObject(request("POST", TORRENTS, body, "application/json", ADD_TIMEOUT));
+            } catch (Refused refused) {
+                long now = SystemClock.elapsedRealtime();
+                if (!wait.goesOn(refused.status, refused.searching, now)) {
+                    return addLink(link, temporary, withoutPoster(details, refused), waiting);
+                }
+                if (refused.searching) waiting.accept(wait.seconds(now));
+            }
         }
+    }
+
+    /** Ends the search for the metadata of a magnet with this info {@code hash}; one that is over stays as it ended. */
+    void cancelAdd(String hash) throws Exception {
+        request("DELETE", ADDS + hash, null, null, POLL_TIMEOUT);
     }
 
     /**
@@ -704,7 +727,8 @@ final class SeedpipeApi {
                 } catch (org.json.JSONException ignored) {
                     // The server can return an empty response.
                 }
-                throw new Refused(status, message);
+                String job = connection.getHeaderField("Location");
+                throw new Refused(status, message, status == 503 && job != null && job.startsWith(ADDS));
             }
             return response;
         } finally {

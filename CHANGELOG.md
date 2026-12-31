@@ -65,6 +65,11 @@ date when cutting the release.
 
 - The Android app gives a player the number of the episode with the title, as in
   **Some Show · E02**, also when it plays only one. It gave the title of the series alone.
+- The Android app waits for a magnet link whose details peers are slow to send. After
+  20 seconds it gave an error that the metadata "is still resolving" and opened no player,
+  and the torrent turned up in the library later. It now shows how long it has been
+  waiting, up to a minute, and then opens the player by itself. Back cancels the add on the
+  server too, and another link sent meanwhile takes the place of the one that waits to play.
 - A film you continue in Lampa on a Samsung or LG TV no longer shows its first second
   before it jumps to where you stopped. Lampa's own player starts every film from the
   beginning. The plugin now sends it to the place before it plays, and the picture stays
