@@ -514,7 +514,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1960,7 +1960,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2068,13 +2068,14 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-discovery"
-version = "1.0.1"
+version = "1.10.1"
 dependencies = [
  "futures",
  "librqbit-core",
  "librqbit-dht",
  "librqbit-dualstack-sockets",
  "librqbit-tracker-comms",
+ "network-interface",
  "reqwest",
  "rustls",
  "seedpipe-wire",
@@ -2088,7 +2089,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-engine"
-version = "1.0.1"
+version = "1.10.1"
 dependencies = [
  "bytes",
  "futures",
@@ -2126,7 +2127,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-httpd"
-version = "1.0.1"
+version = "1.10.1"
 dependencies = [
  "axum",
  "futures",
@@ -2150,7 +2151,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-sched"
-version = "1.0.1"
+version = "1.10.1"
 dependencies = [
  "seedpipe-types",
  "smallvec",
@@ -2158,7 +2159,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-store"
-version = "1.0.1"
+version = "1.10.1"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -2172,11 +2173,11 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-types"
-version = "1.0.1"
+version = "1.10.1"
 
 [[package]]
 name = "seedpipe-wire"
-version = "1.0.1"
+version = "1.10.1"
 dependencies = [
  "dontfrag",
  "futures",
@@ -2517,9 +2518,9 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokio"
-version = "1.54.1"
+version = "1.55.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
+checksum = "a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec"
 dependencies = [
  "bytes",
  "libc",
@@ -2528,7 +2529,7 @@ dependencies = [
  "signal-hook-registry",
  "socket2",
  "tokio-macros",
- "windows-sys 0.61.2",
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -2887,7 +2888,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
