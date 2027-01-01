@@ -566,10 +566,10 @@ fn concurrent_writers_fill_exactly() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
-    /// Random reserve / alloc / reset / evict / pin sequences never undercount: the
+    /// Random reserve / alloc / reset / evict / trim / pin sequences never undercount: the
     /// pool's `used` is always at least the live slabs, and drains to zero.
     #[test]
-    fn accounting_never_undercounts(ops in proptest::collection::vec((0u8..6, 0u32..4, any::<bool>()), 1..80)) {
+    fn accounting_never_undercounts(ops in proptest::collection::vec((0u8..7, 0u32..4, any::<bool>()), 1..80)) {
         let pool = pool();
         let len = 2 * SLAB_LEN;
         let (mut s, _) = store(&pool, len, 4 * len as u64);
@@ -607,6 +607,12 @@ proptest! {
                 }
                 3 => { pins.pop(); }
                 4 => { s.mark_evictable(pi, flag, p as u64); }
+                5 => {
+                    if s.trim(pi, 1) {
+                        reserved[gi] -= 1;
+                        s.budget().release(1);
+                    }
+                }
                 _ => {
                     // The pool steals between turns; the next turn reports it and the
                     // scheduler releases it as `Evicted`.

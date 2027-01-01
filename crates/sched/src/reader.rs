@@ -7,7 +7,7 @@ use seedpipe_types::{ByteRange, FileIdx, PieceIdx, ReaderId, Tick, ticks};
 use smallvec::SmallVec;
 
 use crate::api::{Command, MediaHints, SchedConfig};
-use crate::{NEVER, Scheduler};
+use crate::{NEVER, Scheduler, cap_floor};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum RState {
@@ -145,6 +145,10 @@ pub(crate) struct Reader {
     pub index_hinted: u8,
     /// Protected piece ranges (behind+window, pinned).
     pub prot: SmallVec<[Range<u32>; 8]>,
+    /// How far it has read, at least `pos` (`Event::ReaderPlayed`).
+    pub played: u64,
+    /// The first byte kept behind `played` while the played part of pieces is freed.
+    pub kept_from: u64,
     /// Bytes pinned for this reader's file.
     pub pinned_bytes: u64,
     pub waiting: Option<(PieceIdx, Tick)>,
@@ -216,6 +220,8 @@ impl Reader {
             index_cursors: SmallVec::new(),
             index_hinted: 0,
             prot: SmallVec::new(),
+            played: pos,
+            kept_from: pos,
             pinned_bytes: 0,
             waiting: None,
             ladder: 0,
@@ -429,6 +435,20 @@ impl Reader {
     /// ranges. The position range comes first in `prot` (see `set_ranges`).
     pub fn keeps_behind_only(&self, p: u32, end: u64) -> bool {
         end <= self.pos && !self.prot.iter().skip(1).any(|r| r.contains(&p))
+    }
+
+    /// The first byte this reader keeps of piece `p`, or 0 for a pinned piece.
+    /// `None` if it does not protect `p`.
+    pub fn keeps_from(&self, p: u32) -> Option<u64> {
+        if self.prot.iter().skip(1).any(|r| r.contains(&p)) {
+            return Some(0);
+        }
+        self.protects(p).then_some(self.kept_from)
+    }
+
+    /// Whether this reader wants piece `p` and will read bytes of it before `off`.
+    pub fn needs_before(&self, p: u32, off: u64) -> bool {
+        self.index.iter().any(|r| r.contains(&p)) || self.played < off && self.wants(p)
     }
 
     /// EWMA (tau = 10 s) of position advance, only while the player is the bottleneck.
@@ -648,6 +668,16 @@ impl Scheduler {
         }
     }
 
+    /// The player read on inside a large piece: what it has played may be freed.
+    pub(crate) fn on_reader_played(&mut self, id: ReaderId, pos: u64) {
+        let Some(i) = self.reader_idx(id) else { return };
+        let r = &mut self.readers[i];
+        if r.st == RState::Open && !r.prebuffer && pos > r.played {
+            r.played = pos.min(r.span.end);
+            self.trim_due = true;
+        }
+    }
+
     pub(crate) fn on_reader_moved(
         &mut self,
         id: ReaderId,
@@ -697,7 +727,7 @@ impl Scheduler {
             r.sample_advance(now, pos, limit);
             // Pieces the player read through become LRU-recent and "read".
             let from = r.pos;
-            r.pos = pos;
+            (r.pos, r.played) = (pos, pos);
             r.last_move = now;
             // A throttled position update can arrive after the reader has already
             // reported that it is waiting for the destination piece.
@@ -720,7 +750,7 @@ impl Scheduler {
         } else {
             // Before the move: the run it ends.
             let long_run = r.long_run(now, cfg);
-            r.pos = pos;
+            (r.pos, r.played) = (pos, pos);
             r.seek_pos = pos;
             // Re-aiming a prebuffer is not a seek anyone waits on.
             r.seek_at = (!r.prebuffer).then_some(now);
@@ -930,6 +960,7 @@ impl Scheduler {
         let pin_cap = (cfg.pinned_share * cap) as u64;
         let mut pinned_total = 0u64;
         let mut crit_total = 0u64;
+        let mut opening_total = 0u64;
         let mut rate_sum = 0f64;
         let held: SmallVec<[(FileIdx, Tick); 2]> = self
             .readers
@@ -953,6 +984,7 @@ impl Scheduler {
                 pinned_total += bytes;
             }
             let opens = opening(r);
+            opening_total += if opens { opening_ahead } else { 0 };
             if r.active() && r.hold.is_none() {
                 let next = match opens {
                     true => cfg.critical_bytes.max(opening_ahead),
@@ -974,30 +1006,55 @@ impl Scheduler {
             r.index_hinted = hinted;
             r.pinned_bytes = bytes;
         }
-        let avail = (cap * cfg.readahead_share - pinned_total as f64 - crit_total as f64).max(0.0);
+        let trims = self.trims();
+        let kept_from = self.kept_from();
+        let kept: u64 = (self.readers.iter().zip(&kept_from))
+            .filter(|(r, _)| r.active())
+            .map(|(r, from)| r.played - from)
+            .sum();
+        // Freed slab by slab, all that is not kept behind the readers can be ahead
+        // of them.
+        let lean = (cap - (pinned_total + opening_total + kept) as f64).max(0.0);
+        let avail = if trims {
+            lean
+        } else {
+            (cap * cfg.readahead_share - pinned_total as f64 - crit_total as f64).max(0.0)
+        };
         // What a cache has room for beside the held prebuffers goes to the players
         // opening the film, as they may stay at its start. A small one has none.
         let (openers, spare) = self.opening_spare(opening, avail);
         let avail = avail - openers * spare;
-        // What is kept behind a reader comes out of the share R2 leaves outside
-        // readahead (2 MiB of 64 MiB is well inside it), so in a small cache it does
-        // not crowd out the pieces the reader needs next.
-        let keep_behind = cfg
-            .keep_behind
-            .min(((1.0 - cfg.readahead_share).max(0.0) * cap) as u64);
+        let keep_behind = self.keep_behind();
         // A download-bound reader's readahead extent may grow to the bulk share
         // (R2b), but never into what is kept behind it or the piece it needs to
         // make progress with; at 32 MiB 95% of the cap plus 2 MiB behind would
         // not fit. It never shrinks below the R2 share.
         let bulk_share = cfg.bulk_readahead_share.max(cfg.readahead_share);
         let bulk_room = (cap * bulk_share).min(cap - keep_behind as f64 - pl as f64);
-        let avail_bulk =
-            (bulk_room - pinned_total as f64 - crit_total as f64 - openers * spare).max(avail);
+        let avail_bulk = if trims {
+            avail
+        } else {
+            (bulk_room - pinned_total as f64 - crit_total as f64 - openers * spare).max(avail)
+        };
         let cap_pieces = self.cap_bytes / pl;
+        // The cap a reader needs to have `want` bytes ahead: what is reserved, plus
+        // this reader's share of it, over the readahead share (R2). With large
+        // pieces a smaller one does, as their played part is freed.
+        let large = cap_floor(pl) < 4 * pl;
+        let reserved = (pinned_total + crit_total) as f64;
+        let needs = |want: f64, fraction: f64| {
+            let need = ((want / fraction + reserved) / cfg.readahead_share) as u64;
+            let lean = (want / fraction) as u64 + pinned_total + cfg.keep_behind_large;
+            match large {
+                true if lean < 4 * pl => lean,
+                true => need.max(4 * pl),
+                false => need,
+            }
+        };
         let (link_rate, link_max) = (self.dl_peak.1, self.link_max);
         let mut gated_seeks = 0;
 
-        for r in &mut self.readers {
+        for (r, &kept_from) in self.readers.iter_mut().zip(&kept_from) {
             if r.st == RState::Open {
                 // The window follows the measured consumption rate itself; only
                 // deadlines use the 1 MB/s floor.
@@ -1040,8 +1097,7 @@ impl Scheduler {
                 let urgent_floor = cfg.min_window.min((cap * fraction) as u64);
                 r.urgent_limit = window.max(urgent_floor);
                 // The cap at which the window would hold its playback-sized
-                // readahead, up to `burst_paced_secs`: what is reserved, plus
-                // this reader's share of it, over the readahead share (R2).
+                // readahead, up to `burst_paced_secs`.
                 r.paced_need = if cfg.readahead_share <= 0.0 {
                     0
                 } else if r.prebuffer {
@@ -1050,24 +1106,29 @@ impl Scheduler {
                     if r.prebuffer_target == 0 {
                         0
                     } else {
-                        let want = (r.prebuffer_target as f64).max(lo);
-                        let reserved = (pinned_total + crit_total) as f64;
-                        ((want / fraction + reserved) / cfg.readahead_share) as u64
+                        needs((r.prebuffer_target as f64).max(lo), fraction)
                     }
                 } else if r.bulk || opens || cfg.burst_paced_secs == 0 {
                     0
                 } else {
                     let rate = r.rate.max(1.0);
                     let want = (rate * t.min(cfg.burst_paced_secs) as f64).max(lo);
-                    let reserved = (pinned_total + crit_total) as f64;
-                    ((want / fraction + reserved) / cfg.readahead_share) as u64
+                    needs(want, fraction)
                 };
             } else {
                 r.paced_need = 0;
             }
             // The position range, the pins and one more piece to make progress with
             // fit in the cap, so this reader alone never protects all of it.
-            let room = cap_pieces.saturating_sub(r.pinned_bytes / pl + 1).max(1) as u32;
+            // Of pieces whose played part is freed, the last one may not fit whole
+            // yet: it fills up as the reader plays on.
+            let room = if trims {
+                let upto = kept_from + self.cap_bytes.saturating_sub(r.pinned_bytes);
+                let from = r.pos.min(kept_from) / pl;
+                (upto.div_ceil(pl).max(from + 1) - from) as u32
+            } else {
+                cap_pieces.saturating_sub(r.pinned_bytes / pl + 1).max(1) as u32
+            };
             // Right after a seek the critical range covers the first
             // `seek_critical_bytes` from the seek point (`seek_rescue`).
             let seek_crit = if r.after_seek(now, cfg) {
@@ -1080,13 +1141,64 @@ impl Scheduler {
             let gated = gate_end != u64::MAX;
             gated_seeks += u64::from(gated && !r.gated);
             r.gated = gated;
-            set_ranges(r, cfg, lay, keep_behind, room, seek_crit, gate_end);
+            set_ranges(r, cfg, lay, kept_from, room, seek_crit, gate_end);
         }
         self.stats.gated_seeks += gated_seeks;
         self.rearm_urgent(now);
         self.touch_wanted_partials(now);
         self.sync_evictable(out);
         self.dirty_all = true;
+        self.trim_due = large;
+    }
+
+    /// What is kept behind a reader comes out of the share R2 leaves outside
+    /// readahead (2 MiB of 64 MiB is well inside it), so in a small cache it does
+    /// not crowd out the pieces the reader needs next.
+    fn keep_behind(&self) -> u64 {
+        let rest = (1.0 - self.cfg.readahead_share).max(0.0) * self.cap_bytes as f64;
+        self.cfg.keep_behind.min(rest as u64)
+    }
+
+    /// The first byte each reader keeps behind it, in the order of `readers`. While
+    /// played parts are freed (`trims`) it is the first of what is there, up to the
+    /// players' even share of `keep_behind_large`: at the start of a film, or after a
+    /// jump, all of the cache can be ahead. A stream with no more than `keep_behind`
+    /// behind it, such as one that reads the film's index, takes no share.
+    pub(crate) fn kept_from(&self) -> SmallVec<[u64; 8]> {
+        let keep = self.keep_behind();
+        let lowest = |r: &Reader, most: u64| r.played.saturating_sub(most).max(r.span.start);
+        if !self.trims() {
+            return self.readers.iter().map(|r| lowest(r, keep)).collect();
+        }
+        let held = |r: &Reader, most: u64| {
+            let lowest = lowest(r, most);
+            self.held_from(r.played, lowest).clamp(lowest, r.played)
+        };
+        let most = self.cfg.keep_behind_large.min(self.cap_bytes / 2);
+        let players = self.readers.iter().filter(|r| r.active() && !r.prebuffer);
+        let sharing = players.filter(|r| r.played - held(r, most) > keep).count();
+        let share = most / sharing.max(1) as u64;
+        self.readers
+            .iter()
+            .map(|r| held(r, if r.prebuffer { keep.min(share) } else { share }))
+            .collect()
+    }
+
+    /// The first byte, from `lowest` on, of the verified bytes that reach up to the
+    /// piece at `pos`; of that piece, which a reader there wants whole, all counts.
+    fn held_from(&self, pos: u64, lowest: u64) -> u64 {
+        let mut p = (pos / self.lay.piece_len) as usize;
+        loop {
+            let start = self.lay.piece_start(p);
+            let freed = self.pieces.get(p).map_or(0, |pc| pc.freed);
+            if freed > 0 {
+                return start + u64::from(freed) * seedpipe_types::SLAB_LEN as u64;
+            }
+            if start <= lowest || !self.pver.get(p - 1) {
+                return start;
+            }
+            p -= 1;
+        }
     }
 
     /// How many players are `opening` a film beside its held prebuffers, and what
@@ -1334,7 +1446,7 @@ fn set_ranges(
     r: &mut Reader,
     cfg: &SchedConfig,
     lay: &crate::piece::Layout,
-    keep_behind: u64,
+    kept_from: u64,
     room: u32,
     seek_crit: u64,
     gate_end: u64,
@@ -1344,7 +1456,7 @@ fn set_ranges(
     // measured by this reader (not a seek's inherited seed, see `adv_own`).
     let rate = r.rate_eff(cfg).max(r.adv_own);
     let pos = r.pos;
-    let prot_lo = pos.saturating_sub(keep_behind).max(span.start);
+    let prot_lo = pos.min(kept_from);
     let mut prot: SmallVec<[Range<u32>; 8]> = SmallVec::new();
     // A closed range read to its end wants nothing more (its end may sit on a
     // piece boundary: the piece at `pos` is past it).

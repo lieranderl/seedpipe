@@ -202,6 +202,7 @@ impl TorrentHandle {
         let geometry = &self.meta().geometry;
         let start = file.offset + reader.pos.clamp(reader.start, reader.end);
         let end = file.offset + reader.end;
+        let shared = self.inner.shared();
         let mut next = start;
         for _ in 0..BUFFER_SCAN_PIECES {
             if next == end {
@@ -210,10 +211,11 @@ impl TorrentHandle {
             let Some(piece) = geometry.piece_at(next) else {
                 return (next - start, false);
             };
-            if !self.has_piece(piece) {
+            let range = geometry.piece_range(piece);
+            if !shared.has_from(piece, (next - range.start) as u32) {
                 return (next - start, false);
             }
-            next = geometry.piece_range(piece).end.min(end);
+            next = range.end.min(end);
         }
         (next - start, next < end)
     }

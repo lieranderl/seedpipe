@@ -427,7 +427,7 @@ fn render(engine: &Engine, profile: Option<&'static str>, out: &mut Writer) {
     );
     out.gauge(
         "seedpipe_cache_capacity_bytes",
-        "Piece cache cap in effect (raised to hold 4 pieces of a torrent in use, and by the cache burst).",
+        "Piece cache cap in effect (raised for the large pieces of a torrent in use, and by the cache burst).",
         cache.cap * slab,
     );
     let burst = engine.burst_status();

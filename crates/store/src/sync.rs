@@ -41,11 +41,12 @@ impl<T> Swap<T> {
         return lock(&self.0).clone();
     }
 
-    pub(crate) fn is_some(&self) -> bool {
+    /// Whether there is a value and `f` holds for it.
+    pub(crate) fn check(&self, f: impl FnOnce(&T) -> bool) -> bool {
         #[cfg(not(loom))]
-        return self.0.load().is_some();
+        return self.0.load().as_deref().is_some_and(f);
         #[cfg(loom)]
-        return lock(&self.0).is_some();
+        return lock(&self.0).as_deref().is_some_and(f);
     }
 
     pub(crate) fn swap(&self, value: Option<Arc<T>>) -> Option<Arc<T>> {

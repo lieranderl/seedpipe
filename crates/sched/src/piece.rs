@@ -58,6 +58,8 @@ pub(crate) struct Piece {
     pub hash_inflight: bool,
     /// Slabs reserved against the budget.
     pub slabs: u16,
+    /// Slabs freed from the start of this verified piece (`Scheduler::trim_played`).
+    pub freed: u16,
     pub aux: u32,
     /// Last time some reader wanted this piece (for abandoning partials).
     pub last_wanted: Tick,
@@ -113,6 +115,7 @@ impl Piece {
             hash_upto: 0,
             hash_inflight: false,
             slabs: 0,
+            freed: 0,
             aux: NO_AUX,
             last_wanted: 0,
             verified_at: 0,

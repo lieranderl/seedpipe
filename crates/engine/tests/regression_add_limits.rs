@@ -28,7 +28,7 @@ fn cap(eng: &Engine) -> u64 {
     eng.pool().stats().cap * SLAB_LEN as u64
 }
 
-/// The cap rises to hold 4 pieces of a large-piece torrent once it is played,
+/// The cap rises to what a large-piece torrent needs (`cap_floor`) once it is played,
 /// falls back to `cache_bytes` when it is removed, and a torrent needing more than
 /// the ceiling is refused instead of raising it (to 1 GiB with 256 MiB pieces).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -42,7 +42,7 @@ async fn payload_cap_follows_torrents_in_use_within_the_ceiling() {
     let t = eng.add(large.meta(), AddOptions::default()).unwrap();
     assert_eq!(cap(&eng), 8 * MIB, "nothing is played yet");
     let reader = t.open(FileIdx(0), 0).unwrap();
-    assert_eq!(cap(&eng), 64 * MIB, "raised to 4 pieces");
+    assert_eq!(cap(&eng), 48 * MIB, "raised to 3 pieces");
     drop(reader);
     eng.remove(&t.info_hash()).await.unwrap();
     assert_eq!(

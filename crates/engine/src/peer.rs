@@ -846,7 +846,8 @@ impl ReadLoop<'_> {
         } else {
             None
         };
-        let queued = piece.map(|v| {
+        // The start of a large piece may be gone (`VerifiedPiece::starts_at`).
+        let queued = piece.filter(|v| v.starts_at() <= r.begin).map(|v| {
             let mut data = Vec::new();
             let (mut off, end) = (r.begin, r.begin + r.length);
             while off < end {

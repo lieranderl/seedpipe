@@ -4,6 +4,7 @@
 
 use rand::rngs::SmallRng;
 use rand::{RngExt, SeedableRng};
+use seedpipe_sched::cap_floor;
 use seedpipe_types::{Tick, ticks};
 
 use crate::sim::mix_seed;
@@ -158,11 +159,12 @@ pub fn dup_mixed(seed: u64) -> Scenario {
     s.duration(end + ticks::secs(5))
 }
 
-/// `sim_large_pieces_small_cap`: 16 MiB pieces with a 32 MiB cap.
+/// `sim_large_pieces_small_cap`: 16 MiB pieces with a 32 MiB cache, which the engine
+/// raises to what they need (`cap_floor`: 48 MiB).
 pub fn large_pieces_small_cap(seed: u64) -> Scenario {
     let file = GIB;
-    let s =
-        Scenario::new("sim_large_pieces_small_cap", seed, 16 * MIB as u32, &[file]).cap(32 * MIB);
+    let s = Scenario::new("sim_large_pieces_small_cap", seed, 16 * MIB as u32, &[file])
+        .cap(cap_floor(16 * MIB));
     let s = reference_seeders(s, 8)
         .player(PlaySpec::player(2_000_000))
         .at(
@@ -294,8 +296,9 @@ pub fn random_mix(seed: u64) -> Scenario {
         .collect();
     let total: u64 = files.iter().sum();
     let npieces = total.div_ceil(piece_len) as u32;
-    // R3: the engine raises the cap to at least 4 pieces.
-    let cap = [16 * MIB, 32 * MIB, 64 * MIB, 96 * MIB][r.random_range(0..4)].max(4 * piece_len);
+    // R3: the engine raises the cap to what the pieces need.
+    let cap =
+        [16 * MIB, 32 * MIB, 64 * MIB, 96 * MIB][r.random_range(0..4)].max(cap_floor(piece_len));
     let duration = ticks::secs(20);
     let mut s = Scenario::new("sim_random_mix", seed, piece_len as u32, &files)
         .cap(cap)

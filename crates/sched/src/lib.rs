@@ -52,7 +52,7 @@ use std::sync::Arc;
 
 pub use api::{
     Command, DropReason, Event, MediaHints, PeerInfo, Poke, ReaderInfo, SchedConfig, SchedStats,
-    StallCause, StreamError, Violation,
+    StallCause, StreamError, Violation, cap_floor,
 };
 pub use buffer::{AutoBuffer, BufferAsk};
 pub use burst::{Burst, BurstConfig, BurstDemand, BurstState};
@@ -112,6 +112,8 @@ pub struct Scheduler {
     /// A slab for a piece only paused readers want was refused this turn
     /// (`reserve_slab`): skip their unreserved blocks until memory changes.
     pub(crate) paused_full: bool,
+    /// What readers need of large pieces changed: see `trim_played`.
+    pub(crate) trim_due: bool,
     /// Lingering readers were ended early this turn; replan at the end of it.
     pub(crate) lingering_dropped: bool,
     /// A non-urgent reservation failed while lingering readers hold freeable pieces.
@@ -222,8 +224,8 @@ impl Scheduler {
         let pieces = (0..n as u32)
             .map(|p| Piece::new(geom.blocks_in(PieceIdx(p))))
             .collect();
-        // R3: the effective cap is at least 4 pieces.
-        let cap_bytes = cfg.cap_bytes.max(4 * lay.piece_len);
+        // R3: the effective cap holds the pieces a reader needs.
+        let cap_bytes = cfg.cap_bytes.max(cap_floor(lay.piece_len));
         let bucket = TokenBucket::new(cfg.dup_burst_bytes as f64);
         let rate_dl = RateEst::new(cfg.torrent_rate_tau);
         Self {
@@ -248,6 +250,7 @@ impl Scheduler {
             dirty: Vec::with_capacity(64),
             normal_full: false,
             paused_full: false,
+            trim_due: false,
             lingering_dropped: false,
             lingering_may_free: false,
             behind_may_free: false,
@@ -430,6 +433,7 @@ impl Scheduler {
             }
             Event::PrebufferHold { id, on } => self.on_prebuffer_hold(id, on, now, out),
             Event::ReaderMoved { id, pos } => self.on_reader_moved(id, pos, now, out),
+            Event::ReaderPlayed { id, pos } => self.on_reader_played(id, pos),
             Event::ReaderWaiting { id, piece } => self.on_reader_waiting(id, piece, now, out),
             Event::ReaderHints { file, hints } => self.on_reader_hints(file, hints, now, out),
             Event::PrebufferTarget { id, bytes } => self.on_prebuffer_target(id, bytes, now, out),
@@ -438,7 +442,7 @@ impl Scheduler {
             Event::Evicted(piece) => self.on_evicted(piece, budget),
             Event::Sent { peer, key } => self.on_sent(peer, key),
             Event::CapChanged { bytes } => {
-                let cap = bytes.max(4 * self.lay.piece_len);
+                let cap = bytes.max(cap_floor(self.lay.piece_len));
                 #[cfg(any(test, feature = "sim"))]
                 {
                     let cap_slabs = cap / seedpipe_types::SLAB_LEN as u64;
@@ -457,6 +461,9 @@ impl Scheduler {
             self.run_timers(now, budget, out);
         }
         self.run_give_ups(now, refreshed, budget, out);
+        if std::mem::take(&mut self.trim_due) {
+            self.trim_played(now, budget, out);
+        }
         self.schedule(now, budget, out);
         if std::mem::take(&mut self.lingering_dropped) {
             self.expire_lingering(now, out);
