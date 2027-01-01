@@ -15,7 +15,10 @@ plugin waits for the server before sending the torrent over the usual API.
 Without a token (or when the server refuses it) the plugin sends
 `POST /api/v1/access/ask`, shows the returned number and polls
 `POST /api/v1/access/claim` until the request is allowed in Seedpipe, then
-keeps the token. On loopback in the Android app it also opens
+keeps the token. The request itself is kept in Lampa's storage until it is
+answered or its five minutes are over: a TV short of memory closes Lampa while
+the user answers in the Seedpipe app, so the plugin collects the answer when
+Lampa starts again, or goes on waiting with the same number. On loopback in the Android app it also opens
 `seedpipe://connect`, whose `ConnectActivity` shows the question over Lampa.
 Lampa pauses its page while covered, so the plugin asks first and opens second.
 A server without these routes (404) is used as before, with the typed token.
