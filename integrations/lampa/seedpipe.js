@@ -541,6 +541,47 @@
     }
 
     /**
+     * The access request still open, kept until it ends: a TV short of memory
+     * closes Lampa while the user answers in the Seedpipe app, and the answer
+     * goes only to who has its secret.
+     */
+    function keptRequest() {
+        var request = Lampa.Storage.get('seedpipe_request', '');
+        return request && request.secret && request.base === server() && request.until > Date.now() ? request : null;
+    }
+
+    function keepRequest(request) {
+        Lampa.Storage.set('seedpipe_request', request || '');
+    }
+
+    /** Collect the answer to `request`: saves the token when allowed, or calls `pending()` or `failed(problem)`. */
+    function claimAccess(ctx, request, allowed, pending, failed) {
+        api('POST', '/api/v1/access/claim', { secret: request.secret }, function (answer) {
+            if (ctx.cancelled || request.base !== server()) return;
+            var status = answer && answer.status;
+            if (status === 'pending') return pending();
+            keepRequest(null);
+            if (status !== 'allowed' || !answer.token) return failed({ text: 'seedpipe_err_denied' });
+            Lampa.Storage.set('seedpipe_token', answer.token);
+            allowed();
+        }, function (problem) {
+            if (ctx.cancelled) return;
+            if (problem.status !== 404) return failed(problem);
+            keepRequest(null);
+            failed({ text: 'seedpipe_err_expired', gone: true });
+        });
+    }
+
+    /** At Lampa's start: the answer given while the TV had closed it. Silent without one. */
+    function collectAccess() {
+        var request = keptRequest();
+        if (!request) return;
+        claimAccess({}, request, function () {
+            Lampa.Noty.show(escapeHtml(t('seedpipe_connected') + ' (' + server() + ')'));
+        }, function () {}, function () {});
+    }
+
+    /**
      * Ask Seedpipe for its token, so that nobody types it: the open modal shows
      * a number, the user selects Allow where Seedpipe shows the same one, and
      * the token is saved here. On the TV Seedpipe runs on, its question opens
@@ -550,34 +591,45 @@
         var base = server();
         ctx.asked = true;
         if (takesNoRequests === base) return ready();
-        api('POST', '/api/v1/access/ask', { name: 'Lampa' }, function (asked) {
-            if (ctx.cancelled) return;
-            if (!asked || !asked.secret) return refused({ status: 0 });
+        var allowed = function () {
+            Lampa.Modal.update(Lampa.Template.get('modal_loading'));
+            ready();
+        };
+        // Show the number of `request` and look for its answer until there is one.
+        var wait = function (request) {
             Lampa.Modal.update($('<div class="broadcast__text"></div>')
                 .append($('<div></div>').text(t('seedpipe_asking')))
                 .append($('<div></div>').text(t('seedpipe_asking_where')))
-                .append($('<div style="font-size:3em;font-weight:bold"></div>').text(asked.code)));
+                .append($('<div style="font-size:3em;font-weight:bold"></div>').text(request.code)));
             if (opensApp(base)) {
                 try {
                     window.AndroidJS.openBrowser('seedpipe://connect');
                 } catch (e) { /* the question also shows in the app and the console */ }
             }
-            var claim = function () {
-                if (ctx.cancelled) return;
-                api('POST', '/api/v1/access/claim', { secret: asked.secret }, function (answer) {
-                    if (ctx.cancelled) return;
-                    var status = answer && answer.status;
-                    if (status === 'pending') return setTimeout(claim, CLAIM_EVERY_MS);
-                    if (status !== 'allowed' || !answer.token) return refused({ text: 'seedpipe_err_denied' });
-                    Lampa.Storage.set('seedpipe_token', answer.token);
-                    Lampa.Modal.update(Lampa.Template.get('modal_loading'));
-                    ready();
-                }, function (problem) {
-                    if (ctx.cancelled) return;
-                    refused(problem.status === 404 ? { text: 'seedpipe_err_expired' } : problem);
-                });
+            var later = function () {
+                setTimeout(function () {
+                    if (!ctx.cancelled) claimAccess(ctx, request, allowed, later, refused);
+                }, CLAIM_EVERY_MS);
             };
-            setTimeout(claim, CLAIM_EVERY_MS);
+            later();
+        };
+        // Asked before, and perhaps answered since: no second question for the user.
+        var kept = keptRequest();
+        if (kept) {
+            return claimAccess(ctx, kept, allowed, function () { wait(kept); }, function (problem) {
+                if (problem.gone) connect(ctx, ready, refused);
+                else refused(problem);
+            });
+        }
+        api('POST', '/api/v1/access/ask', { name: 'Lampa' }, function (asked) {
+            if (ctx.cancelled) return;
+            if (!asked || !asked.secret) return refused({ status: 0 });
+            var request = {
+                base: base, secret: asked.secret, code: asked.code,
+                until: Date.now() + (asked.expires_in_secs || 300) * 1000
+            };
+            keepRequest(request);
+            wait(request);
         }, function (problem) {
             if (problem.status === 404) takesNoRequests = base;
             if (ctx.cancelled) return;
@@ -2271,6 +2323,7 @@
         hooks();
         followTimeline();
         startInPlace();
+        collectAccess();
     }
 
     explainNotLoaded();

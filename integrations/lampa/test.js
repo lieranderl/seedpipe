@@ -1620,6 +1620,7 @@ console.log('ok - every Template.get value and Noty.show message (' + sites + ' 
         pending = [];
         sent = [];
         store.seedpipe_token = saved;
+        store.seedpipe_request = '';
         routes[ask] = asked;
         routes[claim] = { json: { status: 'pending' } };
         routes['POST /api/v1/torrents'] = { json: { info_hash: 'aa' } };
@@ -1732,6 +1733,86 @@ console.log('ok - every Template.get value and Noty.show message (' + sites + ' 
         sandbox.setTimeout = wait;
         $.ajax = plain;
     });
+    // A TV short of memory closes Lampa while the user answers in the Seedpipe app.
+    function closedAndOpened(answer) {
+        pending = [];
+        sent = [];
+        text.length = markup.length = 0;
+        markup.push('');
+        routes[claim] = answer;
+        var fresh = {};
+        for (var key in sandbox) fresh[key] = sandbox[key];
+        fresh.window = fresh;
+        fresh.seedpipe_plugin_ready = false;
+        vm.runInNewContext(SOURCE, fresh, { filename: 'seedpipe.js' });
+    }
+    var allowed = { json: { status: 'allowed', token: 'given' } }, waiting = { json: { status: 'pending' } };
+    check('allowed while Lampa was closed: collected at its next start', function () {
+        begin('');
+        closedAndOpened(allowed);
+        assert.deepStrictEqual(sent, [claim]);
+        assert.strictEqual(store.seedpipe_token, 'given');
+        assert.ok(markup.join('').includes('Connected'), markup.join(''));
+        closedAndOpened(allowed);
+        assert.deepStrictEqual(sent, [], 'collected once');
+    });
+    check('a refused token is replaced that way too', function () {
+        begin('old');
+        routes['POST /api/v1/torrents'] = { status: 401, problem: {} };
+        Lampa.Torrent.start({ InfoHash: 'aa' }, { title: 'Film' });
+        closedAndOpened(allowed);
+        assert.strictEqual(store.seedpipe_token, 'given');
+    });
+    check('opened again before the answer: the same number, not a second request', function () {
+        begin('');
+        closedAndOpened(waiting);
+        assert.deepStrictEqual(sent, [claim]);
+        assert.strictEqual(markup.join(''), '', 'nothing to tell yet');
+        Lampa.Torrent.start({ InfoHash: 'aa' }, { title: 'Film' });
+        assert.deepStrictEqual(sent, [claim, claim]);
+        assert.ok(text.indexOf('42') >= 0, text.join());
+        routes[claim] = allowed;
+        pending.shift()();
+        assert.strictEqual(store.seedpipe_token, 'given');
+        assert.deepStrictEqual(sent.slice(-1), ['GET /api/v1/torrents/aa/files +token']);
+    });
+    check('allowed after Back: no second question', function () {
+        begin('');
+        back();
+        routes[claim] = allowed;
+        sent = [];
+        Lampa.Torrent.start({ InfoHash: 'aa' }, { title: 'Film' });
+        assert.strictEqual(sent[0], claim);
+        assert.ok(sent.indexOf(ask) < 0, sent.join());
+        assert.strictEqual(store.seedpipe_token, 'given');
+    });
+    check('refused or gone while Lampa was closed: silent at the start, then asked afresh', function () {
+        [{ json: { status: 'denied' } }, { status: 404, problem: {} }].forEach(function (answer) {
+            begin('');
+            closedAndOpened(answer);
+            assert.strictEqual(store.seedpipe_token, '');
+            assert.strictEqual(markup.join(''), '');
+            Lampa.Torrent.start({ InfoHash: 'aa' }, { title: 'Film' });
+            assert.deepStrictEqual(sent, [claim, ask]);
+        });
+        // Gone only by the time the user selects a torrent.
+        begin('');
+        routes[claim] = { status: 404, problem: {} };
+        sent = [];
+        Lampa.Torrent.start({ InfoHash: 'aa' }, { title: 'Film' });
+        assert.deepStrictEqual(sent, [claim, ask]);
+    });
+    check('a request goes only to the server it was made to, and not past its time', function () {
+        begin('');
+        store.seedpipe_url = 'http://other:7373';
+        closedAndOpened(allowed);
+        assert.deepStrictEqual(sent, []);
+        store.seedpipe_url = url;
+        store.seedpipe_request.until = Date.now() - 1;
+        closedAndOpened(allowed);
+        assert.deepStrictEqual(sent, []);
+        assert.strictEqual(store.seedpipe_token, '');
+    });
     check('a server that takes no requests is used without a token', function () {
         reset('');
         routes[ask] = { status: 404, problem: {} };
@@ -1748,6 +1829,7 @@ console.log('ok - every Template.get value and Noty.show message (' + sites + ' 
         Lampa.Torrent.start({ InfoHash: 'aa' }, { title: 'Film' });
         assert.ok(markup.join('').includes('takes no access requests'), markup.join(''));
     });
+    store.seedpipe_request = '';
     store.seedpipe_token = 'token';
     routes['POST /api/v1/torrents'] = add;
     $.ajax = ajax;

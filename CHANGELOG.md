@@ -74,6 +74,11 @@ date when cutting the release.
   before it jumps to where you stopped. Lampa's own player starts every film from the
   beginning. The plugin now sends it to the place before it plays, and the picture stays
   black until it is there. Lampa's setting that asks where to start works as before.
+- Lampa on a TV short of memory connects when you allow access in the Seedpipe app on the
+  same TV. The TV closes Lampa while you are in Seedpipe, and Lampa then knew nothing of
+  the answer and asked again with a new number each time. The plugin now keeps its request
+  for the five minutes it is good for: back in Lampa, it says **Connected to Seedpipe**, or
+  shows the same number if you have not answered yet.
 - A magnet link or an address with a broken base32 info hash (`=` in the middle) gets a
   "bad link" or "not found" error. The request got no answer, and `seedpipe add` crashed.
 
