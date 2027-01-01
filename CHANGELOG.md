@@ -14,6 +14,8 @@ date when cutting the release.
 
 ## [Unreleased]
 
+## [1.11.0] - 2027-01-01
+
 ### Added
 
 - **Save and play for links from other apps.** **Settings > Library > Links from other apps**
@@ -54,7 +56,6 @@ date when cutting the release.
   albums and a film with extras keep it, and their main button still plays one file. A
   series is a torrent in the category **Series** or with episode numbers such as `S01E02`
   in its file names.
-
 - **One card for a series under Continue watching.** The home screen of the Android app
   and the TV's **Watch Next** row show only the episode of a series you watched last.
   Switching episodes inside the player left a card for each one. Where the others stopped
