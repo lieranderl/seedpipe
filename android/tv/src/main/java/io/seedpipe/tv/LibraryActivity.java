@@ -4002,6 +4002,8 @@ public final class LibraryActivity extends Activity {
     private static final String MX = "com.mxtech.videoplayer";
     /** DDD Video Player. */
     private static final String DDD = "top.rootu.dddplayer";
+    /** DDD Player Plus, a fork of it that takes the same list. */
+    private static final String DDD_PLUS = "io.github.edembey.dddplayer";
     /** Just+ Player (Just Player, com.brouken.player, takes no list). */
     private static final String JUST_PLUS = "com.justplus.player";
     /** Just+ 2.1.1, the first that takes a list (2.22.2 is 2022002). */
@@ -4144,7 +4146,7 @@ public final class LibraryActivity extends Activity {
     private Intent listed(Intent launch, String pkg, PlayList list) {
         if (pkg.startsWith(VIMU)) return vimuList(launch, pkg, list);
         if (pkg.startsWith(MX)) return mxList(launch, list);
-        if (pkg.equals(DDD)) return dddList(launch, list);
+        if (pkg.equals(DDD) || pkg.equals(DDD_PLUS)) return dddList(launch, list);
         if (pkg.equals(JUST_PLUS)) return versionOf(pkg) >= JUST_PLUS_LISTS ? justPlusList(launch, list) : null;
         if (pkg.startsWith(UPLAYER)) return uplayerList(launch, list);
         // VLC opens the playlist like a video, which also lets it load the first file's subtitles.

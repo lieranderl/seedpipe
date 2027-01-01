@@ -63,6 +63,8 @@ date when cutting the release.
 
 ### Fixed
 
+- The Android app gives DDD Player Plus, a fork of DDD Video Player, the whole list of
+  episodes too. It got one episode at a time.
 - The Android app gives a player the number of the episode with the title, as in
   **Some Show · E02**, also when it plays only one. It gave the title of the series alone.
 - The Android app waits for a magnet link whose details peers are slow to send. After
