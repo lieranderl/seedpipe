@@ -2068,13 +2068,14 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-discovery"
-version = "1.0.1"
+version = "1.10.1"
 dependencies = [
  "futures",
  "librqbit-core",
  "librqbit-dht",
  "librqbit-dualstack-sockets",
  "librqbit-tracker-comms",
+ "network-interface",
  "reqwest",
  "rustls",
  "seedpipe-wire",
@@ -2088,7 +2089,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-engine"
-version = "1.0.1"
+version = "1.10.1"
 dependencies = [
  "bytes",
  "futures",
@@ -2126,7 +2127,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-httpd"
-version = "1.0.1"
+version = "1.10.1"
 dependencies = [
  "axum",
  "futures",
@@ -2150,7 +2151,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-sched"
-version = "1.0.1"
+version = "1.10.1"
 dependencies = [
  "seedpipe-types",
  "smallvec",
@@ -2158,7 +2159,7 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-store"
-version = "1.0.1"
+version = "1.10.1"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -2172,11 +2173,11 @@ dependencies = [
 
 [[package]]
 name = "seedpipe-types"
-version = "1.0.1"
+version = "1.10.1"
 
 [[package]]
 name = "seedpipe-wire"
-version = "1.0.1"
+version = "1.10.1"
 dependencies = [
  "dontfrag",
  "futures",
@@ -2354,9 +2355,9 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "smallvec"
-version = "1.16.6"
+version = "1.16.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+checksum = "b6aa7f1a21ff270100763253ce249fb77ec7838eb9cf1607f9ce5c900478484e"
 
 [[package]]
 name = "socket2"
