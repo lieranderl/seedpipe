@@ -103,6 +103,7 @@ fn the_rest_of_a_trimmed_piece_is_served_as_before() {
     let mut rest = vec![0; (LEN - first) as usize];
     assert_eq!(v.copy_to(first, &mut rest), rest.len());
     assert_eq!(rest, &data[first as usize..]);
+    assert_eq!(v.copy_to(0, &mut rest), 0, "its start is gone");
     drop(v);
 
     // Again, further on: the numbers count from the start of the piece.

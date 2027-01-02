@@ -624,11 +624,15 @@ impl VerifiedPiece {
         }
     }
 
-    /// Copy bytes starting at `off` into `dst`. Returns how many were copied.
+    /// Copy bytes starting at `off` into `dst`. Returns how many were copied: none
+    /// from a part that is no longer in memory ([`Self::starts_at`]).
     pub fn copy_to(&self, mut off: u32, dst: &mut [u8]) -> usize {
         let mut done = 0;
         while done < dst.len() && off < self.len() {
             let chunk = self.slice(off, (dst.len() - done) as u32);
+            if chunk.is_empty() {
+                break;
+            }
             dst[done..done + chunk.len()].copy_from_slice(&chunk);
             done += chunk.len();
             off += chunk.len() as u32;
