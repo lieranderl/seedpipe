@@ -121,6 +121,9 @@ pub(crate) enum ActorMsg {
     },
     /// Where to is in its [`ReaderState`], which may be newer than the message.
     ReaderMoved(ReaderId),
+    /// It read on inside a large piece (`Event::ReaderPlayed`). The next one comes
+    /// soon: if this one does not fit in the inbox, nothing is lost.
+    ReaderPlayed(ReaderId),
     ReaderWaiting {
         id: ReaderId,
         piece: PieceIdx,
@@ -909,6 +912,12 @@ impl Actor {
                         let pos = st.pos.load(Ordering::Acquire);
                         self.feed(Event::ReaderMoved { id, pos });
                     }
+                }
+            }
+            ActorMsg::ReaderPlayed(id) => {
+                if let Some(st) = self.readers.get(&id) {
+                    let pos = st.pos.load(Ordering::Acquire);
+                    self.feed(Event::ReaderPlayed { id, pos });
                 }
             }
             ActorMsg::ReaderWaiting { id, piece } => {
@@ -1928,7 +1937,10 @@ impl Actor {
             let all_resident = ready >= remaining;
             let window = info.readahead_bytes.min(remaining);
             let pieces = geometry.pieces_for(ByteRange::new(pos, pos + window));
-            let missing = pieces.clone().filter(|&p| !shared.has(PieceIdx(p)));
+            let missing = pieces.clone().filter(|&p| {
+                let start = geometry.piece_range(PieceIdx(p)).start;
+                !shared.has_from(PieceIdx(p), pos.saturating_sub(start) as u32)
+            });
             let (mut lacks, mut lacks_bytes) = (0, 0);
             for p in missing.map(PieceIdx) {
                 lacks += 1;
@@ -2637,6 +2649,9 @@ impl Actor {
             Command::Evict(piece) => {
                 self.store.evict(piece);
             }
+            Command::Trim { piece, slabs } => {
+                self.store.trim(piece, slabs);
+            }
             Command::Escalate { reader, level } => {
                 // Ladder: 1 s widen dup, 3 s poke discovery, 10 s warn (DESIGN §10).
                 self.counters
@@ -2883,10 +2898,11 @@ pub(crate) fn ready_from(
         let Some(piece) = geometry.piece_at(next) else {
             break;
         };
-        if !shared.has(piece) {
+        let range = geometry.piece_range(piece);
+        if !shared.has_from(piece, (next - range.start) as u32) {
             break;
         }
-        next = geometry.piece_range(piece).end.min(end);
+        next = range.end.min(end);
     }
     next - start
 }

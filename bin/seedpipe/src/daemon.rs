@@ -148,7 +148,7 @@ pub(crate) struct ServeOptions {
     /// RAM budget for torrent payload cache, e.g. 32MiB or 64MB.
     ///
     /// A bare number means bytes. Defaults to 64 MiB on desktop or 32 MiB on tv.
-    /// The engine may raise the budget to fit four pieces for every torrent.
+    /// The engine raises the budget for a torrent whose pieces are too large for it.
     #[arg(long, value_name = "SIZE", env = "SEEDPIPE_CACHE", value_parser = crate::parse_size, help_heading = "Torrent engine")]
     cache: Option<u64>,
     /// Most the cache may grow to while a stream downloads flat out, e.g.

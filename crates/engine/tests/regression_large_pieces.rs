@@ -1,6 +1,6 @@
-//! The payload cap is raised to 4 pieces only for torrents in use, and the memory
-//! goes back to the configured cache while another film plays, with or without a
-//! cache burst.
+//! The payload cap is raised to what large pieces need (4 of them, or 3 and their
+//! played part freed) only for torrents in use, and the memory goes back to the
+//! configured cache while another film plays, with or without a cache burst.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod support;
@@ -15,7 +15,11 @@ use std::{
 
 use futures::StreamExt;
 use seedpipe_engine::{AddOptions, BurstState, Engine, EngineConfig, FileReader, TorrentHandle};
-use seedpipe_types::{FileIdx, SLAB_LEN};
+use seedpipe_types::{BLOCK_LEN, FileIdx, PieceIdx, SLAB_LEN};
+use seedpipe_wire::{
+    Capabilities, Control, FastMessage, Frame, Handshake, Id20, Message, PeerConnection, Request,
+    Role,
+};
 use support::{Faults, Fixture, seeder};
 
 const MIB: u64 = 1 << 20;
@@ -197,5 +201,148 @@ async fn a_failed_torrent_does_not_keep_the_cap_raised() {
     })
     .await;
     until("the cap falls", || cap(&eng) == CACHE).await;
+    eng.shutdown().await;
+}
+
+/// Pieces of 16 MiB: a cache of 32 MiB is raised to 3 of them, not 4.
+const PIECE: u64 = 16 * MIB;
+const FREES: u64 = 48 * MIB;
+
+/// A film of 7 such pieces, and an engine with a cache of 32 MiB.
+async fn film_with_16_mib_pieces(listen: bool) -> (Engine, Fixture, TorrentHandle) {
+    let fx = Fixture::new(PIECE as u32, &[7 * PIECE], 3);
+    let eng = Engine::start(EngineConfig {
+        cache_bytes: 32 * MIB,
+        cache_burst_bytes: 0,
+        dht: false,
+        listen: listen.then(|| ([127, 0, 0, 1], 0).into()),
+        upnp: false,
+        encryption: seedpipe_engine::Encryption::Off,
+        sleep_after: Duration::from_secs(600),
+        ..EngineConfig::default()
+    })
+    .await;
+    let t = add(&eng, &fx).await;
+    (eng, fx, t)
+}
+
+/// Read on to `to`; the bytes must be the film's.
+async fn play(r: &mut FileReader, fx: &Fixture, to: u64) {
+    while r.position() < to {
+        let at = r.position() as usize;
+        let frame = tokio::time::timeout(Duration::from_secs(20), r.next())
+            .await
+            .expect("stream stalled")
+            .expect("the film goes on")
+            .expect("stream error");
+        assert!(
+            frame == fx.data[at..at + frame.len()],
+            "wrong bytes at {at}"
+        );
+    }
+}
+
+/// The played part of 16 MiB pieces is freed: the film plays in 48 MiB, a jump back
+/// of 20 MiB reads on from memory, and one farther back fetches what is gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_film_with_16_mib_pieces_plays_in_3_of_them() {
+    let (eng, fx, t) = film_with_16_mib_pieces(false).await;
+    let mut player = t.open(FileIdx(0), 0).unwrap();
+    assert_eq!(cap(&eng), FREES);
+    let mut most = 0;
+    for mib in 1..=74 {
+        play(&mut player, &fx, mib * MIB).await;
+        most = most.max(used(&eng));
+    }
+    // One piece over the cap is allowed for what a player waits for.
+    assert!(most <= FREES + PIECE, "{} MiB used", most / MIB);
+    // At 74 MiB, piece 3 (48 to 64 MiB) is kept from 50 MiB on, and pieces 4 and 5
+    // are what the player needs next.
+    until("piece 5 is there and the played part of 3 is not", || {
+        t.status().pieces_verified == 6 && !t.has_piece(PieceIdx(3))
+    })
+    .await;
+
+    let mut back = t.open(FileIdx(0), 54 * MIB).unwrap();
+    drop(player);
+    play(&mut back, &fx, 64 * MIB).await;
+    assert_eq!(t.status().pieces_verified, 6, "all from memory");
+    let mut farther = t.open(FileIdx(0), 48 * MIB).unwrap();
+    drop(back);
+    play(&mut farther, &fx, 7 * PIECE).await;
+    assert!(t.status().pieces_verified >= 8, "piece 3 again, and 6");
+    assert_eq!(t.status().pieces_failed, 0);
+    eng.shutdown().await;
+}
+
+/// A peer that asks for the freed part of a piece is told no, as for a piece that is
+/// gone, and gets what is still there. One that connects later is not told of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_peer_is_refused_the_freed_part_of_a_piece() {
+    let (eng, fx, t) = film_with_16_mib_pieces(true).await;
+    let mut player = t.open(FileIdx(0), 0).unwrap();
+    play(&mut player, &fx, 74 * MIB).await;
+    until("the played part of piece 3 is freed", || {
+        !t.has_piece(PieceIdx(3))
+    })
+    .await;
+
+    let sock = tokio::net::TcpStream::connect(("127.0.0.1", eng.peer_port()))
+        .await
+        .unwrap();
+    let caps = Capabilities {
+        extended: false,
+        fast: true,
+        dht: false,
+    };
+    let hello = Handshake::new(fx.info_hash, Id20::new([9; 20]), caps);
+    let mut peer = PeerConnection::open(sock, &hello, Role::Outbound)
+        .await
+        .unwrap();
+    let ask = |begin: u32| {
+        Message::Request(Request {
+            index: 3,
+            begin,
+            length: BLOCK_LEN,
+        })
+    };
+    let last = PIECE as u32 - BLOCK_LEN;
+    let (mut refused, mut served) = (false, false);
+    peer.send_fast(FastMessage::HaveNone).await.unwrap();
+    peer.send(&Message::Interested).await.unwrap();
+    let talk = async {
+        while !(refused && served) {
+            let begin = match peer.receive().await.unwrap() {
+                Frame::Control(Control::Base(Message::Bitfield(have))) => {
+                    let has = |p: usize| have.as_ref()[p / 8] & (0x80 >> (p % 8)) != 0;
+                    assert!(has(4) && !has(3) && !has(0), "{:?}", have.as_ref());
+                    continue;
+                }
+                Frame::Control(Control::Base(Message::Unchoke)) => {
+                    peer.send(&ask(0)).await.unwrap();
+                    peer.send(&ask(last)).await.unwrap();
+                    continue;
+                }
+                Frame::Control(Control::Fast(FastMessage::Reject { index, begin, .. })) => {
+                    assert_eq!((index, begin), (3, 0));
+                    refused = true;
+                    continue;
+                }
+                Frame::Piece(h) => {
+                    assert_eq!((h.index, h.begin, h.len), (3, last, BLOCK_LEN));
+                    h.begin
+                }
+                _ => continue,
+            };
+            let mut block = vec![0; BLOCK_LEN as usize];
+            peer.read_piece_into(&mut block).await.unwrap();
+            let at = (3 * PIECE) as usize + begin as usize;
+            assert!(block == fx.data[at..][..block.len()]);
+            served = true;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), talk)
+        .await
+        .expect("no answer");
     eng.shutdown().await;
 }

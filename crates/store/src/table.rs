@@ -8,7 +8,7 @@
 
 use std::{collections::BTreeSet, task::Waker};
 
-use seedpipe_types::{Gen, Geometry, PieceIdx, Tick};
+use seedpipe_types::{Gen, Geometry, PieceIdx, SLAB_LEN, Tick};
 
 use crate::{
     piece::{PartialPiece, SealError, VerifiedPiece},
@@ -62,12 +62,12 @@ pub type EvictNotify = Box<dyn Fn(PieceIdx, Gen) + Send + Sync>;
 pub struct TorrentShared {
     slots: Box<[Slot]>,
     verified_count: AtomicU64,
-    slabs_per_piece: Box<[u16]>,
     piece_lens: Box<[u32]>,
     lru: Mutex<BTreeSet<(Tick, u32)>>,
     lru_head: AtomicU64,
     turn: AtomicU8,
-    stolen: Mutex<Vec<(PieceIdx, Gen)>>,
+    /// Pieces the pool took since the last turn, with the slabs each held.
+    stolen: Mutex<Vec<(PieceIdx, Gen, u32)>>,
     has_stolen: AtomicBool,
     pub(crate) budget: std::sync::Arc<BudgetShare>,
     notify: EvictNotify,
@@ -110,8 +110,16 @@ impl TorrentShared {
         self.slot(p)?.verified.load()
     }
 
+    /// Whether all of `p` is verified and in memory.
     pub fn has(&self, p: PieceIdx) -> bool {
-        self.slot(p).is_some_and(|s| s.verified.is_some())
+        self.has_from(p, 0)
+    }
+
+    /// Whether `p` is verified and in memory from its byte `off` on: a piece loses
+    /// its first slabs once they have been played ([`Self::trim`]).
+    pub fn has_from(&self, p: PieceIdx, off: u32) -> bool {
+        self.slot(p)
+            .is_some_and(|s| s.verified.check(|v| v.starts_at() <= off))
     }
 
     /// The partial instance peer tasks claim blocks in.
@@ -125,6 +133,11 @@ impl TorrentShared {
             Some(EVICTABLE) => Residency::Evictable,
             _ => Residency::Absent,
         }
+    }
+
+    /// The cap of the pool the pieces live in.
+    pub fn cap_bytes(&self) -> u64 {
+        self.pool.cap_bytes()
     }
 
     pub fn waiters(&self) -> &WaiterMap {
@@ -175,14 +188,34 @@ impl TorrentShared {
         }
     }
 
-    fn drop_verified(&self, slot: &Slot) -> Option<Gen> {
+    /// Free the first `slabs` slabs of verified piece `p`, which every reader has
+    /// played (DESIGN §6). The scheduler releases their reservation in the same
+    /// turn. Returns false if `p` is not verified or loses nothing by it. Actor only.
+    pub fn trim(&self, p: PieceIdx, slabs: u16) -> bool {
+        let Some(slot) = self.slot(p) else {
+            return false;
+        };
+        let first = u32::from(slabs);
+        let Some(old) = slot
+            .verified
+            .load()
+            .filter(|v| v.starts_at() < first * SLAB_LEN && first * SLAB_LEN < v.len())
+        else {
+            return false;
+        };
+        slot.verified.swap(Some(old.without_first(first)));
+        true
+    }
+
+    /// Returns the generation dropped and how many slabs it held.
+    fn drop_verified(&self, slot: &Slot) -> Option<(Gen, u32)> {
         let old = slot.verified.swap(None);
         if let Some(v) = &old {
             self.verified_count.fetch_sub(1, Ordering::Relaxed);
-            v.partial().orphan_slabs();
+            v.orphan_slabs();
         }
         slot.state.store(ABSENT, Ordering::Release);
-        old.map(|v| v.generation())
+        old.map(|v| (v.generation(), v.num_slabs()))
     }
 
     fn unlink(&self, p: PieceIdx, slot: &Slot) {
@@ -291,14 +324,13 @@ impl TorrentShared {
         // Orphans first (used goes up), then the reservation goes back to the pool on
         // the scheduler's behalf. The next turn reports it; the scheduler's release of
         // it on `Evicted` is absorbed by the budget's stolen credit.
-        let Some(generation) = self.drop_verified(slot) else {
+        let Some((generation, slabs)) = self.drop_verified(slot) else {
             return (Steal::Skipped, None);
         };
-        let slabs = self.slabs_per_piece[p.usize()] as u32;
         self.budget.held.fetch_sub(slabs as u64, Ordering::AcqRel);
         self.pool.uncharge(slabs as u64);
         self.pool.count_steal();
-        lock(&self.stolen).push((p, generation));
+        lock(&self.stolen).push((p, generation, slabs));
         self.has_stolen.store(true, Ordering::Release);
         (Steal::Took(slabs), Some((p, generation)))
     }
@@ -340,7 +372,6 @@ impl TorrentStore {
                 })
                 .collect(),
             verified_count: AtomicU64::new(0),
-            slabs_per_piece: pieces.clone().map(|p| geom.slabs_in(p)).collect(),
             piece_lens: pieces.map(|p| geom.piece_size(p)).collect(),
             lru: Mutex::new(BTreeSet::new()),
             lru_head: AtomicU64::new(Tick::MAX),
@@ -403,12 +434,9 @@ impl TorrentStore {
             return Vec::new();
         }
         let stolen = std::mem::take(&mut *lock(&self.shared.stolen));
-        let slabs: u64 = stolen
-            .iter()
-            .map(|(p, _)| self.shared.slabs_per_piece[p.usize()] as u64)
-            .sum();
-        self.budget.add_stolen_credit(slabs as u32);
-        stolen
+        let slabs = stolen.iter().map(|&(_, _, slabs)| slabs).sum();
+        self.budget.add_stolen_credit(slabs);
+        stolen.into_iter().map(|(p, g, _)| (p, g)).collect()
     }
 
     /// End a turn: return deferred releases to the pool and let it steal again.

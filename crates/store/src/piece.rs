@@ -440,7 +440,10 @@ impl PartialPiece {
             return Err(SealError::NotVerified);
         }
         Ok(Arc::new(VerifiedPiece {
-            inner: this.clone(),
+            piece: this.piece,
+            generation: this.generation,
+            len: this.len,
+            data: Data::Whole(this.clone()),
         }))
     }
 }
@@ -509,35 +512,96 @@ impl Drop for BlockClaim {
     }
 }
 
-/// A verified, immutable piece.
+/// A verified, immutable piece, or what is left of one whose first slabs were
+/// freed once every reader had played them ([`crate::TorrentShared::trim`]).
 pub struct VerifiedPiece {
-    inner: Arc<PartialPiece>,
+    piece: PieceIdx,
+    generation: Gen,
+    len: u32,
+    data: Data,
+}
+
+enum Data {
+    Whole(Arc<PartialPiece>),
+    /// The slabs from number `first` on.
+    Tail {
+        first: u32,
+        slabs: Box<[Arc<SlabRef>]>,
+    },
 }
 
 impl VerifiedPiece {
     pub fn piece(&self) -> PieceIdx {
-        self.inner.piece
+        self.piece
     }
     pub fn generation(&self) -> Gen {
-        self.inner.generation
+        self.generation
     }
+    /// The length of the piece, whatever is left of it.
     pub fn len(&self) -> u32 {
-        self.inner.len
+        self.len
     }
     pub fn is_empty(&self) -> bool {
-        self.inner.len == 0
+        self.len == 0
     }
+    /// Slabs in memory.
     pub fn num_slabs(&self) -> u32 {
-        self.inner.num_slabs()
+        match &self.data {
+            Data::Whole(p) => p.num_slabs(),
+            Data::Tail { slabs, .. } => slabs.len() as u32,
+        }
+    }
+    /// Where the bytes still in memory start: 0 unless the piece was trimmed.
+    pub fn starts_at(&self) -> u32 {
+        match &self.data {
+            Data::Whole(_) => 0,
+            Data::Tail { first, .. } => first * SLAB_LEN,
+        }
     }
 
-    pub(crate) fn partial(&self) -> &Arc<PartialPiece> {
-        &self.inner
+    /// The slab holding byte `off`, if it is in memory.
+    fn slab_at(&self, off: u32) -> Option<&Arc<SlabRef>> {
+        match &self.data {
+            Data::Whole(p) => p.slab_at(off),
+            Data::Tail { first, slabs } => {
+                slabs.get((off / SLAB_LEN).checked_sub(*first)? as usize)
+            }
+        }
+    }
+
+    /// Count the slabs in memory as orphans: the piece is dropped from the table.
+    pub(crate) fn orphan_slabs(&self) {
+        match &self.data {
+            Data::Whole(p) => p.orphan_slabs(),
+            Data::Tail { slabs, .. } => slabs.iter().for_each(|s| {
+                s.mark_orphan();
+            }),
+        }
+    }
+
+    /// The same piece without its first `first` slabs. Those are counted as orphans
+    /// here, before their reservation is released: a body may still be sending them.
+    pub(crate) fn without_first(&self, first: u32) -> Arc<Self> {
+        let all = self.len.div_ceil(SLAB_LEN);
+        let slab = |i: u32| self.slab_at(i * SLAB_LEN);
+        (0..first.min(all)).filter_map(slab).for_each(|s| {
+            s.mark_orphan();
+        });
+        Arc::new(Self {
+            piece: self.piece,
+            generation: self.generation,
+            len: self.len,
+            data: Data::Tail {
+                first,
+                slabs: (first..all).filter_map(slab).cloned().collect(),
+            },
+        })
     }
 
     /// Up to `max` bytes starting at `off`, without copying. A slice never crosses a
     /// 64 KiB slab boundary, so callers chain slices to fill larger frames. A slice
-    /// keeps only its own slab alive, not the whole piece.
+    /// keeps only its own slab alive, not the whole piece. Empty for bytes that are
+    /// no longer in memory ([`Self::starts_at`]).
     pub fn slice(&self, off: u32, max: u32) -> Bytes {
         if off >= self.len() || max == 0 {
             return Bytes::new();
@@ -546,7 +610,7 @@ impl VerifiedPiece {
             .len()
             .min(off.saturating_add(max))
             .min((off / SLAB_LEN + 1) * SLAB_LEN);
-        match self.inner.slab_at(off) {
+        match self.slab_at(off) {
             Some(slab) => {
                 // SAFETY: the offset is inside the slab (`off % SLAB_LEN`).
                 let ptr = unsafe { slab.ptr().add((off % SLAB_LEN) as usize) };
@@ -560,11 +624,15 @@ impl VerifiedPiece {
         }
     }
 
-    /// Copy bytes starting at `off` into `dst`. Returns how many were copied.
+    /// Copy bytes starting at `off` into `dst`. Returns how many were copied: none
+    /// from a part that is no longer in memory ([`Self::starts_at`]).
     pub fn copy_to(&self, mut off: u32, dst: &mut [u8]) -> usize {
         let mut done = 0;
         while done < dst.len() && off < self.len() {
             let chunk = self.slice(off, (dst.len() - done) as u32);
+            if chunk.is_empty() {
+                break;
+            }
             dst[done..done + chunk.len()].copy_from_slice(&chunk);
             done += chunk.len();
             off += chunk.len() as u32;

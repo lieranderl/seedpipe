@@ -5,7 +5,9 @@
 
 use std::sync::Arc;
 
-use seedpipe_types::{BLOCK_LEN, BitSet, BlockKey, Gen, Geometry, PeerSlot, PieceIdx, Tick};
+use seedpipe_types::{
+    BLOCK_LEN, BitSet, BlockKey, Gen, Geometry, PeerSlot, PieceIdx, SLAB_LEN, Tick,
+};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum PieceState {
@@ -132,6 +134,11 @@ impl Store {
     }
     pub fn is_published(&self, p: PieceIdx) -> bool {
         self.state(p) == PieceState::Published
+    }
+    /// Whether `p` is published and its bytes from `off` on are still in memory.
+    pub fn is_readable(&self, p: PieceIdx, off: u32) -> bool {
+        let freed = |s: &Slot| (0..(off / SLAB_LEN + 1) as usize).any(|i| s.slabs.get(i));
+        self.is_published(p) && self.slot(p).is_some_and(freed)
     }
     /// Bytes of published pieces after `p`.
     pub fn published_bytes_after(&self, p: PieceIdx) -> u64 {
@@ -395,6 +402,28 @@ impl Store {
         let read = s.read;
         self.free(piece.usize());
         Ok(read)
+    }
+
+    /// `Trim`: free the first `slabs` slabs of a published piece.
+    pub fn trim(&mut self, piece: PieceIdx, slabs: u16) -> Result<(), String> {
+        let all = self.geom.slabs_in(piece);
+        let Some(s) = self.slots.get_mut(piece.usize()) else {
+            return Err(format!("trim of piece {piece} out of range"));
+        };
+        if s.state != PieceState::Published || slabs >= all {
+            return Err(format!(
+                "trim of piece {piece} to {slabs} of {all} slabs in state {:?}",
+                s.state
+            ));
+        }
+        let freed = (0..slabs as usize)
+            .filter(|&i| s.slabs.set(i, false))
+            .count();
+        if freed == 0 {
+            return Err(format!("trim of piece {piece} frees nothing"));
+        }
+        self.slabs_held -= freed as u32;
+        Ok(())
     }
 
     /// A published piece marked evictable: what `pressure_victims` picks.

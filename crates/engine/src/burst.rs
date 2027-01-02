@@ -17,7 +17,7 @@
 //!   to read, partial pieces, torrents in the middle of a turn) is retried on the
 //!   next tick, every 500 ms, until the cap is back at its target.
 //!
-//! It also holds the floor under the cap, 4 pieces of every torrent in use (R3):
+//! It also holds the floor under the cap, [`cap_floor`] of every torrent in use (R3):
 //! [`raise`] lifts it before a stream opens, and a tick lets it down once no
 //! such torrent needs it. Without a configured burst, ticks run only for that
 //! ([`settle`]).
@@ -31,7 +31,7 @@
 use std::sync::{Weak, atomic::Ordering};
 use std::time::Duration;
 
-use seedpipe_sched::{Burst, BurstConfig, BurstDemand, BurstState};
+use seedpipe_sched::{Burst, BurstConfig, BurstDemand, BurstState, cap_floor};
 use seedpipe_store::SlabPool;
 use seedpipe_types::{Clock, SLAB_LEN, Tick, ticks};
 use tokio_util::sync::CancellationToken;
@@ -73,7 +73,7 @@ pub struct BurstStatus {
     pub state: BurstState,
     /// The pool's cap now.
     pub cap: u64,
-    /// The configured cap (raised to hold 4 pieces of every torrent in use).
+    /// The configured cap (raised to what every torrent in use needs, [`cap_floor`]).
     pub base: u64,
     /// The cap the burst wants now.
     pub target: u64,
@@ -269,8 +269,7 @@ pub(crate) fn demand<'a>(
         .fold(BurstDemand::NONE, BurstDemand::merge)
 }
 
-/// The base cap for `torrents`: `cache`, raised to hold 4 pieces of each one in
-/// use (R3).
+/// The base cap for `torrents`: `cache`, raised to what each one in use needs (R3).
 pub(crate) fn base_for<'a>(
     torrents: impl IntoIterator<Item = &'a TorrentHandle>,
     cache: u64,
@@ -278,15 +277,15 @@ pub(crate) fn base_for<'a>(
     torrents
         .into_iter()
         .filter(|t| t.in_use())
-        .map(|t| 4 * t.meta().geometry.piece_len() as u64)
+        .map(|t| cap_floor(t.meta().geometry.piece_len() as u64))
         .fold(cache, u64::max)
 }
 
-/// Make room for 4 pieces of `piece_len` bytes (R3) before a stream that needs
-/// them reads. Its torrent already counts as in use, so no tick takes the room
-/// away again. The registry is not needed, nor locked: callers hold other locks.
+/// Make the room a torrent with pieces of `piece_len` bytes needs (R3) before a
+/// stream of it reads. It already counts as in use, so no tick takes the room away
+/// again. The registry is not needed, nor locked: callers hold other locks.
 pub(crate) fn raise(inner: &EngineInner, piece_len: u64) {
-    let base = 4 * piece_len;
+    let base = cap_floor(piece_len);
     {
         let mut ctl = crate::lock(&inner.burst);
         if base <= ctl.policy.base() {
@@ -294,7 +293,7 @@ pub(crate) fn raise(inner: &EngineInner, piece_len: u64) {
         }
         ctl.set_base(base, &inner.pool);
     }
-    tracing::warn!(cap = base, "memory cap raised to hold 4 pieces");
+    tracing::warn!(cap = base, piece_len, "memory cap raised for large pieces");
 }
 
 /// One controller tick on the engine.

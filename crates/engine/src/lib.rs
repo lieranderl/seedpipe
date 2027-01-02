@@ -127,8 +127,9 @@ use reader::ReaderState;
 /// Engine configuration.
 #[derive(Clone, Debug)]
 pub struct EngineConfig {
-    /// Payload memory cap (DESIGN §6). Raised to 4 pieces of the largest-piece
-    /// torrent in use, up to [`PAYLOAD_CEILING_BYTES`] (or this, if larger).
+    /// Payload memory cap (DESIGN §6). Raised to what the largest-piece torrent in
+    /// use needs ([`seedpipe_sched::cap_floor`]), up to [`PAYLOAD_CEILING_BYTES`] (or
+    /// this, if larger).
     pub cache_bytes: u64,
     /// Cache burst (DESIGN §6.4): the most the payload cap may grow to, in
     /// total, while a reader is download-bound and more readahead would make it
@@ -2296,7 +2297,7 @@ impl TorrentHandle {
         self.inner.next_reader.load(Ordering::SeqCst)
     }
 
-    /// Whether piece `p` is verified and in memory.
+    /// Whether all of piece `p` is verified and in memory.
     pub fn has_piece(&self, p: seedpipe_types::PieceIdx) -> bool {
         self.inner.shared().has(p)
     }

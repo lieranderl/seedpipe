@@ -14,6 +14,16 @@ date when cutting the release.
 
 ## [Unreleased]
 
+### Changed
+
+- **Less memory for torrents with very large pieces.** While a film with 16 MiB pieces
+  plays, Seedpipe holds up to 48 MiB of it instead of 64 MiB, and with 32 MiB pieces up
+  to 96 MiB instead of 128 MiB. It used to keep the pieces you had already watched whole;
+  now it frees the watched part of a piece bit by bit, and keeps the last 24 MiB for a
+  jump back. This matters where the cache is small, such as the 32 MiB on TVs and routers.
+  Torrents with pieces up to 12 MiB play as before, and so does everything in a cache that
+  holds four pieces, also one that grew while downloading.
+
 ## [1.11.0] - 2027-01-01
 
 ### Added

@@ -641,7 +641,8 @@ enum Cmd {
         listen: Option<SocketAddr>,
         /// RAM budget for torrent payload cache, e.g. 64MiB or 128MB.
         ///
-        /// A bare number means bytes. The engine may raise the budget to fit four pieces.
+        /// A bare number means bytes. The engine raises the budget for a torrent whose
+        /// pieces are too large for it.
         #[arg(long, value_name = "SIZE", default_value = "64MiB", value_parser = parse_size)]
         cache: u64,
         /// Most the cache may grow to while the stream downloads flat out, e.g.

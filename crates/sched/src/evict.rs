@@ -11,7 +11,7 @@
 //! an active reader evicts a verified protected piece no reader is at, ranked by
 //! how little it costs (`last_resort_victim`), so a full budget cannot stop a reader.
 
-use seedpipe_types::{PieceIdx, SlabBudget, Tick};
+use seedpipe_types::{PieceIdx, SLAB_LEN, SlabBudget, Tick};
 use smallvec::SmallVec;
 
 use crate::api::Command;
@@ -19,6 +19,10 @@ use crate::peer::ReqState;
 use crate::piece::{NO_AUX, PState};
 use crate::reader::{CRIT, RState};
 use crate::{NEVER, Scheduler, violation};
+
+/// The played part of a large piece is freed at least this many slabs at a time
+/// (1 MiB).
+const TRIM_SLABS: u16 = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Victim {
@@ -303,6 +307,7 @@ impl Scheduler {
         pc.hash_upto = 0;
         pc.hash_inflight = false;
         pc.slabs = 0;
+        pc.freed = 0;
         pc.evictable = false;
         pc.ever_read = false;
         pc.st = PState::Absent;
@@ -317,10 +322,21 @@ impl Scheduler {
             self.resident.swap_remove(i);
         }
         self.rewind(p as u32);
-        self.dirty_all = true;
-        if self.critical_reservation.is_some()
-            && (self.critical_reservation == Some(p) || budget.headroom() > 0)
+        if self.critical_reservation == Some(p) {
+            self.critical_reservation = None;
+        }
+        self.memory_freed(budget);
+        self.drops += 1;
+        #[cfg(any(test, feature = "sim"))]
         {
+            self.cap_grace = self.cap_grace.min(self.reserved);
+        }
+    }
+
+    /// Slabs went back to the budget: what was refused for memory may fit now.
+    fn memory_freed(&mut self, budget: &dyn SlabBudget) {
+        self.dirty_all = true;
+        if self.critical_reservation.is_some() && budget.headroom() > 0 {
             self.critical_reservation = None;
         }
         self.normal_full = false;
@@ -331,10 +347,68 @@ impl Scheduler {
         self.out_of_memory = false;
         self.crit_full = false;
         self.crit_short = u32::MAX;
-        self.drops += 1;
-        #[cfg(any(test, feature = "sim"))]
-        {
-            self.cap_grace = self.cap_grace.min(self.reserved);
+    }
+
+    /// Whether the cap holds so few pieces that their played part is freed slab by
+    /// slab (`cap_floor`): kept whole, they would leave no room to read ahead.
+    pub(crate) fn trims(&self) -> bool {
+        self.cap_bytes < 4 * self.lay.piece_len
+    }
+
+    /// Free the part of each large piece that lies before what any reader needs or
+    /// keeps behind it, the last of it with the piece. A piece a reader needs again
+    /// from a freed part on is dropped too: it is fetched anew. Pinned pieces stay
+    /// whole, and so do those no reader protects: they are victims anyway.
+    pub(crate) fn trim_played(
+        &mut self,
+        now: Tick,
+        budget: &mut dyn SlabBudget,
+        out: &mut Vec<Command>,
+    ) {
+        if self.asleep {
+            return;
+        }
+        let trims = self.trims();
+        for (i, from) in self.kept_from().into_iter().enumerate() {
+            self.readers[i].kept_from = from;
+        }
+        let pieces: SmallVec<[u32; 16]> = self.resident.iter().copied().collect();
+        for p in pieces {
+            let i = p as usize;
+            let (start, freed) = (self.lay.piece_start(i), self.pieces[i].freed);
+            if self.pieces[i].st != PState::Verified {
+                continue;
+            }
+            let held = start + u64::from(freed) * SLAB_LEN as u64;
+            let needed = freed > 0 && self.readers.iter().any(|r| r.needs_before(p, held));
+            let from =
+                (self.readers.iter().filter_map(|r| r.keeps_from(p)).min()).filter(|_| trims);
+            let end = start + u64::from(self.geom.piece_size(PieceIdx(p)));
+            if needed || from.is_some_and(|from| from >= end) {
+                self.drop_piece(i, now, budget, out);
+                self.stats.evictions += 1;
+                out.push(Command::Evict(PieceIdx(p)));
+                continue;
+            }
+            let upto = from.map_or(0, |from| from.saturating_sub(start) / SLAB_LEN as u64) as u16;
+            if upto < freed + TRIM_SLABS {
+                continue;
+            }
+            let slabs = self.geom.slabs_in(PieceIdx(p));
+            let first = self.lay.slabs_of(i, slabs).start;
+            for sl in first + freed as usize..first + upto as usize {
+                self.slab_res.set(sl, false);
+            }
+            let n = upto - freed;
+            self.pieces[i].freed = upto;
+            self.pieces[i].slabs -= n;
+            budget.release(u32::from(n));
+            self.reserved = self.reserved.saturating_sub(u64::from(n));
+            self.memory_freed(budget);
+            out.push(Command::Trim {
+                piece: PieceIdx(p),
+                slabs: upto,
+            });
         }
     }
 

@@ -4,13 +4,13 @@
 //! Some invariants are about actions (an eviction of a protected piece, a request
 //! beyond depth): those are recorded when they happen (`violation!`) and reported here.
 
-use seedpipe_types::{SLAB_LEN, SlabBudget};
+use seedpipe_types::{PieceIdx, SLAB_LEN, SlabBudget};
 
 use crate::Scheduler;
 use crate::api::Violation;
 use crate::peer::ReqState;
 use crate::piece::{MAX_OPEN, NO_AUX, PState};
-use crate::reader::{CRIT, RA, RState, URG};
+use crate::reader::{CRIT, RA, RState, Reader, URG};
 
 macro_rules! ensure {
     ($cond:expr, $($arg:tt)*) => {{
@@ -181,6 +181,22 @@ impl Scheduler {
                 ensure!(
                     pc.slabs == 0 && pc.nrecv == 0,
                     "absent piece {p} holds memory"
+                );
+            }
+            if pc.freed > 0 {
+                let all = self.geom.slabs_in(PieceIdx(p as u32));
+                let kept = self.lay.piece_start(p) + u64::from(pc.freed) * SLAB_LEN as u64;
+                ensure!(
+                    pc.st == PState::Verified && pc.slabs > 0 && pc.slabs + pc.freed == all,
+                    "piece {p} {:?}: {} slabs held, {} freed, {all} in all",
+                    pc.st,
+                    pc.slabs,
+                    pc.freed
+                );
+                let needed = |r: &Reader| r.needs_before(p as u32, kept);
+                ensure!(
+                    self.asleep || !self.readers.iter().any(needed),
+                    "piece {p} lacks a freed part a reader needs"
                 );
             }
         }

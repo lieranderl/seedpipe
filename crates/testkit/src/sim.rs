@@ -315,6 +315,7 @@ struct Reader {
     last_poll: Tick,
     paused_sent: bool,
     moved_piece: u32,
+    told_pos: u64,
     moved_at: Tick,
     stalled_since: Option<Tick>,
     sample: usize,
@@ -1242,6 +1243,18 @@ impl<'a, D: Driver> Sim<'a, D> {
                         }
                     }
                     Err(e) => self.violation(format!("I3: {e}")),
+                }
+            }
+            Command::Trim { piece, slabs } => {
+                self.rep.commands.trims += 1;
+                let start = self.geom.piece_range(piece).start;
+                let freed = start..start + slabs as u64 * SLAB_LEN as u64;
+                let readers = self.players.iter().filter_map(|p| p.cur.as_ref());
+                if readers.into_iter().any(|r| freed.contains(&r.pos)) {
+                    self.violation(format!("I3: piece {piece} trimmed at a reader"));
+                }
+                if let Err(e) = self.store.trim(piece, slabs) {
+                    self.violation(format!("I3: {e}"));
                 }
             }
             Command::Escalate { level, .. } => {

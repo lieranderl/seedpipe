@@ -65,6 +65,7 @@ impl<D: Driver> Sim<'_, D> {
             last_poll: self.now,
             paused_sent: false,
             moved_piece: first.0,
+            told_pos: pos,
             moved_at: self.now,
             stalled_since: None,
             sample,
@@ -236,7 +237,8 @@ impl<D: Driver> Sim<'_, D> {
             let Some(piece) = self.geom.piece_at(r.pos) else {
                 break;
             };
-            if self.store.is_published(piece) {
+            let off = (r.pos - self.geom.piece_range(piece).start) as u32;
+            if self.store.is_readable(piece, off) {
                 let pend = self.geom.piece_range(piece).end.min(limit);
                 let n = pend - r.pos;
                 self.rep.bytes.read_by_players += n;
@@ -283,17 +285,19 @@ impl<D: Driver> Sim<'_, D> {
             r.paused_sent = false;
         }
         let cur_piece = self.geom.piece_at(r.pos.min(r.end - 1)).map_or(0, |p| p.0);
+        // While the played part of pieces is freed, every 1 MiB in between as well.
+        let trims =
+            (self.budget.cap() as u64) * (SLAB_LEN as u64) < 4 * self.geom.piece_len() as u64;
+        let (id, pos) = (r.rid, r.pos);
         if forced || (cur_piece != r.moved_piece && now - r.moved_at >= net.moved_min_interval) {
             r.moved_piece = cur_piece;
+            r.told_pos = r.pos;
             r.moved_at = now;
             self.rep.readers.moved_events += 1;
-            events.insert(
-                0,
-                Event::ReaderMoved {
-                    id: r.rid,
-                    pos: r.pos,
-                },
-            );
+            events.insert(0, Event::ReaderMoved { id, pos });
+        } else if trims && r.pos - r.told_pos >= 1 << 20 {
+            r.told_pos = r.pos;
+            events.insert(0, Event::ReaderPlayed { id, pos });
         }
         if !r.paused_sent && r.pos < r.end && now - r.last_poll >= net.pause_after {
             r.paused_sent = true;

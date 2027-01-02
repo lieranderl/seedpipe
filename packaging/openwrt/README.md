@@ -139,8 +139,8 @@ than 1 GB is free. The rest of the process comes on top. `cache` sets the first
 size and `cache_burst` the second.
 
 A torrent with very large pieces needs more than that, whatever these settings
-say: seedpipe makes room for four pieces, so 64 MiB for 16 MiB pieces and
-128 MiB for 32 MiB pieces, up to 256 MiB. Such pieces are usual in torrents of
+say: seedpipe makes room for three or four pieces, so 48 MiB for 16 MiB pieces
+and 96 MiB for 32 MiB pieces, up to 256 MiB. Such pieces are usual in torrents of
 many tens of gigabytes. On a router with little memory, pick a smaller release.
 
 ### What is written to the flash

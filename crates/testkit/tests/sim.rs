@@ -158,7 +158,7 @@ fn sim_large_pieces_small_cap() {
     let rep = run(&scn);
     show(&rep);
     let mut c = Checks::new("sim_large_pieces_small_cap");
-    // `clean` includes the cap: payload <= 32 MiB, plus one 16 MiB piece for Critical.
+    // `clean` includes the cap: payload <= 48 MiB, plus one 16 MiB piece for Critical.
     common(&mut c, &rep, true);
     // Progress: the 2 MB/s player must get most of its bytes (it plays ~60 s).
     let mib = rep.bytes.read_by_players / (1024 * 1024);
@@ -196,6 +196,52 @@ fn sim_large_pieces_small_cap() {
             &rep.golden_metrics(),
             0.10,
         );
+    }
+    c.finish();
+}
+
+/// Large pieces in a cap of 3 of them, whose played part is freed (R3), play from a
+/// swarm that barely keeps up as they do in one of 4, where they stay whole.
+/// (Regression: while every 1 MiB played made a new plan, slow peers were kept off
+/// the next 32 MiB piece: the waits for it got 12% longer, and there were three times
+/// as many stalls.)
+#[test]
+fn sim_large_pieces_slow_swarm() {
+    let mut c = Checks::new("sim_large_pieces_slow_swarm");
+    for piece in [16 * MIB, 32 * MIB] {
+        let floor = seedpipe_sched::cap_floor(piece);
+        let [freed, whole] = [floor, 4 * piece].map(|cap| {
+            let scenario = |seed| {
+                let mut scn = apply_env(scenarios::slow_swarm(seed, cap));
+                scn.piece_len = piece as u32;
+                scn.limits.check_every = 1024;
+                scn
+            };
+            let reps = run_all(&(1..=12).map(scenario).collect::<Vec<_>>());
+            for rep in &reps {
+                common(&mut c, rep, true);
+                c.require(
+                    (rep.commands.trims > 0) == (cap < 4 * piece),
+                    format!("{} trims in {} MiB", rep.commands.trims, cap / MIB),
+                );
+                c.require(
+                    rep.peak_held_bytes() <= cap,
+                    format!("held {} of {cap} bytes", rep.peak_held_bytes()),
+                );
+            }
+            let waits = reps.iter().flat_map(|r| &r.readers.waits);
+            let peak = reps.iter().map(SimReport::peak_held_bytes).max();
+            (waits.map(|w| ms(w.1)).sum::<f64>(), peak.unwrap_or(0) / MIB)
+        });
+        let line = format!(
+            "{} MiB pieces: waits {:.3} times as long with {} instead of {} MiB",
+            piece / MIB,
+            freed.0 / whole.0,
+            freed.1,
+            whole.1
+        );
+        c.target(freed.0 <= 1.08 * whole.0, format!("TARGET: {line}"));
+        c.note(line);
     }
     c.finish();
 }

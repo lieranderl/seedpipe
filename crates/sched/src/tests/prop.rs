@@ -12,7 +12,7 @@ use seedpipe_types::{
 };
 
 use super::{Budget, KIB};
-use crate::{Command, Event, MediaHints, SchedConfig, Scheduler};
+use crate::{Command, Event, MediaHints, SchedConfig, Scheduler, cap_floor};
 
 #[derive(Clone, Debug)]
 enum Op {
@@ -47,6 +47,11 @@ enum Op {
     Move {
         id: u8,
         frac: u16,
+    },
+    /// Read on by this many bytes.
+    ReadOn {
+        id: u8,
+        bytes: u32,
     },
     /// Open a prebuffer; some with an end (a film's index first).
     Warm {
@@ -89,6 +94,21 @@ fn op_rates() -> impl Strategy<Value = Op> {
         4 => (0u8..6, 0u8..RATES.len() as u8, 5u16..600).prop_map(|(slot, rate, lat_ms)| Op::Rate { slot, rate, lat_ms }),
         1 => (0u8..3).prop_map(Op::Bulk),
         2 => (0u8..3).prop_map(Op::Waiting),
+    ]
+}
+
+/// `op` for pieces of 16 MiB and more: whole runs of blocks arrive at once, so that
+/// pieces get verified, and players read on through them.
+fn op_large() -> impl Strategy<Value = Vec<Op>> {
+    prop_oneof![
+        4 => op().prop_map(|op| vec![op]),
+        8 => (64usize..1500, any::<u16>()).prop_map(|(blocks, hash)| {
+            let arrive = Op::Deliver { pick: 0, stale: false };
+            let mut ops = vec![arrive; blocks];
+            ops.extend([Op::Hash { pick: hash, ok: true }, Op::Hash { pick: 0, ok: true }]);
+            ops
+        }),
+        8 => (0u8..3, 1u32..12 << 20).prop_map(|(id, bytes)| vec![Op::ReadOn { id, bytes }]),
     ]
 }
 
@@ -142,6 +162,8 @@ struct Model {
     final_hash: BTreeSet<(u32, Gen)>,
     published: BTreeSet<u32>,
     evictable: BTreeSet<u32>,
+    /// Slabs freed from the start of published pieces.
+    freed: BTreeMap<u32, u16>,
     peers: BTreeMap<u32, (BitSet, bool)>,
     readers: BTreeMap<u8, (u32, bool)>,
 }
@@ -159,6 +181,7 @@ impl Model {
         self.generation.insert(p, to);
         self.published.remove(&p);
         self.evictable.remove(&p);
+        self.freed.remove(&p);
         Ok(())
     }
 
@@ -271,6 +294,15 @@ impl Model {
                     }
                     self.bump(p, cur.next())?;
                 }
+                Command::Trim { piece, slabs } => {
+                    if !self.published.contains(&piece.0) {
+                        return Err(format!("trim of unpublished {piece}"));
+                    }
+                    let before = self.freed.insert(piece.0, *slabs).unwrap_or(0);
+                    if *slabs <= before || *slabs >= g.slabs_in(*piece) {
+                        return Err(format!("{piece}: {before} slabs freed, now {slabs}"));
+                    }
+                }
                 Command::MarkEvictable { piece, on } => {
                     if *on {
                         if !self.published.contains(&piece.0) {
@@ -345,6 +377,9 @@ fn run(
     let mut grace = 0u32;
     for (step, op) in ops.into_iter().enumerate() {
         let mut failed = None;
+        // Walking all blocks of large pieces after each one that arrives takes too long.
+        let check =
+            piece_len < 1 << 20 || !matches!(op, Op::Deliver { .. }) || step.is_multiple_of(256);
         let ev = match op {
             Op::Join {
                 slot,
@@ -501,6 +536,18 @@ fn run(
                     _ => Event::ReaderMoved { id, pos },
                 }
             }
+            Op::ReadOn { id, bytes } => {
+                let id = ReaderId(id as u64);
+                let Some(info) = s.reader_info(id) else {
+                    continue;
+                };
+                let end = g.total_len();
+                let pos = (info.pos + u64::from(bytes)).min(end);
+                match g.piece_at(pos) == g.piece_at(info.pos) {
+                    true => Event::ReaderPlayed { id, pos },
+                    false => Event::ReaderMoved { id, pos },
+                }
+            }
             Op::Hold { id, on } => Event::PrebufferHold {
                 id: ReaderId(id as u64),
                 on,
@@ -532,7 +579,7 @@ fn run(
             }
             Op::Cap(pieces) => {
                 let bytes = pieces as u64 * piece_len as u64;
-                b.cap = (bytes.max(4 * piece_len as u64) / SLAB_LEN as u64) as u32;
+                b.cap = (bytes.max(cap_floor(piece_len as u64)) / SLAB_LEN as u64) as u32;
                 grace = grace.max(b.used.saturating_sub(b.cap));
                 Event::CapChanged { bytes }
             }
@@ -568,7 +615,7 @@ fn run(
         if let Err(e) = m.apply(&g, &out, failed) {
             return Err(TestCaseError::fail(format!("step {step} {label}: {e}")));
         }
-        if let Err(v) = s.check_invariants(&b) {
+        if check && let Err(v) = s.check_invariants(&b) {
             return Err(TestCaseError::fail(format!("step {step} {label}: {v}")));
         }
         prop_assert_eq!(
@@ -642,5 +689,26 @@ proptest! {
     ) {
         prop_assume!(files.iter().sum::<u64>() > 0);
         run(piece_len, files, cap_pieces, ops, defaults)?;
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 48, max_shrink_iters: 0, ..ProptestConfig::default() })]
+
+    /// Large pieces in a cap of 3 of them, whose played part is freed, and in a
+    /// larger one that comes and goes.
+    #[test]
+    fn prop_sched_store_model_large_pieces(
+        piece_len in prop_oneof![Just(16u32 << 20), Just(20 << 20), Just(32 << 20)],
+        files in prop::collection::vec(100u64 << 20..400 << 20, 1..3),
+        cap_pieces in 2u8..6,
+        ops in prop::collection::vec(op_large(), 40..120),
+    ) {
+        // Two peers with everything and a player at the start, whatever comes then.
+        let join = |slot| Op::Join { slot, all: true, mask: 0, fast: true };
+        let mut all = vec![join(0), join(1), Op::Unchoke(0), Op::Unchoke(1)];
+        all.push(Op::Open { id: 0, file: 0, frac: 1 });
+        all.extend(ops.concat());
+        run(piece_len, files, cap_pieces, all, true)?;
     }
 }

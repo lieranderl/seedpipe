@@ -25,6 +25,9 @@ use crate::{EngineMetrics, StreamHealth, actor::ActorMsg, clock::MonoClock};
 
 /// Position updates are sent on piece boundaries, at most this often.
 const MOVED_EVERY: Duration = Duration::from_millis(50);
+/// How far it reads inside a large piece before the actor is told, while the played
+/// part of pieces is freed.
+const PLAYED_EVERY: u64 = 1 << 20;
 /// Watchdog steps (DESIGN §10): a wait that reached this one (3 s) may have paused
 /// the film, one that reached the next (10 s) is warned of.
 pub(crate) const PAUSED: u8 = 2;
@@ -298,6 +301,8 @@ pub struct FileReader {
     pos: u64,
     end: u64,
     last_moved: Option<(u32, Instant)>,
+    /// The last position told to the actor.
+    last_told: u64,
     waiting: Option<PieceIdx>,
     registered: Option<(PieceIdx, Waker)>,
 }
@@ -327,6 +332,7 @@ impl FileReader {
             pos: start,
             end,
             last_moved: None,
+            last_told: start,
             waiting: None,
             registered: None,
         }
@@ -358,10 +364,20 @@ impl FileReader {
         };
         if due {
             self.last_moved = Some((piece, now));
+            self.last_told = self.pos;
             if !self.send(ActorMsg::ReaderMoved(self.id)) {
                 self.state.moved_dirty.store(true, Ordering::Release);
             }
+        } else if self.pos - self.last_told >= PLAYED_EVERY && self.trims() {
+            self.last_told = self.pos;
+            self.send(ActorMsg::ReaderPlayed(self.id));
         }
+    }
+
+    /// Whether the cap holds fewer than 4 pieces: their played part is freed as
+    /// this reader moves on (R3).
+    fn trims(&self) -> bool {
+        self.shared.cap_bytes() < 4 * u64::from(self.geom.piece_len())
     }
 
     fn unregister(&mut self) {

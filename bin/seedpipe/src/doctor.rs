@@ -480,7 +480,7 @@ fn check_limits(local: &Local, report: &mut Report) {
     }
     let memory = seedpipe::host::sample().memory_available_bytes;
     let cache = format!(
-        "{} payload cache ({} profile; raised to four pieces of a torrent with larger ones)",
+        "{} payload cache ({} profile; raised for a torrent with very large pieces)",
         units::memory(local.cache),
         match local.profile {
             Profile::Desktop => "desktop",

@@ -178,6 +178,7 @@ pub struct CommandStats {
     pub publishes: u64,
     pub resets: u64,
     pub evicts: u64,
+    pub trims: u64,
     pub mark_evictable: u64,
     pub escalates: u64,
     pub fails: u64,

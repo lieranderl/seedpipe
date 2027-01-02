@@ -119,6 +119,14 @@ pub enum Event {
         id: ReaderId,
         pos: u64,
     },
+    /// The player read on to `pos` inside a piece. Sent between two
+    /// [`Event::ReaderMoved`] while the played part of pieces is freed
+    /// ([`cap_floor`]), and only that follows from it: what is fetched stays as
+    /// planned at the last move.
+    ReaderPlayed {
+        id: ReaderId,
+        pos: u64,
+    },
     /// The reader is blocked waiting for `piece`.
     ReaderWaiting {
         id: ReaderId,
@@ -212,6 +220,12 @@ pub enum Command {
     },
     /// Free this verified piece now.
     Evict(PieceIdx),
+    /// Free the first `slabs` slabs (counted from the start of the piece) of this
+    /// verified piece: every reader has played them.
+    Trim {
+        piece: PieceIdx,
+        slabs: u16,
+    },
     /// Stall watchdog moved a reader up the ladder (for logs/metrics).
     Escalate {
         reader: ReaderId,
@@ -303,6 +317,10 @@ pub struct SchedConfig {
     pub min_window: u64,
     /// Bytes kept behind each reader.
     pub keep_behind: u64,
+    /// Bytes kept behind the players together while the played part of large pieces
+    /// is freed (`cap_floor`), at most half of the cap: what a jump back of 10 s
+    /// finds at 10 Mbit/s, with what the player holds unplayed on top.
+    pub keep_behind_large: u64,
     /// Max share of the cap for all pinned head/index ranges.
     pub pinned_share: f64,
     /// Requests kept on the wire per peer: bounds of the BDP formula, in blocks.
@@ -357,7 +375,8 @@ pub struct SchedConfig {
     pub inline_hash_max: u32,
     /// Hash in chunks of at least this many contiguous bytes.
     pub hash_chunk_min: u32,
-    /// Payload memory cap in bytes (the engine raises it to 4 pieces when smaller, R3).
+    /// Payload memory cap in bytes (the engine raises it to [`cap_floor`] when
+    /// smaller, R3).
     pub cap_bytes: u64,
     /// Share of the cap available to readahead windows (R2).
     pub readahead_share: f64,
@@ -616,6 +635,18 @@ pub struct SchedConfig {
     pub burst_paced_ratio: f64,
 }
 
+/// The least payload memory a torrent with pieces of `piece_len` bytes plays in
+/// (R3): 4 pieces. Of pieces over 12 MiB it is 3, and at least 48 MiB: while the cap
+/// holds fewer than 4 pieces, the scheduler frees the part of a piece that every
+/// reader has played ([`Command::Trim`]), so what is kept behind a player no longer
+/// takes whole pieces.
+pub const fn cap_floor(piece_len: u64) -> u64 {
+    const LEAST: u64 = 48 << 20;
+    let (whole, freed) = (4 * piece_len, 3 * piece_len);
+    let freed = if freed > LEAST { freed } else { LEAST };
+    if freed < whole { freed } else { whole }
+}
+
 impl Default for SchedConfig {
     fn default() -> Self {
         const MIB: u64 = 1024 * 1024;
@@ -627,6 +658,7 @@ impl Default for SchedConfig {
             window_t: [(3.0, 20), (1.5, 40), (0.0, 90)],
             min_window: 4 * MIB,
             keep_behind: 2 * MIB,
+            keep_behind_large: 24 * MIB,
             pinned_share: 0.15,
             depth_min_blocks: 4,
             depth_max_blocks: 250,
