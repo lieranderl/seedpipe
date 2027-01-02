@@ -2165,13 +2165,17 @@ impl Actor {
         self.feed(Event::ReaderHints { file, hints });
     }
 
-    /// A copy of verified bytes `start..end` (torrent offsets), or None if any piece
-    /// of the range is not in memory. Only the prober uses it (a few MiB, once).
+    /// A copy of verified bytes `start..end` (torrent offsets), or None if any of them
+    /// is not in memory. Only the prober uses it (a few MiB, once).
     fn read_verified(&self, start: u64, end: u64) -> Option<Vec<u8>> {
         let geometry = &self.meta.geometry;
         let shared = self.store.shared();
-        let pieces = geometry.pieces_for(ByteRange::new(start, end));
-        if !pieces.clone().all(|p| shared.has(PieceIdx(p))) {
+        // The start of a large piece may be gone, and the range begin after it.
+        let held = |p| {
+            let base = geometry.piece_range(PieceIdx(p)).start;
+            shared.has_from(PieceIdx(p), start.saturating_sub(base) as u32)
+        };
+        if !geometry.pieces_for(ByteRange::new(start, end)).all(held) {
             return None;
         }
         let mut out = Vec::with_capacity(usize::try_from(end - start).ok()?);

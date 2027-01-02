@@ -275,6 +275,49 @@ async fn a_film_with_16_mib_pieces_plays_in_3_of_them() {
     eng.shutdown().await;
 }
 
+/// The head of a WebM of `secs`, all that is read for its duration.
+fn webm_head(secs: f64) -> Vec<u8> {
+    let mut v = b"\x1A\x45\xDF\xA3\x87\x42\x82\x84webm".to_vec();
+    v.extend(b"\x18\x53\x80\x67\xFF"); // Segment, unknown size
+    v.extend(b"\x15\x49\xA9\x66\x8B\x44\x89\x88"); // Info, Duration
+    v.extend((secs * 1000.0).to_be_bytes());
+    v.extend(b"\x1F\x43\xB6\x75\xFF"); // Cluster
+    v
+}
+
+/// The next episode starts in the piece the last one ended in, whose start is freed:
+/// its duration is read from what is still there, and nothing is fetched again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_next_episode_is_probed_in_the_kept_part_of_a_piece() {
+    let (first, next) = (28 * MIB, 24 * MIB);
+    let mut data = vec![7; (first + next) as usize];
+    let head = webm_head(12.0);
+    data[first as usize..][..head.len()].copy_from_slice(&head);
+    let files = [
+        ("e1.webm".to_string(), first),
+        ("e2.webm".to_string(), next),
+    ];
+    let fx = Fixture::with_data(32 << 20, &files, data);
+    let eng = engine(32 * MIB, 0).await;
+    let t = add(&eng, &fx).await;
+    let mut player = t.open(FileIdx(0), 0).unwrap();
+    play(&mut player, &fx, first).await;
+    until("the start of piece 0 is freed", || {
+        t.status().pieces_verified == 1 && !t.has_piece(PieceIdx(0))
+    })
+    .await;
+
+    let mut player = t.open(FileIdx(1), 0).unwrap();
+    assert!(player.next().await.unwrap().is_ok());
+    until("the duration is known", || {
+        let streams = t.stream_statuses();
+        streams.iter().any(|s| s.needed_bps == Some(next / 12))
+    })
+    .await;
+    assert!(!t.has_piece(PieceIdx(0)), "not fetched again");
+    eng.shutdown().await;
+}
+
 /// A peer that asks for the freed part of a piece is told no, as for a piece that is
 /// gone, and gets what is still there. One that connects later is not told of it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
